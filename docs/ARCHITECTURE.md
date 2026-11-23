@@ -91,7 +91,7 @@ The only code that makes system calls that differ between macOS and Linux.
 7. **Fuse** with weighted reciprocal rank fusion: `meaning_weight` (0.7 default) for meaning, the rest for keywords. On LoCoMo with bge-small, fusion found 62% of answer turns, against 52% for BM25 and 59% for meaning alone.
 8. Return the top K with trust levels. Queue access records, update `focus`, and send a prefetch hint for the next clusters.
 
-Recall never writes to a segment and never takes a lock.
+Recall never writes to a segment and never takes a file lock. It copies each cluster's index data under a short in-RAM read lock and reads files without it; writers never fsync while holding that lock.
 
 ### 7. Journal
 
