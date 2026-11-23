@@ -75,8 +75,8 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 - [ ] Merge at level 3, same trust only.
 - [x] Expire `cache` records.
 - [ ] Split above 1,024 and merge below 64, through the journal.
-- [ ] Compact segments under half live.
-- [ ] Repair pointers.
+- [x] Compact segments under half live.
+- [x] Repair pointers.
 - [ ] **Split on arrival:** grow from an empty store by splitting only, no up-front k-means.
 
 **Exit test:**

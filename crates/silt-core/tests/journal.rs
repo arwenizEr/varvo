@@ -210,6 +210,9 @@ fn journal_entries_round_trip_and_detect_damage() {
         Entry::Append { cluster_no: 3, segment_no: 4, offset: 64, version_id: new_id(), bytes: vec![7; 24] },
         Entry::Archive { archive_no: 1, offset: 40, versions: vec![ArchivedVersion { version_id: new_id(), cluster_no: 3, segment_no: 1, offset: 64 }], block: archive_block(&[1; 48]) },
         Entry::ReplaceFile { tmp: "tmp/x.1".into(), path: "centroids.silt".into(), crc: 9 },
+        Entry::CreateCluster(7),
+        Entry::Seal { cluster_no: 7, segment_no: 2, offset: 4096, footer: [3; 32] },
+        Entry::Retire("clusters/c00000003/s00000001.silt".into()),
         Entry::Commit,
         Entry::Applied,
     ];
