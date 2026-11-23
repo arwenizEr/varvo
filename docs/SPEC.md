@@ -98,7 +98,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 
 **Naming rules:**
 
-- Cluster folders: `c` + 8 hex digits, assigned in order, never reused.
+- Cluster folders: `c` + 8 hex digits, assigned in order, never reused: the next number is the larger of `clusters.next_no` in `MANIFEST` and the highest folder + 1.
 - Segments: `s` + 8 hex digits, increasing within a cluster.
 - Archive and journal files: increasing numbers; journal names are 12 digits so they sort by name.
 - All files use the `.silt` extension and start with the same magic bytes; the file\_type byte in the header says which kind of file it is.
@@ -152,7 +152,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
-  "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01 },
+  "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
@@ -169,6 +169,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | --- | --- | --- |
 | `embedding.model_id` | Model whose vectors place memories; it changes only through the steps in Changing the embedding model | Required |
 | `clusters.target_records` | Size sleep aims for when splitting | 512 *(provisional)* |
+| `clusters.next_no` | Lowest cluster number never used; the transaction that retires a cluster rewrites `MANIFEST` with it (REPLACE\_FILE), so a retired number is never handed out again | 1 |
 | `clusters.split_at` / `merge_below` | Split a cluster above, merge it below this many live records | 1024 / 64 (provisional; at 1M memories, capping folders at 1024 cut the slowest 1% of recalls from 50 to 35 ms*)* |
 | `clusters.probe` | Clusters read per recall | 24 (provisional; on 221k real sentences with bge-small-en-v1.5, 12 found 84% of the true top 10 and 24 found 91%, reading about 5.6% of the store in 10 ms) |
 | `clusters.boundary_margin` | Also store a link in the 2nd-nearest cluster if its similarity is within this of the nearest | 0.01 (provisional; 0.02 gave pointers to 32% of real memories for under 1 point of recal*l)* |
@@ -528,7 +529,7 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 3. **Merge:** group level-3 candidates in the cluster by similarity, and only with memories of the same trust level. Write one merged memory per group, with `sources` listing every member. Each member gets a final version with empty text and `links` = the merged memory.
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
-6. **Merge clusters:** if a cluster holds fewer than `merge_below`, move its memories into the nearest cluster the same way, then retire it.
+6. **Merge clusters:** if a cluster holds fewer than `merge_below` (and is not the only one), move its memories and their notes into the nearest cluster the same way, then retire it.
 7. **Compact:** if less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index. Current records are the versions and pointers the index points at, the notes of memories that are not deleted, and every tombstone; access records are dropped once merged. A dropped access record whose memory's current version sits in another segment would leave the merged count only in the index, so that current version is copied too, with the merged state, unless its header already holds it. Whether a segment is compacted depends on its own current records only.
 8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and retire pointers that no longer apply or whose memory moved or was deleted, with a pointer-only tombstone. A pointer-only tombstone removes the index entry, so the pointer can be added again later and the memory can still move into that cluster.
 9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
@@ -786,3 +787,5 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 59 | Compaction said "copy current records" without saying which. Notes, including conflict notes, are content and would have been lost | Current records listed: versions and pointers in the index, notes of memories not deleted, all tombstones |
 | 60 | CREATE\_CLUSTER, SEAL and RETIRE had no byte layout | Laid out; SEAL carries the footer bytes |
 | 61 | Compacting a segment of access records dropped them, but the memory's version sat in another segment, so no header got the merged count: it lived only in the index, and a rebuild reset it | Such a memory's current version is copied too, with the merged state, unless its header already holds it |
+| 62 | Cluster numbers were to be "never reused", but the next one came from the highest folder; retiring the highest cluster would hand its number out again, and old pointers naming it would lead into an unrelated cluster | `clusters.next_no` in `MANIFEST`, rewritten by the transaction that retires a cluster |
+| 63 | A split or merge said "copy each current version" but not what happens to the cluster's notes, pointers and tombstones | Notes of moved memories move with them; pointers are dropped and rebuilt by pointer repair; tombstones and the deleted memories' records go with the retired cluster |
