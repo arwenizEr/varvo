@@ -114,3 +114,28 @@ fn recall_prefers_the_stronger_of_two_equally_similar_memories() {
     assert_eq!(hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), vec![strong, weak]);
     fs::remove_dir_all(&root).unwrap();
 }
+
+struct Bad(fn(&str) -> String);
+impl silt_core::Gister for Bad {
+    fn shorten(&self, text: &str, _level: u8, _keep: &[String]) -> String {
+        (self.0)(text)
+    }
+}
+
+#[test]
+fn a_helper_that_returns_nothing_or_more_falls_back_to_truncation() {
+    let (s, root) = store("bad-helper", |m| m.segments.max_record_bytes = 4096);
+    let empty = write(&s, NewMemory { keep: vec!["Paris".into()], ..mem(LONG, [1.0, 0.0, 0.0, 0.0]) });
+    s.advance_agent_clock(10 * HOUR);
+    assert_eq!(s.sleep(&Bad(|_| String::new())).unwrap().faded, 1);
+    let text = current(&s, empty).body.text.unwrap();
+    assert_eq!(text, silt_core::Gister::shorten(&Truncate, LONG, 1, &[]), "never an empty memory");
+    assert!(text.contains("Paris"));
+
+    let huge = write(&s, mem(LONG, [0.0, 1.0, 0.0, 0.0]));
+    s.advance_agent_clock(10 * HOUR);
+    let report = s.sleep(&Bad(|t| t.repeat(1000))).unwrap(); // 140 KB, far past max_record_bytes
+    assert!(report.faded >= 1, "the bad output did not stop the sleep");
+    assert!(current(&s, huge).body.text.unwrap().len() < LONG.len());
+    fs::remove_dir_all(&root).unwrap();
+}
