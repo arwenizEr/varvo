@@ -802,3 +802,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 70 | "Exact terms such as names, numbers or codes" had no rule | A cue term held by at most `recall.exact_term_clusters` clusters counts as exact |
 | 71 | Focus said pinned\_until zero means "until removed", and that unpinned entries are evicted, so every entry looked pinned; the focus file had no checksum | Zero means not pinned; the file ends with a CRC32C; recall adds returned memories |
 | 72 | The cache key's "fixed order" did not say how the tool name and arguments are joined | Tool name, one zero byte, then the arguments as the caller writes them |
+| 73 | Cache files (indexes, centroids, locator, focus) could be saved after a decided step had failed, recording records that recovery may later roll back | No cache file is written while the store needs recovery; the next open rebuilds them past their last saved points |

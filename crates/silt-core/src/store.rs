@@ -1064,6 +1064,10 @@ impl Inner {
 
     /// Writes changed indexes and the centroids file. Segments must already be durable.
     fn write_caches(&self) -> Result<()> {
+        // they may cover records recovery will roll back (SPEC #73)
+        if self.needs_recovery.load(Ordering::SeqCst) {
+            return Ok(());
+        }
         let clusters = self.clusters.read().unwrap();
         let mut entries = Vec::new();
         for c in clusters.values() {
