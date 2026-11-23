@@ -152,8 +152,8 @@ All binary files use the same building blocks and the same 40-byte file header.
   "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
-  "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 12, "boundary_margin": 0.01 },
-  "recall": { "meaning_weight": 0.2 },
+  "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01 },
+  "recall": { "meaning_weight": 0.7 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6] },
   "surprise": { "fast_threshold": 0.02 },
@@ -170,7 +170,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `embedding.model_id` | Model whose vectors place memories; it changes only through the steps in Changing the embedding model | Required |
 | `clusters.target_records` | Size sleep aims for when splitting | 512 *(provisional)* |
 | `clusters.split_at` / `merge_below` | Split a cluster above, merge it below this many live records | 1024 / 64 (provisional; at 1M memories, capping folders at 1024 cut the slowest 1% of recalls from 50 to 35 ms*)* |
-| `clusters.probe` | Clusters read per recall | 12 (provisional; on real sentences, 3 found 63% of the true top 10 and 12 found 91%) |
+| `clusters.probe` | Clusters read per recall | 24 (provisional; on 221k real sentences with bge-small-en-v1.5, 12 found 84% of the true top 10 and 24 found 91%, reading about 5.6% of the store in 10 ms) |
 | `clusters.boundary_margin` | Also store a link in the 2nd-nearest cluster if its similarity is within this of the nearest | 0.01 (provisional; 0.02 gave pointers to 32% of real memories for under 1 point of recal*l)* |
 | `segments.seal_bytes` | Seal the open segment at this size | 8 MiB |
 | `segments.max_record_bytes` | Largest record; bigger content is split | 1 MiB |
@@ -179,7 +179,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
-| recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.2 (provisional; best on LoCoMo with word vectors, to be re-set with a real embedding model) |
+| recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.7 (provisional; on LoCoMo with bge-small-en-v1.5, 0.6–0.8 found 62% of answer turns against 52% for exact words alone and 59% for meaning alone) |
 
 `strength.clock` is `agent` (decided): decay runs on the agent clock, defined in Strength model. `strength.idle_cap_seconds` is the most a single idle gap can add to that clock: 30 minutes *(provisional)*.
 
@@ -737,3 +737,11 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 39 | Seal footer's records\_bytes was not defined | It is the length from offset 64 to the footer, and must equal file length − 96 |
 | 40 | The index and centroids files had no checksum, and the index's keyword section had no byte layout | Both end with a CRC32C of the whole file; the keyword section is laid out byte by byte; the index header is reordered so the u64 is 8-byte aligned |
 | 41 | How access records and new versions combine into an index entry was undefined, so a rewrite that copied the access state into its header would count it twice | A version keeps the entry's access state if the entry's count is higher; otherwise its header replaces it |
+
+### Found by the Phase 3 benchmarks (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 42 | With a modern embedding model (bge-small-en-v1.5, 384 dims) on 221k real sentences, 12 folders found only 84% of the true top 10. Better k-means added about 1 point; the model's vectors are spread more evenly than averaged word vectors | Default probe raised to 24 (91%, 10 ms typical, 15 ms slowest 1% in Rust) |
+| 43 | meaning\_weight 0.2 was set with word vectors. With bge-small, meaning search beats exact words on LoCoMo (59% vs 52%) and fusion beats both | Default meaning\_weight raised to 0.7, the middle of the 0.6–0.8 plateau |
+| 44 | With bge-small, a margin of 0.01 gives pointers to 31% of memories, because its similarities sit closer together. They are worth about 4 extra folders, roughly what they cost to read | Margin kept at 0.01 for now; dropping pointers stays an open decision |

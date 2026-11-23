@@ -70,7 +70,7 @@ The only code that makes system calls that differ between macOS and Linux.
 
 - **Centroids** for all clusters live in RAM: a dense `f32` matrix, a few MB even at 1M memories.
 - **Write routing:** nearest centroid = home. If the second-nearest is within `boundary_margin` (0.01), also write a pointer there.
-- **Recall routing:** the top `probe` (12) centroids, plus the clusters the locator lists for exact terms in the cue (names, numbers, codes).
+- **Recall routing:** the top `probe` (24) centroids, plus the clusters the locator lists for exact terms in the cue (names, numbers, codes).
 - The centroid of a cluster is updated in RAM as a running mean on every write and saved during sleep.
 
 ### 5. Writers and group commit
@@ -88,7 +88,7 @@ The only code that makes system calls that differ between macOS and Linux.
 4. Follow matching pointers to their home records.
 5. **Meaning ranking:** score = cosine + 0.3 × σ(Bₑ + 5.5).
 6. **Keyword ranking:** BM25 over the per-cluster term lists for the same clusters, plus locator hits.
-7. **Fuse** with weighted reciprocal rank fusion: `meaning_weight` (0.2 default) for meaning, the rest for keywords. Benchmarks showed keyword search is essential (LoCoMo: BM25 60% vs meaning 38–44%).
+7. **Fuse** with weighted reciprocal rank fusion: `meaning_weight` (0.7 default) for meaning, the rest for keywords. On LoCoMo with bge-small, fusion found 62% of answer turns, against 52% for BM25 and 59% for meaning alone.
 8. Return the top K with trust levels. Queue access records, update `focus`, and send a prefetch hint for the next clusters.
 
 Recall never writes to a segment and never takes a lock.
@@ -145,7 +145,7 @@ recall finds M → the judge says contradicts → C.trust 3 ≥ M.trust 3 → jo
 | Choice | Reason |
 | --- | --- |
 | Balanced k-means clusters, not LSH | LSH split 84% of same-topic pairs at 12 bits. On real sentences, clusters found 91% of the true top 10 against LSH's 26–30% |
-| Probe 12 clusters | 3 clusters found 63–70%, 12 found 91% while reading under 4% of the store |
+| Probe 24 clusters | With bge-small on 221k sentences, 12 found 84% and 24 found 91% of the true top 10 (word vectors had reached 91% at 12) |
 | Pack files per cluster, not one file per memory | Small blobs are faster and smaller in one file (SQLite measurements); one recall becomes one sequential read |
 | Keyword index required | BM25 beat meaning search on LoCoMo with both word vectors and a trained model |
 | Split at 1,024 | Cut the slowest 1% of recalls at 1M memories from 50 to 35 ms |
