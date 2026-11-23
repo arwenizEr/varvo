@@ -1,0 +1,254 @@
+{
+  "benchmark": "year",
+  "date": "2026-11-23",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "days": 365,
+    "writes_per_day": 50,
+    "active_hours_per_day": 4,
+    "decay_on": [
+      {
+        "day": 30,
+        "memories": 1500,
+        "clusters_bytes": 3578943,
+        "archive_bytes": 848474,
+        "journal_bytes": 4028523,
+        "clusters": 3,
+        "last_sleep": "SleepReport { faded: 67, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 60,
+        "memories": 3000,
+        "clusters_bytes": 6671211,
+        "archive_bytes": 2924086,
+        "journal_bytes": 5666503,
+        "clusters": 7,
+        "last_sleep": "SleepReport { faded: 103, expired: 0, merged: 12, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 90,
+        "memories": 4500,
+        "clusters_bytes": 10444695,
+        "archive_bytes": 5614730,
+        "journal_bytes": 1593629,
+        "clusters": 11,
+        "last_sleep": "SleepReport { faded: 100, expired: 0, merged: 14, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 120,
+        "memories": 6000,
+        "clusters_bytes": 14469833,
+        "archive_bytes": 8475750,
+        "journal_bytes": 6090054,
+        "clusters": 15,
+        "last_sleep": "SleepReport { faded: 78, expired: 0, merged: 12, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 150,
+        "memories": 7500,
+        "clusters_bytes": 17453385,
+        "archive_bytes": 11378618,
+        "journal_bytes": 2971831,
+        "clusters": 17,
+        "last_sleep": "SleepReport { faded: 78, expired: 0, merged: 20, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 180,
+        "memories": 9000,
+        "clusters_bytes": 20671577,
+        "archive_bytes": 14699208,
+        "journal_bytes": 2992521,
+        "clusters": 23,
+        "last_sleep": "SleepReport { faded: 70, expired: 0, merged: 22, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 210,
+        "memories": 10500,
+        "clusters_bytes": 25744810,
+        "archive_bytes": 18161974,
+        "journal_bytes": 7453736,
+        "clusters": 23,
+        "last_sleep": "SleepReport { faded: 61, expired: 0, merged: 26, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 240,
+        "memories": 12000,
+        "clusters_bytes": 28121842,
+        "archive_bytes": 21773087,
+        "journal_bytes": 8031436,
+        "clusters": 29,
+        "last_sleep": "SleepReport { faded: 107, expired: 0, merged: 21, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 270,
+        "memories": 13500,
+        "clusters_bytes": 31881566,
+        "archive_bytes": 25340614,
+        "journal_bytes": 6552051,
+        "clusters": 29,
+        "last_sleep": "SleepReport { faded: 100, expired: 0, merged: 20, compacted: 1, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 300,
+        "memories": 15000,
+        "clusters_bytes": 35309154,
+        "archive_bytes": 28850143,
+        "journal_bytes": 4401233,
+        "clusters": 29,
+        "last_sleep": "SleepReport { faded: 110, expired: 0, merged: 19, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 330,
+        "memories": 16500,
+        "clusters_bytes": 36433685,
+        "archive_bytes": 32383218,
+        "journal_bytes": 4103038,
+        "clusters": 42,
+        "last_sleep": "SleepReport { faded: 118, expired: 0, merged: 19, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 360,
+        "memories": 18000,
+        "clusters_bytes": 39033815,
+        "archive_bytes": 36114562,
+        "journal_bytes": 4333763,
+        "clusters": 42,
+        "last_sleep": "SleepReport { faded: 108, expired: 0, merged: 22, compacted: 0, pointers_added: 2, pointers_retired: 0 }"
+      },
+      {
+        "day": 365,
+        "memories": 18250,
+        "clusters_bytes": 40480416,
+        "archive_bytes": 36728507,
+        "journal_bytes": 6006500,
+        "clusters": 42,
+        "last_sleep": "SleepReport { faded: 103, expired: 0, merged: 19, compacted: 0, pointers_added: 3, pointers_retired: 0 }"
+      }
+    ],
+    "decay_off": [
+      {
+        "day": 30,
+        "memories": 1500,
+        "clusters_bytes": 3025431,
+        "archive_bytes": 0,
+        "journal_bytes": 1680401,
+        "clusters": 3,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 60,
+        "memories": 3000,
+        "clusters_bytes": 6151413,
+        "archive_bytes": 0,
+        "journal_bytes": 3336762,
+        "clusters": 5,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 90,
+        "memories": 4500,
+        "clusters_bytes": 9266595,
+        "archive_bytes": 0,
+        "journal_bytes": 4978723,
+        "clusters": 7,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 120,
+        "memories": 6000,
+        "clusters_bytes": 12339945,
+        "archive_bytes": 0,
+        "journal_bytes": 6635084,
+        "clusters": 9,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 150,
+        "memories": 7500,
+        "clusters_bytes": 15098361,
+        "archive_bytes": 0,
+        "journal_bytes": 3288762,
+        "clusters": 17,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 180,
+        "memories": 9000,
+        "clusters_bytes": 18263745,
+        "archive_bytes": 0,
+        "journal_bytes": 4929123,
+        "clusters": 19,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 210,
+        "memories": 10500,
+        "clusters_bytes": 21314514,
+        "archive_bytes": 0,
+        "journal_bytes": 8213045,
+        "clusters": 23,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 240,
+        "memories": 12000,
+        "clusters_bytes": 24557274,
+        "archive_bytes": 0,
+        "journal_bytes": 8213045,
+        "clusters": 23,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 270,
+        "memories": 13500,
+        "clusters_bytes": 27800034,
+        "archive_bytes": 0,
+        "journal_bytes": 8213045,
+        "clusters": 23,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 300,
+        "memories": 15000,
+        "clusters_bytes": 30712518,
+        "archive_bytes": 0,
+        "journal_bytes": 4932534,
+        "clusters": 30,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 330,
+        "memories": 16500,
+        "clusters_bytes": 33957588,
+        "archive_bytes": 0,
+        "journal_bytes": 4932534,
+        "clusters": 30,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 360,
+        "memories": 18000,
+        "clusters_bytes": 37202658,
+        "archive_bytes": 0,
+        "journal_bytes": 4932534,
+        "clusters": 30,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      },
+      {
+        "day": 365,
+        "memories": 18250,
+        "clusters_bytes": 37743503,
+        "archive_bytes": 0,
+        "journal_bytes": 4932534,
+        "clusters": 30,
+        "last_sleep": "SleepReport { faded: 0, expired: 0, merged: 0, compacted: 0, pointers_added: 0, pointers_retired: 0 }"
+      }
+    ]
+  }
+}

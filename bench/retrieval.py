@@ -72,7 +72,8 @@ def ms(xs):
     return {"typical_ms": round(xs[len(xs) // 2] * 1e3, 2), "slowest_1pct_ms": round(xs[int(len(xs) * 0.99)] * 1e3, 2)}
 
 
-def recall(*flags):
+def setup():
+    """The 221k sentences, 500 half-sentence queries, and their exact top 10."""
     texts = cached("sentences.json", sentences)
     emb = cached("sentences_bge-small.npy", lambda: embed(texts))
     rng = np.random.default_rng(0)
@@ -86,7 +87,46 @@ def recall(*flags):
     queries = cached("queries.json", lambda: [half(int(i)) for i in picks])
     qemb = embed(queries)
     exact = np.argsort(-(qemb @ emb.T), axis=1)[:, :10]
+    return texts, emb, picks, queries, qemb, exact
 
+
+def recall_at_10(store, index, qemb, exact, probe):
+    found = 0
+    for qi in range(len(qemb)):
+        hits = store.recall("", qemb[qi].tolist(), k=10, probe=probe, meaning_weight=1.0)
+        found += len({index[h[0]] for h in hits if h[0] in index} & set(exact[qi].tolist()))
+    return round(found / (10 * len(qemb)), 4)
+
+
+def grow(batch="2000"):
+    """A store grown from empty by splitting alone vs one built by k-means: recall@10 on the same queries."""
+    texts, emb, picks, queries, qemb, exact = setup()
+    batch = int(batch)
+    kmeans = fresh_store("grow-kmeans")
+    kindex = {id_: i for i, id_ in enumerate(kmeans.write_many(texts, emb.tolist()))}
+    kmeans.flush()
+    split = fresh_store("grow-split")
+    sindex, sleeps, t = {}, 0, time.perf_counter()
+    for start in range(0, len(texts), batch):
+        for i in range(start, min(start + batch, len(texts))):
+            sindex[split.write(texts[i], emb[i].tolist())] = i
+        split.flush()
+        split.sleep()  # an idle moment between bursts of work: clusters split as they fill
+        sleeps += 1
+    grow_s = time.perf_counter() - t
+    result = {"model": MODEL, "memories": len(texts), "batch": batch, "sleeps": sleeps, "grow_seconds": round(grow_s, 1),
+              "kmeans_clusters": kmeans.cluster_count(), "split_clusters": split.cluster_count(), "recall_at_10": {}}
+    for probe in [12, 24, 32]:
+        k, s = recall_at_10(kmeans, kindex, qemb, exact, probe), recall_at_10(split, sindex, qemb, exact, probe)
+        result["recall_at_10"][probe] = {"kmeans": k, "split_on_arrival": s, "points_behind": round(100 * (k - s), 1)}
+        print(probe, result["recall_at_10"][probe], flush=True)
+    kmeans.close()
+    split.close()
+    return result
+
+
+def recall(*flags):
+    texts, emb, picks, queries, qemb, exact = setup()
     store = fresh_store("recall")
     t = time.perf_counter()
     ids = store.write_many(texts, emb.tolist())

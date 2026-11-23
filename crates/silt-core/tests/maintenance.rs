@@ -235,3 +235,29 @@ fn concurrent_sleeps_do_not_deadlock() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_big_open_segment_is_compacted_too() {
+    let root = scratch("compact-open");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.segments.seal_bytes = 1 << 20; // the cluster never fills a segment
+    m.segments.compact_open_bytes = 4096;
+    let s = Store::create(&root, &m).unwrap();
+    let ids: Vec<Id> = (0..20).map(|i| { let (id, p) = s.write(&mem(&format!("memory {i}"), dir(i), 0, 3)).unwrap(); p.wait().unwrap(); id }).collect();
+    let pend: Vec<_> = (0..30).flat_map(|t| ids.iter().map(move |id| (t, *id))).map(|(t, id)| s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: 1 + t, body: SmallBody::Access }))).collect();
+    for p in pend {
+        p.wait().unwrap();
+    }
+    assert_eq!(s.clusters()[0].segments.len(), 1, "one open segment, never sealed");
+    let before = state(&s, &ids);
+    assert!(s.sleep(&Truncate).unwrap().compacted >= 1);
+    assert_eq!(state(&s, &ids), before);
+    let size: u64 = s.clusters()[0].segments.iter().map(|seg| fs::metadata(root.join(format!("clusters/c00000001/s{seg:08x}.silt"))).unwrap().len()).sum();
+    assert!(size < 20 * 30 * 48 / 2, "the access records are gone: {size} bytes left");
+    drop(s);
+    fs::remove_file(root.join("clusters/c00000001/index.silt")).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(state(&s, &ids), before, "rebuilt from segments alone");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

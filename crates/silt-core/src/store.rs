@@ -77,6 +77,12 @@ pub struct Cluster {
     segments: Vec<u32>,
     open: Option<OpenSegment>,
     index_dirty: bool,
+    /// Appended to since the last sleep: an untouched cluster has the same live share as last
+    /// time, so compaction can skip it.
+    touched: bool,
+    /// Memories whose version was indexed here since the last sleep (written, rewritten, moved in):
+    /// the ones pointer repair checks for new pointers.
+    fresh: BTreeSet<Id>,
 }
 
 impl Cluster {
@@ -90,6 +96,8 @@ impl Cluster {
             segments: Vec::new(),
             open: None,
             index_dirty: true,
+            touched: true,
+            fresh: BTreeSet::new(),
         }
     }
 
@@ -158,6 +166,8 @@ impl Cluster {
                 c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32 });
             }
         }
+        // the first sleep after an open checks every memory's pointers: what changed before is unknown
+        c.fresh = c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).collect();
         Ok(c)
     }
 
@@ -191,6 +201,7 @@ impl Cluster {
                     (e.access_count, e.last_access) = (o.access_count, o.last_access);
                 }
                 self.index.entries.insert(id, e);
+                self.fresh.insert(id);
                 for t in terms_of(&v.body) {
                     self.index.terms.entry(t).or_default().insert(id);
                 }
@@ -318,6 +329,7 @@ impl Cluster {
         }
         self.index.covered_through = (seg, end);
         self.index_dirty = true;
+        self.touched = true;
         Ok((seg, off))
     }
 }
@@ -598,6 +610,28 @@ impl Inner {
         Ok(())
     }
 
+    /// Writes a cluster's planned fades (step 2) in one transaction, archiving each old version.
+    /// A memory whose current version moved since it was planned keeps it. Runs with every shard paused.
+    fn apply_fades(&self, no: u32, plans: &[&crate::sleep::FadePlan]) -> Result<usize> {
+        let Some(c) = self.cluster(no) else { return Ok(0) };
+        let (mut recs, mut raw, mut archived) = (Vec::new(), Vec::new(), Vec::new());
+        {
+            let g = c.read().unwrap();
+            for p in plans {
+                let (id, at) = (p.version.memory_id, (p.planned.segment_no, p.planned.offset));
+                if g.index.entries.get(&id).is_some_and(|e| !e.deleted && (e.segment_no, e.offset) == at) {
+                    raw.extend(g.read_raw(at.0, at.1, &self.ctx)?);
+                    archived.push(ArchivedVersion { version_id: p.version.prev_version_id, cluster_no: no, segment_no: at.0, offset: at.1 });
+                    recs.push(Record::Version(p.version.clone()));
+                }
+            }
+        }
+        if !recs.is_empty() {
+            self.journaled(no, &recs, raw, archived)?;
+        }
+        Ok(recs.len())
+    }
+
     /// Writes a planned level-3 merge (step 3): the merged memory and each member's final version
     /// (empty text, links = the merged memory), with the members' gists archived, in one
     /// transaction. Skipped if a member changed since it was planned. Runs with every shard paused.
@@ -778,19 +812,23 @@ impl Inner {
     // bytes per segment in RAM if sleep on large stores gets slow.
     fn compact(&self, no: u32) -> Result<usize> {
         let Some(c) = self.cluster(no) else { return Ok(0) };
-        let (sealed, dir) = {
+        let (sealed, open, dir) = {
             let g = c.read().unwrap();
-            let open = g.open.as_ref().map(|s| s.no);
-            (g.segments.iter().copied().filter(|s| Some(*s) != open).collect::<Vec<_>>(), g.dir.clone())
+            let open = g.open.as_ref().map(|s| (s.no, s.len));
+            (g.segments.iter().copied().filter(|s| Some(*s) != open.map(|o| o.0)).collect::<Vec<_>>(), open, g.dir.clone())
         };
         let mut done = 0;
         for seg in sealed {
-            done += self.compact_segment(&c, no, seg, &dir)? as usize;
+            done += self.compact_segment(&c, no, seg, &dir, false)? as usize;
+        }
+        // a small cluster may never fill a segment, so a big enough open one is a candidate too (SPEC #65)
+        if let Some((seg, _)) = open.filter(|o| o.1 >= self.manifest.segments.compact_open_bytes) {
+            done += self.compact_segment(&c, no, seg, &dir, true)? as usize;
         }
         Ok(done)
     }
 
-    fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path) -> Result<bool> {
+    fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool) -> Result<bool> {
         let path = dir.join(format!("s{seg:08x}.silt"));
         let bytes = fs::read(&path)?;
         let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
@@ -839,6 +877,12 @@ impl Inner {
         let live: usize = keep.iter().map(|r| r.encode().len()).sum();
         if live as f64 >= self.manifest.segments.compact_below * (scan.end as f64 - SEGMENT_HEADER_LEN as f64) {
             return Ok(false);
+        }
+        if open {
+            self.seal_open(c, false); // sealed first, so the copies go into a new open segment
+            if c.read().unwrap().open.as_ref().is_some_and(|s| s.no == seg) {
+                return Ok(false); // sealing failed; try again next sleep
+            }
         }
         // Dropped access records must reach a header, or the counts would live only in the index:
         // copy a memory's current version too, unless its header already holds the merged state.
@@ -902,8 +946,10 @@ impl Inner {
     /// Adds pointers where a memory is now within boundary_margin of a second centroid, and
     /// retires pointers that no longer apply or lead to the wrong home (SPEC "Sleep", step 8).
     /// Runs with every shard paused; a missing pointer is harmless, so no journal is needed.
-    // shortcut: reads every live memory's embedding; keep embeddings in the index entries if
-    // sleep at millions of memories gets slow.
+    /// New pointers are computed for memories indexed since the last sleep (and, after a reopen,
+    /// for every memory); every pointer is still checked against its home.
+    // shortcut: an older memory misses a pointer to a neighbour whose centroid drifted closer;
+    // harmless (pointers only add recall), and it is found when the memory is next moved or rewritten.
     fn repair_pointers(&self) -> Result<(usize, usize)> {
         let margin = self.manifest.clusters.boundary_margin as f32;
         let clusters: Vec<Shared> = self.clusters.read().unwrap().values().cloned().collect();
@@ -912,7 +958,7 @@ impl Inner {
         let mut have: HashMap<(Id, u32), u32> = HashMap::new(); // (memory, pointer cluster) -> home it names
         for c in &clusters {
             let g = c.read().unwrap();
-            for (id, e) in g.index.entries.iter().filter(|(_, e)| !e.deleted) {
+            for (id, e) in g.index.entries.iter().filter(|(id, e)| !e.deleted && (e.pointer || g.fresh.contains(*id))) {
                 match g.read_record(e.segment_no, e.offset, &self.ctx)? {
                     Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) if e.pointer => {
                         have.insert((*id, g.no), home_cluster);
@@ -932,22 +978,27 @@ impl Inner {
                 }
             }
         }
-        let (mut added, mut retired, mut touched) = (0, 0, BTreeSet::new());
+        let (mut added, mut retired, mut synced) = (0, 0, BTreeSet::new());
         for (&(id, pc), &home) in &have {
-            if want.get(&(id, pc)).is_none_or(|w| w.0 != home) {
+            let (home_live, checked) = self.cluster(home).map_or((false, false), |h| {
+                let g = h.read().unwrap();
+                (g.index.entries.get(&id).is_some_and(|e| !e.deleted && !e.pointer), g.fresh.contains(&id))
+            });
+            let unwanted = want.get(&(id, pc)).is_none_or(|w| w.0 != home);
+            if !home_live || (checked && unwanted) {
                 self.append(pc, &Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: now_micros(), body: SmallBody::Tombstone { pointer_only: true } }))?;
-                touched.insert(pc);
+                synced.insert(pc);
                 retired += 1;
             }
         }
         for ((id, pc), (home, embedding)) in want {
             if have.get(&(id, pc)) != Some(&home) {
                 self.append(pc, &Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding } }))?;
-                touched.insert(pc);
+                synced.insert(pc);
                 added += 1;
             }
         }
-        for no in touched {
+        for no in synced {
             if let Some(f) = self.cluster(no).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone())) {
                 durable_sync(&f)?;
             }
@@ -1280,6 +1331,20 @@ impl Store {
 
     /// Sleep steps 3 and 5–9, while paused: planned merges, cluster splits and merges,
     /// compaction, pointer repair, then the caches.
+    /// Sleep step 2, while paused: each cluster's planned fades in one transaction.
+    pub(crate) fn apply_fades(&self, fades: &[crate::sleep::FadePlan]) -> Result<usize, Error> {
+        let _paused = self.pause();
+        let mut by_cluster: BTreeMap<u32, Vec<&crate::sleep::FadePlan>> = BTreeMap::new();
+        for f in fades {
+            by_cluster.entry(f.cluster).or_default().push(f);
+        }
+        let mut faded = 0;
+        for (no, fs) in by_cluster {
+            faded += self.inner.apply_fades(no, &fs)?;
+        }
+        Ok(faded)
+    }
+
     pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize), Error> {
         let _paused = self.pause();
         let mut merged = 0;
@@ -1292,12 +1357,17 @@ impl Store {
                 self.inner.merge_cluster(no)?;
             }
         }
-        let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        let touched: BTreeSet<u32> = self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.touched).map(|g| g.no).collect();
         let mut compacted = 0;
-        for no in nos {
+        for &no in &touched {
             compacted += self.inner.compact(no)?;
         }
         let (added, retired) = self.inner.repair_pointers()?;
+        for c in self.inner.clusters.read().unwrap().values() {
+            let mut g = c.write().unwrap();
+            g.touched = false;
+            g.fresh.clear();
+        }
         self.inner.write_caches()?;
         Ok((merged, compacted, added, retired))
     }

@@ -1,8 +1,10 @@
 """Silt benchmarks. Usage:
     python3 bench/run.py fsync [seconds per mode]
     python3 bench/run.py writes [seconds per mode]
+    python3 bench/run.py year [days]
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
+    bench/.venv/bin/python bench/run.py grow [batch]
 
 Results go to bench/results/<name>_<date>.json with the machine they ran on.
 """
@@ -51,12 +53,16 @@ def writes(seconds="3"):
     return example("write_bench", seconds)
 
 
+def year(days="365"):
+    return example("year_sim", days)
+
+
 def benchmarks():
-    if sys.argv[1] in ("fsync", "writes"):
-        return {"fsync": fsync, "writes": writes}
+    if sys.argv[1] in ("fsync", "writes", "year"):
+        return {"fsync": fsync, "writes": writes, "year": year}
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow}
 
 
 def main():

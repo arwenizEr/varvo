@@ -125,14 +125,14 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 `Store::sleep(gister)` runs these steps:
 
 1. Flush queued access records.
-2. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2) through a journaled rewrite; the old version is archived. `keep` strings always survive.
-3. **Expire:** a `cache` memory past `expires_at` gets a tombstone.
+2. **Expire:** a `cache` memory past `expires_at` gets a tombstone; all of them share one group commit.
+3. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2). The helper writes them first; then, writers paused, each cluster's fades go into one journal transaction with the old versions archived. `keep` strings always survive.
 4. **Plan merges** (writers still running): gists below the third threshold are grouped by trust and `merge_similarity`, and the helper writes each group's text.
 5. **Pause the writers** (appends queue; recall keeps running; one pause at a time), then:
    - apply each merge plan that is still current: one merged memory, a final empty version per member, members' gists archived;
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
-   - compact sealed segments under `compact_below`;
-   - repair pointers;
+   - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
+   - repair pointers: memories indexed since the last sleep (or, after an open, all of them) get pointers computed; every existing pointer is checked against its home;
    - write the indexes, centroids and clock.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.

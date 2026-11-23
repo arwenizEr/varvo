@@ -75,6 +75,12 @@ impl PyStore {
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust)).collect())
     }
 
+    /// One sleep pass with the built-in truncating helper. Returns what it did.
+    fn sleep(&mut self) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let r = self.store()?.sleep(&silt_core::Truncate).map_err(err)?;
+        Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired)].into())
+    }
+
     fn flush(&mut self) -> PyResult<()> {
         self.store()?.flush().map_err(err)?;
         let pending = std::mem::take(&mut *self.pending.lock().unwrap());

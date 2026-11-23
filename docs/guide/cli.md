@@ -75,6 +75,22 @@ sudo -v && bench/.venv/bin/python bench/run.py recall --cold
 
 Recall@10 against exact search and recall time, for 1 to 32 clusters read, on 221k real sentences embedded with bge-small-en-v1.5. `--cold` also empties the page cache before each of 30 queries (needs `sudo` in the same shell).
 
+### `grow`: a store grown by splitting alone
+
+```bash
+bench/.venv/bin/python bench/run.py grow 2000
+```
+
+Writes the 221k sentences in batches of 2,000 with a sleep after each, so clusters only appear by splitting, and compares recall@10 with a k-means store at 12, 24 and 32 clusters. Takes about an hour.
+
+### `year`: disk use over a simulated year
+
+```bash
+python3 bench/run.py year 365
+```
+
+Simulates 365 active days (50 writes, 20 recalls, 4 agent hours and a sleep per day), once with decay on and once with nothing fading, and reports the bytes in clusters, archive and journal every 30 days.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash

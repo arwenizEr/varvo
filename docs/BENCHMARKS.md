@@ -235,6 +235,36 @@ The formula itself is within 0.03; the extra error with random uses is where the
 
 **Strength in the recall score** (similarity + 0.3 × σ(Bₑ + 5.5)), 24 folders, warm, 221k sentences: 12.4 ms typical, 17.7 ms slowest 1%. A memory read only through a pointer needs its home cluster's entry for strength; looking it up only when it could still reach the top k keeps that at about 1 ms. These runs used the store from the modern-embedding benchmark after many benchmark runs had added access records to it; the next sleep benchmarks rebuild it fresh.
 
+## Sleep under crashes and at scale (2026-11-23)
+
+**Growing a store by splitting alone** (`bench/.venv/bin/python bench/run.py grow 2000`): the 221k sentences written one by one in batches of 2,000, with a `sleep` after each batch and no k-means up front, against the same sentences bulk-loaded by k-means. Recall@10 against exact search, meaning only, 500 queries:
+
+| Clusters read | k-means (432 clusters) | Grown by splitting (385 clusters) | Points behind |
+| --- | --- | --- | --- |
+| 12 | 83.5% | 83.1% | 0.5 |
+| 24 | 91.1% | 91.8% | −0.7 |
+| 32 | 93.5% | 93.8% | −0.3 |
+
+Within 2 points everywhere; the grown store has fewer, slightly larger clusters, so each probe reads about 12% more. Growing took 54 minutes for 111 sleeps with the build before sleep skipped unchanged clusters and old memories in pointer repair; each sleep re-read the whole store then.
+
+**Disk use over a simulated year** (`python3 bench/run.py year 365`): 365 active days, each with 50 writes (~600-byte texts, 384-dim float16 embeddings), 20 recalls, 4 agent hours and a sleep. Decay off means nothing ever fades or merges. Bytes per memory at day 365, 18,250 memories:
+
+| | Cluster files | Archive | Journal | Total |
+| --- | --- | --- | --- | --- |
+| Decay off | 2,068 B | 0 | 270 B | 2,338 B |
+| Decay on, before open segments could be compacted | 2,839 B | 2,011 B | 389 B | 5,238 B |
+| Decay on, with `compact_open_bytes` | 2,218 B | 2,011 B | 329 B | 4,560 B |
+
+- Disk per memory stays about flat over the year in every mode: total disk grows in a straight line with the number of memories, never faster. A fixed total is not possible while nothing may be lost: every replaced version is kept in the archive.
+- Before the fix, compaction never ran: clusters of about 500 memories never fill an 8 MiB segment, so faded and merged versions left their old copies in the open segment (SPEC #65).
+- The archive is most of what decay adds: every fade and merge archives the whole old record, 768-byte embedding included, although archived versions are only fetched by id.
+
+**kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
+
+| Platform | Acknowledged memories | Kills inside a sleep | Checks (on faded or merged memories) | Lost |
+| --- | --- | --- | --- | --- |
+| macOS, APFS | 1,162 | 27 of 30 | 18,572 (17,835) | 0 |
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
