@@ -1,0 +1,85 @@
+//! The only module that makes system calls that differ between macOS and Linux (CLAUDE.md, "Platform").
+
+use std::fs::{self, File, TryLockError};
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::path::Path;
+
+fn check(r: libc::c_int) -> io::Result<()> {
+    if r == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+/// Forces a file's data to stable storage. On macOS plain fsync leaves it in the drive's cache.
+pub fn durable_sync(f: &File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    return check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_FULLFSYNC) });
+    #[cfg(not(target_vendor = "apple"))]
+    return check(unsafe { libc::fdatasync(f.as_raw_fd()) });
+}
+
+/// Plain fsync, for benchmarks only: on macOS it is not durable.
+pub fn plain_fsync(f: &File) -> io::Result<()> {
+    check(unsafe { libc::fsync(f.as_raw_fd()) })
+}
+
+/// Makes a folder's entries (creates, renames, deletes) durable.
+pub fn sync_dir(path: &Path) -> io::Result<()> {
+    let d = File::open(path)?;
+    #[cfg(target_vendor = "apple")]
+    return durable_sync(&d);
+    #[cfg(not(target_vendor = "apple"))]
+    return check(unsafe { libc::fsync(d.as_raw_fd()) });
+}
+
+/// Hint: these bytes will be read soon.
+pub fn prefetch(f: &File, offset: u64, len: u32) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        let ra = libc::radvisory { ra_offset: offset as libc::off_t, ra_count: len.min(i32::MAX as u32) as libc::c_int };
+        check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_RDADVISE, &ra) })
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    fadvise(f, offset, len as u64, libc::POSIX_FADV_WILLNEED)
+}
+
+/// Hint: don't keep this file in the page cache.
+pub fn uncached(f: &File) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    return check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) });
+    #[cfg(not(target_vendor = "apple"))]
+    return fadvise(f, 0, 0, libc::POSIX_FADV_DONTNEED);
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn fadvise(f: &File, offset: u64, len: u64, advice: libc::c_int) -> io::Result<()> {
+    match unsafe { libc::posix_fadvise(f.as_raw_fd(), offset as libc::off_t, len as libc::off_t, advice) } {
+        0 => Ok(()),
+        e => Err(io::Error::from_raw_os_error(e)),
+    }
+}
+
+/// Exclusive advisory lock (`flock` on Unix). `Ok(false)` if someone else holds it.
+pub fn try_lock(f: &File) -> io::Result<bool> {
+    match f.try_lock() {
+        Ok(()) => Ok(true),
+        Err(TryLockError::WouldBlock) => Ok(false),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Write to `tmp_dir`, sync, rename over `final_path`, sync both folders (SPEC "Atomic replace").
+pub fn atomic_replace(tmp_dir: &Path, final_path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let name = final_path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let rand: String = crate::format::new_id()[8..].iter().map(|b| format!("{b:02x}")).collect();
+    let tmp = tmp_dir.join(format!("{name}.{rand}"));
+    let mut f = File::create(&tmp)?;
+    f.write_all(bytes)?;
+    durable_sync(&f)?;
+    fs::rename(&tmp, final_path)?;
+    sync_dir(tmp_dir)?;
+    sync_dir(final_path.parent().unwrap_or(Path::new(".")))
+}

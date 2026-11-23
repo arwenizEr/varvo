@@ -1,0 +1,172 @@
+//! `MANIFEST`: the store's identity and every tunable parameter (SPEC "MANIFEST").
+
+use crate::format::{crc, EmbedSpec, Id, ENC_F16, ENC_I8, FORMAT_MAJOR, FORMAT_MINOR};
+use crate::os_io::atomic_replace;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub format: String,
+    pub format_major: u16,
+    pub format_minor: u16,
+    pub store_id: String,
+    pub created_at: i64,
+    pub embedding: EmbeddingParams,
+    pub clusters: ClusterParams,
+    pub recall: RecallParams,
+    pub segments: SegmentParams,
+    pub strength: StrengthParams,
+    pub surprise: SurpriseParams,
+    pub cache: CacheParams,
+    pub durability: DurabilityParams,
+    pub helper_model: HelperModelParams,
+    pub focus: FocusParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EmbeddingParams {
+    pub model_id: String,
+    pub dims: u16,
+    pub encoding: String,
+    pub metric: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ClusterParams {
+    pub target_records: u32,
+    pub split_at: u32,
+    pub merge_below: u32,
+    pub probe: u32,
+    pub boundary_margin: f64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecallParams {
+    pub meaning_weight: f64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SegmentParams {
+    pub seal_bytes: u64,
+    pub max_record_bytes: u32,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StrengthParams {
+    pub decay: f64,
+    pub clock: String,
+    pub idle_cap_seconds: u64,
+    pub level_thresholds: [f64; 3],
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SurpriseParams {
+    pub fast_threshold: f64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CacheParams {
+    pub default_ttl_seconds: u64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DurabilityParams {
+    pub group_commit_ms: u64,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HelperModelParams {
+    pub default: String,
+}
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FocusParams {
+    pub max_entries: u32,
+}
+
+impl Manifest {
+    /// A new store's manifest with the spec's default (often provisional) values.
+    pub fn new(model_id: &str, dims: u16, store_id: Id, created_at: i64) -> Self {
+        Manifest {
+            format: "silt".into(),
+            format_major: FORMAT_MAJOR,
+            format_minor: FORMAT_MINOR,
+            store_id: uuid::Uuid::from_bytes(store_id).to_string(),
+            created_at,
+            embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "float16".into(), metric: "cosine".into() },
+            clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 12, boundary_margin: 0.01 },
+            recall: RecallParams { meaning_weight: 0.2 },
+            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20 },
+            strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6] },
+            surprise: SurpriseParams { fast_threshold: 0.02 },
+            cache: CacheParams { default_ttl_seconds: 604_800 },
+            durability: DurabilityParams { group_commit_ms: 100 },
+            helper_model: HelperModelParams { default: "local".into() },
+            focus: FocusParams { max_entries: 64 },
+        }
+    }
+
+    pub fn store_id(&self) -> Id {
+        *uuid::Uuid::parse_str(&self.store_id).expect("validated on load").as_bytes()
+    }
+
+    pub fn embed_spec(&self) -> EmbedSpec {
+        let encoding = if self.embedding.encoding == "int8" { ENC_I8 } else { ENC_F16 };
+        EmbedSpec { dims: self.embedding.dims, encoding }
+    }
+
+    /// First 8 bytes of SHA-256 of the embedding model id.
+    pub fn model_hash(&self) -> [u8; 8] {
+        Sha256::digest(self.embedding.model_id.as_bytes())[..8].try_into().unwrap()
+    }
+
+    /// The JSON with the checksum line last before the closing brace.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let json = serde_json::to_string_pretty(self).expect("plain data");
+        let mut s = json.strip_suffix("\n}").expect("an object").to_string();
+        s.push_str(",\n");
+        let c = crc(&[s.as_bytes()]);
+        s.push_str(&format!("  \"checksum\": \"crc32c:{c:08x}\"\n}}\n"));
+        s.into_bytes()
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Result<Self, String> {
+        let text = std::str::from_utf8(b).map_err(|e| e.to_string())?;
+        let at = text.rfind("\"checksum\"").ok_or("no checksum")?;
+        let line_start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+        let line_end = text[at..].find('\n').map(|i| at + i).ok_or("checksum line not followed by }")?;
+        if text[line_end..].trim() != "}" {
+            return Err("checksum line is not the last field".into());
+        }
+        let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if v["checksum"].as_str() != Some(&format!("crc32c:{:08x}", crc(&[&text.as_bytes()[..line_start]]))) {
+            return Err("checksum mismatch".into());
+        }
+        let m: Manifest = serde_json::from_value(v).map_err(|e| e.to_string())?;
+        if m.format != "silt" || m.format_major != FORMAT_MAJOR {
+            return Err(format!("not a silt {FORMAT_MAJOR}.x store"));
+        }
+        if uuid::Uuid::parse_str(&m.store_id).is_err() || !["float16", "int8"].contains(&m.embedding.encoding.as_str()) {
+            return Err("bad store_id or embedding encoding".into());
+        }
+        Ok(m)
+    }
+
+    /// Reads `MANIFEST`, falling back to `MANIFEST.bak` (and restoring `MANIFEST` from it).
+    pub fn load(root: &Path) -> Result<Self, String> {
+        let read = |name: &str| std::fs::read(root.join(name)).map_err(|e| e.to_string()).and_then(|b| Self::from_bytes(&b));
+        match read("MANIFEST") {
+            Ok(m) => Ok(m),
+            Err(main) => {
+                let m = read("MANIFEST.bak").map_err(|bak| format!("MANIFEST: {main}; MANIFEST.bak: {bak}"))?;
+                atomic_replace(&root.join("tmp"), &root.join("MANIFEST"), &m.to_bytes()).map_err(|e| e.to_string())?;
+                Ok(m)
+            }
+        }
+    }
+
+    /// Replaces `MANIFEST`, then `MANIFEST.bak`, so one of them is always whole.
+    pub fn save(&self, root: &Path) -> std::io::Result<()> {
+        let b = self.to_bytes();
+        atomic_replace(&root.join("tmp"), &root.join("MANIFEST"), &b)?;
+        atomic_replace(&root.join("tmp"), &root.join("MANIFEST.bak"), &b)
+    }
+
+    /// A writer must not touch a store from a newer minor version (compaction could drop its data).
+    pub fn writable(&self) -> bool {
+        self.format_minor <= FORMAT_MINOR
+    }
+}

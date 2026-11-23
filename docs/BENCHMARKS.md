@@ -124,9 +124,22 @@ By question type (keyword search, per conversation): single-hop 69%, temporal 70
 - **Found a spec bug:** bytes 44–47 of small records and 156–159 of version headers were outside every checksum. This is fixed in the spec: every byte except zero padding is checked.
 - kill -9 is not a power cut. A real power-loss test needs hardware.
 
+## macOS fsync cost (2026-11-23)
+
+Apple M1, 16 GB, APPLE SSD AP0256Q, APFS, macOS 26.6.2. 1 KiB appends to one file, 5 s per mode, compiled Rust (`python3 bench/run.py fsync 5`, raw numbers in `bench/results/fsync_2026-11-23.json`).
+
+| Mode | Writes/s | Sync typical | Sync slowest 1% |
+| --- | --- | --- | --- |
+| Plain `fsync` each write (not durable on macOS) | 34,611 | 0.023 ms | 0.036 ms |
+| `F_FULLFSYNC` each write | **293** | 3.0 ms | 5.3 ms |
+| Plain `fsync`, grouped every 100 ms | 457,916 | 2.4 ms | 3.5 ms |
+| `F_FULLFSYNC`, grouped every 100 ms | **402,431** | 13.0 ms | 26.0 ms |
+
+A durable write per record is 118× slower than plain fsync on this Mac, against 13× for grouping on the Linux VM. Grouping every 100 ms makes durable writes 1,370× faster and keeps 88% of the plain-fsync grouped speed. Group commit stays the default; a caller that waits for durability waits up to about 100 ms plus one 13–26 ms flush.
+
 ## To measure next (on the Mac)
 
-1. **F_FULLFSYNC cost:** writes/s with fsync vs F_FULLFSYNC, per write vs grouped. Expect a big gap, which makes group commit matter more.
+1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
 2. **Cold recall on APFS** with `sudo purge`, vs warm.
 3. **A modern embedding model** (from Hugging Face): recall@10, LoCoMo retrieval, re-set `meaning_weight`, decide on pointers.
 4. **LongMemEval** S and M, and **LoCoMo answer accuracy**, with an LLM answering.

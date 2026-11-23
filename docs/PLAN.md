@@ -28,12 +28,12 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 ## Phase 2: files, clusters, recovery, platform layer
 
-- [ ] Platform layer: `durable_sync` (F_FULLFSYNC on macOS), `sync_dir`, `prefetch`, `uncached`, `flock`, `atomic_replace`.
-- [ ] `MANIFEST` with its checksum line and `MANIFEST.bak` fallback.
-- [ ] Cluster folders, open/sealed segments, sealing at `seal_bytes`.
-- [ ] Index file, and rebuilding it from segments.
-- [ ] Open-time recovery: clean `tmp/`, recover open segments, rebuild missing caches.
-- [ ] **macOS fsync benchmark:** writes per second with plain `fsync` vs `F_FULLFSYNC`, per write vs grouped every 100 ms.
+- [x] Platform layer: `durable_sync` (F_FULLFSYNC on macOS), `sync_dir`, `prefetch`, `uncached`, `flock`, `atomic_replace`.
+- [x] `MANIFEST` with its checksum line and `MANIFEST.bak` fallback.
+- [x] Cluster folders, open/sealed segments, sealing at `seal_bytes`.
+- [x] Index file, and rebuilding it from segments.
+- [x] Open-time recovery: clean `tmp/`, recover open segments, rebuild missing caches.
+- [x] **macOS fsync benchmark:** writes per second with plain `fsync` vs `F_FULLFSYNC`, per write vs grouped every 100 ms.
 
 **Exit test:** delete every index and centroid file, reopen, and get the same store. Record the fsync numbers in `BENCHMARKS.md`.
 
