@@ -149,7 +149,13 @@ impl Manifest {
     pub fn load(root: &Path) -> Result<Self, String> {
         let read = |name: &str| std::fs::read(root.join(name)).map_err(|e| e.to_string()).and_then(|b| Self::from_bytes(&b));
         match read("MANIFEST") {
-            Ok(m) => Ok(m),
+            Ok(m) => {
+                let main = std::fs::read(root.join("MANIFEST")).map_err(|e| e.to_string())?;
+                if std::fs::read(root.join("MANIFEST.bak")).ok().as_ref() != Some(&main) {
+                    atomic_replace(&root.join("tmp"), &root.join("MANIFEST.bak"), &main).map_err(|e| e.to_string())?;
+                }
+                Ok(m)
+            }
             Err(main) => {
                 let m = read("MANIFEST.bak").map_err(|bak| format!("MANIFEST: {main}; MANIFEST.bak: {bak}"))?;
                 atomic_replace(&root.join("tmp"), &root.join("MANIFEST"), &m.to_bytes()).map_err(|e| e.to_string())?;

@@ -122,6 +122,7 @@ By question type (keyword search, per conversation): single-hop 69%, temporal 70
 - **kill -9:** 30 runs, 812,555 acknowledged memories, 0 missing, 0 wrong.
 - **Byte damage:** 300 trials, each cutting the file at a random byte or flipping a random bit. Recovery always kept exactly the records before the damage.
 - **Found a spec bug:** bytes 44–47 of small records and 156–159 of version headers were outside every checksum. This is fixed in the spec: every byte except zero padding is checked.
+- **kill -9 on APFS (Rust, 2026-11-23, Apple M1):** 30 runs, 7,080 acknowledged memories, 0 lost, 0 wrong, with segments sealing every 8 KiB so kills also land in seals and new segments (`cargo test --release --test crash -- --ignored`).
 - kill -9 is not a power cut. A real power-loss test needs hardware.
 
 ## macOS fsync cost (2026-11-23)

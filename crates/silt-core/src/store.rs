@@ -152,6 +152,8 @@ impl Cluster {
         match rec {
             Record::Version(v) => {
                 if old.is_some_and(|e| e.deleted) {
+                    // shortcut: a tombstoned pointer reads as a deleted memory, so a memory later moved
+                    // home into this cluster would be ignored; tell the two apart when sleep moves memories (Phase 6).
                     return Ok(()); // a deleted memory never comes back
                 }
                 if let Some(o) = home_live {
