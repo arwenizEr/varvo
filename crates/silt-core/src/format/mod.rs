@@ -1,10 +1,12 @@
 //! Byte layouts from docs/SPEC.md. Pure functions, no I/O.
 
 mod body;
+mod caches;
 mod record;
 mod segment;
 
 pub use body::*;
+pub use caches::*;
 pub use record::*;
 pub use segment::*;
 
