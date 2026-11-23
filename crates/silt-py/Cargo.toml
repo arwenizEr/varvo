@@ -1,0 +1,9 @@
+[package]
+name = "silt-py"
+description = "Python bindings for Silt (benchmarks only); PyO3 is added in Phase 3"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+silt-core = { path = "../silt-core" }
