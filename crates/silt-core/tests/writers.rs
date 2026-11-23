@@ -116,3 +116,25 @@ fn recall_runs_while_another_thread_writes() {
     assert_eq!(s.clusters()[0].index.entries.len(), 3001);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_failed_append_leaves_no_record_behind() {
+    let (s, root) = store("rollback", 10);
+    let (id, p) = s.write(&mem(0)).unwrap();
+    let (seg, off) = p.wait().unwrap();
+    let Record::Version(mut v) = s.read_record(1, seg, off).unwrap() else { panic!("not a version") };
+    let path = root.join(format!("clusters/c00000001/s{seg:08x}.silt"));
+    let mut b = fs::read(&path).unwrap();
+    b[off as usize + 20] ^= 1; // damage the stored version, so a rewrite cannot unindex it
+    fs::write(&path, &b).unwrap();
+
+    v.version_id = new_id();
+    v.body = Body::text("rewritten");
+    assert!(s.append(1, Record::Version(v)).wait().is_err());
+    assert_eq!(fs::metadata(&path).unwrap().len(), b.len() as u64, "the failed record was cut off again");
+    let e = s.cluster(1).unwrap().index.entries[&id];
+    assert_eq!((e.segment_no, e.offset), (seg, off), "index unchanged");
+    s.write(&mem(1)).unwrap().1.wait().unwrap();
+    assert_eq!(s.cluster(1).unwrap().index.entries.len(), 2, "the store keeps working");
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -188,6 +188,8 @@ impl Store {
     /// least two clusters' worth is first split into clusters of about `target_records` by k-means.
     pub fn write_many(&self, ms: &[NewMemory]) -> Result<Vec<Id>> {
         let target = self.manifest().clusters.target_records as usize;
+        // shortcut: two bulk loads racing into an empty store both run k-means and both create
+        // clusters; nothing is lost, and sleep merges small clusters (Phase 6).
         let placed: Vec<(Id, Pending)> = if !self.inner.clusters.read().unwrap().is_empty() || ms.len() < 2 * target {
             ms.iter().map(|m| self.write(m)).collect::<Result<_>>()?
         } else {
