@@ -215,3 +215,23 @@ fn pointers_are_added_retired_and_added_back() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn concurrent_sleeps_do_not_deadlock() {
+    let root = scratch("concurrent-sleep");
+    let s = std::sync::Arc::new(busy_store(&root).0);
+    let (done, wait) = std::sync::mpsc::channel();
+    // detached threads, so a deadlock fails the test instead of hanging it
+    for _ in 0..4 {
+        let (done, s) = (done.clone(), s.clone());
+        std::thread::spawn(move || {
+            s.sleep(&Truncate).unwrap();
+            done.send(()).unwrap();
+        });
+    }
+    for _ in 0..4 {
+        wait.recv_timeout(std::time::Duration::from_secs(60)).expect("sleeps deadlocked");
+    }
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
