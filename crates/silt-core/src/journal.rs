@@ -23,6 +23,16 @@ fn numbered(dir: &Path, prefix: &str, digits: usize, radix: u32) -> Result<Vec<(
     Ok(v)
 }
 
+/// A journaled path inside the store. Anything else (absolute, `..`) is refused, so a damaged
+/// journal can never delete or replace a file outside the store.
+fn inside(root: &Path, p: &str) -> Result<PathBuf> {
+    let rel = Path::new(p);
+    if p.is_empty() || !rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+        return Err(FormatError::Invalid("journal path outside the store").into());
+    }
+    Ok(root.join(rel))
+}
+
 /// Creates a file holding only a common header, durably.
 fn create_with_header(path: &Path, kind: u8, store_id: Id) -> Result<File> {
     let f = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
@@ -71,7 +81,7 @@ pub(crate) fn recover(root: &Path, store_id: Id) -> Result<()> {
                 for s in steps {
                     if let Entry::Begin(paths) = s {
                         for p in paths {
-                            let p = root.join(p);
+                            let p = inside(root, p)?;
                             let _ = if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) };
                         }
                     }
@@ -99,7 +109,7 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
             redo_write(&path, *offset, block)
         }
         Entry::ReplaceFile { tmp, path, crc: want } => {
-            let (tmp, path) = (root.join(tmp), root.join(path));
+            let (tmp, path) = (inside(root, tmp)?, inside(root, path)?);
             if fs::read(&path).is_ok_and(|b| crc(&[&b]) == *want) {
                 return Ok(());
             }
@@ -121,6 +131,8 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
 pub(crate) struct Journal {
     root: PathBuf,
     store_id: Id,
+    /// Start a new journal file once the current one is past this and fully applied.
+    roll_bytes: u64,
     file: Option<(File, u64)>,
     next_file: u64,
     next_tx: u64,
@@ -128,23 +140,35 @@ pub(crate) struct Journal {
 }
 
 impl Journal {
-    /// Opens after [`recover`]: finds the archive's valid end and cuts any torn tail.
-    pub(crate) fn open(root: &Path, store_id: Id) -> Result<Self> {
+    /// Opens after [`recover`]: finds the archive's valid end and cuts any torn tail. Blocks are
+    /// checked by crc as they stream past, never decompressed, so memory use stays constant.
+    pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64) -> Result<Self> {
         let mut archive = None;
         if let Some((no, path)) = numbered(&root.join("archive"), "a", 8, 16)?.pop() {
             let f = OpenOptions::new().read(true).write(true).open(&path)?;
-            let b = fs::read(&path)?;
-            let mut end = 40;
-            while let Some((n, _)) = b.get(end..).and_then(read_block) {
-                end += n;
+            let len = f.metadata()?.len();
+            let mut r = std::io::BufReader::with_capacity(1 << 20, &f);
+            std::io::Seek::seek(&mut r, std::io::SeekFrom::Start(40))?;
+            let (mut end, mut head, mut body) = (40u64, [0u8; 12], Vec::new());
+            while end + 12 <= len && std::io::Read::read_exact(&mut r, &mut head).is_ok() {
+                let n = u32_at(&head, 0) as u64;
+                if end + 12 + n > len {
+                    break;
+                }
+                body.resize(n as usize, 0);
+                std::io::Read::read_exact(&mut r, &mut body)?;
+                if crc(&[&head[..8], &body]) != u32_at(&head, 8) {
+                    break;
+                }
+                end += 12 + n;
             }
-            if (end as u64) < b.len() as u64 {
-                f.set_len(end as u64)?;
+            if end < len {
+                f.set_len(end)?;
                 durable_sync(&f)?;
             }
-            archive = Some((no as u32, f, end as u64));
+            archive = Some((no as u32, f, end));
         }
-        Ok(Journal { root: root.to_owned(), store_id, file: None, next_file: 1, next_tx: 1, archive })
+        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive })
     }
 
     pub(crate) fn next_tx(&mut self) -> u64 {
@@ -164,6 +188,11 @@ impl Journal {
         f.write_all_at(&bytes, *len)?;
         *len += bytes.len() as u64;
         durable_sync(f)?;
+        // Every transaction here ends before the next begins, so after APPLIED the file is done.
+        if entries.last() == Some(&Entry::Applied) && *len > self.roll_bytes {
+            self.file = None;
+            fs::remove_file(self.root.join(format!("journal/{:012}.silt", self.next_file - 1)))?;
+        }
         Ok(())
     }
 
@@ -189,8 +218,12 @@ impl Journal {
 
 /// The records in one archive block.
 pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, max_record: usize, spec: EmbedSpec) -> Result<Vec<Record>> {
-    let b = fs::read(root.join(format!("archive/a{archive_no:08x}.silt")))?;
-    let (_, raw) = b.get(offset as usize..).and_then(read_block).ok_or(FormatError::BadChecksum)?;
+    let f = File::open(root.join(format!("archive/a{archive_no:08x}.silt")))?;
+    let mut head = [0u8; 12];
+    f.read_exact_at(&mut head, offset)?;
+    let mut b = vec![0u8; 12 + u32_at(&head, 0) as usize];
+    f.read_exact_at(&mut b, offset)?;
+    let (_, raw) = read_block(&b).ok_or(FormatError::BadChecksum)?;
     let mut out = Vec::new();
     let mut o = 0;
     while o < raw.len() {

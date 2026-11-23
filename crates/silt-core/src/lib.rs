@@ -34,6 +34,8 @@ pub enum Error {
     NotFound,
     /// A rewrite named a version that is no longer the memory's current one.
     Stale,
+    /// A committed transaction failed to apply; close and reopen the store to finish it.
+    NeedsRecovery,
     /// Record larger than `segments.max_record_bytes`.
     TooLarge,
 }

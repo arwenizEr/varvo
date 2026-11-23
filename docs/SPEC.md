@@ -370,7 +370,7 @@ Any change that touches more than one file goes through the journal first, so a 
 
 ### Journal file (`.silt`, file\_type 5)
 
-Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the whole entry, crc included), tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it. Entries are not padded. A reader stops at the first entry whose sync, length or crc is wrong. Paths are relative to the store folder, written as `u32` length + UTF-8.
+Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the whole entry, crc included), tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it. Entries are not padded. A reader stops at the first entry whose sync, length or crc is wrong. Paths are relative to the store folder, written as `u32` length + UTF-8; recovery refuses an empty or absolute path or one with `..`, so a damaged journal can never touch a file outside the store.
 
 | Entry type | Code | Payload |
 | --- | --- | --- |
@@ -394,6 +394,8 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the 
 5. Do the steps in order: appends, seals, archive copies, file replaces.
 6. Fsync every file and folder touched. Only then do the RETIRE steps.
 7. Append APPLIED and fsync the journal.
+
+Everything a step needs is checked before COMMIT (for example, that a new record fits `max_record_bytes`), so a decided step fails only on I/O. If one does fail, the writer MUST NOT append anything to the store until recovery at the next open has finished the transaction; a later record would take the journaled offset and be overwritten by the redo.
 
 ### Recovery on open
 
@@ -764,3 +766,5 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 50 | "A note marking the conflict" had no way to mark it | Small-record byte 11 is a flags byte; bit 0 marks a conflict note |
 | 51 | Nothing stopped a web page from claiming trust 3 at write time, which defeats every later trust check | Each source kind has a highest trust it may claim; higher is refused |
 | 52 | "MUST carry a provenance field" did not say what counts | A JSON object with at least one key |
+| 53 | If a step after COMMIT failed, later appends could take the journaled offset; the redo at the next open then overwrote them. An oversized new version did exactly that | Inputs are checked before COMMIT; after a failed decided step the store refuses writes until it is reopened |
+| 54 | Recovery joined journal paths onto the store folder unchecked, so a damaged journal could delete or rename files outside the store | Absolute paths and `..` are refused |

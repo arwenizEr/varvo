@@ -9,6 +9,7 @@ use crate::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -362,6 +363,8 @@ pub(crate) struct Inner {
     next_cluster_no: Mutex<u32>,
     clock: Mutex<Clock>,
     journal: Mutex<Journal>,
+    /// Set when a committed transaction failed to apply; every write is refused until a reopen.
+    needs_recovery: AtomicBool,
 }
 
 impl Inner {
@@ -380,6 +383,9 @@ impl Inner {
 
     /// The cluster, with an open segment to append to.
     fn open_cluster(&self, no: u32) -> Result<Shared> {
+        if self.needs_recovery.load(Ordering::SeqCst) {
+            return Err(Error::NeedsRecovery);
+        }
         let c = self.cluster(no).ok_or(Error::NoSuchCluster(no))?;
         let need = {
             let g = c.read().unwrap();
@@ -411,6 +417,10 @@ impl Inner {
         if (KIND_ACCESS..=KIND_POINTER).contains(&old_bytes[8]) {
             return Err(FormatError::Invalid("rewrite of a non-version record").into());
         }
+        let bytes = rec.encode();
+        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.ctx.max_record {
+            return Err(Error::TooLarge); // before COMMIT: a decided step must not fail on its input
+        }
         durable_sync(&file)?; // earlier plain writes first, so the journaled offset follows no gap
         let block = archive_block(&old_bytes);
         let mut j = self.journal.lock().unwrap();
@@ -419,17 +429,22 @@ impl Inner {
         let archived = ArchivedVersion { version_id: id_at(&old_bytes, 32), cluster_no: no, segment_no: old.0, offset: old.1 };
         j.log(tx, &[
             Entry::Begin(Vec::new()),
-            Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes: rec.encode() },
+            Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes },
             Entry::Archive { archive_no, offset: aoff, versions: vec![archived], block: block.clone() },
             Entry::Commit,
         ])?;
-        // Decided. A failure from here on is finished by recovery at the next open.
-        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
-        debug_assert_eq!(pos, (seg, off));
-        j.archive_write(&block)?;
-        durable_sync(&file)?;
-        j.log(tx, &[Entry::Applied])?;
+        // Decided: recovery finishes it at the next open if a step below fails. Until then nothing
+        // may append to the store, or it would take the journaled offset and be overwritten by the redo.
+        let applied = (|| -> Result<((u32, u64), Option<OpenSegment>)> {
+            let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
+            debug_assert_eq!(pos, (seg, off));
+            j.archive_write(&block)?;
+            durable_sync(&file)?;
+            j.log(tx, &[Entry::Applied])?;
+            Ok((pos, full))
+        })();
         drop(j);
+        let (pos, full) = applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
         seal_if_full(&c, full);
         Ok(pos)
     }
@@ -634,7 +649,7 @@ impl Store {
         };
         clock.tick(now);
 
-        let store_id = ctx.store_id;
+        let (store_id, seal_bytes) = (ctx.store_id, ctx.seal_bytes);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
             next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1)),
@@ -642,7 +657,8 @@ impl Store {
             manifest,
             ctx,
             clock: Mutex::new(clock),
-            journal: Mutex::new(Journal::open(root, store_id)?),
+            journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
+            needs_recovery: AtomicBool::new(false),
         });
         if dirty {
             inner.write_caches()?;
