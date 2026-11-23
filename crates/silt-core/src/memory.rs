@@ -7,6 +7,7 @@ use crate::strength::strength;
 use crate::Error;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
+use std::sync::Arc;
 use std::thread;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -52,7 +53,7 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-fn norm(v: &[f32]) -> f32 {
+pub(crate) fn norm(v: &[f32]) -> f32 {
     dot(v, v).sqrt()
 }
 
@@ -66,7 +67,7 @@ pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
 }
 
 /// For each row of `data`: (best, its similarity, second best, its similarity) among unit `cents`.
-fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, usize, f32)> {
+pub(crate) fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, usize, f32)> {
     let threads = thread::available_parallelism().map_or(4, |n| n.get());
     let chunk = (data.len() / d).div_ceil(threads).max(1) * d;
     thread::scope(|s| {
@@ -96,7 +97,7 @@ fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, usize, f32)
 }
 
 /// Spherical k-means on unit rows, trained on a sample of 256 rows per cluster. Deterministic.
-fn kmeans(data: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
+pub(crate) fn kmeans(data: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
     let n = data.len() / d;
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
     let mut rand = move |below: usize| {
@@ -276,7 +277,7 @@ impl Store {
             let jobs: Vec<_> = picked
                 .iter()
                 .map(|c| {
-                    let cue = &cue;
+                    let (cue, inner) = (&cue, &self.inner);
                     s.spawn(move || -> Result<Loaded> {
                         let mut attempt = 0;
                         let mut l = loop {
@@ -293,6 +294,10 @@ impl Store {
                             });
                             match read {
                                 Ok(()) => break l,
+                                // a split or merge retired the whole cluster: its memories are elsewhere now
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound && inner.cluster(l.no).is_none_or(|now| !Arc::ptr_eq(&now, c)) => {
+                                    break Loaded { segs: HashMap::new(), entries: HashMap::new(), cands: Vec::new(), ..l };
+                                }
                                 // compaction retired a segment after the copy: copy the index again
                                 Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => attempt += 1,
                                 Err(e) => return Err(e.into()),

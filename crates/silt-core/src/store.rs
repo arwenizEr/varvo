@@ -19,6 +19,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+fn hex16(id: &Id) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 pub fn now_micros() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64)
 }
@@ -367,8 +371,7 @@ pub(crate) struct Inner {
     pub(crate) manifest: Manifest,
     pub(crate) ctx: Ctx,
     pub(crate) clusters: RwLock<BTreeMap<u32, Shared>>,
-    // shortcut: max existing + 1, so a retired top cluster's number could be reused after a reopen;
-    // record the high-water mark in MANIFEST or the journal once clusters retire (Phase 6).
+    /// Never below MANIFEST's clusters.next_no, so retired numbers stay retired.
     next_cluster_no: Mutex<u32>,
     clock: Mutex<Clock>,
     journal: Mutex<Journal>,
@@ -456,6 +459,183 @@ impl Inner {
         let pos = applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
         self.seal_open(&c, true);
         Ok(pos)
+    }
+
+    /// A cluster's live memories with their merged access state, the notes of each, and its
+    /// replaced versions not yet archived (as raw records), for moving them elsewhere.
+    #[allow(clippy::type_complexity)]
+    fn gather(&self, c: &Shared) -> Result<(Vec<(VersionRecord, Vec<Record>)>, Vec<u8>, Vec<ArchivedVersion>)> {
+        let g = c.read().unwrap();
+        let entries = &g.index.entries;
+        let (mut memories, mut notes): (BTreeMap<Id, VersionRecord>, BTreeMap<Id, Vec<Record>>) = (BTreeMap::new(), BTreeMap::new());
+        let (mut replaced, mut archived) = (Vec::new(), Vec::new());
+        for &seg in &g.segments {
+            let bytes = fs::read(g.seg_path(seg))?;
+            for (off, rec) in scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?.records {
+                let id = rec.memory_id();
+                let Some(e) = entries.get(&id).filter(|e| !e.deleted && !e.pointer) else { continue };
+                match rec {
+                    Record::Version(v) if (e.segment_no, e.offset) == (seg, off) => {
+                        memories.insert(id, VersionRecord { access_count: e.access_count, last_access: e.last_access, cluster_no: 0, ..v });
+                    }
+                    Record::Version(v) => {
+                        let cur = g.read_record(e.segment_no, e.offset, &self.ctx)?;
+                        if matches!(cur, Record::Version(ref cv) if !cv.older_in_archive && cv.version_id != v.version_id) {
+                            let len = align8(u32_at(&bytes, off as usize + 4) as usize);
+                            replaced.extend_from_slice(&bytes[off as usize..off as usize + len]);
+                            archived.push(ArchivedVersion { version_id: v.version_id, cluster_no: g.no, segment_no: seg, offset: off });
+                        }
+                    }
+                    Record::Small(SmallRecord { body: SmallBody::Note { .. }, .. }) => notes.entry(id).or_default().push(rec),
+                    Record::Small(_) => {} // accesses are merged; pointers and tombstones stay behind (SPEC #63)
+                }
+            }
+        }
+        Ok((memories.into_iter().map(|(id, v)| (v, notes.remove(&id).unwrap_or_default())).collect(), replaced, archived))
+    }
+
+    /// Moves the given memories (and their notes) out of cluster `from` into `dests`, creating the
+    /// destinations marked new, then retires `from`, all in one journal transaction (SPEC "Sleep",
+    /// steps 5–6). Runs with every shard paused.
+    #[allow(clippy::type_complexity)]
+    fn relocate(&self, from: u32, dests: Vec<(u32, bool, Vec<(VersionRecord, Vec<Record>)>)>, replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
+        let clusters_dir = self.root.join("clusters");
+        let (mut targets, mut begin, mut steps) = (Vec::new(), Vec::new(), Vec::new());
+        for (no, new, mems) in dests {
+            let recs: Vec<Record> = mems.into_iter().flat_map(|(v, notes)| std::iter::once(Record::Version(VersionRecord { cluster_no: no, ..v })).chain(notes)).collect();
+            let size: u64 = recs.iter().map(|r| r.encode().len() as u64).sum();
+            let c = if new {
+                // created and made durable before the transaction; BEGIN lists it for rollback
+                let dir = clusters_dir.join(format!("c{no:08x}"));
+                fs::create_dir(&dir)?;
+                let seg = new_segment(&dir, no, 1, &self.ctx)?;
+                sync_dir(&clusters_dir)?;
+                let mut c = Cluster::empty(no, dir, self.ctx.embed.dims);
+                (c.segments, c.open) = (vec![1], Some(seg));
+                begin.push(format!("clusters/c{no:08x}"));
+                steps.push(Entry::CreateCluster(no));
+                Arc::new(RwLock::new(c))
+            } else {
+                let c = self.cluster(no).ok_or(Error::NoSuchCluster(no))?;
+                if c.read().unwrap().open.as_ref().is_some_and(|s| s.len + size > self.ctx.seal_bytes) {
+                    self.seal_open(&c, false); // every copy lands in one open segment
+                }
+                self.open_cluster(no)?
+            };
+            let (file, seg, start) = {
+                let g = c.read().unwrap();
+                let s = g.open.as_ref().unwrap();
+                (s.file.clone(), s.no, s.len)
+            };
+            durable_sync(&file)?;
+            targets.push((no, new, c, file, seg, start, recs));
+        }
+        let mut j = self.journal.lock().unwrap();
+        let tx = j.next_tx();
+        let mut log = vec![Entry::Begin(begin)];
+        log.append(&mut steps);
+        for (no, _, _, _, seg, start, recs) in &targets {
+            let mut off = *start;
+            for r in recs {
+                let b = r.encode();
+                let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
+                log.push(Entry::Append { cluster_no: *no, segment_no: *seg, offset: off, version_id, bytes: b.clone() });
+                off += b.len() as u64;
+            }
+        }
+        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        if let Some(block) = &block {
+            let (archive_no, offset) = j.archive_end()?;
+            log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
+        }
+        // the number of a retired cluster must never come back (SPEC #62)
+        let mut m = self.manifest.clone();
+        m.clusters.next_no = *self.next_cluster_no.lock().unwrap();
+        let mbytes = m.to_bytes();
+        let tmp = format!("tmp/MANIFEST.{}", hex16(&new_id()));
+        {
+            let mut f = File::create(self.root.join(&tmp))?;
+            std::io::Write::write_all(&mut f, &mbytes)?;
+            durable_sync(&f)?;
+        }
+        log.push(Entry::ReplaceFile { tmp: tmp.clone(), path: "MANIFEST".into(), crc: crc(&[&mbytes]) });
+        log.push(Entry::Retire(format!("clusters/c{from:08x}")));
+        log.push(Entry::Commit);
+        j.log(tx, &log)?;
+        let applied = (|| -> Result<()> {
+            for (_, _, c, file, _, _, recs) in &targets {
+                for r in recs {
+                    c.write().unwrap().append(r, &self.ctx)?;
+                }
+                durable_sync(file)?;
+            }
+            if let Some(block) = &block {
+                j.archive_write(block)?;
+            }
+            fs::rename(self.root.join(&tmp), self.root.join("MANIFEST"))?;
+            sync_dir(&self.root.join("tmp"))?;
+            sync_dir(&self.root)?;
+            {
+                let mut map = self.clusters.write().unwrap();
+                for (no, new, c, ..) in &targets {
+                    if *new {
+                        map.insert(*no, c.clone());
+                    }
+                }
+                map.remove(&from); // readers that copied it find its files gone and skip it
+            }
+            fs::remove_dir_all(clusters_dir.join(format!("c{from:08x}")))?;
+            sync_dir(&clusters_dir)?;
+            j.log(tx, &[Entry::Applied])
+        })();
+        drop(j);
+        applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
+        for (_, _, c, ..) in &targets {
+            self.seal_open(c, true);
+        }
+        Ok(())
+    }
+
+    /// Splits a cluster above split_at into clusters near target_records by k-means (step 5).
+    fn split(&self, no: u32) -> Result<bool> {
+        let Some(c) = self.cluster(no) else { return Ok(false) };
+        if c.read().unwrap().live <= self.manifest.clusters.split_at {
+            return Ok(false);
+        }
+        let (mems, replaced, archived) = self.gather(&c)?;
+        let d = self.ctx.embed.dims as usize;
+        let data: Vec<f32> = mems.iter().flat_map(|(v, _)| { let x = v.embedding.to_f32(); let n = crate::memory::norm(&x).max(1e-12); x.into_iter().map(move |y| y / n) }).collect();
+        let k = mems.len().div_ceil(self.manifest.clusters.target_records as usize).max(2);
+        let cents = crate::memory::kmeans(&data, d, k, 25);
+        let mut groups: Vec<Vec<(VersionRecord, Vec<Record>)>> = vec![Vec::new(); k];
+        for (m, (b, ..)) in mems.into_iter().zip(crate::memory::assign(&data, d, &cents)) {
+            groups[b].push(m);
+        }
+        let mut dests = Vec::new();
+        for g in groups.into_iter().filter(|g| !g.is_empty()) {
+            let mut next = self.next_cluster_no.lock().unwrap();
+            dests.push((*next, true, g));
+            *next += 1;
+        }
+        self.relocate(no, dests, replaced, archived)?;
+        Ok(true)
+    }
+
+    /// Moves a cluster below merge_below into its nearest other cluster (step 6).
+    fn merge_cluster(&self, no: u32) -> Result<bool> {
+        let Some(c) = self.cluster(no) else { return Ok(false) };
+        let (live, centroid) = {
+            let g = c.read().unwrap();
+            (g.live, g.centroid.clone())
+        };
+        if live >= self.manifest.clusters.merge_below {
+            return Ok(false);
+        }
+        let others: Vec<(u32, f32)> = self.clusters.read().unwrap().values().filter(|o| !Arc::ptr_eq(o, &c)).map(|o| { let g = o.read().unwrap(); (g.no, if g.live == 0 { f32::MIN } else { crate::memory::cosine(&centroid, &g.centroid) }) }).collect();
+        let Some(&(into, _)) = others.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return Ok(false) }; // the only cluster stays
+        let (mems, replaced, archived) = self.gather(&c)?;
+        self.relocate(no, vec![(into, false, mems)], replaced, archived)?;
+        Ok(true)
     }
 
     /// Compacts every sealed segment of cluster `no` whose current share is under compact_below
@@ -862,7 +1042,7 @@ impl Store {
         let (store_id, seal_bytes) = (ctx.store_id, ctx.seal_bytes);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
-            next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1)),
+            next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1).max(manifest.clusters.next_no)),
             clusters: RwLock::new(clusters.into_iter().map(|(n, c)| (n, Arc::new(RwLock::new(c)))).collect()),
             manifest,
             ctx,
@@ -960,6 +1140,12 @@ impl Store {
     /// Sleep steps 7–9, while paused: compaction, pointer repair, then the caches.
     pub(crate) fn maintain(&self) -> Result<(usize, usize, usize), Error> {
         let _paused = self.pause();
+        let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        for &no in &nos {
+            if !self.inner.split(no)? {
+                self.inner.merge_cluster(no)?;
+            }
+        }
         let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
         let mut compacted = 0;
         for no in nos {
