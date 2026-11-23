@@ -154,7 +154,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5 },
-  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5 },
+  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
   "cache": { "default_ttl_seconds": 604800 },
@@ -181,6 +181,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
+| `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
@@ -532,7 +533,7 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
 6. **Merge clusters:** if a cluster holds fewer than `merge_below` (and is not the only one), move its memories and their notes into the nearest cluster the same way, then retire it.
-7. **Compact:** if less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index. Current records are the versions and pointers the index points at, the notes of memories that are not deleted, and every tombstone; access records are dropped once merged. A dropped access record whose memory's current version sits in another segment would leave the merged count only in the index, so that current version is copied too, with the merged state, unless its header already holds it. Whether a segment is compacted depends on its own current records only.
+7. **Compact:** an open segment of at least `compact_open_bytes` is a candidate too, and is sealed first if it qualifies. If less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index. Current records are the versions and pointers the index points at, the notes of memories that are not deleted, and every tombstone; access records are dropped once merged. A dropped access record whose memory's current version sits in another segment would leave the merged count only in the index, so that current version is copied too, with the merged state, unless its header already holds it. Whether a segment is compacted depends on its own current records only.
 8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and retire pointers that no longer apply or whose memory moved or was deleted, with a pointer-only tombstone. A pointer-only tombstone removes the index entry, so the pointer can be added again later and the memory can still move into that cluster.
 9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
 
@@ -792,3 +793,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 62 | Cluster numbers were to be "never reused", but the next one came from the highest folder; retiring the highest cluster would hand its number out again, and old pointers naming it would lead into an unrelated cluster | `clusters.next_no` in `MANIFEST`, rewritten by the transaction that retires a cluster |
 | 63 | A split or merge said "copy each current version" but not what happens to the cluster's notes, pointers and tombstones | Notes of moved memories move with them; pointers are dropped and rebuilt by pointer repair; tombstones and the deleted memories' records go with the retired cluster |
 | 64 | Merging at level 3 named no similarity for "group by similarity", no rule for who is a candidate, and no way to make the merged text | `sleep.merge_similarity`; candidates are gists below the third threshold; the helper merges the texts and every member's keep strings survive |
+| 65 | Compaction only looked at sealed segments, but a cluster of about 500 memories rarely fills an 8 MiB segment, so faded and merged versions left their old copies in the open segment forever: over a simulated year, decay made the store larger | An open segment of at least `compact_open_bytes` is a compaction candidate too |
