@@ -139,3 +139,75 @@ fn a_helper_that_returns_nothing_or_more_falls_back_to_truncation() {
     assert!(current(&s, huge).body.text.unwrap().len() < LONG.len());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn old_similar_gists_of_the_same_trust_merge_and_recall_returns_the_merged_memory_once() {
+    let (s, root) = store("merge", |_| {});
+    let about = |i: f32| [1.0, 0.02 * i, 0.0, 0.0];
+    let members: Vec<Id> = (0..3)
+        .map(|i| write(&s, NewMemory { keep: vec![["Alice", "Bob", "Carol"][i].into()], ..mem(&format!("{LONG} number {i}"), about(i as f32)) }))
+        .collect();
+    let agent = write(&s, NewMemory { source_kind: 1, trust: 2, ..mem(LONG, about(1.5)) }); // similar, but trust 2
+    let other = write(&s, mem(LONG, [0.0, 0.0, 1.0, 0.0])); // trust 3, but unrelated
+    for (i, id) in members.iter().enumerate() {
+        for t in 0..=i {
+            s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
+        }
+    }
+    s.advance_agent_clock(5000 * HOUR); // below every threshold, even with member 2's three uses
+    let report = s.sleep(&Truncate).unwrap();
+    assert_eq!(report.merged, 1, "{report:?}");
+
+    let finals: Vec<VersionRecord> = members.iter().map(|id| current(&s, *id)).collect();
+    let merged_id = finals[0].body.links.as_ref().unwrap()[0];
+    for f in &finals {
+        assert_eq!((f.level, f.body.text.as_deref(), f.body.links.as_ref().map(|l| l[0])), (3, Some(""), Some(merged_id)));
+    }
+    let merged = current(&s, merged_id);
+    let text = merged.body.text.clone().unwrap();
+    assert_eq!((merged.level, merged.trust, merged.source_kind, merged.access_count), (3, 3, 4, 1 + 2 + 3));
+    assert!(text.contains("Alice") && text.contains("Bob") && text.contains("Carol"), "{text}");
+    assert_eq!(merged.body.sources.as_ref().unwrap().len(), 3);
+    assert_eq!((current(&s, agent).level, current(&s, other).level), (2, 2), "different trust or no neighbour: stays a gist");
+    let archived: Vec<Record> = s.read_archive(1, 40).unwrap(); // the first block: a fade
+    assert!(!archived.is_empty());
+
+    let hits = s.recall("", &about(1.0), RecallOpts { k: 5, probe: None, meaning_weight: Some(1.0) }).unwrap();
+    let ids: Vec<Id> = hits.iter().map(|h| h.memory_id).collect();
+    assert_eq!(ids.iter().filter(|i| **i == merged_id).count(), 1, "merged memory once, members never");
+    assert!(members.iter().all(|m| !ids.contains(m)));
+    assert_eq!(hits.iter().find(|h| h.memory_id == merged_id).unwrap().text, text);
+    drop(s);
+
+    fs::remove_file(root.join("centroids.silt")).unwrap();
+    fs::remove_file(root.join("clusters/c00000001/index.silt")).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(current(&s, merged_id).body.text.unwrap(), text, "rebuilt from segments alone");
+    assert_eq!(current(&s, members[2]).body.links.unwrap(), vec![merged_id]);
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+struct BadMerge;
+impl silt_core::Gister for BadMerge {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        silt_core::Gister::shorten(&Truncate, text, level, keep)
+    }
+    fn merge(&self, texts: &[String], _keep: &[String]) -> String {
+        texts.concat().repeat(100)
+    }
+}
+
+#[test]
+fn a_helper_merge_longer_than_its_inputs_falls_back_to_joining_them() {
+    let (s, root) = store("bad-merge", |_| {});
+    let a = write(&s, mem(LONG, [1.0, 0.0, 0.0, 0.0]));
+    write(&s, mem(LONG, [1.0, 0.01, 0.0, 0.0]));
+    s.advance_agent_clock(2000 * HOUR);
+    assert_eq!(s.sleep(&BadMerge).unwrap().merged, 1);
+    let merged = current(&s, current(&s, a).body.links.unwrap()[0]).body.text.unwrap();
+    let gist = silt_core::Gister::shorten(&Truncate, LONG, 2, &[]);
+    assert!(merged.len() <= 2 * LONG.len() && merged.contains(&gist), "{merged}");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -72,7 +72,7 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 - [x] Strength Bₑ from headers (Petrov hybrid). Test it against the exact form: within 0.03. (Holds for evenly spread uses; random uses show the same small bias but a typical error of 0.035, see SPEC #57.)
 - [x] Fade to levels 1 and 2 with the `keep` field preserved, the old version archived, and the helper model pluggable (small local model by default). (Pluggable `Gister`; the built-in fallback is extractive until a local model is chosen in Phase 10.)
-- [ ] Merge at level 3, same trust only.
+- [x] Merge at level 3, same trust only.
 - [x] Expire `cache` records.
 - [x] Split above 1,024 and merge below 64, through the journal.
 - [x] Compact segments under half live.
