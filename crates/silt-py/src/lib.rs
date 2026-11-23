@@ -15,7 +15,7 @@ fn hex(id: &Id) -> String {
 }
 
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
-    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0 }
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new() }
 }
 
 #[pyclass(name = "Store")]
@@ -34,11 +34,14 @@ impl PyStore {
 #[pymethods]
 impl PyStore {
     #[staticmethod]
-    #[pyo3(signature = (path, model_id, dims, target_records=None))]
-    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>) -> PyResult<Self> {
+    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None))]
+    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>) -> PyResult<Self> {
         let mut m = Manifest::new(model_id, dims, new_id(), silt_core::store::now_micros());
         if let Some(t) = target_records {
             m.clusters.target_records = t;
+        }
+        if let Some(w) = strength_weight {
+            m.recall.strength_weight = w;
         }
         Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?), pending: Default::default() })
     }
