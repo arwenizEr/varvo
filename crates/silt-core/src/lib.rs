@@ -2,10 +2,12 @@
 
 pub mod format;
 pub mod manifest;
+pub mod memory;
 pub mod os_io;
 pub mod store;
 
 pub use manifest::Manifest;
+pub use memory::{Hit, NewMemory, RecallOpts};
 pub use store::Store;
 
 use std::fmt;
@@ -20,6 +22,7 @@ pub enum Error {
     /// `create` on a folder that is not empty.
     Exists,
     NoSuchCluster(u32),
+    BadInput(&'static str),
     /// Record larger than `segments.max_record_bytes`.
     TooLarge,
 }

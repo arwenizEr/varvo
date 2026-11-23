@@ -15,7 +15,7 @@ pub const KIND_POINTER: u8 = 5;
 pub const ENC_F16: u8 = 1;
 pub const ENC_I8: u8 = 2;
 
-const CLASS_CACHE: u8 = 2;
+pub const CLASS_CACHE: u8 = 2;
 const FLAG_OLDER_IN_ARCHIVE: u8 = 0b10;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +333,19 @@ pub fn frame(b: &[u8], max_record_bytes: usize) -> Option<usize> {
         }
     };
     ok.then_some(len)
+}
+
+/// The embedding of a version or pointer record that passed [`frame`], without decoding the body.
+pub fn embedding_of(b: &[u8], pointer_embed: EmbedSpec) -> Result<Option<Embedding>> {
+    match b[8] {
+        KIND_POINTER => Embedding::decode(&b[SMALL_LEN..], pointer_embed).map(Some),
+        KIND_ACCESS..=KIND_TOMBSTONE => Ok(None),
+        _ => {
+            let (hl, spec) = (u16_at(b, 8) as usize, EmbedSpec { dims: u16_at(b, 132), encoding: b[134] });
+            let el = Embedding::byte_len(spec).ok_or(super::FormatError::Invalid("embedding encoding"))?;
+            b.get(hl..hl + el).ok_or(super::FormatError::Truncated).and_then(|e| Embedding::decode(e, spec)).map(Some)
+        }
+    }
 }
 
 /// Decodes a record that passed [`frame`]; `b` is exactly `record_len` bytes.

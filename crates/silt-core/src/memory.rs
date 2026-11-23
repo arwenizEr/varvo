@@ -1,0 +1,361 @@
+//! Write and recall (SPEC "Operations": Write, Recall): routing by nearest centroid, k-means on a
+//! bulk load, parallel cluster reads, BM25 over the keyword index, weighted reciprocal rank fusion.
+
+use crate::format::*;
+use crate::store::{now_micros, tokens, tokens_of, Cluster, Store};
+use crate::Error;
+use std::collections::{BTreeSet, HashMap};
+use std::fs;
+use std::thread;
+
+type Result<T, E = Error> = std::result::Result<T, E>;
+
+const RRF_K: f64 = 60.0;
+const BM25_K1: f64 = 1.2;
+const BM25_B: f64 = 0.75;
+
+#[derive(Debug, Clone)]
+pub struct NewMemory {
+    pub text: String,
+    pub embedding: Vec<f32>,
+    pub class: u8,
+    pub source_kind: u8,
+    pub trust: u8,
+    pub importance: u8,
+    pub provenance: String,
+    pub session_no: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hit {
+    pub memory_id: Id,
+    pub text: String,
+    pub trust: u8,
+    /// Cosine between the cue and the memory.
+    pub similarity: f32,
+    /// Fused score the hits are ordered by.
+    pub score: f64,
+}
+
+/// `None` takes the value from `MANIFEST`. A meaning_weight of 1 ranks by meaning only, 0 by keywords only.
+#[derive(Debug, Clone, Copy)]
+pub struct RecallOpts {
+    pub k: usize,
+    pub probe: Option<usize>,
+    pub meaning_weight: Option<f64>,
+}
+
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+fn norm(v: &[f32]) -> f32 {
+    dot(v, v).sqrt()
+}
+
+fn cosine(a: &[f32], b: &[f32]) -> f32 {
+    let n = norm(a) * norm(b);
+    if n == 0.0 {
+        -1.0
+    } else {
+        dot(a, b) / n
+    }
+}
+
+/// For each row of `data`: (best, its similarity, second best, its similarity) among unit `cents`.
+fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, usize, f32)> {
+    let threads = thread::available_parallelism().map_or(4, |n| n.get());
+    let chunk = (data.len() / d).div_ceil(threads).max(1) * d;
+    thread::scope(|s| {
+        let parts: Vec<_> = data
+            .chunks(chunk)
+            .map(|part| {
+                s.spawn(move || {
+                    part.chunks(d)
+                        .map(|x| {
+                            let (mut b, mut s1, mut c, mut s2) = (0, f32::MIN, 0, f32::MIN);
+                            for (i, cent) in cents.chunks(d).enumerate() {
+                                let s = dot(x, cent);
+                                if s > s1 {
+                                    (c, s2, b, s1) = (b, s1, i, s);
+                                } else if s > s2 {
+                                    (c, s2) = (i, s);
+                                }
+                            }
+                            (b, s1, c, s2)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    })
+}
+
+/// Spherical k-means on unit rows, trained on a sample of 256 rows per cluster. Deterministic.
+fn kmeans(data: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
+    let n = data.len() / d;
+    let mut state = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rand = move |below: usize| {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state as usize % below
+    };
+    let picks: Vec<usize> = if n <= 256 * k { (0..n).collect() } else { (0..256 * k).map(|_| rand(n)).collect() };
+    let sample: Vec<f32> = picks.iter().flat_map(|&i| &data[i * d..(i + 1) * d]).copied().collect();
+    let m = picks.len();
+    let mut cents: Vec<f32> = (0..k).flat_map(|_| { let i = rand(m); sample[i * d..(i + 1) * d].to_vec() }).collect();
+    for _ in 0..iters {
+        let mut sums = vec![0f32; k * d];
+        let mut counts = vec![0usize; k];
+        for (row, (b, ..)) in sample.chunks(d).zip(assign(&sample, d, &cents)) {
+            counts[b] += 1;
+            sums[b * d..(b + 1) * d].iter_mut().zip(row).for_each(|(s, x)| *s += x);
+        }
+        for c in 0..k {
+            let src = if counts[c] == 0 { let i = rand(m); sample[i * d..(i + 1) * d].to_vec() } else { sums[c * d..(c + 1) * d].to_vec() };
+            let len = norm(&src).max(1e-12);
+            cents[c * d..(c + 1) * d].iter_mut().zip(src).for_each(|(c, x)| *c = x / len);
+        }
+    }
+    cents
+}
+
+/// One cluster read for a recall: its segment files and the scored live memories in it.
+struct Loaded<'a> {
+    cluster: &'a Cluster,
+    segs: HashMap<u32, Vec<u8>>,
+    /// (memory id, similarity, home cluster if this is only a pointer)
+    cands: Vec<(Id, f32, Option<u32>)>,
+}
+
+impl Loaded<'_> {
+    fn record(&self, e: &IndexEntry, ctx_max: usize, spec: EmbedSpec) -> Result<Record> {
+        let b = &self.segs[&e.segment_no][e.offset as usize..];
+        let len = frame(b, ctx_max).ok_or(FormatError::BadChecksum)?;
+        Ok(parse(&b[..len], spec)?)
+    }
+}
+
+impl Store {
+    /// Clusters by cosine between `q` and their centroid, best first. Empty clusters rank last.
+    // shortcut: scans every centroid per call, fine for thousands of clusters; keep a normalized
+    // matrix in RAM once stores reach ~10k clusters.
+    fn nearest(&self, q: &[f32], n: usize) -> Vec<(u32, f32)> {
+        let mut r: Vec<(u32, f32)> = self.clusters.values().map(|c| (c.no, cosine(q, &c.centroid))).collect();
+        r.sort_by(|a, b| b.1.total_cmp(&a.1));
+        r.truncate(n);
+        r
+    }
+
+    fn check(&self, m: &NewMemory) -> Result<()> {
+        let ok = m.embedding.len() == self.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"))
+        }
+    }
+
+    fn encode(&self, v: &[f32]) -> Embedding {
+        if self.ctx.embed.encoding == ENC_I8 {
+            Embedding::from_f32_i8(v)
+        } else {
+            Embedding::from_f32_f16(v)
+        }
+    }
+
+    /// Writes one memory to its nearest cluster, plus a pointer if a second is within the margin.
+    /// Not durable until [`Store::flush`].
+    pub fn write(&mut self, m: &NewMemory) -> Result<Id> {
+        self.check(m)?;
+        if self.clusters.is_empty() {
+            self.create_cluster()?;
+        }
+        let near = self.nearest(&m.embedding, 2);
+        self.place(m, near[0], near.get(1).copied())
+    }
+
+    /// Writes many memories. Into an empty store, a load of at least two clusters' worth is first
+    /// split into clusters of about `target_records` by k-means.
+    pub fn write_many(&mut self, ms: &[NewMemory]) -> Result<Vec<Id>> {
+        let target = self.manifest.clusters.target_records as usize;
+        if !self.clusters.is_empty() || ms.len() < 2 * target {
+            return ms.iter().map(|m| self.write(m)).collect();
+        }
+        ms.iter().try_for_each(|m| self.check(m))?;
+        let d = self.ctx.embed.dims as usize;
+        let data: Vec<f32> = ms.iter().flat_map(|m| { let n = norm(&m.embedding).max(1e-12); m.embedding.iter().map(move |x| x / n) }).collect();
+        let cents = kmeans(&data, d, ms.len().div_ceil(target), 25);
+        let nos = (0..cents.len() / d).map(|_| self.create_cluster()).collect::<Result<Vec<_>>>()?;
+        let near = assign(&data, d, &cents);
+        ms.iter().zip(near).map(|(m, (b, s1, c, s2))| self.place(m, (nos[b], s1), Some((nos[c], s2)))).collect()
+    }
+
+    fn place(&mut self, m: &NewMemory, home: (u32, f32), second: Option<(u32, f32)>) -> Result<Id> {
+        let id = new_id();
+        let embedding = self.encode(&m.embedding);
+        let now = now_micros();
+        let rec = Record::Version(VersionRecord {
+            class: m.class,
+            level: 0,
+            source_kind: m.source_kind,
+            trust: m.trust,
+            older_in_archive: false,
+            memory_id: id,
+            version_id: new_id(),
+            prev_version_id: [0; 16],
+            created_at: now,
+            // shortcut: zero until the agent clock exists (Phase 4).
+            first_seen: 0,
+            last_access: [0; 3],
+            access_count: 0,
+            strength: 0.0,
+            expires_at: if m.class == CLASS_CACHE { now + self.manifest.cache.default_ttl_seconds as i64 * 1_000_000 } else { 0 },
+            model_hash: self.manifest.model_hash(),
+            cluster_no: home.0,
+            importance: m.importance,
+            session_no: m.session_no,
+            embedding: embedding.clone(),
+            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), ..Default::default() },
+        });
+        self.append(home.0, &rec)?;
+        let margin = self.manifest.clusters.boundary_margin as f32;
+        if let Some((c2, _)) = second.filter(|(c2, s2)| *c2 != home.0 && *s2 >= home.1 - margin) {
+            let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding } };
+            self.append(c2, &Record::Small(ptr))?;
+        }
+        Ok(id)
+    }
+
+    /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
+    // shortcut: strength is left out of the score until the agent clock exists (Phase 4), and
+    // exact terms do not add clusters until the locator exists (Phase 7).
+    pub fn recall(&self, text: &str, q: &[f32], o: RecallOpts) -> Result<Vec<Hit>> {
+        if q.len() != self.ctx.embed.dims as usize {
+            return Err(Error::BadInput("cue embedding dims"));
+        }
+        let probe = o.probe.unwrap_or(self.manifest.clusters.probe as usize);
+        let w = o.meaning_weight.unwrap_or(self.manifest.recall.meaning_weight);
+        let (ctx, now, qn) = (&self.ctx, now_micros(), norm(q).max(1e-12));
+        let picked: Vec<&Cluster> = self.nearest(q, probe).iter().map(|(no, _)| &self.clusters[no]).collect();
+
+        let loaded = thread::scope(|s| {
+            let jobs: Vec<_> = picked
+                .iter()
+                .map(|&c| {
+                    s.spawn(move || -> Result<Loaded> {
+                        let segs = c.segments().iter().map(|&n| Ok((n, fs::read(c.seg_path(n))?))).collect::<Result<HashMap<_, _>>>()?;
+                        let mut l = Loaded { cluster: c, segs, cands: Vec::new() };
+                        for (id, e) in &c.index.entries {
+                            if e.deleted || (e.expires_at != 0 && e.expires_at <= now) {
+                                continue;
+                            }
+                            let b = &l.segs[&e.segment_no][e.offset as usize..];
+                            let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+                            let Some(emb) = embedding_of(&b[..len], ctx.embed)?.filter(|x| x.spec().dims as usize == q.len()) else { continue };
+                            let x = emb.to_f32();
+                            let sim = dot(q, &x) / (qn * norm(&x).max(1e-12));
+                            let home = match (e.pointer, parse(&b[..len], ctx.embed)?) {
+                                (true, Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
+                                _ => None,
+                            };
+                            l.cands.push((*id, sim, home));
+                        }
+                        Ok(l)
+                    })
+                })
+                .collect();
+            jobs.into_iter().map(|j| j.join().unwrap()).collect::<Result<Vec<_>>>()
+        })?;
+
+        // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
+        let mut best: HashMap<Id, (f32, usize, Option<u32>)> = HashMap::new();
+        for (li, l) in loaded.iter().enumerate() {
+            for &(id, sim, home) in &l.cands {
+                let e = best.entry(id).or_insert((sim, li, home));
+                if e.2.is_some() && home.is_none() {
+                    *e = (sim, li, home);
+                }
+            }
+        }
+        let mut meaning: Vec<(Id, f32)> = best.iter().map(|(id, v)| (*id, v.0)).collect();
+        meaning.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+
+        // BM25 over the keyword index of the clusters read.
+        let n_docs: f64 = loaded.iter().map(|l| l.cluster.live as f64).sum();
+        let df = |t: &String| loaded.iter().map(|l| l.cluster.index.terms.get(t).map_or(0, |s| s.len())).sum::<usize>() as f64;
+        // shortcut: terms in over half the documents are skipped to bound the bodies read, and avgdl
+        // is taken over the matching documents only; keep corpus-wide lengths once BM25 matters more.
+        let qterms: Vec<(String, f64)> =
+            tokens(text).into_iter().collect::<BTreeSet<_>>().into_iter().map(|t| { let d = df(&t); (t, d) }).filter(|(_, d)| *d > 0.0 && *d <= n_docs / 2.0).collect();
+        let mut texts: HashMap<Id, (String, u8)> = HashMap::new();
+        let mut docs: Vec<(Id, Vec<String>)> = Vec::new();
+        for l in &loaded {
+            let ids: BTreeSet<&Id> = qterms.iter().filter_map(|(t, _)| l.cluster.index.terms.get(t)).flatten().collect();
+            for id in ids {
+                if let Record::Version(v) = l.record(&l.cluster.index.entries[id], ctx.max_record, ctx.embed)? {
+                    docs.push((*id, tokens_of(&v.body)));
+                    texts.insert(*id, (v.body.text.unwrap_or_default(), v.trust));
+                }
+            }
+        }
+        let avgdl = (docs.iter().map(|(_, t)| t.len()).sum::<usize>() as f64 / docs.len().max(1) as f64).max(1.0);
+        let mut keyword: Vec<(Id, f64)> = docs
+            .iter()
+            .map(|(id, toks)| {
+                let dl = toks.len() as f64;
+                let s = qterms
+                    .iter()
+                    .map(|(t, d)| {
+                        let tf = toks.iter().filter(|x| *x == t).count() as f64;
+                        let idf = ((n_docs - d + 0.5) / (d + 0.5) + 1.0).ln();
+                        idf * tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * dl / avgdl))
+                    })
+                    .sum();
+                (*id, s)
+            })
+            .collect();
+        keyword.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+
+        let mut fused: HashMap<Id, f64> = HashMap::new();
+        for (r, (id, _)) in meaning.iter().enumerate() {
+            *fused.entry(*id).or_default() += w / (RRF_K + r as f64 + 1.0);
+        }
+        for (r, (id, _)) in keyword.iter().enumerate() {
+            *fused.entry(*id).or_default() += (1.0 - w) / (RRF_K + r as f64 + 1.0);
+        }
+        let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
+        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+
+        let mut hits = Vec::new();
+        for (id, score, similarity) in order {
+            if hits.len() == o.k {
+                break;
+            }
+            let (_, li, home) = best[&id];
+            let found = match (texts.remove(&id), home) {
+                (Some(t), _) => Some(t),
+                (None, None) => {
+                    let l = &loaded[li];
+                    match l.record(&l.cluster.index.entries[&id], ctx.max_record, ctx.embed)? {
+                        Record::Version(v) => Some((v.body.text.unwrap_or_default(), v.trust)),
+                        _ => None,
+                    }
+                }
+                (None, Some(h)) => match self.clusters.get(&h).and_then(|c| c.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer).map(|e| (c, *e))) {
+                    Some((c, e)) => match c.read_record(e.segment_no, e.offset, ctx)? {
+                        Record::Version(v) => Some((v.body.text.unwrap_or_default(), v.trust)),
+                        _ => None,
+                    },
+                    None => None, // home moved or deleted; sleep repairs the pointer
+                },
+            };
+            if let Some((text, trust)) = found {
+                hits.push(Hit { memory_id: id, text, trust, similarity, score });
+            }
+        }
+        Ok(hits)
+    }
+}

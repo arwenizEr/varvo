@@ -17,20 +17,22 @@ pub fn now_micros() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64)
 }
 
-/// Keyword-index terms of a version: its `keywords` field, or words split from its text.
-pub fn terms_of(body: &Body) -> BTreeSet<String> {
+/// Keyword tokens of a version, repeats kept: its `keywords` field, or words split from its text.
+pub fn tokens_of(body: &Body) -> Vec<String> {
     match &body.keywords {
         Some(k) => k.iter().filter(|t| !t.is_empty()).cloned().collect(),
-        None => body
-            .text
-            .as_deref()
-            .unwrap_or("")
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|t| t.chars().count() >= 2)
-            .map(str::to_owned)
-            .collect(),
+        None => tokens(body.text.as_deref().unwrap_or("")),
     }
+}
+
+/// Lowercase, split on anything not a letter or digit, drop terms under 2 characters (SPEC "Index").
+pub fn tokens(text: &str) -> Vec<String> {
+    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).map(str::to_owned).collect()
+}
+
+/// Keyword-index terms of a version.
+pub fn terms_of(body: &Body) -> BTreeSet<String> {
+    tokens_of(body).into_iter().collect()
 }
 
 fn parse_name(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
@@ -39,10 +41,10 @@ fn parse_name(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
 }
 
 /// Store-wide values every cluster needs.
-struct Ctx {
-    store_id: Id,
-    embed: EmbedSpec,
-    max_record: usize,
+pub(crate) struct Ctx {
+    pub(crate) store_id: Id,
+    pub(crate) embed: EmbedSpec,
+    pub(crate) max_record: usize,
     seal_bytes: u64,
     tmp: PathBuf,
 }
@@ -86,7 +88,7 @@ impl Cluster {
         &self.segments
     }
 
-    fn seg_path(&self, seg: u32) -> PathBuf {
+    pub(crate) fn seg_path(&self, seg: u32) -> PathBuf {
         self.dir.join(format!("s{seg:08x}.silt"))
     }
 
@@ -250,7 +252,7 @@ impl Cluster {
         self.live = m as u32;
     }
 
-    fn read_record(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Record, Error> {
+    pub(crate) fn read_record(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Record, Error> {
         let f = File::open(self.seg_path(seg))?;
         let mut head = [0u8; 8];
         f.read_exact_at(&mut head, off)?;
@@ -287,8 +289,8 @@ impl Cluster {
 pub struct Store {
     root: PathBuf,
     pub manifest: Manifest,
-    ctx: Ctx,
-    clusters: BTreeMap<u32, Cluster>,
+    pub(crate) ctx: Ctx,
+    pub(crate) clusters: BTreeMap<u32, Cluster>,
     // shortcut: max existing + 1, so a retired top cluster's number could be reused after a reopen;
     // record the high-water mark in MANIFEST or the journal once clusters retire (Phase 6).
     next_cluster_no: u32,
