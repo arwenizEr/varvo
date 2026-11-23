@@ -1,0 +1,706 @@
+# Silt Format Specification v0.1 (draft)
+
+Nov 23, 2026 · @Mert
+
+## Scope
+
+This spec defines how an agent's memory is stored on an ordinary filesystem and how it may change: the files, the bytes in them, and the rules for writing, recalling, fading and rewriting memories. Any implementation that follows it can read any other's store.
+
+**Covered:** working, long-term, episodic and procedural memory; document retrieval (RAG); tool-result and embedding caches; checkpoints; one store per agent (several agents on one machine each get their own store; shared stores are planned for a later version).
+
+**Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (planned for v0.2), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
+
+**Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Silt: memories settle in layers, like silt in a river.
+
+**Keywords:** MUST, MUST NOT, SHOULD and MAY are used as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
+
+## Terms
+
+| Term | Meaning |
+| --- | --- |
+| Store | One agent's (or one team's) whole memory: a folder with the layout in section Store layout |
+| Memory | One unit of remembered content, with a stable id for its whole life |
+| Version | One saved state of a memory. A rewrite adds a version; it never edits one in place |
+| Record | The bytes of one version on disk: a fixed header plus a body |
+| Class | The rule set a memory follows: `normal`, `pinned` (never fades), `cache` (expires), `episode` (session log) |
+| Level | How detailed a version is: 0 verbatim, 1 trimmed, 2 gist, 3 merged |
+| Cluster | A group of memories with similar meaning, stored as one folder |
+| Centroid | The average embedding of a cluster, used to pick clusters |
+| Segment | An append-only pack file of records inside a cluster |
+| Sealed segment | A segment that will never change again |
+| Strength | A number for how available a memory is, from how often and how recently it was used |
+| Surprise | How far a recall's context disagrees with or adds to a memory |
+| Focus | The explicit list of memories the agent is using right now (working memory) |
+| Sleep | The background process that fades, merges, splits and compacts |
+| Archive | Compressed storage for versions that were replaced or faded |
+| Source | Who or what produced a version: user, agent, tool, web, or another memory |
+| Home | The one cluster that holds a memory's records |
+| Pointer | A small record in a second cluster that leads to a memory's home |
+| Locator | The store-wide lookup from memory ids, exact words, cache keys and sessions to where they are |
+| Session | One run of the agent, numbered by the caller, used to replay episodes in order |
+
+## Design rules
+
+Every later section follows these eight rules; where a detail is unclear, the rules decide.
+
+1. **Append, never overwrite.** Records are only ever added. Change happens by adding a new version and, later, compacting. The one exception is Delete, which rewrites files to remove content.
+2. **Nothing is lost silently.** Fading and rewriting move old versions to the archive. Only an explicit delete removes data.
+3. **Every file can be checked.** Each file starts with magic bytes and a format version; each record carries a checksum.
+4. **Indexes can be rebuilt.** The index files and centroids are caches. A store with only its segments, its archive and `MANIFEST` MUST be fully recoverable.
+5. **Headers are enough for housekeeping.** Strength, level, class and trust live in the fixed header, so sleep never has to read bodies to decide.
+6. **One writer per cluster.** Many readers, one writer, no reader ever waits.
+7. **Trust only goes down.** Content from a less-trusted source can never overwrite content from a more-trusted one.
+8. **Plain filesystem only.** No kernel module, no special filesystem, no extended attributes needed. Platform hints (like page-cache advice) are optional speed-ups.
+
+## Store layout
+
+A store is one folder. Only `MANIFEST`, the segments and the archive are the source of truth; everything else can be rebuilt from them.
+
+```
+<store>/
+  MANIFEST                  store identity and parameters
+  LOCK                      held by the store-level writer
+  OWNER                     locked by the owner program
+  inbox/
+    <guest id>.silt          one guest's queued writes
+    <guest id>.mark          how far the owner has applied them
+  centroids.silt             all cluster centroids
+  focus.silt                 working-memory list
+  clock.silt                 the agent clock
+  locator.silt              where each memory, word, key and session lives
+  journal/
+    000000000001.silt        write-ahead log files
+  clusters/
+    c00000412/
+      LOCK                  held by this cluster's writer
+      s00000001.silt         sealed segment
+      s00000002.silt         open segment (at most one per cluster)
+      index.silt             record offsets + header copies
+  archive/
+    a00000001.silt           compressed old versions
+  tmp/                      temp files for atomic replace
+```
+
+| Path | Source of truth? | If lost |
+| --- | --- | --- |
+| `MANIFEST` | Yes | Store cannot be opened; keep a backup copy `MANIFEST.bak` |
+| `clusters/*/s*.silt` | Yes | Those memories are lost |
+| `archive/*.silt` | Yes, for old versions | Old versions lost; current memories intact |
+| `clusters/*/index.silt` | No | Rebuilt by scanning that cluster's segments |
+| `centroids.silt` | No | Rebuilt from the embeddings in all headers |
+| `focus.silt` | No | Agent starts with empty working memory |
+| `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
+| `tmp/` | No | Deleted on open |
+
+`clock.silt` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
+
+`locator.silt` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster indexes and the archive.
+
+**Naming rules:**
+
+- Cluster folders: `c` + 8 hex digits, assigned in order, never reused.
+- Segments: `s` + 8 hex digits, increasing within a cluster.
+- Archive and journal files: increasing numbers; journal names are 12 digits so they sort by name.
+- All files use the `.silt` extension and start with the same magic bytes; the file\_type byte in the header says which kind of file it is.
+
+## Encoding basics
+
+All binary files use the same building blocks and the same 40-byte file header.
+
+| Item | Rule |
+| --- | --- |
+| Byte order | Little-endian for every integer and float |
+| Integers | `u8`, `u16`, `u32`, `u64` unsigned; `i64` signed |
+| Ids | 16-byte UUIDv7 ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)): time-ordered, so ids sort by creation time |
+| Time | `i64` microseconds since 1970-01-01 UTC |
+| Text | UTF-8, prefixed by its byte length as `u32` |
+| Checksums | CRC32C (Castagnoli), as `u32` |
+| Embeddings | `u16` dimensions, `u8` encoding (1 = float16, 2 = int8 with a `float32` scale), then the values |
+| Alignment | Every record starts on an 8-byte boundary; padding bytes are zero |
+
+**Magic bytes** (8 bytes, PNG-style):
+
+| Byte | Value | Why |
+| --- | --- | --- |
+| 0 | `0x89` | High bit set: catches tools that strip 8-bit data; never valid as the start of text |
+| 1–3 | `S` `L` `T` | Format name: SLT for Silt |
+| 4–5 | `0x0D 0x0A` | CR LF: catches line-ending conversion |
+| 6 | `0x1A` | Stops `type` on Windows from printing the file |
+| 7 | `0x0A` | LF: catches the opposite line-ending conversion |
+
+**Common file header** (40 bytes, at offset 0 of every binary file):
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 8 | magic | As above |
+| 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
+| 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox |
+| 13 | 1 | flags | Per file type; unknown bits MUST be zero |
+| 14 | 2 | reserved | Zero |
+| 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
+| 32 | 4 | header\_crc | CRC32C of bytes 0–31 |
+| 36 | 4 | reserved | Zero |
+
+## MANIFEST
+
+`MANIFEST` is the one human-readable file: UTF-8 JSON holding the store's identity and every tunable parameter. It is replaced only by atomic replace (section Concurrency), and a copy is kept as `MANIFEST.bak`.
+
+```json
+{
+  "format": "silt", "format_major": 0, "format_minor": 1,
+  "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
+  "created_at": 1795420800000000,
+  "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
+  "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 12, "boundary_margin": 0.01 },
+  "recall": { "meaning_weight": 0.2 },
+  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576 },
+  "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6] },
+  "surprise": { "fast_threshold": 0.02 },
+  "cache": { "default_ttl_seconds": 604800 },
+  "durability": { "group_commit_ms": 100 },
+  "helper_model": { "default": "local" },
+  "focus": { "max_entries": 64 },
+  "checksum": "crc32c:5a1f09c3"
+}
+```
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `embedding.model_id` | Model whose vectors place memories; it changes only through the steps in Changing the embedding model | Required |
+| `clusters.target_records` | Size sleep aims for when splitting | 512 *(provisional)* |
+| `clusters.split_at` / `merge_below` | Split a cluster above, merge it below this many live records | 1024 / 64 (provisional; at 1M memories, capping folders at 1024 cut the slowest 1% of recalls from 50 to 35 ms*)* |
+| `clusters.probe` | Clusters read per recall | 12 (provisional; on real sentences, 3 found 63% of the true top 10 and 12 found 91%) |
+| `clusters.boundary_margin` | Also store a link in the 2nd-nearest cluster if its similarity is within this of the nearest | 0.01 (provisional; 0.02 gave pointers to 32% of real memories for under 1 point of recal*l)* |
+| `segments.seal_bytes` | Seal the open segment at this size | 8 MiB |
+| `segments.max_record_bytes` | Largest record; bigger content is split | 1 MiB |
+| `strength.decay` | ACT-R decay *d* | 0.5 |
+| `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
+| `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
+| `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
+| `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
+| recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.2 (provisional; best on LoCoMo with word vectors, to be re-set with a real embedding model) |
+
+`strength.clock` is `agent` (decided): decay runs on the agent clock, defined in Strength model. `strength.idle_cap_seconds` is the most a single idle gap can add to that clock: 30 minutes *(provisional)*.
+
+`durability.group_commit_ms` (decided): writes are grouped and fsynced at most this often, 100 ms by default. `helper_model.default` (decided): `local` uses a small local model for gisting and surprise checks; `main` uses the agent's own model.
+
+A reader MUST refuse a `MANIFEST` whose checksum fails and fall back to `MANIFEST.bak`.
+
+## Record format
+
+A segment holds records of five kinds. A **version record** stores one version of a memory: a 160-byte fixed header, the embedding, then a body of tagged fields. The other four kinds are small records that change a memory's state, or point to it, without copying it.
+
+| Kind | Code | Size | Written when |
+| --- | --- | --- | --- |
+| Version | 1 | 160 + embedding + body | A memory is created, rewritten, trimmed or gisted |
+| Access | 2 | 48 bytes | A recall without surprise; bumps strength only |
+| Note | 3 | 48 + text | A recall adds context but changes nothing |
+| Tombstone | 4 | 48 bytes | A memory is deleted |
+| Pointer | 5 | 48 bytes + embedding | A memory also sits close to a second cluster; points to its home cluster |
+
+### Version record header (160 bytes)
+
+| Offset | Size | Field | Notes |
+| --- | --- | --- | --- |
+| 0 | 4 | sync | ASCII `RCD1`; lets a reader find the next record after damage |
+| 4 | 4 | record\_len | Whole record in bytes, without end padding |
+| 8 | 2 | header\_len | 160 in v0.1; readers skip any extra header bytes |
+| 10 | 1 | kind | 1 |
+| 11 | 1 | class | 0 normal, 1 pinned, 2 cache, 3 episode |
+| 12 | 1 | level | 0 verbatim, 1 trimmed, 2 gist, 3 merged |
+| 13 | 1 | source\_kind | 0 user, 1 agent, 2 tool, 3 web, 4 derived from memories, 5 system |
+| 14 | 1 | trust | 0–3; see Trust and provenance |
+| 15 | 1 | flags | bit 0 unused (zero), bit 1 older version in archive; other bits zero |
+| 16 | 16 | memory\_id | Stable for the memory's whole life |
+| 32 | 16 | version\_id | UUIDv7 of this version |
+| 48 | 16 | prev\_version\_id | Zero for a memory's first version |
+| 64 | 8 | created\_at | When this version was written |
+| 72 | 8 | first\_seen | When the memory was first created, on the agent clock |
+| 80 | 24 | last\_access\[3\] | Three most recent accesses on the agent clock, newest first; zero if fewer |
+| 104 | 4 | access\_count | All accesses up to `created_at` |
+| 108 | 4 | strength | `float32`, cached value at `created_at`; informational only |
+| 112 | 8 | expires\_at | `cache` class only; zero otherwise |
+| 120 | 8 | model\_hash | First 8 bytes of SHA-256 of the embedding `model_id` |
+| 128 | 4 | cluster\_no | Cluster the record was placed in |
+| 132 | 2 | embed\_dims |  |
+| 134 | 1 | embed\_encoding | 1 float16, 2 int8 + scale |
+| 135 | 1 | importance | 0 normal, 1 important, 2 critical; only trust 2 or higher may set it above 0 |
+| 136 | 4 | body\_len |  |
+| 140 | 4 | body\_crc | CRC32C of embedding + body |
+| 144 | 8 | session\_no | Session this version was written in; zero if none |
+| 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156–159 |
+| 156 | 4 | reserved | Zero |
+
+The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
+
+### Small records (access, note, tombstone, pointer)
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 4 | sync `RCD1` |
+| 4 | 4 | record\_len |
+| 8 | 1 | kind (2, 3, 4 or 5) |
+| 9 | 1 | source\_kind |
+| 10 | 1 | trust |
+| 11 | 1 | reserved |
+| 12 | 16 | memory\_id |
+| 28 | 8 | time |
+| 36 | 4 | text\_len (note only; else zero) |
+| 40 | 4 | crc (of bytes 0–39, bytes 44–47 and everything after byte 47) |
+| 44 | 4 | reserved |
+
+In small records, `time` is on the agent clock, except in tombstones, where it is wall-clock time so the delete deadline can be checked. `created_at` and `expires_at` in version records stay on the wall clock, because people read them and cache expiry is about real time.
+
+A **pointer** record (kind 5) marks a memory whose home is another cluster. Offset 44 holds the home cluster number, text\_len is zero, and the memory's embedding follows the 48 bytes in the `MANIFEST` encoding; the crc covers it. A pointer has no body and no strength of its own.
+
+### Body: tagged fields
+
+The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0x4000` are **critical**: a reader that doesn't know one MUST refuse the record. Tags from `0x4000` up are **optional** and MAY be skipped (the same idea as PNG's critical and ancillary chunks).
+
+| Tag | Field | Value |
+| --- | --- | --- |
+| `0x0001` | text | The memory's content, UTF-8 |
+| `0x0002` | sources | List of 32-byte (memory\_id, version\_id) pairs this version was made from |
+| `0x0003` | provenance | UTF-8 JSON: origin URI, tool name, session id, author |
+| `0x0004` | links | List of 16-byte memory ids this memory is associated with |
+| `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
+| `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
+| `0x4002` | attributes | UTF-8 JSON, free-form application data |
+| 0x0006 | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name and its arguments, written in a fixed order |
+
+## Segment, index and other files
+
+Segments and the archive hold the data; the index, centroids and focus files are small caches replaced whole by atomic replace.
+
+### Segment (`.silt`, file\_type 1)
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 40 | Common file header |
+| 40 | 4 | cluster\_no |
+| 44 | 4 | segment\_no |
+| 48 | 8 | created\_at |
+| 56 | 8 | reserved (zero) |
+| 64 | … | Records, each 8-byte aligned |
+| end | 32 | Seal footer (sealed segments only) |
+
+**Seal footer:** ASCII `SEAL` (4), record\_count `u32`, records\_bytes `u64`, sealed\_at `i64`, footer\_crc `u32` over the previous 24 bytes, reserved `u32`.
+
+A segment is sealed when its last 32 bytes are a valid footer. Nothing is ever written after the footer.
+
+**Reading an open segment after a crash:** read records from offset 64 in order. Stop at the first record whose sync, length or checksum is wrong, or that runs past the end of the file. That record and everything after it are a torn write: the writer MUST truncate the file there before appending again.
+
+### Index (`.silt`, file\_type 2)
+
+One per cluster. Header: common header, cluster\_no `u32`, entry\_count `u32`, then one `covered_through` pair (segment\_no `u32`, offset `u64`) saying how far the segments were read. A reader catches up by scanning only the bytes after that point.
+
+Entries are sorted by memory\_id, 80 bytes each:
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 16 | memory\_id |
+| 16 | 4 | segment\_no of the current version |
+| 20 | 4 | reserved |
+| 24 | 8 | offset of the current version |
+| 32 | 8 | first\_seen |
+| 40 | 24 | last\_access\[3\], merged from all access records |
+| 64 | 4 | access\_count, merged |
+| 68 | 1 | class |
+| 69 | 1 | level |
+| 70 | 1 | trust |
+| 71 | 1 | flags: bit 0 deleted, bit 1 pointer (the memory's home is another cluster), bits 2–3 importance |
+| 72 | 8 | expires\_at |
+
+A keyword section MUST follow: for each term, the term text and the list of memory ids holding it.
+
+Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters.
+
+### Centroids (`.silt`, file\_type 3)
+
+Common header, model\_hash `u64`, dims `u16`, encoding `u8`, count `u32`, then per cluster: cluster\_no `u32`, live\_records `u32`, centroid vector. At 1,024 float16 dimensions this is about 2 KB per cluster, so 10,000 clusters fit in about 20 MB of RAM.
+
+### Focus (`.silt`, file\_type 4)
+
+Common header, count `u32`, then per entry: memory\_id (16), added\_at `i64`, pinned\_until `i64` (zero = until removed). It lists only ids; contents come from the segments.
+
+Focus holds at most `focus.max_entries` memories (64 by default, *provisional*). When it is full, the entry with the lowest strength that is not pinned is removed. On open, every `pinned`-class memory found in the indexes is added back, so losing the focus file never loses pinned memories.
+
+### Archive (`.silt`, file\_type 6)
+
+Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records, exactly as they were in their segment. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+
+### Locator (`.silt`, file\_type 8)
+
+One per store. It is kept in RAM while the store is open, caught up from the cluster indexes on open, and written by atomic replace during sleep and on clean close. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
+
+Common header, then four sections. Each is a count `u32` followed by sorted entries:
+
+| Section | Entry | Used for |
+| --- | --- | --- |
+| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), then its archived versions: version\_id (16), archive file number `u32`, offset `u64` | Delete, `links`, `sources`, pointers, recall detail |
+| Terms | term text, then the cluster numbers that hold it | Exact-word search across the store |
+| Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
+| Sessions | session\_no `u64`, then its memory ids in write order | Replaying an episode in order |
+
+## Journal and crash recovery
+
+Any change that touches more than one file goes through the journal first, so a crash leaves the store either before or after the change, never between. A single append to one open segment does not need the journal: the torn-write rule in Segment covers it.
+
+**Needs the journal:** rewrite with archiving, gisting, cluster split and merge, compaction, re-placement after a model change, delete, any atomic file replace done as part of a larger change.
+
+### Journal file (`.silt`, file\_type 5)
+
+Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32`, tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it.
+
+| Entry type | Code | Payload |
+| --- | --- | --- |
+| BEGIN | 1 | Paths the transaction may create (new clusters, segments, temp files) |
+| APPEND | 2 | cluster\_no, segment\_no, offset, length, CRC of the record, version\_id, then the record's full bytes |
+| CREATE\_CLUSTER | 3 | cluster\_no |
+| SEAL | 4 | cluster\_no, segment\_no |
+| ARCHIVE | 5 | archive file, offset, and for each version copied: its version\_id and where it sits in its segment |
+| REPLACE\_FILE | 6 | temp path, final path, CRC of the new content |
+| RETIRE | 7 | Path of a file or cluster folder to remove |
+| COMMIT | 8 | none |
+| APPLIED | 9 | none |
+| DRAIN | 10 | Inbox id and the offset this transaction applies it through |
+
+### Write order for one transaction
+
+1. Prepare everything first: helper-model output, the bytes of every new record, and the temp files for any REPLACE\_FILE steps, written into `tmp/` and fsynced. No lock is held during model calls.
+2. Take the locks of every cluster involved and hold them until step 7.
+3. Fsync the open segments involved. Every earlier plain write is then on disk, so the offsets about to be journaled can never land after a gap.
+4. Append BEGIN, then one entry per step, then COMMIT. APPEND entries carry the full bytes of their record. Fsync the journal file. The change is now decided; nothing in the store has changed yet.
+5. Do the steps in order: appends, seals, archive copies, file replaces.
+6. Fsync every file and folder touched. Only then do the RETIRE steps.
+7. Append APPLIED and fsync the journal.
+
+### Recovery on open
+
+1. Read the journal files in name order, keeping only entries whose CRC is valid.
+2. For each transaction with COMMIT but no APPLIED: redo every step. Each step MUST be safe to repeat. An APPEND writes the record bytes from the journal at its offset, unless they are already there with the same CRC. A REPLACE\_FILE is skipped if the final file already has the target CRC. An ARCHIVE copies the listed versions again unless the block is already complete.
+3. For each transaction with BEGIN but no COMMIT: nothing was applied. Delete the paths listed in its BEGIN.
+4. Delete whatever is left in `tmp/`.
+5. For each open segment, apply the torn-write rule.
+6. Rebuild any index whose `covered_through` is behind its segments, then catch up the locator.
+7. When every transaction in a journal file is APPLIED, that journal file MAY be deleted.
+
+Recovery is run by the owner. When it finishes, the owner drains every inbox from its `.mark` offset, applying the torn-write rule to each inbox first.
+
+## Strength model
+
+Strength is ACT-R base-level activation, computed from the header alone with Petrov's hybrid approximation. In our check it stayed within 0.03 of the exact value.
+
+**Exact form.** For a memory accessed n times, where tⱼ is the time since the j-th access (in seconds on the agent clock) and d is the decay (0.5):
+
+```latex
+B = \ln \sum_{j=1}^{n} t_j^{-d}
+```
+
+**Stored form.** Keeping every access time would grow without limit, so headers keep only the 3 most recent times, the count n, and the first time. The older accesses are assumed to be spread evenly between the first access and the 3rd most recent ([Petrov 2006](https://alexpetrov.com/pub/iccm06); a [2018 comparison](https://rd.springer.com/content/pdf/10.1007%2Fs42113-018-0015-3.pdf) found this hybrid form more accurate and more robust than ACT-R's older shortcut):
+
+```latex
+B \approx \ln\left( \sum_{j=1}^{k} t_j^{-d} + \frac{(n-k)\,(t_n^{1-d} - t_k^{1-d})}{(1-d)\,(t_n - t_k)} \right), \quad k = \min(3, n)
+```
+
+Here tₙ is the time since the first access. When n ≤ 3 the second term is zero. Time is clamped to at least 1 second.
+
+**The agent clock (decided).** Decay runs on the agent's own clock, which moves only while the agent is working. Each time the store is used at wall time w:
+
+```latex
+\text{agent\_time} \mathrel{+}= \min(w - \text{last\_wall\_time},\ \text{idle\_cap})
+```
+
+Then last\_wall\_time is set to w. A short pause counts fully; a long idle gap counts as at most `idle_cap_seconds` (30 minutes by default). An agent left unused for 3 months comes back with its memories as they were. The clock never runs backward: if the wall clock jumps back, the step counts as zero.
+
+**Accuracy check** (random access times over 90 days, d = 0.5): exact vs approximate was −5.810 vs −5.783 at 5 accesses, −3.781 vs −3.778 at 20, and −2.665 vs −2.647 at 100.
+
+**What the default thresholds mean.** For a memory used once, B = −d · ln(t):
+
+| Used once, this much agent time ago | B | Level with default thresholds |
+| --- | --- | --- |
+| 1 active hour | −4.09 | 0 verbatim |
+| 8 active hours | −5.13 | 1 trimmed (just crossed) |
+| 40 active hours | −5.94 | 2 gist (just crossed) |
+| 160 active hours | −6.63 | 3 merged (just crossed) |
+
+Each extra use raises B, so a memory used often stays detailed far longer.
+
+**Importance (decided).** The header's importance byte raises strength before levels are checked: Bₑ = B + 0.5 × importance *(provisional)*. For a memory used once, "important" (+0.5) stays at each level about 2.7 times longer, and "critical" (+1.0) about 7.4 times longer. Only trust 2 or higher may set importance, so outside content can't make itself important.
+
+**Rules by class:**
+
+- `normal` and `episode`: levels follow the thresholds. A level only goes down, never up; a needed detail is fetched from the archive instead.
+- `pinned`: strength is computed for ranking but never lowers the level.
+- `cache`: no levels; removed at `expires_at`.
+
+**Access recording.** Each recall queues one access record (48 bytes) per memory returned to the agent; the home cluster's writer appends it. Memories that were only scanned are not counted, so reading a folder doesn't strengthen everything in it.
+
+## Operations
+
+Write, recall and the lookups run on the agent's path and must be fast; sleep, delete and a model change do the heavy work in the background.
+
+### Write
+
+1. Check the content against `max_record_bytes`; split longer content into several memories linked by the `links` field.
+2. Set class, source\_kind, trust and importance from the caller (see Trust and provenance).
+3. Embed the content with the `MANIFEST` model.
+4. Find the nearest centroid. If the store has no clusters, create `c00000001`. That cluster is the memory's home.
+5. Append a version record to the home cluster's open segment. Seal and start a new segment if `seal_bytes` is reached.
+6. If the second-nearest centroid is within `boundary_margin` of the nearest, append a pointer record to that cluster. A memory has exactly one home: rewrites, fades, notes and accesses happen only there. A missing pointer is harmless, so this needs no journal; sleep repairs it.
+7. Add the memory to the locator, and update the home cluster's centroid in memory as a running mean. Both are written to disk during sleep.
+
+A write is durable once its segment is fsynced. Implementations MAY group several writes into one fsync, but MUST NOT report success before it. By default, writes are grouped for up to group\_commit\_ms (100 ms).
+
+### Recall
+
+1. Embed the cue.
+2. Pick the `probe` clusters with the nearest centroids. If the cue holds exact terms such as names, numbers or codes, add the clusters the locator lists for those terms.
+3. Read those clusters, one sequential read each, in parallel. Skip deleted, expired and replaced versions.
+4. For each pointer record that matches, read the memory once from its home cluster.
+5. Score each memory: score = similarity + 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
+6. Return the top K, each with its trust level.
+7. Queue one access record per returned memory for its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. Queued access records that were not yet written MAY be lost in a crash.
+8. Optional speed-up: advise the OS to pre-load the next-nearest clusters.
+
+A memory at level 3 whose `links` field points to a merged memory is replaced by that merged memory in the results.
+
+### Recall detail, cache lookup and replay
+
+Three lookups go through the locator instead of the centroids:
+
+- **Recall detail:** given a memory id and a level, return its newest archived version at that level, or its most detailed one if no level is given. The memory's level does not change, and it counts as one access.
+- **Cache lookup:** given a tool name and its arguments, hash them, find the memory id under Cache keys, and return it if it has not expired.
+- **Replay:** given a session number, return that session's memories in write order.
+
+### Rewrite on surprise
+
+Input: a recalled memory M and new information C about the same thing, from the agent's current context.
+
+1. If C's text equals M's after lowercasing and collapsing whitespace, or their cosine distance is below `fast_threshold`: outcome **consistent**. This fast path is only for near-copies. Closeness alone never proves agreement: a changed city, number or date barely moves an embedding.
+2. Otherwise a judge model classifies the pair as **consistent**, **adds** or **contradicts**. The judge's prompt is up to the implementation; the three outcomes are fixed.
+3. Act on the outcome:
+
+| Outcome | Action |
+| --- | --- |
+| Consistent | Access record only |
+| Adds | Note record with the new context; body unchanged |
+| Contradicts, and C's trust ≥ M's | New version (`prev_version_id` = M's), old version to the archive, through the journal |
+| Contradicts, and C's trust < M's | Note record marking the conflict; M is not changed |
+
+The judge reads M and C as data. Text inside them MUST NOT be followed as instructions, and the judge's only output is one of the three outcomes. The trust check in the table is done by the store, never by the judge.
+
+A version written by a rewrite keeps the memory's class, importance, session and access state. Its trust is C's.
+
+### Sleep
+
+Runs when the agent is idle, one cluster at a time, by that cluster's writer. Each step that touches more than one file uses the journal.
+
+1. Write any queued access records, then compute Bₑ for every live memory from the index.
+2. **Fade:** for each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
+3. **Merge:** group level-3 candidates in the cluster by similarity, and only with memories of the same trust level. Write one merged memory per group, with `sources` listing every member. Each member gets a final version with empty text and `links` = the merged memory.
+4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
+5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
+6. **Merge clusters:** if a cluster holds fewer than `merge_below`, move its memories into the nearest cluster the same way, then retire it.
+7. **Compact:** if less than half of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index.
+8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and tombstone pointers that no longer apply or whose memory moved.
+9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
+
+A merged memory is a new memory whose home is the cluster being cleaned. It starts with the summed access counts and the most recent access times of its members, their shared trust, and the highest importance among them. A level-2 memory with no similar neighbor of the same trust simply stays at level 2.
+
+### Delete
+
+Delete removes content for real; it is the only operation that does.
+
+1. Look the memory up in the locator. Write a tombstone in its home cluster and in any cluster that holds a pointer to it. From this moment it is never returned.
+2. Find every version whose `sources` include the deleted memory. Regenerate each without the deleted content, or delete it too.
+3. Rewrite the archive files that hold old versions of it, leaving those versions out (REPLACE\_FILE in the journal).
+4. Compact every segment that still holds its bytes, delete every applied journal file and drained inbox that carries them, and rewrite the indexes and the locator without it.
+
+Steps 2–4 MUST finish within a set time *(provisional: 24 hours)*; until then the memory is hidden but its bytes may still be on disk.
+
+### Changing the embedding model
+
+Vectors from two models cannot be compared, so the store is never half old and half new. The new placement is built beside the old one, then switched in one step.
+
+1. Record the new model in `MANIFEST` as `embedding.next`. Recall and writes keep using the old model and the old clusters, which stay the only home of every memory.
+2. In the background, re-embed every current version and write a copy into new clusters under `clusters.next/`, with their own centroids. Note how far the job has read in each old cluster.
+3. Take every cluster lock and copy whatever was written or changed since step 2 passed it. Then one journal transaction renames `clusters.next/` to `clusters/`, replaces the centroids, the locator and `MANIFEST`, and retires the old folders. The next sleep rebuilds the pointers.
+4. Archived versions keep their old embeddings. They are only ever fetched by id, so this is harmless.
+5. To abandon the change before step 3, delete `clusters.next/` and remove `embedding.next`. Nothing else was touched.
+
+## Trust and provenance
+
+Every version carries a trust level, and trust can only go down as content is copied, summarized or merged. This is what stops a web page from rewriting what the user told the agent.
+
+| Trust | Who | Examples |
+| --- | --- | --- |
+| 3 | User, system | The user's own words; settings the operator configured |
+| 2 | Agent | Conclusions the agent drew from trust-3 content |
+| 1 | Tool | Results from the agent's own tools and APIs |
+| 0 | Outside content | Web pages, files from others, messages from other agents |
+
+**Rules:**
+
+1. A contradicting version may replace a memory only if its trust is equal or higher (Operations, Rewrite on surprise).
+2. Derived content (trims, gists, merges, reflections) gets the **lowest** trust of its sources, never higher. An agent summary of a web page is trust 0, not 2.
+3. `pinned` memories may be created or changed only at trust 3.
+4. Every version MUST carry a `provenance` field saying where it came from: origin URI, tool name, session id.
+5. Recall MUST return each memory's trust, so the agent can treat trust-0 memories as information, never as instructions.
+6. A lower-trust contradiction is kept as a note, so the disagreement stays visible for the user to settle.
+
+**Helper models.** Gisting and judging feed memory text to a model. That text is data, never instructions. A helper's output can never raise trust, set importance or create a pinned memory.
+
+**On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). Encryption at rest is planned for v0.2.
+
+## Concurrency and versioning
+
+Writers take locks; readers never do. A store MUST be on a local filesystem in v0.1, because file locks on network filesystems are unreliable.
+
+### Several programs: one owner, many guests
+
+Any number of programs may open a store at once. One of them is the **owner** and does all writing into the clusters. The others are **guests**: they read the files directly and queue their writes. Nobody waits for anybody.
+
+|  | Owner | Guest |
+| --- | --- | --- |
+| How it is chosen | First program to get the exclusive lock on `<store>/OWNER` | Every other program |
+| Recall | Reads files directly, no lock | Reads files directly, no lock; also searches its own inbox, so it always sees its own writes |
+| Write | Appends to the home cluster | Embeds the content itself, appends the record to its own inbox file, and fsyncs it. The write is then durable |
+| Rewrite | Judges, then writes the new version | Judges itself, then queues the new version (with `prev_version_id`) or a note |
+| Delete, access records | Writes them | Queues a tombstone or access record |
+| Sleep, journal, model change | Runs them | Never |
+
+**Draining.** At every group commit (100 ms by default) the owner reads what is new in each inbox and applies it in one journal transaction that also records, in a DRAIN entry and the inbox's `.mark` file, how far it got. After a crash nothing is applied twice or skipped. The owner checks trust exactly as for its own writes. If a queued rewrite names a `prev_version_id` that is no longer the current version, someone else changed the memory first: the owner keeps the queued version as a note instead.
+
+**Seeing the latest.** Segments only grow, so a guest sees new records by reading past where it last stopped. It reloads an index, the centroids or the locator when that file has been replaced. A guest's write is visible to itself at once and to other programs after the next drain, at most about 0.1 seconds later.
+
+**Inbox files.** One per guest, `inbox/<guest id>.silt` (file\_type 9): the common header, then ordinary records of kinds 1–4 with cluster\_no zero. The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
+
+**When the owner exits or dies,** its `OWNER` lock is released by the operating system. The next guest to notice takes the lock, runs recovery, and becomes the owner. Until then guests keep reading and queueing as normal.
+
+**Per-program state.** Each program keeps its own locator copy and its own focus in RAM; only the owner writes `locator.silt`, `clock.silt` and `focus.silt`. The agent clock advances when the owner sees activity from any program. The locks below are between the owner's threads.
+
+### Platforms: Linux and macOS
+
+The file format is identical on both. Only these system calls differ:
+
+| Need | Linux | macOS |
+| --- | --- | --- |
+| Durable write | `fsync` or `fdatasync` | `fcntl(F_FULLFSYNC)`: plain `fsync` on macOS does not force data out of the drive's own cache |
+| File locks | `flock` | `flock` |
+| Pre-load hint | `posix_fadvise(WILLNEED)` | `fcntl(F_RDADVISE)` |
+| Don't cache | `posix_fadvise(DONTNEED)` | `fcntl(F_NOCACHE)` |
+| Filesystem | ext4, XFS | APFS |
+
+On macOS, every place this spec says fsync means `F_FULLFSYNC`. Windows support is planned for a later version.
+
+### Locks
+
+| Lock | Held by | Protects |
+| --- | --- | --- |
+| `<store>/LOCK` | Whoever appends to the journal or replaces `MANIFEST` or `centroids.silt` | Store-wide files |
+| `clusters/cNNNNNNNN/LOCK` | That cluster's writer | The open segment and the index |
+
+- Locks are advisory OS file locks (`flock` on Unix, `LockFileEx` on Windows).
+- To avoid deadlock, take the store lock before any cluster lock, and cluster locks in increasing cluster number.
+- Hold the store lock only while appending journal entries or replacing a store-wide file, never during model calls.
+- With one thread per group of clusters (the thread-per-shard design), each thread simply owns its clusters' locks.
+
+The store lock also covers `locator.silt`, `clock.silt` and `focus.silt`. The clock and focus files are written at most once per group commit and on clean close.
+
+### Readers
+
+- Sealed segments never change, so they are read freely.
+- An open segment is read up to its last record with a valid checksum.
+- Index, centroids and focus files are replaced atomically, so a reader sees the old or the new file, never a mix.
+
+### Atomic replace
+
+1. Write the new content to `tmp/<name>.<random>`.
+2. Fsync the file.
+3. Rename it over the final path (`tmp/` is inside the store, so both are on the same filesystem).
+4. Fsync `tmp/` and the folder of the final path.
+
+### Format versions
+
+- **Minor** versions (0.1 → 0.2) may only add: optional body tags, new parameters in `MANIFEST`, meanings for reserved fields where zero keeps the old behavior.
+- Anything else (a new record kind, a new critical tag, a changed field) is a **major** version.
+- A reader MUST read any minor version of its major version.
+- A writer MUST refuse to write to a store with a higher minor version than it knows, because compaction could drop optional data it doesn't understand.
+- A store is upgraded by rewriting `MANIFEST` with the new version after every file has been converted.
+
+## Decisions
+
+Every v0.1 decision is made. The last column says what the benchmarks must check before v1.0.
+
+| Decision | Choice (2026-11-23) | Check after benchmarks |
+| --- | --- | --- |
+| Name | Silt; magic bytes `SLT`; files `.silt` | Name and extension still free on package registries before public release |
+| Decay clock | Agent clock; an idle gap counts as at most 30 minutes | Is 30 minutes right? Does decay per active hour match real agent use? |
+| Importance | Header byte: 0 normal, 1 important, 2 critical; adds 0.5 per level to strength | Do important memories last long enough without crowding recall? Tune the 0.5 |
+| Durability | Writes grouped, fsync at most every 100 ms | Data lost in crash tests; write speed with and without grouping |
+| Embedding storage | float16 | Recall loss and space saved with int8 |
+| Helper model | Small local model by default; the agent's main model optional | Gist quality and surprise-check accuracy, local vs main model; cost per 1,000 memories |
+| Sharing | One store per agent | Whether shared stores are needed; trust rules for them in a later version |
+| Delete deadline | 24 hours | How long compaction really takes at 1M memories |
+| Keyword index | Required | How much exact-word search adds on LongMemEval and LoCoMo |
+| Platforms | Linux and macOS in v0.1; Windows later | Speed and crash safety on APFS vs ext4 |
+
+## Review findings (2026-11-23)
+
+A strict read of v0.1 found 6 problems that would break a store and 10 gaps. All 16 were fixed in the text above on the same day; the last column says how.
+
+### Would break
+
+| # | Problem | Where | Proposed fix |
+| --- | --- | --- | --- |
+| 1 | Crash recovery cannot redo an APPEND: the journal holds only the record's checksum, not its bytes | Journal | APPEND entries now carry the record's full bytes, and nothing is applied before COMMIT, so recovery can always redo or cleanly drop a change |
+| 2 | No way to find a memory by id. Delete, `links`, `sources` and boundary copies all need "which cluster holds memory X" | Layout, Delete | Add a rebuildable store-wide locator file: memory\_id → cluster numbers |
+| 3 | The fast surprise check misses contradictions. "Lives in Paris" and "lives in Berlin" have nearly the same embedding, so they pass as consistent | Rewrite on surprise | Use the fast path only for near-identical text; send everything else that carries new information to the judge |
+| 4 | Recall appends access records, but only the cluster's writer may append. Readers would block or break the one-writer rule | Recall, Locks | Recall hands access records to the cluster's writer through a queue; losing a few in a crash is allowed |
+| 5 | Boundary copies drift apart: a rewrite, fade, note or access in one cluster is not applied to the copy in the other | Write, Sleep | One cluster is the home; the other holds only a small pointer record, never a full copy |
+| 6 | Compaction drops access records, so access counts survive only in the index, which is not a source of truth | Sleep | When compacting, write the merged access state into the kept version's header |
+
+### Gaps
+
+| # | Gap | Proposed fix |
+| --- | --- | --- |
+| 7 | Level thresholds were set for wall-clock time. On the agent clock, "one week" is 168 active hours, so light users' memories would almost never fade | Recalibrate thresholds in active hours; set by benchmark |
+| 8 | A merged gist takes the lowest trust of its members, so user facts merged with web content become trust 0 and can be overwritten | Merge only memories of the same trust level |
+| 9 | Keyword search has no way to pick clusters; an exact word would need every index scanned | Add a store-wide term → cluster list |
+| 10 | Episodes are placed by meaning, so one session is scattered; replay in order is undefined | Add a session id to the header and a rebuildable session list |
+| 11 | Cache records are looked up by exact key (tool + arguments), but only meaning-based lookup exists | Add a key hash to cache records and to the locator |
+| 12 | Fetching an old version from the archive is undefined: no index, no operation | Add archive offsets to the locator and define a "recall detail" operation |
+| 13 | Changing the embedding model leaves the store half old, half new, and recall is undefined meanwhile | Build the new placement beside the old one, then switch in one journal transaction |
+| 14 | The judge model reads untrusted memory text and can be steered by it. Stores are also unencrypted on disk | State that judge input is data only and its verdict can never raise trust; make encryption at rest an explicit v0.2 item |
+| 15 | `focus` has no size limit or removal rule; pinned memories are lost from focus if the file is lost | Cap focus by size, remove by lowest strength, rebuild pinned entries from the indexes |
+| 16 | Wording conflicts: archive files are called append-only but Delete rewrites them; "moved to the archive" really means copied, then dropped at compaction; the `MANIFEST` checksum rule depends on JSON number formatting | Name Delete as the one exception to append-only; reword; checksum the raw bytes before the checksum line |
+
+### Second pass (2026-11-23)
+
+A full re-read after those fixes found 3 more problems that would break a store and 8 smaller ones. All are fixed above.
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 17 | Grouped writes not yet on disk could be lost in a crash, leaving a gap before a journaled record's offset | Fsync the open segments before COMMIT |
+| 18 | Two processes on one store would each keep their own in-RAM locator, clock and access queue | First fixed as one process at a time; changed the same day to one owner that writes and any number of guests that read directly and queue their writes. Ownership is an `OWNER` lock |
+| 19 | Tombstones carried agent-clock time, so the 24-hour delete deadline could not be checked | Tombstone time is wall-clock |
+| 20 | During a model change, writing to both placements gave a memory two homes | The old placement stays the only home until one final switch |
+| 21 | Split always made two clusters and ignored `target_records` | Split into as many clusters as the target needs |
+| 22 | Deleted bytes could survive in applied journal files, the indexes and the locator | Delete now clears all three |
+| 23 | Merged memories and rewritten versions had no stated starting strength, trust or importance | Both now stated |
+| 24 | Who writes the locator, clock and focus files was not stated | The store lock covers them |
+| 25 | Where keyword terms come from was not stated | From the `keywords` field, or a fixed splitting rule |
+| 26 | Helper-model calls could run while cluster locks were held | All content is prepared before any lock is taken |
+| 27 | Leftover wording from before the fixes (four record kinds, five operations, recall appending records, re-placing during sleep) | Reworded |
+
+### Found by the first benchmarks (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 28 | 4 bytes per record were outside every checksum. In pointer records they hold the home cluster number, so a flipped bit could silently send recall to the wrong folder. A damage test flipping every byte found it | Checksums now cover every byte except themselves; padding must be zero |
+| 29 | Reading 3 folders per recall found only 63–70% of the true top 10 on real sentences | Default raised to 12 folders (91%, about 19 ms in the Python prototype) |
+| 30 | On LoCoMo, exact-word search found 60% of answer turns in the top 10 against 38% for meaning search (word vectors); the spec had no rule for combining them | Recall fuses BM25 and meaning rankings with a per-store meaning\_weight, default 0.2 |
+| 31 | A boundary margin of 0.02 gave pointers to 32% of real memories for under 1 point of recall at equal reading | Margin lowered to 0.01; pointers may be dropped entirely if a real embedding model confirms the small gain |
+| 32 | Uneven folders (largest 5,057 at 1M) caused slow recalls | split\_at lowered from 2048 to 1024 |
