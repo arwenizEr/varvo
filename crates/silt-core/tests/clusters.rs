@@ -180,3 +180,20 @@ fn a_crash_anywhere_in_a_split_loses_nothing() {
     fs::remove_dir_all(&before_dir).unwrap();
     fs::remove_dir_all(&after).unwrap();
 }
+
+#[test]
+fn a_cluster_without_structure_is_not_moved_again_and_again() {
+    let root = scratch("no-structure");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 4);
+    let s = Store::create(&root, &m).unwrap();
+    for i in 0..50 {
+        s.write(&mem(&format!("same {i}"), [1.0, 0.0, 0.0, 0.0])).unwrap().1.wait().unwrap();
+    }
+    for _ in 0..3 {
+        s.sleep(&Truncate).unwrap();
+        assert_eq!(s.clusters().iter().map(|c| c.no).collect::<Vec<_>>(), vec![1], "identical vectors cannot be split");
+    }
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
