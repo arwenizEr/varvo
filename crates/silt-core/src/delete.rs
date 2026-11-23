@@ -17,7 +17,7 @@ impl Store {
     /// Deletes a memory: from now on it is never returned, and the next sleep removes every copy
     /// of its content, and of anything made from it, from the store's files.
     pub fn delete(&self, id: Id) -> Result<()> {
-        let Some((home, _, _)) = self.current(id)? else { return Err(Error::NotFound) };
+        let Some((home, e, _)) = self.current(id)? else { return Err(Error::NotFound) };
         let t = tombstone(id, self.agent_time());
         let mut waits = vec![self.append(home, t.clone())];
         let pointer = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.pointer).filter(|p| *p != 0 && *p != home);
@@ -25,7 +25,16 @@ impl Store {
             waits.push(self.append(p, t));
         }
         self.focus_remove(id);
-        waits.into_iter().try_for_each(|w| w.wait().map(|_| ()))
+        waits.into_iter().try_for_each(|w| w.wait().map(|_| ()))?;
+        // expired cache results are not purged, but a deleted one is
+        // shortcut: a crash before the next sleep forgets a deleted cache result's purge; it still
+        // leaves with its segment's next compaction.
+        if e.class == CLASS_CACHE {
+            if let Some(c) = self.inner.cluster(home).filter(|_| self.is_owner()) {
+                c.write().unwrap().doomed.insert(id);
+            }
+        }
+        Ok(())
     }
 }
 
