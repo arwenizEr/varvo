@@ -392,6 +392,7 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the 
 | COMMIT | 8 | none |
 | APPLIED | 9 | none |
 | DRAIN | 10 | Inbox id (the guest id, 16 bytes) and the offset `u64` this transaction applies it through. Redoing it does nothing; the REPLACE\_FILE of the `.mark` in the same transaction carries the offset |
+| SWITCH\_CLUSTERS | 11 | None. Moves `clusters.next/` into place by way of `clusters.old/` (SPEC #88) |
 
 ### Write order for one transaction
 
