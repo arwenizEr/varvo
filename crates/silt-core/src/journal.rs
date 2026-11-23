@@ -139,7 +139,7 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
 /// The open journal file and the current archive file. One lock covers both, so a transaction's
 /// journal entries and its archive block cannot interleave with another's.
 // shortcut: one archive file grows without limit; start a new one at seal_bytes once Delete
-// rewrites archives (Phase 9).
+// rewrites archives.
 pub(crate) struct Journal {
     root: PathBuf,
     store_id: Id,

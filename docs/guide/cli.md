@@ -1,0 +1,84 @@
+# Command line
+
+Silt is a library; it has no command-line tool of its own yet. These are the commands for building, testing and benchmarking it. Run them from the repository folder.
+
+## Build
+
+```bash
+cargo build --release
+```
+
+Builds the `silt-core` library. The Python binding is built separately (see below).
+
+## Tests
+
+```bash
+cargo test
+```
+
+Runs the format, store, recall, writer, journal, sleep and maintenance tests (about a minute).
+
+## Crash tests
+
+```bash
+cargo test --release --test crash -- --ignored
+```
+
+Kills a writing process at random 30 times per test, during writes, during rewrites and during sleep, and checks after every reopen that nothing acknowledged was lost or left half-done. Takes about a minute.
+
+## Tests on Linux from a Mac
+
+```bash
+colima start
+docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
+  -e CARGO_TARGET_DIR=/target -e TMPDIR=/work -w /src rust:1 \
+  sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
+colima stop
+```
+
+Runs every test, crash tests included, on Linux in Docker, with test files on an ext4 volume.
+
+## Python binding
+
+```bash
+(cd crates/silt-py && VIRTUAL_ENV=../../bench/.venv ../../bench/.venv/bin/maturin develop --release)
+```
+
+Builds and installs the `silt_memory` module into the benchmark environment. Setting up that environment: [`bench/README.md`](../../bench/README.md).
+
+## Benchmarks
+
+Each writes its result to `bench/results/<name>_<date>.json`, with the machine it ran on.
+
+### `fsync`: the cost of a durable write
+
+```bash
+python3 bench/run.py fsync 5
+```
+
+Writes per second with plain `fsync` and with `F_FULLFSYNC`, per write and grouped every 100 ms, 5 seconds per mode.
+
+### `writes`: write speed through the store
+
+```bash
+python3 bench/run.py writes 5
+```
+
+Writes per second and time to acknowledgment, for a durable sync per write and for group commits of 10 and 100 ms.
+
+### `recall`: finding the true nearest neighbours
+
+```bash
+bench/.venv/bin/python bench/run.py recall
+sudo -v && bench/.venv/bin/python bench/run.py recall --cold
+```
+
+Recall@10 against exact search and recall time, for 1 to 32 clusters read, on 221k real sentences embedded with bge-small-en-v1.5. `--cold` also empties the page cache before each of 30 queries (needs `sudo` in the same shell).
+
+### `locomo`: finding the turns that answer a question
+
+```bash
+bench/.venv/bin/python bench/run.py locomo
+```
+
+The share of answer turns found in the top 10 on LoCoMo, for keyword-only, meaning-only and fused ranking at every `meaning_weight` from 0 to 1.

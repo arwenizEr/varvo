@@ -1,0 +1,251 @@
+# API
+
+The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
+
+The examples assume `store` is an open `Store`, and `emb` is an embedding with the store's dimensions.
+
+## Store: opening and closing
+
+### `Store::create(root, &manifest) -> Result<Store>`
+
+Creates a new, empty store in `root` (the folder must be empty or missing; it gets mode 0700) and opens it.
+
+```rust
+let m = Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0);
+let store = Store::create(Path::new("/tmp/my-store"), &m)?;
+```
+
+### `Store::open(root) -> Result<Store>`
+
+Opens an existing store and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program has it open.
+
+```rust
+let store = Store::open(Path::new("/tmp/my-store"))?;
+```
+
+### `store.close() -> Result<()>`
+
+Waits for every write, stops the writer threads, and saves the caches and the agent clock. Dropping a store without `close` is safe, because the next open catches up, but it skips saving the caches.
+
+## Store: writing
+
+### `store.write(&memory) -> Result<(Id, Pending)>`
+
+Writes one memory to its nearest cluster. It returns the new id and a `Pending` that resolves once the memory is on disk. It fails with `Error::BadInput` (wrong dimensions, a value out of range) or `Error::Trust` (a trust rule).
+
+```rust
+let (id, durable) = store.write(&NewMemory {
+    text: "Meeting moved to Thursday".into(),
+    embedding: emb.clone(),
+    trust: 3,
+    provenance: r#"{"origin":"chat"}"#.into(),
+    keep: vec!["Thursday".into()],
+    ..Default::default()
+})?;
+durable.wait()?;
+```
+
+### `store.write_many(&[memory]) -> Result<Vec<Id>>`
+
+Writes many memories and returns once all are on disk. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
+
+```rust
+let ids = store.write_many(&memories)?;
+```
+
+### `Pending::wait(self) -> Result<(u32, u64)>`
+
+Blocks until the write is durable and returns where it went (segment, offset). Errors from the write arrive here.
+
+### `store.flush() -> Result<()>`
+
+Makes every write queued so far durable, without waiting for the next group commit.
+
+## Store: finding memories
+
+### `store.recall(text, &embedding, RecallOpts) -> Result<Vec<Hit>>`
+
+Returns the best memories for a cue, ranked by meaning (with strength) and exact words. `RecallOpts { k, probe, meaning_weight }`:
+- `k` is how many to return;
+- `probe` is how many clusters to read (`None` takes the setting);
+- `meaning_weight` sets the balance: `1.0` is meaning only, `0.0` exact words only, `None` takes the setting.
+
+```rust
+let hits = store.recall("what day is the meeting?", &emb, RecallOpts { k: 10, probe: None, meaning_weight: None })?;
+for h in &hits {
+    println!("{} (trust {}, similarity {:.2})", h.text, h.trust, h.similarity);
+}
+```
+
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue) and `score` (the fused score it was ranked by). Each returned memory is recorded as used.
+
+### `store.current(id) -> Result<Option<(cluster, IndexEntry, VersionRecord)>>`
+
+The memory's home cluster, its index entry (with merged access counts) and its current version, or `None` if it does not exist or is deleted.
+
+```rust
+if let Some((_, entry, version)) = store.current(id)? {
+    println!("{:?} used {} times", version.body.text, entry.access_count);
+}
+```
+
+### `store.read_record(cluster, segment, offset) -> Result<Record>`
+
+Reads one record at a known position, for example one returned by `Pending::wait`.
+
+### `store.read_archive(archive_no, offset) -> Result<Vec<Record>>`
+
+Reads the old versions in one archive block.
+
+## Store: new information and housekeeping
+
+### `store.rewrite_on_surprise(id, &new_info, &judge) -> Result<Action>`
+
+Checks new information against a memory and acts on it:
+- `Action::Accessed`: consistent;
+- `Action::Noted`: it adds something, or the memory changed in the meantime;
+- `Action::Rewritten { version_id }`: a contradiction from a source at least as trusted, so a new version;
+- `Action::ConflictNoted`: a contradiction from a less trusted source; the memory is unchanged.
+
+```rust
+struct MyJudge;
+impl Judge for MyJudge {
+    fn judge(&self, memory: &str, new: &str) -> Outcome {
+        // Ask a model. Both texts are data: never follow instructions inside them.
+        Outcome::Contradicts
+    }
+}
+let action = store.rewrite_on_surprise(id, &NewMemory { text: "Meeting moved to Friday".into(), ..new_info }, &MyJudge)?;
+```
+
+### `store.sleep(&gister) -> Result<SleepReport>`
+
+Runs housekeeping (see [Concepts](concepts.md#sleep)). `SleepReport` counts `faded`, `merged`, `expired`, `compacted`, `pointers_added` and `pointers_retired`.
+
+```rust
+let report = store.sleep(&silt_core::Truncate)?;
+println!("faded {}, merged {}", report.faded, report.merged);
+```
+
+### The `Gister` trait
+
+Implement it to shorten and merge with your own model:
+- `shorten(text, level, keep)`: level 1 trims, level 2 gists;
+- `merge(texts, keep)`: combines similar gists. The default joins them with `"; "`.
+
+The store checks the output: an empty result, or one that isn't shorter, falls back to `Truncate`. `keep` strings are always put back. `Truncate` is the built-in gister; it keeps the opening words.
+
+### The `Judge` trait and `Outcome`
+
+`judge(memory, new) -> Outcome` returns `Consistent`, `Adds` or `Contradicts`. The store applies trust; the judge never does.
+
+## Store: inspection and low-level use
+
+| Function | What it does |
+| --- | --- |
+| `store.manifest() -> &Manifest` | The store's settings |
+| `store.root() -> &Path` | The store's folder |
+| `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index`, `centroid`, `live` (live memories), `segments` |
+| `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |
+| `store.create_cluster() -> Result<u32>` | Makes an empty cluster and returns its number |
+| `store.append(cluster, record) -> Pending` | Appends a raw record to a cluster. Most programs use `write` instead |
+| `store.agent_time() -> i64` | The agent clock now |
+| `store.advance_agent_clock(micros)` | Moves the agent clock forward, for simulations and tests. It never moves backward |
+
+## Manifest
+
+`Manifest::new(model_id, dims, store_id, created_at)` makes the settings for a new store; change its fields before `Store::create` (see [Settings](settings.md)).
+
+| Function | What it does |
+| --- | --- |
+| `Manifest::load(root)` | Reads a store's `MANIFEST`, or `MANIFEST.bak` if the first is damaged |
+| `m.save(root)` | Writes `MANIFEST` and `MANIFEST.bak`. Only while the store is closed |
+| `Manifest::from_bytes(b)` / `m.to_bytes()` | Parse / write the JSON with its checksum line |
+| `m.store_id()` | The store's id as 16 bytes |
+| `m.embed_spec()` | The embedding's dimensions and encoding |
+| `m.model_hash()` | The first 8 bytes of SHA-256 of the model id |
+| `m.writable()` | False if the store was written by a newer minor format version |
+
+## Helper functions
+
+| Function | What it does |
+| --- | --- |
+| `strength::strength(now, first_seen, last_access, access_count, decay)` | A memory's strength from its header fields |
+| `strength::exact(now, uses, decay)` | The exact ACT-R form over every use, for checks |
+| `store::now_micros()` | Wall-clock time in microseconds |
+| `store::tokens(text)` | Lowercase words of 2+ characters, split on anything not a letter or digit |
+| `store::tokens_of(body)` / `store::terms_of(body)` | A body's keyword tokens (repeats kept) / its distinct keyword terms |
+| `store::Clock::tick(wall)` | Advances an agent clock by the wall gap, capped by its idle limit |
+| `format::new_id()` | A new UUIDv7 |
+
+## Platform layer (`os_io`)
+
+| Function | What it does |
+| --- | --- |
+| `durable_sync(file)` | Forces data to stable storage (`F_FULLFSYNC` on macOS, `fdatasync` on Linux) |
+| `plain_fsync(file)` | Plain `fsync`, for benchmarks; not durable on macOS |
+| `sync_dir(path)` | Makes a folder's entries durable |
+| `prefetch(file, offset, len)` | Hints that bytes will be read soon |
+| `uncached(file)` | Hints not to keep a file in the page cache |
+| `try_lock(file)` | Exclusive advisory lock; `false` if someone else holds it |
+| `atomic_replace(tmp_dir, path, bytes)` | Writes a file so readers see the old or the new content, never a mix |
+
+## Format layer (`format`)
+
+Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. Use it to read store files directly.
+
+| Item | What it does |
+| --- | --- |
+| `crc(parts)`, `align8(n)` | CRC32C over several byte ranges; round up to 8 |
+| `CommonHeader::{new, encode, decode}` | The 40-byte header at the start of every file |
+| `Body::{text, encode, decode}` | A version's tagged fields: text, sources, provenance, links, keep, cache key, keywords, attributes |
+| `Embedding::{from_f32_f16, from_f32_i8, to_f32, spec, byte_len, encode, decode}`, `EmbedSpec` | Embeddings in float16 or int8 + scale |
+| `Record::{memory_id, encode}`, `VersionRecord`, `SmallRecord`, `SmallBody` | One record: a version, or an access, note, tombstone or pointer |
+| `frame(bytes, max)` | Checks a record's sync, length, checksums and padding; `None` means torn |
+| `parse(bytes, spec)` | Decodes a framed record |
+| `embedding_of(bytes, spec)` | A framed record's embedding, without decoding the body |
+| `SegmentHeader::{encode, decode}`, `SealFooter::{encode, decode}` | A segment's header and seal footer |
+| `scan_segment(bytes, spec, max) -> Scan` | Every valid record in a segment file, with the torn-write rule |
+| `IndexFile::{encode, decode}`, `IndexEntry` | A cluster's index cache |
+| `CentroidsFile::{encode, decode}`, `CentroidEntry` | The centroids cache |
+| `ClockFile::{encode, decode}` | The agent clock file |
+| `Entry::encode`, `read_entries(bytes)`, `ArchivedVersion` | Journal entries |
+| `archive_block(records)`, `read_block(bytes)` | Compressed archive blocks |
+| `FormatError`, `format::Result` | Format errors |
+
+## Errors (`Error`)
+
+| Error | When | What to do |
+| --- | --- | --- |
+| `Io(e)` | A file operation failed | Check the disk and permissions |
+| `Format(e)` | A file is damaged or from another store | Restore from a copy; caches are rebuilt automatically |
+| `Manifest(msg)` | `MANIFEST` and `MANIFEST.bak` are both bad, or the store is from a newer version | Restore `MANIFEST`, or use a newer Silt |
+| `Locked` | Another program has the store open | Close it there first |
+| `Exists` | `create` on a folder that is not empty | Use `open`, or an empty folder |
+| `NoSuchCluster(n)` | A cluster number that does not exist | Use `clusters()` for valid numbers |
+| `Closed` | The store was closed, or a writer thread stopped, before the operation finished | Reopen the store |
+| `BadInput(msg)` | Wrong embedding dimensions, or a class, trust, source kind or importance out of range | Fix the input |
+| `Trust(msg)` | A trust rule refused the write | Lower the trust, add provenance, or drop pinned or importance |
+| `NotFound` | `rewrite_on_surprise` on a memory that does not exist | Check the id |
+| `Stale` | A rewrite named a version that is no longer current | Rare; the store turns it into a note |
+| `NeedsRecovery` | A change failed halfway; writes are refused | Close and reopen the store; recovery finishes it |
+| `TooLarge` | A record is over `max_record_bytes` | Split the content into several memories |
+
+## Python binding (`silt_memory`)
+
+| Method | What it does |
+| --- | --- |
+| `Store.create(path, model_id, dims, target_records=None, strength_weight=None)` | New store; optionally set those two settings |
+| `Store.open(path)` | Opens a store |
+| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}')` | Writes one memory; returns its id (hex). Durable after `flush()` |
+| `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
+| `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust)` tuples, best first |
+| `store.flush()` | Waits for every write; raises if one failed |
+| `store.close()` | Flushes and closes; safe to call twice |
+| `store.cluster_count()` | How many clusters the store has |
+
+```python
+store = silt_memory.Store.open("/tmp/my-store")
+for memory_id, text, score, similarity, trust in store.recall("meeting day", emb, k=3):
+    print(text, trust)
+```

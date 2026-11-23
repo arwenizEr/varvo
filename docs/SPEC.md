@@ -750,7 +750,7 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 40 | The index and centroids files had no checksum, and the index's keyword section had no byte layout | Both end with a CRC32C of the whole file; the keyword section is laid out byte by byte; the index header is reordered so the u64 is 8-byte aligned |
 | 41 | How access records and new versions combine into an index entry was undefined, so a rewrite that copied the access state into its header would count it twice | A version keeps the entry's access state if the entry's count is higher; otherwise its header replaces it |
 
-### Found by the Phase 3 benchmarks (2026-11-23)
+### Found by the recall benchmarks with a modern embedding model (2026-11-23)
 
 | # | Problem | Fix |
 | --- | --- | --- |

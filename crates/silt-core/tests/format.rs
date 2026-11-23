@@ -1,4 +1,4 @@
-//! Phase 1 exit tests (docs/PLAN.md): every record kind round-trips, every single-byte
+//! Format tests: every record kind round-trips, every single-byte
 //! flip is detected, and cutting a segment at any offset keeps exactly the records before it.
 
 use silt_core::format::*;

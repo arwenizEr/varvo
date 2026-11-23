@@ -1,4 +1,4 @@
-//! Phase 2 tests (docs/PLAN.md): MANIFEST, segments and sealing, recovery, and the exit test:
+//! Store tests: MANIFEST, segments and sealing, recovery, and the rebuild test:
 //! delete every index and centroid file, reopen, and get the same store.
 
 use silt_core::format::*;

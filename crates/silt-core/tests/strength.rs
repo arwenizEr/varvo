@@ -1,4 +1,4 @@
-//! Phase 6: the stored-form strength against the exact ACT-R form (SPEC "Strength model",
+//! The stored-form strength against the exact ACT-R form (SPEC "Strength model",
 //! "Accuracy check").
 
 use silt_core::strength::{exact, strength};

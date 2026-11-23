@@ -20,11 +20,11 @@ Four ideas make it different:
 | Write and recall: k-means placement, parallel reads, BM25 + meaning fusion | Done |
 | Shard writers, group commit, agent clock | Done |
 | Journal, archive, rewrite on surprise, trust rules | Done |
-| Sleep: strength, fading, cache expiry, compaction, pointer repair, cluster split and merge | Done |
-| Sleep: merging old gists; growing a store by splitting alone | In progress |
-| Locator, guests (several programs), delete, model change | Planned |
+| Sleep: strength, fading, merging old gists, cache expiry, compaction, pointer repair, cluster split and merge | Done |
+| Sleep at scale: growing a store by splitting alone, disk use over a long run | In progress |
+| Store-wide locator, focus, several programs on one store, delete, embedding model change | Planned |
 
-The build order and each phase's exit test are in [`docs/PLAN.md`](docs/PLAN.md).
+How to use it: the [user guide](docs/guide/README.md).
 
 ## Numbers so far
 
@@ -50,7 +50,7 @@ cargo test --release --test crash -- --ignored  # kill -9 crash tests (about 30 
 
 On Linux the same commands work. From a Mac, the tests can run on Linux through Docker; see the commands in [`CLAUDE.md`](CLAUDE.md).
 
-The Python binding (`crates/silt-py`, module `silt_memory`) is used for the benchmarks. Its setup is in [`bench/README.md`](bench/README.md).
+The Python binding (`crates/silt-py`, module `silt_memory`) is used for the benchmarks. Its setup is in [`bench/README.md`](bench/README.md); every command is in [`docs/guide/cli.md`](docs/guide/cli.md).
 
 ## Use from Rust
 
@@ -82,7 +82,7 @@ Embeddings and summaries come from models you choose; Silt records which one pla
 | `bench/` | Benchmark scripts and results |
 | `docs/SPEC.md` | The format specification: byte layouts, operations, trust rules. The source of truth |
 | `docs/ARCHITECTURE.md` | How the implementation is put together |
-| `docs/PLAN.md` | Build order, with an exit test per phase |
+| `docs/guide/` | The user guide: quickstart, concepts, API, command line, settings |
 | `docs/BENCHMARKS.md` | Measured results |
 
 ## License

@@ -1,4 +1,4 @@
-//! Phase 6a: sleep fades weak memories, keeps keep-strings, expires caches; strength in recall.
+//! Sleep fades weak memories, keeps keep-strings, expires caches; strength in recall.
 
 use silt_core::format::*;
 use silt_core::{Manifest, NewMemory, RecallOpts, Store, Truncate};

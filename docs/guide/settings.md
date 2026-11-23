@@ -1,0 +1,85 @@
+# Settings
+
+Every setting lives in the store's `MANIFEST`, a JSON file with a checksum on its last line, with a copy in `MANIFEST.bak`. Values marked *provisional* are starting points that benchmarks may still change.
+
+## Changing settings
+
+For a new store, change the fields before creating it:
+
+```rust
+let mut m = Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0);
+m.clusters.probe = 32;                 // read more clusters per recall
+m.durability.group_commit_ms = 10;     // acknowledge writes sooner
+let store = Store::create(path, &m)?;
+```
+
+For an existing store, change them while the store is closed:
+
+```rust
+let mut m = Manifest::load(path).map_err(silt_core::Error::Manifest)?;
+m.recall.meaning_weight = 0.5;
+m.save(path)?;
+```
+
+Don't change `embedding` or `store_id` this way: memories were placed with that model.
+
+## Identity
+
+| Setting | Meaning |
+| --- | --- |
+| `format`, `format_major`, `format_minor` | `silt`, 0, 1. A store from a newer minor version opens for reading, but is refused for writing |
+| `store_id` | The store's UUID; every file carries it, and a file from another store is refused |
+| `created_at` | When the store was made, in microseconds |
+| `embedding.model_id` | The model whose vectors place memories |
+| `embedding.dims` | Embedding dimensions; every write must match |
+| `embedding.encoding` | `float16` (default) or `int8` |
+| `embedding.metric` | `cosine` |
+| `checksum` | CRC32C of everything before its line; written by `save` |
+
+## Clusters
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `clusters.target_records` | 512 *(provisional)* | Cluster size that bulk loads and splits aim for |
+| `clusters.split_at` | 1024 *(provisional)* | Sleep splits a cluster with more live memories than this |
+| `clusters.merge_below` | 64 *(provisional)* | Sleep merges a cluster with fewer into its nearest neighbour |
+| `clusters.probe` | 24 *(provisional)* | Clusters read per recall. More finds more and takes longer: 12 found 84% of the true top 10 on real sentences, 24 found 91%, 32 found 94% |
+| `clusters.boundary_margin` | 0.01 *(provisional)* | A memory also gets a pointer in its second-nearest cluster if that cluster's similarity is within this of the nearest |
+| `clusters.next_no` | 1 | The lowest cluster number never used; written by the store, not by you |
+
+## Recall
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `recall.meaning_weight` | 0.7 *(provisional)* | Balance of meaning against exact words: 1 is meaning only, 0 is words only. Depends on the embedding model |
+| `recall.strength_weight` | 0.3 *(provisional)* | How much a memory's strength adds to its meaning score; 0 ranks by similarity alone |
+| `recall.strength_offset` | 5.5 *(provisional)* | Shifts strength before it is squashed into 0–1 |
+
+## Files
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `segments.seal_bytes` | 8 MiB | A segment file is closed and a new one started at this size; journal files roll over at it too |
+| `segments.max_record_bytes` | 1 MiB | The largest record; bigger writes fail with `TooLarge` |
+| `segments.compact_below` | 0.5 *(provisional)* | Sleep compacts a closed segment when less than this share of it is current |
+
+## Strength and fading
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `strength.decay` | 0.5 | ACT-R decay: how fast unused memories weaken |
+| `strength.clock` | `agent` | Decay runs on the agent clock, which moves only while the store is used |
+| `strength.idle_cap_seconds` | 1800 *(provisional)* | The most one idle gap adds to the agent clock |
+| `strength.level_thresholds` | −5.1, −5.9, −6.6 *(provisional)* | Below these a memory fades to level 1 (trimmed) and 2 (gist), and becomes a merge candidate (3). Used once, a memory reaches them after about 8, 40 and 160 active hours |
+| `strength.importance_boost` | 0.5 *(provisional)* | Added to strength per importance level, so important memories stay detailed longer |
+| `sleep.merge_similarity` | 0.85 *(provisional)* | Cosine above which two old gists of the same trust are merged |
+
+## Other
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `surprise.fast_threshold` | 0.02 *(provisional)* | Cosine distance below which new information counts as a near-copy, without asking the judge |
+| `cache.default_ttl_seconds` | 604800 (7 days) | Lifetime of `cache` memories, on the wall clock |
+| `durability.group_commit_ms` | 100 | Writes are synced and acknowledged at most this often. 0 syncs each write, which is much slower on macOS |
+| `helper_model.default` | `local` | Recorded for helper models; not used by the code yet (you pass the helper to `sleep`) |
+| `focus.max_entries` | 64 | Size of the working-memory list; not used yet |

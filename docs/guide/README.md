@@ -1,0 +1,13 @@
+# Silt user guide
+
+Silt is a memory library for AI agents. It stores what an agent learns in ordinary files, finds it again by meaning and by exact words, lets old details fade into short summaries, and never loses anything without saying so.
+
+| Page | What it covers |
+| --- | --- |
+| [Quickstart](quickstart.md) | Build Silt, store a memory, find it again (Rust and Python) |
+| [Concepts](concepts.md) | Memories, versions, trust, clusters, recall, sleep, the agent clock, crash safety |
+| [API](api.md) | Every public type and function, with examples, and every error |
+| [Command line](cli.md) | The commands you can run: build, tests, crash tests, benchmarks |
+| [Settings](settings.md) | Every setting in a store's `MANIFEST`, its default, and when to change it |
+
+Silt is in early development. The file format is a draft and will change between versions.

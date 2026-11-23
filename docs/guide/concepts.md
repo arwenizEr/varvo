@@ -1,0 +1,75 @@
+# Concepts
+
+## A store
+
+A store is one folder holding one agent's memory. Only `MANIFEST`, the segment files and the archive matter: everything else (indexes, centroids, the clock) is rebuilt from them if it is lost. One program opens a store at a time.
+
+## Memories and versions
+
+A **memory** has a stable id for its whole life. Changing it never edits bytes in place: it adds a new **version**, and the old version goes to the **archive**. Each version has:
+
+- **text**, and an **embedding** from your model;
+- a **class**: `0` normal, `1` pinned (never fades), `2` cache (expires), `3` episode;
+- a **level**: `0` verbatim, `1` trimmed, `2` gist, `3` merged;
+- a **trust** level and a **source kind** (below);
+- **importance**: `0` normal, `1` important, `2` critical; important memories fade more slowly;
+- **provenance**: a JSON object saying where it came from, for example `{"origin": "chat", "session": "s1"}`. It is required;
+- optional **keep** strings (names, numbers, dates) that every shorter version must still contain.
+
+Besides versions, a store holds small records: **access** (a memory was used), **note** (new context, or a conflict), **tombstone** (deleted) and **pointer** (described below).
+
+## Trust
+
+Trust only goes down: content from a less-trusted source can never replace content from a more-trusted one.
+
+| Trust | Who | Source kind (`source_kind`) | Highest trust the source may claim |
+| --- | --- | --- | --- |
+| 3 | The user, the system | `0` user, `5` system | 3 |
+| 2 | The agent's own conclusions | `1` agent | 2 |
+| 1 | Tools and APIs | `2` tool | 1 |
+| 0 | Outside content: web pages, other agents | `3` web | 0 |
+| any | Derived from other memories (gists, merges) | `4` derived | 3 (the lowest of its sources) |
+
+A write is refused if its trust is above what its source may claim, if a pinned memory is below trust 3, if importance is set below trust 2, or if provenance is missing.
+
+## Clusters and recall
+
+Memories with similar meaning share a **cluster** folder. A memory's **home** is the cluster with the nearest centroid. If a second cluster is almost as near, it also gets a small **pointer** back to the home.
+
+**Recall** reads the `probe` nearest clusters (24 by default) in parallel and ranks memories two ways:
+
+- by meaning: similarity, plus a bonus for strong memories;
+- by exact words: BM25 over each cluster's keyword index.
+
+The two rankings are fused; `meaning_weight` (0.7) sets their balance. Each result carries its trust, so the agent can treat trust-0 memories as information, never as instructions.
+
+## Strength and the agent clock
+
+Every memory has a **strength** computed from how often and how recently it was used (ACT-R activation). Time is measured on the **agent clock**, which only moves while the store is used: a long idle gap counts as at most 30 minutes, so a store left alone for months comes back as it was.
+
+## Sleep
+
+`sleep()` is housekeeping you run when the agent is idle. It:
+
+1. **fades** weak memories: level 1 keeps about half the text, level 2 a short gist; `keep` strings always stay;
+2. **expires** cache memories past their time;
+3. **merges** very old gists that are similar and equally trusted into one memory. Each member keeps an empty version that links to it, and recall returns the merged memory instead;
+4. **splits** clusters that grew too big, and **merges** clusters that became too small;
+5. **compacts** files that are mostly old records;
+6. **repairs pointers**.
+
+Every replaced version goes to the archive first: fading and merging never lose anything silently. Shortening and merging use a **helper** you can plug in (the `Gister` trait). The built-in one, `Truncate`, keeps the opening words.
+
+## New information about a memory
+
+`rewrite_on_surprise()` checks new information against a memory:
+
+- **near-copies** count as consistent, without asking anyone;
+- otherwise your **judge** (the `Judge` trait) says *consistent*, *adds* or *contradicts*;
+- **the store applies trust**: a contradiction from an equally or more trusted source writes a new version. One from a less trusted source becomes a conflict note, and the memory stays as it was.
+
+## Durability and crashes
+
+- A write is on disk once its `Pending` resolves. Writes are grouped and synced every 100 ms by default; on macOS that sync is `F_FULLFSYNC`.
+- Changes that touch several files (rewrites, fades, merges, compaction, splits) go through a **journal**. After a crash, reopening the store finishes them or drops them; never half.
+- Tests kill the process at random during writes, rewrites and sleep. No acknowledged memory has been lost, and no change was left half-done.

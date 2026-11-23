@@ -1,36 +1,37 @@
 # Silt Architecture
 
-How to build an implementation of `SPEC.md`. The spec says *what* is on disk and *what* each operation must do. This file says *how* the program is put together. If they disagree, the spec wins.
+How the implementation of `SPEC.md` is put together. The spec says *what* is on disk and *what* each operation must do. This file says *how* the program does it. If they disagree, the spec wins.
+
+Parts marked **(not built yet)** are designed but not in the code.
 
 ## The big picture
 
 ```
             agent / app
-                 │  write, recall, detail, cache_get, replay, delete
+                 │  write, recall, rewrite_on_surprise, sleep
                  ▼
  ┌──────────────── Store (library, in the agent's process) ─────────────────┐
- │  API layer ── trust checks, class rules, input limits                    │
+ │  API layer ── input limits, trust rules, class rules                     │
  │      │                                                                   │
- │  Embedder (pluggable)        Helper model (pluggable: gist, judge)       │
+ │  Embedder (yours)            Helper models (yours: Gister, Judge)        │
  │      │                                                                   │
- │  Router ── centroids in RAM ── locator (ids, words, cache keys, sessions)│
+ │  Router ── centroids in RAM                                              │
  │      │                                                                   │
- │  Cluster writers (one thread per shard of clusters)                      │
- │      │   append records, group commit, access queue                      │
- │  Recall engine ── parallel sequential reads, BM25, fusion, scoring       │
- │  Journal ── multi-file changes (rewrite, split, merge, delete, drain)    │
- │  Sleep worker ── fade, merge, expire, split, compact, repair pointers    │
- │  Inbox drainer ── applies guests' queued writes every group commit       │
+ │  Shard writers (one thread per shard of clusters)                        │
+ │      │   append records, group commit, access records                    │
+ │  Recall engine ── parallel sequential reads, strength, BM25, fusion      │
+ │  Journal + archive ── rewrites, fades, merges, compaction, split, merge  │
+ │  Sleep ── fade, merge, expire, split, merge clusters, compact, pointers  │
  │  Platform layer ── F_FULLFSYNC / fdatasync, F_RDADVISE / fadvise, flock  │
  └──────────────────────────────────────────────────────────────────────────┘
                  │
                  ▼
-   <store>/  MANIFEST  centroids.silt  locator.silt  focus.silt  clock.silt
+   <store>/  MANIFEST(.bak)  centroids.silt  clock.silt  LOCK
              clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt
-             journal/  archive/  inbox/  tmp/
+             journal/  archive/  tmp/
 ```
 
-Silt is a **library**, not a server. It runs inside the agent's process. Other programs on the same machine open the same store as **guests** (see "Several programs").
+Silt is a **library**, not a server. It runs inside the agent's process. The caller supplies embeddings, and optionally helper models for shortening, merging and judging.
 
 ## Components
 
@@ -38,108 +39,126 @@ Silt is a **library**, not a server. It runs inside the agent's process. Other p
 
 Pure functions, no I/O. They encode and decode every byte layout in the spec.
 
-- Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, index/centroids/focus/clock/locator/journal/inbox/archive files.
+- Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, embeddings (float16, int8 + scale).
+- Segment header and seal footer; index, centroids and clock files; journal entries; archive blocks (zstd).
 - CRC32C over the exact byte ranges in the spec. Padding must be zero.
-- `scan_segment(bytes)` returns valid records, stopping at the first torn or bad record (the torn-write rule).
-- Unknown optional tags (≥ 0x4000) are kept and skipped. Unknown critical tags (< 0x4000) make the record unreadable.
+- `scan_segment` returns the valid records and stops at the first torn record (the torn-write rule). A record whose checksums pass but whose content is invalid makes the segment unreadable instead, so nothing is cut away silently.
+- Unknown optional body tags (≥ 0x4000) are kept. Unknown critical tags (< 0x4000) make the record unreadable.
 
-This layer is the easiest to test and the most important to get right. Build it first.
-
-### 2. Platform layer (`os_io/`)
+### 2. Platform layer (`os_io`)
 
 The only code that makes system calls that differ between macOS and Linux.
 
 | Function | macOS | Linux |
 | --- | --- | --- |
-| `durable_sync(fd)` | `fcntl(F_FULLFSYNC)` | `fdatasync` |
+| `durable_sync(file)` | `fcntl(F_FULLFSYNC)` | `fdatasync` |
 | `sync_dir(path)` | open dir + `F_FULLFSYNC` | open dir + `fsync` |
-| `prefetch(fd, off, len)` | `F_RDADVISE` | `posix_fadvise(WILLNEED)` |
-| `uncached(fd)` | `F_NOCACHE` | `posix_fadvise(DONTNEED)` |
-| `lock_exclusive / try_lock` | `flock` | `flock` |
-| `atomic_replace(tmp, final)` | write, sync, `rename`, sync both dirs | same |
+| `prefetch(file, off, len)` | `F_RDADVISE` | `posix_fadvise(WILLNEED)` |
+| `uncached(file)` | `F_NOCACHE` | `posix_fadvise(DONTNEED)` |
+| `try_lock(file)` | `flock` | `flock` |
+| `atomic_replace(tmp_dir, final, bytes)` | write, sync, `rename`, sync both dirs | same |
 
-**Note on macOS:** `F_FULLFSYNC` is much slower than `fsync` because it flushes the drive's own cache. That is why group commit is the default. Measuring it is Phase 2 of the plan.
+`F_FULLFSYNC` flushes the drive's own cache and is much slower than `fsync` (293 against 34,611 writes/s per write on an M1). That is why writes are grouped; see BENCHMARKS.md.
 
-### 3. Store files and recovery (`store/`)
+### 3. Store files and recovery (`store`, `journal`)
 
-- **Open:** read and check `MANIFEST` (fall back to `MANIFEST.bak`), clean `tmp/`, replay the journal, recover each cluster's open segment, load centroids and the locator (rebuild either if missing or bad), load the clock.
-- **Cluster:** owns its folder, its `LOCK`, one open segment and its index. It appends records with `pwrite` at the end, and seals at `seal_bytes`.
-- **Rebuilds:** index from segments, centroids from headers, locator from indexes and archive. Write these first. They are also the repair tools.
+Opening a store, in order:
+
+1. Take `<store>/LOCK` (one writing program at a time).
+2. Read `MANIFEST`, falling back to `MANIFEST.bak` and repairing whichever is bad.
+3. Replay the journal: redo committed transactions that were not applied, delete what uncommitted ones created, then delete the journal files.
+4. Clean `tmp/`.
+5. Open each cluster: cut a torn tail off its open segment; load its index, catch it up from the segments, or rebuild it if it is missing, damaged, ahead of the data, or points into a retired segment.
+6. Load the centroids (rebuilt if missing) and the agent clock (restarted from the newest record if lost).
+7. Find the archive's valid end; start one writer thread per shard.
+
+Indexes, centroids and the clock are caches. They are written by atomic replace at the end of each sleep and on close.
 
 ### 4. Router
 
-- **Centroids** for all clusters live in RAM: a dense `f32` matrix, a few MB even at 1M memories.
-- **Write routing:** nearest centroid = home. If the second-nearest is within `boundary_margin` (0.01), also write a pointer there.
-- **Recall routing:** the top `probe` (24) centroids, plus the clusters the locator lists for exact terms in the cue (names, numbers, codes).
-- The centroid of a cluster is updated in RAM as a running mean on every write and saved during sleep.
+- Each cluster keeps its centroid in RAM as a running mean of its live memories.
+- **Write routing:** the nearest centroid is the memory's home. If the second nearest is within `boundary_margin`, a small pointer record goes there too.
+- **Bulk load:** `write_many` into an empty store first splits the memories into clusters of about `target_records` by spherical k-means.
+- **Recall routing:** the `probe` nearest centroids (24 by default).
+- The next cluster number never goes below `MANIFEST`'s `clusters.next_no`, so a retired number is never handed out again.
 
 ### 5. Writers and group commit
 
-- **Thread per shard.** Clusters are split into N shards (N = CPU cores, default). Each shard thread owns its clusters' locks and open segments, so no two threads write one cluster. This is the spec's "one writer per cluster".
-- Writes go to the owning shard's queue. The shard appends at once, so readers can see the record. It acknowledges after the next group commit (every `group_commit_ms` = 100 ms): one `durable_sync` per dirty segment, then all waiting callers return.
-- **Access records** from recalls go into the same queues. They are not waited on, and losing them in a crash is allowed, so they never start a group commit of their own: they become durable with the next acknowledged write to their cluster, or at a flush.
-- The agent never blocks on a fsync unless it asks for a durable write. Then it waits at most about 100 ms.
+- **Thread per shard.** Cluster `n` belongs to shard `n % cores`. Only that thread appends to the cluster: the spec's "one writer per cluster".
+- `Store::append` and `Store::write` queue a record and return a `Pending`. The shard appends at once, so readers can see the record, and resolves the `Pending` after the next group commit (every `group_commit_ms`, 100 ms by default): one `durable_sync` per dirty segment.
+- New segments and seal footers are made durable outside the cluster's lock, so a reader never waits for a writer's fsync.
+- **Access records** from recall are queued and never waited on. Losing them in a crash is allowed, so they don't start a group commit of their own. They become durable with the next acknowledged write to their cluster, or at a flush.
+- If a committed transaction fails to apply, the store refuses every further write until it is reopened and recovery has finished it.
 
 ### 6. Recall engine
 
-1. Embed the cue (caller-supplied embedder).
-2. The router picks clusters.
-3. Read each chosen cluster's live segments **in parallel, one sequential `pread` each**. Use only the embeddings at first: the index gives record offsets, so bodies are read only for the final top K.
-4. Follow matching pointers to their home records.
-5. **Meaning ranking:** score = cosine + 0.3 × σ(Bₑ + 5.5).
-6. **Keyword ranking:** BM25 over the per-cluster term lists for the same clusters, plus locator hits.
-7. **Fuse** with weighted reciprocal rank fusion: `meaning_weight` (0.7 default) for meaning, the rest for keywords. On LoCoMo with bge-small, fusion found 62% of answer turns, against 52% for BM25 and 59% for meaning alone.
-8. Return the top K with trust levels. Queue access records, update `focus`, and send a prefetch hint for the next clusters.
+1. The router picks the `probe` nearest clusters.
+2. Each cluster is read in parallel: its index is copied under a short read lock, then its segments are read without it.
+3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
+4. **Keyword ranking:** BM25 over the clusters' keyword indexes.
+5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
+6. A memory merged into another (level 3, empty text, a link) is replaced by the merged memory; each memory appears once.
+7. One access record is queued per returned memory.
 
-Recall never writes to a segment and never takes a file lock. It copies each cluster's index data under a short in-RAM read lock and reads files without it; writers never fsync while holding that lock.
+If compaction or a split retired a segment or cluster after the copy, the reader copies the index again, or skips a cluster that no longer exists.
 
-### 7. Journal
+*(not built yet)* Exact terms adding clusters through a store-wide locator; `focus`; prefetch hints for the next clusters.
 
-Write-ahead log for anything touching more than one file: a contradicting rewrite (new version + archive), splits, merges, compaction, delete, guest drains, model change.
+### 7. Journal and archive
 
-- Entries carry the full bytes they will append (APPEND), or the file they replace (REPLACE_FILE), and end with COMMIT.
-- Order: write the entries → durable_sync the journal → apply → mark applied.
-- On open, committed but unapplied transactions are re-applied (all steps are idempotent). Uncommitted ones are dropped.
-- A rewrite runs as a job on its cluster's shard thread, so no other append can take the journaled offset. One store-wide lock covers the journal and the archive for the length of a transaction; rewrites are rare, so they simply queue behind each other.
+A write-ahead log for any change that touches more than one file: rewrites, fades, merges, compaction, cluster splits and merges.
+
+- Order: sync the open segments involved → BEGIN, the steps, COMMIT → sync the journal → apply → sync → APPLIED. Inputs (for example record sizes) are checked before COMMIT.
+- APPEND entries carry the record's full bytes; ARCHIVE entries carry the whole compressed block, so redo never depends on the compressor.
+- Recovery refuses journal paths outside the store.
+- One store-wide lock covers the journal and the archive for the length of a transaction.
+- The archive holds zstd blocks of whole records exactly as they were in their segment. A journal file is replaced once it is fully applied and larger than `seal_bytes`.
 
 ### 8. Strength and clock
 
-- The **agent clock** lives in `clock.silt`. Each use adds `min(wall gap, 30 min)`. It never runs backward.
-- Strength Bₑ is computed from the header alone (count, first time, 3 latest times) with Petrov's hybrid formula, plus 0.5 × importance.
-- Level thresholds −5.1 / −5.9 / −6.6 give level 1 (trimmed), 2 (gist) and 3 (merged).
+- The **agent clock** moves only while the store is used: each use adds the wall gap, at most `idle_cap_seconds`. It never runs backward.
+- Strength is ACT-R base-level activation from the header alone (use count, creation time, three latest uses), with Petrov's approximation, plus `importance_boost` × importance. Creation counts as the first use.
+- Level thresholds (−5.1 / −5.9 / −6.6) give level 1 (trimmed), 2 (gist) and 3 (merged).
 
-### 9. Sleep worker
+### 9. Sleep
 
-Runs when the agent is idle, one cluster at a time, inside that cluster's shard thread so it never fights a writer. Steps, in order: flush access records → fade → merge (same trust only) → expire caches → split above 1,024 → merge clusters below 64 → compact segments under half live → repair pointers → atomic-replace the index, centroids and locator.
+`Store::sleep(gister)` runs these steps:
 
-Gisting and merging call the **helper model** (small local model by default). Batch the calls, and never hold the store lock while waiting for a model.
+1. Flush queued access records.
+2. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2) through a journaled rewrite; the old version is archived. `keep` strings always survive.
+3. **Expire:** a `cache` memory past `expires_at` gets a tombstone.
+4. **Plan merges** (writers still running): gists below the third threshold are grouped by trust and `merge_similarity`, and the helper writes each group's text.
+5. **Pause the writers** (appends queue; recall keeps running; one pause at a time), then:
+   - apply each merge plan that is still current: one merged memory, a final empty version per member, members' gists archived;
+   - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
+   - compact sealed segments under `compact_below`;
+   - repair pointers;
+   - write the indexes, centroids and clock.
+
+Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
 
 ### 10. Rewrite on surprise
 
 Input: memory M and new information C.
 
-- Fast path: same text or cosine distance < 0.02 → consistent.
-- Otherwise a judge model returns exactly one of consistent / adds / contradicts.
-- **The store, not the judge, applies trust.** Contradicts with C.trust ≥ M.trust → new version through the journal. Lower trust → a note marking the conflict.
+- Fast path: the same text, or cosine distance below `fast_threshold` → consistent (an access record).
+- Otherwise the `Judge` returns exactly one of consistent / adds / contradicts.
+- **The store, not the judge, applies trust.** Contradicts with C.trust ≥ M.trust → a new version through the journal, the old one archived. Lower trust → a conflict note. Adds → a note.
 
-### 11. Several programs: owner and guests
+### 11. Several programs: owner and guests (not built yet)
 
-- The first program to lock `<store>/OWNER` is the **owner**. It is the only one that writes clusters, runs sleep and the journal.
-- **Guests** read files directly with no locks. They embed their own writes, append them to `inbox/<guest id>.silt` and fsync. The write is then durable. Guests also search their own inbox, so they see their own writes at once.
-- The owner **drains** inboxes at every group commit in one journal transaction, with a DRAIN entry and a `.mark` file, so nothing is applied twice.
-- If the owner dies, the OS releases its lock, and the next guest takes over after recovery.
-- Nobody blocks anybody. Other programs see a guest's write after at most about 0.1 s.
+The design: the first program to lock `<store>/OWNER` writes; others read directly and queue writes in their own inbox file, drained by the owner at every group commit. Today one program opens a store at a time (`<store>/LOCK`).
 
 ## Data flow examples
 
 **Write "User prefers tea" (trust 3):**
-API checks size and class → embed → router: home c00000412, a second cluster within margin → shard thread appends the version record to c00000412 and a pointer to c00000077 → the next group commit fsyncs both → the caller gets the id → the locator and running centroid are updated in RAM.
+checks (sizes, trust, provenance) → router: home c00000412, a second cluster within margin → the shard thread appends the version record to c00000412 and a pointer to c00000077 → the next group commit fsyncs them → the `Pending` resolves.
 
 **Recall "what does the user drink?":**
-embed → 12 nearest clusters + locator hits for "drink" → parallel reads → meaning and BM25 rankings → fused → top 10 returned with trust → access records queued → focus updated.
+24 nearest clusters → parallel reads → meaning (with strength) and BM25 rankings → fused → top 10 with trust → access records queued.
 
 **Contradiction "User now prefers coffee" (trust 3):**
-recall finds M → the judge says contradicts → C.trust 3 ≥ M.trust 3 → journal transaction: append the new version (prev_version_id = M), archive M's old version, COMMIT → apply.
+the judge says contradicts → C.trust 3 ≥ M.trust 3 → journal transaction on M's shard thread: append the new version (prev_version_id = M's), archive M's old version, COMMIT → apply.
 
 ## Why these choices
 
@@ -148,16 +167,16 @@ recall finds M → the judge says contradicts → C.trust 3 ≥ M.trust 3 → jo
 | Balanced k-means clusters, not LSH | LSH split 84% of same-topic pairs at 12 bits. On real sentences, clusters found 91% of the true top 10 against LSH's 26–30% |
 | Probe 24 clusters | With bge-small on 221k sentences, 12 found 84% and 24 found 91% of the true top 10 (word vectors had reached 91% at 12) |
 | Pack files per cluster, not one file per memory | Small blobs are faster and smaller in one file (SQLite measurements); one recall becomes one sequential read |
-| Keyword index required | BM25 beat meaning search on LoCoMo with both word vectors and a trained model |
+| Keyword index required | On LoCoMo, fusing BM25 with meaning beats either alone |
 | Split at 1,024 | Cut the slowest 1% of recalls at 1M memories from 50 to 35 ms |
 | Pointer margin 0.01 | 0.02 gave 32% more records for under 1 point of recall |
-| Group commit 100 ms | 13× faster than a fsync per write on Linux; expected to matter more with F_FULLFSYNC |
+| Group commit 100 ms | On an M1, about 97,000 grouped writes/s against 294/s with a durable sync per write |
 | Agent clock | A store left alone for months comes back as it was |
-| Library + inbox guests | Many programs at once without a server, without blocking the agent |
+| Helper models planned outside the pause | A slow model never holds up the agent's writes |
 
 ### Why no mmap
 
-Databases that relied on `mmap` hit correctness and stall problems: page faults block threads, and errors arrive as signals (Crotty, Leis & Pavlo, CIDR 2022). Silt uses `pread`/`pwrite` and lets the OS page cache do the caching, steered with prefetch hints.
+Databases that relied on `mmap` hit correctness and stall problems: page faults block threads, and errors arrive as signals (Crotty, Leis & Pavlo, CIDR 2022). Silt uses `pread`/`pwrite` and lets the OS page cache do the caching.
 
 ## Not in v0.1
 

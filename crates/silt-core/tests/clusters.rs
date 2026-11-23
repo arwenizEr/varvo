@@ -1,4 +1,4 @@
-//! Phase 6b-2: cluster split and merge through the journal; retired numbers never come back.
+//! Cluster split and merge through the journal; retired numbers never come back.
 
 use silt_core::format::*;
 use silt_core::{Action, Judge, Manifest, NewMemory, Outcome, RecallOpts, Store, Truncate};

@@ -1,4 +1,4 @@
-//! Phase 6b-1: compaction, pointer repair, recall during maintenance, recovery at every crash point.
+//! Compaction, pointer repair, recall during maintenance, recovery at every crash point.
 
 use silt_core::format::*;
 use silt_core::{Action, Judge, Manifest, NewMemory, Outcome, RecallOpts, Store, Truncate};

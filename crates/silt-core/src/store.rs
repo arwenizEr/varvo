@@ -1126,7 +1126,7 @@ impl Store {
     /// Opens a store and runs recovery: clean `tmp/`, recover open segments, rebuild missing caches,
     /// restore the agent clock. Then starts one writer thread per shard.
     // shortcut: holds the store LOCK for the whole session and no cluster LOCKs, since one process
-    // writes; owner/guest locking arrives in Phase 8.
+    // writes; owner/guest locking for several programs is not built yet.
     pub fn open(root: &Path) -> Result<Self, Error> {
         let lock = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("LOCK"))?;
         if !try_lock(&lock)? {
@@ -1310,7 +1310,7 @@ impl Store {
     }
 
     /// A memory's home cluster, merged index entry and current version, if it is live.
-    // shortcut: looks in every cluster's index; the locator (Phase 7) makes this one lookup.
+    // shortcut: looks in every cluster's index; a store-wide locator would make this one lookup.
     pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
         let clusters: Vec<Shared> = self.inner.clusters.read().unwrap().values().cloned().collect();
         for c in clusters {
