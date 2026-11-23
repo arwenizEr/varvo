@@ -1,0 +1,147 @@
+//! Byte layouts from docs/SPEC.md. Pure functions, no I/O.
+
+mod body;
+mod record;
+mod segment;
+
+pub use body::*;
+pub use record::*;
+pub use segment::*;
+
+use std::fmt;
+
+pub const MAGIC: [u8; 8] = [0x89, b'S', b'L', b'T', 0x0D, 0x0A, 0x1A, 0x0A];
+pub const FORMAT_MAJOR: u16 = 0;
+pub const FORMAT_MINOR: u16 = 1;
+pub const COMMON_HEADER_LEN: usize = 40;
+
+/// `file_type` byte of the common header.
+pub mod file_type {
+    pub const SEGMENT: u8 = 1;
+    pub const INDEX: u8 = 2;
+    pub const CENTROIDS: u8 = 3;
+    pub const FOCUS: u8 = 4;
+    pub const JOURNAL: u8 = 5;
+    pub const ARCHIVE: u8 = 6;
+    pub const CLOCK: u8 = 7;
+    pub const LOCATOR: u8 = 8;
+    pub const INBOX: u8 = 9;
+}
+
+/// A UUIDv7 in RFC 9562 byte order, so byte order is time order.
+pub type Id = [u8; 16];
+
+pub fn new_id() -> Id {
+    *uuid::Uuid::now_v7().as_bytes()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormatError {
+    Truncated,
+    BadMagic,
+    BadChecksum,
+    UnknownMajor(u16),
+    UnknownCriticalTag(u16),
+    Invalid(&'static str),
+}
+
+impl fmt::Display for FormatError {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl std::error::Error for FormatError {}
+
+pub type Result<T> = std::result::Result<T, FormatError>;
+
+/// CRC32C over several byte ranges, as if they were one.
+pub fn crc(parts: &[&[u8]]) -> u32 {
+    parts.iter().fold(0, |c, p| crc32c::crc32c_append(c, p))
+}
+
+pub fn align8(n: usize) -> usize {
+    (n + 7) & !7
+}
+
+pub(crate) fn invalid<T>(why: &'static str) -> Result<T> {
+    Err(FormatError::Invalid(why))
+}
+
+pub(crate) fn put(b: &mut [u8], at: usize, v: &[u8]) {
+    b[at..at + v.len()].copy_from_slice(v);
+}
+
+pub(crate) fn u16_at(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes(b[o..o + 2].try_into().unwrap())
+}
+pub(crate) fn u32_at(b: &[u8], o: usize) -> u32 {
+    u32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+pub(crate) fn u64_at(b: &[u8], o: usize) -> u64 {
+    u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+pub(crate) fn i64_at(b: &[u8], o: usize) -> i64 {
+    i64::from_le_bytes(b[o..o + 8].try_into().unwrap())
+}
+pub(crate) fn f32_at(b: &[u8], o: usize) -> f32 {
+    f32::from_le_bytes(b[o..o + 4].try_into().unwrap())
+}
+pub(crate) fn id_at(b: &[u8], o: usize) -> Id {
+    b[o..o + 16].try_into().unwrap()
+}
+
+/// The 40-byte header at offset 0 of every binary file. `format_major` is always 0.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CommonHeader {
+    pub format_minor: u16,
+    pub file_type: u8,
+    pub flags: u8,
+    pub store_id: Id,
+}
+
+impl CommonHeader {
+    pub fn new(file_type: u8, store_id: Id) -> Self {
+        CommonHeader { format_minor: FORMAT_MINOR, file_type, flags: 0, store_id }
+    }
+
+    pub fn encode(&self) -> [u8; COMMON_HEADER_LEN] {
+        let mut b = [0u8; COMMON_HEADER_LEN];
+        put(&mut b, 0, &MAGIC);
+        put(&mut b, 8, &FORMAT_MAJOR.to_le_bytes());
+        put(&mut b, 10, &self.format_minor.to_le_bytes());
+        b[12] = self.file_type;
+        b[13] = self.flags;
+        put(&mut b, 16, &self.store_id);
+        let c = crc(&[&b[..32]]);
+        put(&mut b, 32, &c.to_le_bytes());
+        b
+    }
+
+    pub fn decode(b: &[u8]) -> Result<Self> {
+        if b.len() < COMMON_HEADER_LEN {
+            return Err(FormatError::Truncated);
+        }
+        if b[..8] != MAGIC {
+            return Err(FormatError::BadMagic);
+        }
+        if crc(&[&b[..32]]) != u32_at(b, 32) {
+            return Err(FormatError::BadChecksum);
+        }
+        let major = u16_at(b, 8);
+        if major != FORMAT_MAJOR {
+            return Err(FormatError::UnknownMajor(major));
+        }
+        if b[14..16] != [0; 2] || b[36..40] != [0; 4] {
+            return invalid("reserved bytes not zero");
+        }
+        if !(1..=9).contains(&b[12]) {
+            return invalid("file_type");
+        }
+        // No file type defines flags in v0.1, so every bit is unknown.
+        if b[13] != 0 {
+            return invalid("flags");
+        }
+        Ok(CommonHeader { format_minor: u16_at(b, 10), file_type: b[12], flags: 0, store_id: id_at(b, 16) })
+    }
+}
