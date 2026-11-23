@@ -8,8 +8,11 @@ const BLOCK_HEAD: usize = 12;
 
 pub const ENTRY_BEGIN: u8 = 1;
 pub const ENTRY_APPEND: u8 = 2;
+pub const ENTRY_CREATE_CLUSTER: u8 = 3;
+pub const ENTRY_SEAL: u8 = 4;
 pub const ENTRY_ARCHIVE: u8 = 5;
 pub const ENTRY_REPLACE_FILE: u8 = 6;
+pub const ENTRY_RETIRE: u8 = 7;
 pub const ENTRY_COMMIT: u8 = 8;
 pub const ENTRY_APPLIED: u8 = 9;
 
@@ -22,13 +25,18 @@ pub struct ArchivedVersion {
     pub offset: u64,
 }
 
-// shortcut: CREATE_CLUSTER, SEAL, RETIRE and DRAIN arrive with the phases that use them (6, 8).
+// shortcut: DRAIN arrives with guests (Phase 8).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     /// Paths the transaction may create, relative to the store folder.
     Begin(Vec<String>),
     /// A record's full bytes, padding included, and where they go.
     Append { cluster_no: u32, segment_no: u32, offset: u64, version_id: Id, bytes: Vec<u8> },
+    CreateCluster(u32),
+    /// A seal footer and where it goes.
+    Seal { cluster_no: u32, segment_no: u32, offset: u64, footer: [u8; 32] },
+    /// A file or cluster folder to remove, relative to the store folder.
+    Retire(String),
     /// A whole archive block and where it goes.
     Archive { archive_no: u32, offset: u64, versions: Vec<ArchivedVersion>, block: Vec<u8> },
     ReplaceFile { tmp: String, path: String, crc: u32 },
@@ -102,6 +110,22 @@ impl Entry {
                 p.extend_from_slice(block);
                 ENTRY_ARCHIVE
             }
+            Entry::CreateCluster(no) => {
+                p.extend_from_slice(&no.to_le_bytes());
+                ENTRY_CREATE_CLUSTER
+            }
+            Entry::Seal { cluster_no, segment_no, offset, footer } => {
+                for v in [cluster_no, segment_no] {
+                    p.extend_from_slice(&v.to_le_bytes());
+                }
+                p.extend_from_slice(&offset.to_le_bytes());
+                p.extend_from_slice(footer);
+                ENTRY_SEAL
+            }
+            Entry::Retire(path) => {
+                put_str(&mut p, path);
+                ENTRY_RETIRE
+            }
             Entry::ReplaceFile { tmp, path, crc } => {
                 put_str(&mut p, tmp);
                 put_str(&mut p, path);
@@ -143,6 +167,9 @@ impl Entry {
                 let n = c.u32()? as usize;
                 Entry::Archive { archive_no, offset, versions, block: c.take(n)?.to_vec() }
             }
+            ENTRY_CREATE_CLUSTER => Entry::CreateCluster(c.u32()?),
+            ENTRY_SEAL => Entry::Seal { cluster_no: c.u32()?, segment_no: c.u32()?, offset: c.u64()?, footer: c.take(32)?.try_into().unwrap() },
+            ENTRY_RETIRE => Entry::Retire(c.str()?),
             ENTRY_REPLACE_FILE => Entry::ReplaceFile { tmp: c.str()?, path: c.str()?, crc: c.u32()? },
             ENTRY_COMMIT => Entry::Commit,
             ENTRY_APPLIED => Entry::Applied,

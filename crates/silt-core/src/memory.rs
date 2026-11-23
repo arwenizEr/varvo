@@ -278,16 +278,26 @@ impl Store {
                 .map(|c| {
                     let cue = &cue;
                     s.spawn(move || -> Result<Loaded> {
-                        let (mut l, paths) = {
-                            let g = c.read().unwrap();
-                            let entries = g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)).collect();
-                            let terms = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
-                            let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
-                            (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new() }, paths)
+                        let mut attempt = 0;
+                        let mut l = loop {
+                            let (mut l, paths) = {
+                                let g = c.read().unwrap();
+                                let entries = g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)).collect();
+                                let terms = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
+                                let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
+                                (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new() }, paths)
+                            };
+                            let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
+                                l.segs.insert(n, fs::read(p)?);
+                                Ok(())
+                            });
+                            match read {
+                                Ok(()) => break l,
+                                // compaction retired a segment after the copy: copy the index again
+                                Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => attempt += 1,
+                                Err(e) => return Err(e.into()),
+                            }
                         };
-                        for (n, p) in paths {
-                            l.segs.insert(n, fs::read(p)?);
-                        }
                         for (id, e) in &l.entries {
                             let b = &l.segs[&e.segment_no][e.offset as usize..];
                             let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;

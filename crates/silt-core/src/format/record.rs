@@ -120,7 +120,8 @@ pub enum SmallBody {
     Access,
     /// `conflict`: a contradiction from a less-trusted source, kept for the user to settle.
     Note { text: String, conflict: bool },
-    Tombstone,
+    /// `pointer_only`: retires this cluster's pointer to the memory, not the memory itself.
+    Tombstone { pointer_only: bool },
     Pointer { home_cluster: u32, embedding: Embedding },
 }
 
@@ -262,7 +263,10 @@ impl SmallRecord {
                 b.extend_from_slice(text.as_bytes());
                 (KIND_NOTE, 0)
             }
-            SmallBody::Tombstone => (KIND_TOMBSTONE, 0),
+            SmallBody::Tombstone { pointer_only } => {
+                b[11] = *pointer_only as u8;
+                (KIND_TOMBSTONE, 0)
+            }
             SmallBody::Pointer { home_cluster, embedding } => {
                 embedding.encode(&mut b);
                 (KIND_POINTER, *home_cluster)
@@ -284,7 +288,7 @@ impl SmallRecord {
 
     fn parse(b: &[u8], pointer_embed: EmbedSpec) -> Result<Self> {
         let (kind, source_kind, trust) = (b[8], b[9], b[10]);
-        if source_kind > 5 || trust > 3 || b[11] > (kind == KIND_NOTE) as u8 {
+        if source_kind > 5 || trust > 3 || b[11] > (kind == KIND_NOTE || kind == KIND_TOMBSTONE) as u8 {
             return invalid("field out of range");
         }
         let text_len = u32_at(b, 36) as usize;
@@ -298,7 +302,7 @@ impl SmallRecord {
         let body = match kind {
             KIND_ACCESS | KIND_TOMBSTONE if b.len() != SMALL_LEN => return invalid("record_len"),
             KIND_ACCESS => SmallBody::Access,
-            KIND_TOMBSTONE => SmallBody::Tombstone,
+            KIND_TOMBSTONE => SmallBody::Tombstone { pointer_only: b[11] == 1 },
             KIND_NOTE if b.len() != SMALL_LEN + text_len => return invalid("record_len"),
             KIND_NOTE => SmallBody::Note { text: std::str::from_utf8(&b[SMALL_LEN..]).or_else(|_| invalid("utf-8"))?.to_owned(), conflict: b[11] == 1 },
             KIND_POINTER => SmallBody::Pointer {

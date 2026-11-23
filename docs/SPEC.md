@@ -246,7 +246,7 @@ The embedding follows the header, then the body, then zero padding to an 8-byte 
 | 8 | 1 | kind (2, 3, 4 or 5) |
 | 9 | 1 | source\_kind |
 | 10 | 1 | trust |
-| 11 | 1 | flags: in notes, bit 0 = conflict (the note holds a contradiction from a less-trusted source); zero in other kinds |
+| 11 | 1 | flags: in notes, bit 0 = conflict (the note holds a contradiction from a less-trusted source); in tombstones, bit 0 = pointer only (it retires this cluster's pointer, not the memory); zero in other kinds |
 | 12 | 16 | memory\_id |
 | 28 | 8 | time |
 | 36 | 4 | text\_len (note only; else zero) |
@@ -379,11 +379,11 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the 
 | --- | --- | --- |
 | BEGIN | 1 | Paths the transaction may create (new clusters, segments, temp files): count `u32`, then the paths |
 | APPEND | 2 | cluster\_no `u32`, segment\_no `u32`, offset `u64`, length `u32`, CRC32C of the bytes `u32`, version\_id (16), then the record's full bytes with their padding (length bytes) |
-| CREATE\_CLUSTER | 3 | cluster\_no |
-| SEAL | 4 | cluster\_no, segment\_no |
+| CREATE\_CLUSTER | 3 | cluster\_no `u32` |
+| SEAL | 4 | cluster\_no `u32`, segment\_no `u32`, offset `u64`, then the 32 footer bytes |
 | ARCHIVE | 5 | archive file number `u32`, offset `u64`, count `u32`, then per version copied: version\_id (16), cluster\_no `u32`, segment\_no `u32`, offset `u64`; then block length `u32` and the whole block's bytes |
 | REPLACE\_FILE | 6 | temp path, final path, CRC32C of the new content `u32` |
-| RETIRE | 7 | Path of a file or cluster folder to remove |
+| RETIRE | 7 | Path of a file or cluster folder to remove; redoing it when the path is gone does nothing |
 | COMMIT | 8 | none |
 | APPLIED | 9 | none |
 | DRAIN | 10 | Inbox id and the offset this transaction applies it through |
@@ -529,8 +529,8 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
 6. **Merge clusters:** if a cluster holds fewer than `merge_below`, move its memories into the nearest cluster the same way, then retire it.
-7. **Compact:** if less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index.
-8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and tombstone pointers that no longer apply or whose memory moved.
+7. **Compact:** if less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index. Current records are the versions and pointers the index points at, the notes of memories that are not deleted, and every tombstone; access records are dropped once merged. A dropped access record whose memory's current version sits in another segment would leave the merged count only in the index, so that current version is copied too, with the merged state, unless its header already holds it. Whether a segment is compacted depends on its own current records only.
+8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and retire pointers that no longer apply or whose memory moved or was deleted, with a pointer-only tombstone. A pointer-only tombstone removes the index entry, so the pointer can be added again later and the memory can still move into that cluster.
 9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
 
 A merged memory is a new memory whose home is the cluster being cleaned. It starts with the summed access counts and the most recent access times of its members, their shared trust, and the highest importance among them. A level-2 memory with no similar neighbor of the same trust simply stays at level 2.
@@ -639,6 +639,7 @@ The store lock also covers `locator.silt`, `clock.silt` and `focus.silt`. The cl
 
 - Sealed segments never change, so they are read freely.
 - An open segment is read up to its last record with a valid checksum.
+- A segment or cluster folder retired by compaction or a split can vanish after a reader copied the index. A reader that finds it gone copies that cluster's index again.
 - Index, centroids and focus files are replaced atomically, so a reader sees the old or the new file, never a mix.
 - Inside one program, a reader copies what it needs from a cluster's in-RAM index under a short read lock and does all file reads without it. Writers never hold that lock during an fsync, so a reader never waits for a writer's disk work.
 
@@ -781,3 +782,7 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 55 | The importance boost, recall's strength weights and the compaction threshold were marked provisional but had no `MANIFEST` field, so they could only be constants in code | `strength.importance_boost`, `recall.strength_weight`, `recall.strength_offset`, `segments.compact_below`; a store without them uses the defaults |
 | 56 | The strength formula did not say whether creation counts as a use; a never-accessed memory would have no presentations and strength −∞ | Creation is the first use, at first\_seen |
 | 57 | The strength approximation was said to stay within 0.03 of the exact form, from a few single checks | Measured over 2,000 trials: within 0.03 when uses are evenly spread; with random uses the bias is under 0.02 but the typical error is about 0.035 |
+| 58 | A tombstone could not tell "this pointer no longer applies" from "this memory is deleted", so a retired pointer could never be added again and the memory could never move into that cluster | Bit 0 of a tombstone's flags marks it pointer only; it removes the index entry |
+| 59 | Compaction said "copy current records" without saying which. Notes, including conflict notes, are content and would have been lost | Current records listed: versions and pointers in the index, notes of memories not deleted, all tombstones |
+| 60 | CREATE\_CLUSTER, SEAL and RETIRE had no byte layout | Laid out; SEAL carries the footer bytes |
+| 61 | Compacting a segment of access records dropped them, but the memory's version sat in another segment, so no header got the merged count: it lived only in the index, and a rebuild reset it | Such a memory's current version is copied too, with the merged state, unless its header already holds it |

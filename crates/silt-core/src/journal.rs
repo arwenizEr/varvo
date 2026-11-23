@@ -120,6 +120,18 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
             sync_dir(tmp.parent().unwrap())?;
             Ok(sync_dir(path.parent().unwrap())?)
         }
+        Entry::CreateCluster(no) => Ok(fs::create_dir_all(root.join(format!("clusters/c{no:08x}")))?),
+        Entry::Seal { cluster_no, segment_no, offset, footer } => {
+            redo_write(&root.join(format!("clusters/c{cluster_no:08x}/s{segment_no:08x}.silt")), *offset, footer)
+        }
+        Entry::Retire(path) => {
+            let p = inside(root, path)?;
+            match if p.is_dir() { fs::remove_dir_all(&p) } else { fs::remove_file(&p) } {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+            Ok(sync_dir(p.parent().unwrap())?)
+        }
         Entry::Begin(_) | Entry::Commit | Entry::Applied => Ok(()),
     }
 }
