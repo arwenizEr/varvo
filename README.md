@@ -26,7 +26,7 @@ Four ideas make it different:
 | Locator: recall detail, cache lookup, session replay, exact words in recall; focus | Done |
 | Several programs on one store: one owner, guests queue writes, takeover when the owner dies | Done |
 | Delete: hidden at once, removed from every file at the next sleep | Done |
-| Embedding model change | Planned |
+| Embedding model change: re-embed beside the old clusters, switch in one step | Done |
 
 How to use it: the [user guide](docs/guide/README.md).
 

@@ -5,6 +5,7 @@ mod delete;
 mod guest;
 mod journal;
 mod locator;
+mod model;
 pub mod lookups;
 pub mod manifest;
 pub mod memory;

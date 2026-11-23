@@ -21,7 +21,7 @@ m.recall.meaning_weight = 0.5;
 m.save(path)?;
 ```
 
-Don't change `embedding` or `store_id` this way: memories were placed with that model.
+Don't change `embedding` or `store_id` this way: memories were placed with that model. To move to another embedding model, use `change_model`.
 
 ## Identity
 
@@ -32,6 +32,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `created_at` | When the store was made, in microseconds |
 | `embedding.model_id` | The model whose vectors place memories |
 | `embedding.dims` | Embedding dimensions; every write must match |
+| `embedding.next` | Present only while `change_model` runs: the model it moves to. A store opened with it set, after a crash, drops the unfinished change |
 | `embedding.encoding` | `float16` (default) or `int8` |
 | `embedding.metric` | `cosine` |
 | `checksum` | CRC32C of everything before its line; written by `save` |

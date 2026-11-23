@@ -568,7 +568,7 @@ impl Inner {
     /// A cluster's live memories with their merged access state, the notes of each, and its
     /// replaced versions not yet archived (as raw records), for moving them elsewhere.
     #[allow(clippy::type_complexity)]
-    fn gather(&self, c: &Shared) -> Result<(Vec<(VersionRecord, Vec<Record>)>, Vec<u8>, Vec<ArchivedVersion>)> {
+    pub(crate) fn gather(&self, c: &Shared) -> Result<(Vec<(VersionRecord, Vec<Record>)>, Vec<u8>, Vec<ArchivedVersion>)> {
         let g = c.read().unwrap();
         let entries = &g.index.entries;
         let (mut memories, mut notes): (BTreeMap<Id, VersionRecord>, BTreeMap<Id, Vec<Record>>) = (BTreeMap::new(), BTreeMap::new());
@@ -596,6 +596,69 @@ impl Inner {
             }
         }
         Ok((memories.into_iter().map(|(id, v)| (v, notes.remove(&id).unwrap_or_default())).collect(), replaced, archived))
+    }
+
+    /// `gather` over every cluster.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn everything(&self) -> Result<(Vec<(VersionRecord, Vec<Record>)>, Vec<u8>, Vec<ArchivedVersion>)> {
+        let (mut all, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());
+        for c in self.clusters.read().unwrap().values() {
+            let (m, r, a) = self.gather(c)?;
+            all.extend(m);
+            replaced.extend(r);
+            archived.extend(a);
+        }
+        Ok((all, replaced, archived))
+    }
+
+    /// The model change's final step, in one journal transaction: archive the old clusters'
+    /// replaced versions, move `clusters.next/` into place, replace `MANIFEST` (and its copy), and
+    /// drop the locator and centroids, which name the old clusters. The caller then reopens.
+    pub(crate) fn switch(&self, m: &Manifest, replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
+        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let bytes = m.to_bytes();
+        let mut tmps = Vec::new();
+        for path in ["MANIFEST", "MANIFEST.bak"] {
+            let tmp = format!("tmp/{path}.{}", hex16(&new_id()));
+            let mut f = File::create(self.root.join(&tmp))?;
+            std::io::Write::write_all(&mut f, &bytes)?;
+            durable_sync(&f)?;
+            tmps.push((tmp, path));
+        }
+        let mut j = self.journal.lock().unwrap();
+        let tx = j.next_tx();
+        let mut log = vec![Entry::Begin(vec!["clusters.next".into()])];
+        if let Some(block) = &block {
+            let (archive_no, offset) = j.archive_end()?;
+            log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
+        }
+        log.push(Entry::SwitchClusters);
+        for (tmp, path) in &tmps {
+            log.push(Entry::ReplaceFile { tmp: tmp.clone(), path: (*path).into(), crc: crc(&[&bytes]) });
+        }
+        log.extend(["locator.silt", "centroids.silt"].map(|p| Entry::Retire(p.into())));
+        log.push(Entry::Commit);
+        j.log(tx, &log)?;
+        let applied = (|| -> Result<()> {
+            if let Some(block) = &block {
+                j.archive_write(block)?;
+            }
+            journal::switch_clusters(&self.root)?;
+            for (tmp, path) in &tmps {
+                fs::rename(self.root.join(tmp), self.root.join(path))?;
+            }
+            sync_dir(&self.root.join("tmp"))?;
+            for p in ["locator.silt", "centroids.silt"] {
+                match fs::remove_file(self.root.join(p)) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
+            }
+            sync_dir(&self.root)?;
+            j.log(tx, &[Entry::Applied])
+        })();
+        drop(j);
+        applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))
     }
 
     /// Moves the given memories (and their notes) out of cluster `from` into `dests`, creating the
@@ -1460,8 +1523,9 @@ impl Store {
     }
 
     fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
-        let (manifest, ctx) = load_manifest(root)?;
-        journal::recover(root, ctx.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
+        journal::recover(root, load_manifest(root)?.1.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
+        crate::model::abandon(root)?; // a model change that did not commit
+        let (manifest, ctx) = load_manifest(root)?; // recovery may have replaced it
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
@@ -1553,6 +1617,10 @@ impl Store {
 
     /// Parks every shard writer, so the caller is the store's only writer until the guard drops.
     /// Appends queue meanwhile; recall keeps running.
+    pub(crate) fn shard_txs(&self) -> Vec<Sender<Job>> {
+        self.shards.iter().map(|(t, _)| t.clone()).collect()
+    }
+
     pub(crate) fn pause(&self) -> Paused<'_> {
         pause_shards(&self.inner, &self.shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>())
     }

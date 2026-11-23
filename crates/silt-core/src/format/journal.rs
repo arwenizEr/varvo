@@ -16,6 +16,7 @@ pub const ENTRY_RETIRE: u8 = 7;
 pub const ENTRY_COMMIT: u8 = 8;
 pub const ENTRY_APPLIED: u8 = 9;
 pub const ENTRY_DRAIN: u8 = 10;
+pub const ENTRY_SWITCH_CLUSTERS: u8 = 11;
 
 /// One archived version's place in its segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +46,8 @@ pub enum Entry {
     Applied,
     /// An inbox (by guest id) and the offset this transaction drains it through.
     Drain { inbox: Id, offset: u64 },
+    /// `clusters.next/` becomes `clusters/`, the old one going by way of `clusters.old/`.
+    SwitchClusters,
 }
 
 fn put_str(b: &mut Vec<u8>, s: &str) {
@@ -142,6 +145,7 @@ impl Entry {
                 p.extend_from_slice(&offset.to_le_bytes());
                 ENTRY_DRAIN
             }
+            Entry::SwitchClusters => ENTRY_SWITCH_CLUSTERS,
         };
         let mut b = Vec::with_capacity(ENTRY_HEAD + p.len() + 4);
         b.extend_from_slice(&JOURNAL_SYNC);
@@ -182,6 +186,7 @@ impl Entry {
             ENTRY_COMMIT => Entry::Commit,
             ENTRY_APPLIED => Entry::Applied,
             ENTRY_DRAIN => Entry::Drain { inbox: c.id()?, offset: c.u64()? },
+            ENTRY_SWITCH_CLUSTERS => Entry::SwitchClusters,
             _ => return invalid("unknown journal entry type"),
         };
         if !c.0.is_empty() {
