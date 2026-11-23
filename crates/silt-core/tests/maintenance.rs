@@ -186,6 +186,7 @@ fn pointers_are_added_retired_and_added_back() {
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
     m.clusters.target_records = 16;
     m.clusters.boundary_margin = 0.0;
+    m.clusters.merge_below = 1; // small clusters on purpose: this test is about pointers
     let s = Store::create(&root, &m).unwrap();
     let n = 64;
     s.write_many(&(0..n).map(|i| mem(&format!("m{i}"), dir(i), 0, 3)).collect::<Vec<_>>()).unwrap();

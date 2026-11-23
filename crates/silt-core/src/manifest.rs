@@ -39,6 +39,9 @@ pub struct ClusterParams {
     pub merge_below: u32,
     pub probe: u32,
     pub boundary_margin: f64,
+    /// Lowest cluster number never used (SPEC #62); zero in stores written before it existed.
+    #[serde(default)]
+    pub next_no: u32,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallParams {
@@ -109,7 +112,7 @@ impl Manifest {
             store_id: uuid::Uuid::from_bytes(store_id).to_string(),
             created_at,
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "float16".into(), metric: "cosine".into() },
-            clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01 },
+            clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01, next_no: 1 },
             recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset() },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below() },
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },

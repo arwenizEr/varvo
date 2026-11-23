@@ -74,7 +74,7 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 - [x] Fade to levels 1 and 2 with the `keep` field preserved, the old version archived, and the helper model pluggable (small local model by default). (Pluggable `Gister`; the built-in fallback is extractive until a local model is chosen in Phase 10.)
 - [ ] Merge at level 3, same trust only.
 - [x] Expire `cache` records.
-- [ ] Split above 1,024 and merge below 64, through the journal.
+- [x] Split above 1,024 and merge below 64, through the journal.
 - [x] Compact segments under half live.
 - [x] Repair pointers.
 - [ ] **Split on arrival:** grow from an empty store by splitting only, no up-front k-means.
