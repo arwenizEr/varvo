@@ -2,6 +2,7 @@
 //! "Recovery on open"), shard writer threads with group commit, and the agent clock.
 
 use crate::format::*;
+use crate::journal::{self, Journal};
 use crate::manifest::Manifest;
 use crate::os_io::{atomic_replace, durable_sync, sync_dir, try_lock};
 use crate::Error;
@@ -200,7 +201,7 @@ impl Cluster {
                         e.last_access = [t[0], t[1], t[2]];
                     }
                 }
-                SmallBody::Note(_) => {}
+                SmallBody::Note { .. } => {}
                 SmallBody::Tombstone => match old {
                     None => {
                         self.index.entries.insert(id, IndexEntry { segment_no: seg, offset: off, deleted: true, ..Default::default() });
@@ -260,6 +261,13 @@ impl Cluster {
     }
 
     pub(crate) fn read_record(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Record, Error> {
+        let b = self.read_raw(seg, off, ctx)?;
+        let n = frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+        Ok(parse(&b[..n], ctx.embed)?)
+    }
+
+    /// A record's checked bytes, padding included, exactly as they are in the segment.
+    fn read_raw(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Error> {
         let f = File::open(self.seg_path(seg))?;
         let mut head = [0u8; 8];
         f.read_exact_at(&mut head, off)?;
@@ -269,8 +277,8 @@ impl Cluster {
         }
         let mut b = vec![0u8; align8(len)];
         f.read_exact_at(&mut b, off)?;
-        let n = frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-        Ok(parse(&b[..n], ctx.embed)?)
+        frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+        Ok(b)
     }
 
     /// Appends a record to the open segment, which the caller has made sure exists. Returns its
@@ -353,6 +361,7 @@ pub(crate) struct Inner {
     // record the high-water mark in MANIFEST or the journal once clusters retire (Phase 6).
     next_cluster_no: Mutex<u32>,
     clock: Mutex<Clock>,
+    journal: Mutex<Journal>,
 }
 
 impl Inner {
@@ -363,6 +372,14 @@ impl Inner {
     /// Appends through the cluster's lock without ever holding it during an fsync (SPEC "Readers").
     /// Only the cluster's shard thread calls this, so the open segment cannot change in between.
     fn append(&self, no: u32, rec: &Record) -> Result<(u32, u64)> {
+        let c = self.open_cluster(no)?;
+        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
+        seal_if_full(&c, full);
+        Ok(pos)
+    }
+
+    /// The cluster, with an open segment to append to.
+    fn open_cluster(&self, no: u32) -> Result<Shared> {
         let c = self.cluster(no).ok_or(Error::NoSuchCluster(no))?;
         let need = {
             let g = c.read().unwrap();
@@ -374,13 +391,46 @@ impl Inner {
             g.segments.push(seg);
             g.open = Some(s);
         }
-        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
-        if let Some(s) = full {
-            if seal(&s).is_err() {
-                // keep it open so no newer segment follows an unsealed one; the next append retries
-                c.write().unwrap().open = Some(s);
+        Ok(c)
+    }
+
+    /// Replaces a memory's current version (at `old`) with `rec` in one journal transaction that
+    /// also copies the old version into the archive (SPEC "Write order for one transaction").
+    /// Runs on the cluster's shard thread, so nothing else appends to it meanwhile.
+    fn rewrite(&self, no: u32, rec: &Record, old: (u32, u64)) -> Result<(u32, u64)> {
+        let Record::Version(v) = rec else { return Err(Error::BadInput("a rewrite writes a version")) };
+        let c = self.open_cluster(no)?;
+        let (file, seg, off, old_bytes) = {
+            let g = c.read().unwrap();
+            if g.index.entries.get(&v.memory_id).filter(|e| !e.deleted).map(|e| (e.segment_no, e.offset)) != Some(old) {
+                return Err(Error::Stale);
             }
+            let s = g.open.as_ref().unwrap();
+            (s.file.clone(), s.no, s.len, g.read_raw(old.0, old.1, &self.ctx)?)
+        };
+        if (KIND_ACCESS..=KIND_POINTER).contains(&old_bytes[8]) {
+            return Err(FormatError::Invalid("rewrite of a non-version record").into());
         }
+        durable_sync(&file)?; // earlier plain writes first, so the journaled offset follows no gap
+        let block = archive_block(&old_bytes);
+        let mut j = self.journal.lock().unwrap();
+        let (archive_no, aoff) = j.archive_end()?;
+        let tx = j.next_tx();
+        let archived = ArchivedVersion { version_id: id_at(&old_bytes, 32), cluster_no: no, segment_no: old.0, offset: old.1 };
+        j.log(tx, &[
+            Entry::Begin(Vec::new()),
+            Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes: rec.encode() },
+            Entry::Archive { archive_no, offset: aoff, versions: vec![archived], block: block.clone() },
+            Entry::Commit,
+        ])?;
+        // Decided. A failure from here on is finished by recovery at the next open.
+        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
+        debug_assert_eq!(pos, (seg, off));
+        j.archive_write(&block)?;
+        durable_sync(&file)?;
+        j.log(tx, &[Entry::Applied])?;
+        drop(j);
+        seal_if_full(&c, full);
         Ok(pos)
     }
 
@@ -403,8 +453,19 @@ impl Inner {
     }
 }
 
+fn seal_if_full(c: &Shared, full: Option<OpenSegment>) {
+    if let Some(s) = full {
+        if seal(&s).is_err() {
+            // keep it open so no newer segment follows an unsealed one; the next append retries
+            c.write().unwrap().open = Some(s);
+        }
+    }
+}
+
 enum Job {
     Append(u32, Record, Option<Sender<Result<(u32, u64)>>>),
+    /// cluster, new version, position of the version it replaces
+    Rewrite(u32, Record, (u32, u64), Sender<Result<(u32, u64)>>),
     Flush(Sender<Result<()>>),
 }
 
@@ -476,6 +537,9 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                     deadline = None;
                 }
             }
+            Ok(Job::Rewrite(no, rec, old, done)) => {
+                let _ = done.send(inner.rewrite(no, &rec, old));
+            }
             Ok(Job::Flush(done)) => {
                 dirty.append(&mut lazy);
                 let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
@@ -536,6 +600,7 @@ impl Store {
             seal_bytes: manifest.segments.seal_bytes,
             tmp: root.join("tmp"),
         };
+        journal::recover(root, ctx.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
@@ -569,6 +634,7 @@ impl Store {
         };
         clock.tick(now);
 
+        let store_id = ctx.store_id;
         let inner = Arc::new(Inner {
             root: root.to_owned(),
             next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1)),
@@ -576,6 +642,7 @@ impl Store {
             manifest,
             ctx,
             clock: Mutex::new(clock),
+            journal: Mutex::new(Journal::open(root, store_id)?),
         });
         if dirty {
             inner.write_caches()?;
@@ -645,6 +712,33 @@ impl Store {
 
     fn send(&self, cluster_no: u32, job: Job) {
         let _ = self.shards[cluster_no as usize % self.shards.len()].0.send(job);
+    }
+
+    /// Queues a journaled rewrite of the version at `old` in its home cluster.
+    pub(crate) fn rewrite(&self, cluster_no: u32, rec: Record, old: (u32, u64)) -> Pending {
+        let (tx, rx) = channel();
+        self.send(cluster_no, Job::Rewrite(cluster_no, rec, old, tx));
+        Pending(rx)
+    }
+
+    /// A memory's home cluster, merged index entry and current version, if it is live.
+    // shortcut: looks in every cluster's index; the locator (Phase 7) makes this one lookup.
+    pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
+        let clusters: Vec<Shared> = self.inner.clusters.read().unwrap().values().cloned().collect();
+        for c in clusters {
+            let g = c.read().unwrap();
+            if let Some(e) = g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer) {
+                if let Record::Version(v) = g.read_record(e.segment_no, e.offset, &self.inner.ctx)? {
+                    return Ok(Some((g.no, *e, v)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    /// The records in the archive block at `offset` of archive file `archive_no`.
+    pub fn read_archive(&self, archive_no: u32, offset: u64) -> Result<Vec<Record>, Error> {
+        journal::read_archive(&self.inner.root, archive_no, offset, self.inner.ctx.max_record, self.inner.ctx.embed)
     }
 
     pub fn read_record(&self, cluster_no: u32, seg: u32, off: u64) -> Result<Record, Error> {

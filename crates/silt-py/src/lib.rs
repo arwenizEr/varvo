@@ -49,14 +49,14 @@ impl PyStore {
     }
 
     /// Returns the new memory's id (hex). Durable after `flush`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{}"))]
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
         let (id, p) = self.store()?.write(&memory(text, embedding, trust, source_kind, provenance)).map_err(err)?;
         self.pending.lock().unwrap().push(p);
         Ok(hex(&id))
     }
 
-    #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{}"))]
+    #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn write_many(&mut self, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
         if texts.len() != embeddings.len() {
             return Err(PyRuntimeError::new_err("texts and embeddings differ in length"));
