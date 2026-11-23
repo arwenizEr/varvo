@@ -232,3 +232,67 @@ fn journal_entries_round_trip_and_detect_damage() {
         assert!(read_block(&d).is_none(), "block byte {i}");
     }
 }
+
+#[test]
+fn an_oversized_rewrite_is_refused_before_commit_and_later_writes_survive() {
+    let (s, root) = store("oversize");
+    let (id, p) = s.write(&mem("user lives in Paris", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    let huge = mem(&"x".repeat(2 << 20), BERLIN, 0, 3);
+    assert!(matches!(s.rewrite_on_surprise(id, &huge, &says(Outcome::Contradicts)), Err(Error::TooLarge)));
+    let (later, p) = s.write(&mem("written after the refused rewrite", BERLIN, 0, 3)).unwrap();
+    p.wait().unwrap();
+    drop(s); // crash-like: the next open runs recovery over this journal
+    let s = Store::open(&root).unwrap();
+    assert_eq!(text_of(&s, later), "written after the refused rewrite", "no journaled redo overwrote it");
+    assert_eq!(text_of(&s, id), "user lives in Paris");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn recovery_refuses_journal_paths_outside_the_store() {
+    for bad in ["../outside.txt", "/tmp/silt-should-not-delete", ""] {
+        let (s, root) = store("paths");
+        let store_id = s.manifest().store_id();
+        s.close().unwrap();
+        let outside = root.parent().unwrap().join("outside.txt");
+        fs::write(&outside, b"keep me").unwrap();
+        let mut j = CommonHeader::new(file_type::JOURNAL, store_id).encode().to_vec();
+        j.extend(Entry::Begin(vec![bad.into()]).encode(1)); // uncommitted: recovery would delete it
+        fs::write(root.join("journal/000000000001.silt"), j).unwrap();
+        assert!(Store::open(&root).is_err(), "{bad:?} accepted");
+        assert_eq!(fs::read(&outside).unwrap(), b"keep me");
+        fs::remove_file(&outside).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[test]
+fn a_torn_archive_tail_is_cut_on_open_and_the_journal_stays_small() {
+    let root = scratch("archive-tail");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.segments.seal_bytes = 4096; // journal files roll over at this size too
+    let s = Store::create(&root, &m).unwrap();
+    let (id, p) = s.write(&mem("v0", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    for i in 1..=40 {
+        let e = if i % 2 == 0 { PARIS } else { BERLIN };
+        assert!(matches!(s.rewrite_on_surprise(id, &mem(&format!("v{i}"), e, 0, 3), &says(Outcome::Contradicts)).unwrap(), Action::Rewritten { .. }));
+    }
+    let journal: u64 = fs::read_dir(root.join("journal")).unwrap().map(|e| e.unwrap().metadata().unwrap().len()).sum();
+    assert!(journal < 2 * 4096, "journal kept {journal} bytes for 40 applied rewrites");
+    drop(s);
+
+    let archive = root.join("archive/a00000001.silt");
+    let good = fs::metadata(&archive).unwrap().len();
+    let mut b = fs::read(&archive).unwrap();
+    b.extend_from_slice(&[0x55; 30]);
+    fs::write(&archive, b).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(fs::metadata(&archive).unwrap().len(), good, "torn tail cut");
+    assert_eq!(text_of(&s, id), "v40");
+    assert_eq!(s.read_archive(1, 40).unwrap().len(), 1, "blocks still read by offset");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
