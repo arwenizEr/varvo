@@ -88,11 +88,11 @@ fn kill_9_never_loses_an_acknowledged_write() {
         let reader = std::thread::spawn(move || {
             BufReader::new(stdout).lines().map_while(|l| l.ok()).filter_map(|l| l.strip_prefix("ack ").map(str::to_owned)).collect::<Vec<_>>()
         });
-        std::thread::sleep(Duration::from_millis(50 + new_id()[15] as u64 * 2));
+        std::thread::sleep(Duration::from_millis(if run == 0 { 1000 } else { 50 + new_id()[15] as u64 * 2 }));
         child.kill().unwrap(); // SIGKILL on Unix
         child.wait().unwrap();
         let got = reader.join().unwrap();
-        assert!(!got.is_empty() || run > 0, "child wrote nothing; is it running?");
+        assert!(!got.is_empty() || run > 0, "child wrote nothing in its first second; is it running?");
         acked.extend(got);
 
         let s = Store::open(&dir).unwrap();
@@ -105,5 +105,132 @@ fn kill_9_never_loses_an_acknowledged_write() {
         }
     }
     eprintln!("{} acknowledged memories across 30 kills, none lost or wrong", acked.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+const REWRITE_ENV: &str = "SILT_REWRITE_DIR";
+
+struct AlwaysContradicts;
+impl silt_core::Judge for AlwaysContradicts {
+    fn judge(&self, _: &str, _: &str) -> silt_core::Outcome {
+        silt_core::Outcome::Contradicts
+    }
+}
+
+fn rewrite_mem(text: String) -> silt_core::NewMemory {
+    let seed = new_id();
+    let embedding = (0..DIMS as usize).map(|i| seed[8 + i] as f32 - 127.5).collect();
+    silt_core::NewMemory { text, embedding, class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"crash"}"#.into(), session_no: 0 }
+}
+
+/// Runs only as the child of `kill_9_during_rewrites_applies_each_fully_or_not_at_all`.
+/// Prints every live memory at start, then rewrites memories back to back, printing before and after.
+#[test]
+#[ignore]
+fn child_rewriter() {
+    let Ok(dir) = std::env::var(REWRITE_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    let s = if root.join("MANIFEST").exists() {
+        Store::open(root).unwrap()
+    } else {
+        let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+        m.segments.seal_bytes = 8192;
+        Store::create(root, &m).unwrap()
+    };
+    let mut out = std::io::stdout().lock();
+    if s.clusters().is_empty() {
+        let pending: Vec<_> = (0..40).map(|i| s.write(&rewrite_mem(format!("seed {i}"))).unwrap().1).collect();
+        for p in pending {
+            p.wait().unwrap();
+        }
+    }
+    let ids: Vec<Id> = s.clusters().iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| !e.pointer && !e.deleted).map(|(id, _)| *id)).collect();
+    for id in &ids {
+        writeln!(out, "have {} {}", hex(id), s.current(*id).unwrap().unwrap().2.body.text.unwrap()).unwrap();
+    }
+    out.flush().unwrap();
+    for n in 0..u64::MAX {
+        let id = ids[new_id()[15] as usize % ids.len()];
+        let text = format!("v{n} {}", hex(&new_id()));
+        writeln!(out, "try {} {text}", hex(&id)).unwrap();
+        out.flush().unwrap();
+        if let silt_core::Action::Rewritten { .. } = s.rewrite_on_surprise(id, &rewrite_mem(text.clone()), &AlwaysContradicts).unwrap() {
+            writeln!(out, "ok {} {text}", hex(&id)).unwrap();
+            out.flush().unwrap();
+        }
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
+    use std::collections::{HashMap, HashSet};
+    let dir = std::env::temp_dir().join(format!("silt-crash-rewrite-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let mut given: HashMap<String, Vec<String>> = HashMap::new(); // every text a memory was given, in order
+    let mut last_ok: HashMap<String, String> = HashMap::new();
+    let (mut checked, mut oks, mut in_flight) = (0, 0, 0);
+    for run in 0..30 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_rewriter", "--ignored", "--nocapture"])
+            .env(REWRITE_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(if run == 0 { 600 } else { 50 + new_id()[15] as u64 * 2 }));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let lines = reader.join().unwrap();
+        in_flight += lines.last().is_some_and(|l| l.starts_with("try ")) as u32;
+        for line in lines {
+            let Some((kind, rest)) = line.split_once(' ') else { continue };
+            let Some((id, text)) = rest.split_once(' ') else { continue };
+            match kind {
+                "have" | "try" => {
+                    let texts = given.entry(id.into()).or_default();
+                    if !texts.iter().any(|t| t == text) {
+                        texts.push(text.into());
+                    }
+                }
+                "ok" => {
+                    oks += 1;
+                    last_ok.insert(id.into(), text.into());
+                }
+                _ => {}
+            }
+        }
+        assert!(!given.is_empty(), "child wrote nothing; is it running?");
+
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("journal")).unwrap().count(), 0, "run {run}: journal not cleared");
+        let mut archived = HashSet::new();
+        if let Ok(b) = std::fs::read(dir.join("archive/a00000001.silt")) {
+            let mut o = 40;
+            while let Some((n, raw)) = read_block(&b[o..]) {
+                archived.insert(<Id>::try_from(&raw[32..48]).unwrap()); // one version per block in Phase 5
+                o += n;
+            }
+            assert_eq!(o, b.len(), "run {run}: archive has a torn tail after recovery");
+        }
+        for (h, texts) in &given {
+            let id: Id = (0..16).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap();
+            let (_, _, v) = s.current(id).unwrap().unwrap_or_else(|| panic!("run {run}: memory {h} lost"));
+            let text = v.body.text.unwrap();
+            let at = texts.iter().position(|t| *t == text).unwrap_or_else(|| panic!("run {run}: {h} holds text it was never given: {text}"));
+            if let Some(ok) = last_ok.get(h) {
+                assert!(at >= texts.iter().position(|t| t == ok).unwrap(), "run {run}: acknowledged rewrite of {h} lost");
+            }
+            assert!(!archived.contains(&v.version_id), "run {run}: {h}'s current version is archived: half applied");
+            if v.prev_version_id != [0; 16] {
+                assert!(archived.contains(&v.prev_version_id), "run {run}: {h} was rewritten but its old version is not archived");
+            }
+            checked += 1;
+        }
+    }
+    assert!(in_flight >= 10, "only {in_flight} kills caught a rewrite in flight");
+    eprintln!("{oks} acknowledged rewrites; {in_flight} of 30 kills hit a rewrite in flight; {checked} memory checks: every rewrite fully applied or absent");
     std::fs::remove_dir_all(&dir).unwrap();
 }

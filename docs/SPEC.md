@@ -243,7 +243,7 @@ The embedding follows the header, then the body, then zero padding to an 8-byte 
 | 8 | 1 | kind (2, 3, 4 or 5) |
 | 9 | 1 | source\_kind |
 | 10 | 1 | trust |
-| 11 | 1 | reserved |
+| 11 | 1 | flags: in notes, bit 0 = conflict (the note holds a contradiction from a less-trusted source); zero in other kinds |
 | 12 | 16 | memory\_id |
 | 28 | 8 | time |
 | 36 | 4 | text\_len (note only; else zero) |
@@ -347,7 +347,7 @@ Focus holds at most `focus.max_entries` memories (64 by default, *provisional*).
 
 ### Archive (`.silt`, file\_type 6)
 
-Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records, exactly as they were in their segment. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records, exactly as they were in their segment, each with its zero padding. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
 
 ### Locator (`.silt`, file\_type 8)
 
@@ -370,16 +370,16 @@ Any change that touches more than one file goes through the journal first, so a 
 
 ### Journal file (`.silt`, file\_type 5)
 
-Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32`, tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it.
+Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the whole entry, crc included), tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it. Entries are not padded. A reader stops at the first entry whose sync, length or crc is wrong. Paths are relative to the store folder, written as `u32` length + UTF-8.
 
 | Entry type | Code | Payload |
 | --- | --- | --- |
-| BEGIN | 1 | Paths the transaction may create (new clusters, segments, temp files) |
-| APPEND | 2 | cluster\_no, segment\_no, offset, length, CRC of the record, version\_id, then the record's full bytes |
+| BEGIN | 1 | Paths the transaction may create (new clusters, segments, temp files): count `u32`, then the paths |
+| APPEND | 2 | cluster\_no `u32`, segment\_no `u32`, offset `u64`, length `u32`, CRC32C of the bytes `u32`, version\_id (16), then the record's full bytes with their padding (length bytes) |
 | CREATE\_CLUSTER | 3 | cluster\_no |
 | SEAL | 4 | cluster\_no, segment\_no |
-| ARCHIVE | 5 | archive file, offset, and for each version copied: its version\_id and where it sits in its segment |
-| REPLACE\_FILE | 6 | temp path, final path, CRC of the new content |
+| ARCHIVE | 5 | archive file number `u32`, offset `u64`, count `u32`, then per version copied: version\_id (16), cluster\_no `u32`, segment\_no `u32`, offset `u64`; then block length `u32` and the whole block's bytes |
+| REPLACE\_FILE | 6 | temp path, final path, CRC32C of the new content `u32` |
 | RETIRE | 7 | Path of a file or cluster folder to remove |
 | COMMIT | 8 | none |
 | APPLIED | 9 | none |
@@ -398,12 +398,12 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32`, tx\_
 ### Recovery on open
 
 1. Read the journal files in name order, keeping only entries whose CRC is valid.
-2. For each transaction with COMMIT but no APPLIED: redo every step. Each step MUST be safe to repeat. An APPEND writes the record bytes from the journal at its offset, unless they are already there with the same CRC. A REPLACE\_FILE is skipped if the final file already has the target CRC. An ARCHIVE copies the listed versions again unless the block is already complete.
+2. For each transaction with COMMIT but no APPLIED: redo every step. Each step MUST be safe to repeat. An APPEND writes the record bytes from the journal at its offset, unless they are already there with the same CRC. A REPLACE\_FILE is skipped if the final file already has the target CRC. An ARCHIVE writes the block bytes from the journal at its offset unless they are already there, so redoing never depends on the compressor giving the same bytes twice.
 3. For each transaction with BEGIN but no COMMIT: nothing was applied. Delete the paths listed in its BEGIN.
 4. Delete whatever is left in `tmp/`.
 5. For each open segment, apply the torn-write rule.
 6. Rebuild any index whose `covered_through` is behind its segments, then catch up the locator.
-7. When every transaction in a journal file is APPLIED, that journal file MAY be deleted.
+7. When every transaction in a journal file is APPLIED, that journal file MAY be deleted. Archive files then get the torn-write rule: blocks are read from offset 40, and the file is cut at the first block whose crc fails.
 
 Recovery is run by the owner. When it finishes, the owner drains every inbox from its `.mark` offset, applying the torn-write rule to each inbox first.
 
@@ -463,7 +463,7 @@ Write, recall and the lookups run on the agent's path and must be fast; sleep, d
 ### Write
 
 1. Check the content against `max_record_bytes`; split longer content into several memories linked by the `links` field.
-2. Set class, source\_kind, trust and importance from the caller (see Trust and provenance).
+2. Set class, source\_kind, trust and importance from the caller (see Trust and provenance). Refuse a trust above what the source may claim: user and system 3, agent 2, tool 1, web 0, derived from memories 3 (sleep gives it the lowest trust of its sources).
 3. Embed the content with the `MANIFEST` model.
 4. Find the nearest centroid. If the store has no clusters, create `c00000001`. That cluster is the memory's home.
 5. Append a version record to the home cluster's open segment. Seal and start a new segment if `seal_bytes` is reached.
@@ -565,7 +565,7 @@ Every version carries a trust level, and trust can only go down as content is co
 1. A contradicting version may replace a memory only if its trust is equal or higher (Operations, Rewrite on surprise).
 2. Derived content (trims, gists, merges, reflections) gets the **lowest** trust of its sources, never higher. An agent summary of a web page is trust 0, not 2.
 3. `pinned` memories may be created or changed only at trust 3.
-4. Every version MUST carry a `provenance` field saying where it came from: origin URI, tool name, session id.
+4. Every version MUST carry a `provenance` field saying where it came from: origin URI, tool name, session id. It is a JSON object with at least one key; a write without one is refused.
 5. Recall MUST return each memory's trust, so the agent can treat trust-0 memories as information, never as instructions.
 6. A lower-trust contradiction is kept as a note, so the disagreement stays visible for the user to settle.
 
@@ -753,3 +753,14 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | --- | --- | --- |
 | 45 | `clock.silt` had no checksum | It ends with a CRC32C of the whole file, like the other caches |
 | 46 | "Readers never take locks" could not hold for the in-RAM index a writer is changing in the same program | Readers take only a short in-RAM read lock to copy index data, never an OS file lock, and never wait for an fsync |
+
+### Found while building the journal, archive and trust rules (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 47 | Journal payloads had no byte layout | Every entry type's fields are laid out; entry\_len covers the whole entry |
+| 48 | Redoing an ARCHIVE recompressed the versions, but nothing guarantees a compressor gives the same bytes twice, and later offsets depend on the block's length | ARCHIVE carries the block's bytes, like APPEND carries the record's |
+| 49 | An archive block's lengths were outside its crc | The crc covers both lengths and the compressed bytes; archives get the torn-write rule |
+| 50 | "A note marking the conflict" had no way to mark it | Small-record byte 11 is a flags byte; bit 0 marks a conflict note |
+| 51 | Nothing stopped a web page from claiming trust 3 at write time, which defeats every later trust check | Each source kind has a highest trust it may claim; higher is refused |
+| 52 | "MUST carry a provenance field" did not say what counts | A JSON object with at least one key |

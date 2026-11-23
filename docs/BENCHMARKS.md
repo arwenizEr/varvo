@@ -209,6 +209,17 @@ Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 emb
 | macOS, APFS | 10,000 | 0 |
 | Linux, ext4 (Colima VM) | 35,000 | 0 |
 
+## Phase 5: journal transactions (2026-11-23)
+
+**kill -9 during rewrites** (`cargo test --release --test crash -- --ignored`): a child rewrites memories back to back. Each rewrite is one journal transaction: a new version appended and the old one copied into the archive, about four durable syncs. The parent kills it at random, reopens, and checks every memory: its text is one it was given, no acknowledged rewrite is lost, its current version is never in the archive, and a rewritten memory's previous version always is.
+
+| Platform | Acknowledged rewrites | Kills that hit a rewrite in flight | Half-applied |
+| --- | --- | --- | --- |
+| macOS, APFS | 286 | 30 of 30 | 0 |
+| Linux, ext4 (Colima VM) | 8,538 | 30 of 30 | 0 |
+
+A rewrite costs about four `F_FULLFSYNC`s on the Mac, which is why far fewer complete there in the same time (rewrite speed itself is not measured yet). Rewrites only happen on a surprise, so this is not on the common path.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".

@@ -53,7 +53,7 @@ fn norm(v: &[f32]) -> f32 {
     dot(v, v).sqrt()
 }
 
-fn cosine(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let n = norm(a) * norm(b);
     if n == 0.0 {
         -1.0
@@ -158,16 +158,31 @@ impl Store {
         r
     }
 
-    fn check(&self, m: &NewMemory) -> Result<()> {
+    /// Input limits, then the trust rules (SPEC "Trust and provenance"): content can never claim
+    /// more trust than its source may.
+    pub(crate) fn check(&self, m: &NewMemory) -> Result<()> {
         let ok = m.embedding.len() == self.inner.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
-        if ok {
-            Ok(())
-        } else {
-            Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"))
+        if !ok {
+            return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
         }
+        // highest trust per source_kind: user, agent, tool, web, derived from memories, system
+        const CAP: [u8; 6] = [3, 2, 1, 0, 3, 3];
+        if m.trust > CAP[m.source_kind as usize] {
+            return Err(Error::Trust("trust above what this source may claim"));
+        }
+        if m.class == CLASS_PINNED && m.trust < 3 {
+            return Err(Error::Trust("pinned memories need trust 3"));
+        }
+        if m.importance > 0 && m.trust < 2 {
+            return Err(Error::Trust("importance needs trust 2 or higher"));
+        }
+        if !serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&m.provenance).is_ok_and(|p| !p.is_empty()) {
+            return Err(Error::Trust("provenance must be a JSON object with at least one key"));
+        }
+        Ok(())
     }
 
-    fn encode(&self, v: &[f32]) -> Embedding {
+    pub(crate) fn encode(&self, v: &[f32]) -> Embedding {
         if self.inner.ctx.embed.encoding == ENC_I8 {
             Embedding::from_f32_i8(v)
         } else {
