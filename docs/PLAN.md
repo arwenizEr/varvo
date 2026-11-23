@@ -41,12 +41,12 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 - [ ] Router: centroids in RAM, nearest = home, pointer within `boundary_margin` (0.01).
 - [ ] Initial clusters: k-means on a bulk load. Growth by splitting comes in Phase 6.
-- [ ] Recall: probe 12, parallel sequential reads, embeddings first and bodies only for the top K, pointer follow-up.
+- [ ] Recall: probe 24 (was 12, see SPEC #42), parallel sequential reads, embeddings first and bodies only for the top K, pointer follow-up.
 - [ ] Keyword index per cluster + BM25, and weighted RRF with `meaning_weight`.
 - [ ] Python binding with just enough for benchmarks: `open`, `write_many`, `write`, `recall`, `flush`.
 - [ ] **Benchmarks, using a modern embedding model** (this needs Hugging Face, which works on the Mac): recall@10 vs exact search, LoCoMo evidence retrieval, latency warm and cold (`sudo purge`).
 
-**Exit test:** at 191k real sentences, recall@10 ≥ 0.90 at probe 12. LoCoMo: the fused ranking is at least as good as BM25 alone. Re-set `meaning_weight` for the chosen model.
+**Exit test:** at 191k real sentences, recall@10 ≥ 0.90 at the default probe (12 when written; 24 since SPEC #42, because a modern model needs it). LoCoMo: the fused ranking is at least as good as BM25 alone. Re-set `meaning_weight` for the chosen model.
 
 ## Phase 4: writers, group commit, crash safety
 
