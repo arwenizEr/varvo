@@ -361,14 +361,14 @@ impl Store {
         // shortcut: terms in over half the documents are skipped to bound the bodies read, and avgdl
         // is taken over the matching documents only; keep corpus-wide lengths once BM25 matters more.
         let qterms: Vec<(String, f64)> = cue.iter().map(|t| (t.clone(), df(t))).filter(|(_, d)| *d > 0.0 && *d <= n_docs / 2.0).collect();
-        let mut texts: HashMap<Id, (String, u8)> = HashMap::new();
+        let mut texts: HashMap<Id, VersionRecord> = HashMap::new();
         let mut docs: Vec<(Id, Vec<String>)> = Vec::new();
         for l in &loaded {
             let ids: BTreeSet<&Id> = qterms.iter().filter_map(|(t, _)| l.terms.get(t)).flatten().collect();
             for id in ids {
                 if let Some(v) = l.version(id, ctx)? {
                     docs.push((*id, tokens_of(&v.body)));
-                    texts.insert(*id, (v.body.text.unwrap_or_default(), v.trust));
+                    texts.insert(*id, v);
                 }
             }
         }
@@ -400,22 +400,34 @@ impl Store {
         let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
         order.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
 
-        let mut hits = Vec::new();
+        let (mut hits, mut seen) = (Vec::new(), BTreeSet::new());
         for (id, score, similarity) in order {
             if hits.len() == o.k {
                 break;
             }
             let (_, li, home) = best[&id];
             let found = match (texts.remove(&id), home) {
-                (Some(t), _) => Some((t, loaded[li].no)),
-                (None, None) => loaded[li].version(&id, ctx)?.map(|v| ((v.body.text.unwrap_or_default(), v.trust), loaded[li].no)),
-                (None, Some(h)) => self.home_version(h, &id)?.map(|v| ((v.body.text.unwrap_or_default(), v.trust), h)),
+                (Some(v), _) => Some((v, loaded[li].no)),
+                (None, None) => loaded[li].version(&id, ctx)?.map(|v| (v, loaded[li].no)),
+                (None, Some(h)) => self.home_version(h, &id)?.map(|v| (v, h)),
             };
-            if let Some(((text, trust), home_no)) = found {
-                let access = SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: agent, body: SmallBody::Access };
-                self.append_unacknowledged(home_no, Record::Small(access));
-                hits.push(Hit { memory_id: id, text, trust, similarity, score });
+            let Some((mut v, mut home_no)) = found else { continue };
+            let mut id = id;
+            // a merged-away memory stands in for the memory it was merged into (SPEC "Recall")
+            let merged_into = v.body.links.as_ref().and_then(|l| l.first()).copied().filter(|_| v.level == 3 && v.body.text.as_deref() == Some(""));
+            if let Some(m) = merged_into {
+                let near = self.home_version(home_no, &m)?.map(|mv| (mv, home_no));
+                match near.or(self.current(m)?.map(|(h, _, mv)| (mv, h))) {
+                    Some((mv, h)) => (id, v, home_no) = (m, mv, h),
+                    None => continue,
+                }
             }
+            if !seen.insert(id) {
+                continue;
+            }
+            let access = SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: agent, body: SmallBody::Access };
+            self.append_unacknowledged(home_no, Record::Small(access));
+            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score });
         }
         Ok(hits)
     }

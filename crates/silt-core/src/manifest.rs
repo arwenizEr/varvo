@@ -23,6 +23,8 @@ pub struct Manifest {
     pub durability: DurabilityParams,
     pub helper_model: HelperModelParams,
     pub focus: FocusParams,
+    #[serde(default)]
+    pub sleep: SleepParams,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,6 +100,17 @@ pub struct HelperModelParams {
     pub default: String,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SleepParams {
+    pub merge_similarity: f64,
+}
+
+impl Default for SleepParams {
+    fn default() -> Self {
+        SleepParams { merge_similarity: 0.85 }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FocusParams {
     pub max_entries: u32,
 }
@@ -121,6 +134,7 @@ impl Manifest {
             durability: DurabilityParams { group_commit_ms: 100 },
             helper_model: HelperModelParams { default: "local".into() },
             focus: FocusParams { max_entries: 64 },
+            sleep: SleepParams::default(),
         }
     }
 
