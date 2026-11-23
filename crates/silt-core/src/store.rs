@@ -178,7 +178,7 @@ impl Cluster {
         c.fresh = c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).collect();
         // A deleted memory still awaits its purge while its entry points at a version: the purge's
         // compaction moves the entry to the tombstone's copy.
-        let doomed: Vec<Id> = c.index.entries.iter().filter(|(_, e)| e.deleted).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
+        let doomed: Vec<Id> = c.index.entries.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
         c.doomed = doomed.into_iter().collect();
         Ok(c)
     }
@@ -271,7 +271,9 @@ impl Cluster {
                             self.unindex(id, o, ctx)?;
                         }
                         self.index.entries.get_mut(&id).unwrap().deleted = true;
-                        self.doomed.insert(id);
+                        if o.class != CLASS_CACHE {
+                            self.doomed.insert(id); // an expired cache result needs no purge
+                        }
                     }
                     // a later copy of the tombstone (compaction) is where it now lives
                     Some(_) => {

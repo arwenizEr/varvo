@@ -145,3 +145,26 @@ fn a_guest_can_delete_and_the_owner_purges() {
     assert_eq!(files_holding(&root, SECRET.as_bytes()), Vec::<PathBuf>::new());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn expired_cache_results_cost_no_purge_but_a_deleted_one_is_purged() {
+    let root = scratch("cache");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.cache.default_ttl_seconds = 1;
+    let s = Store::create(&root, &m).unwrap();
+    let cached = |text: &str| {
+        let (id, p) = s.write(&NewMemory { class: CLASS_CACHE, trust: 1, source_kind: 2, ..mem(text, dir(2)) }).unwrap();
+        p.wait().unwrap();
+        id
+    };
+    cached("tool said 1");
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let r = s.sleep(&Truncate).unwrap();
+    assert_eq!((r.expired, r.purged), (1, 0), "expiry is not a delete");
+    let id = cached(&format!("tool said {SECRET}"));
+    s.delete(id).unwrap();
+    assert_eq!(s.sleep(&Truncate).unwrap().purged, 1);
+    s.close().unwrap();
+    assert_eq!(files_holding(&root, SECRET.as_bytes()), Vec::<PathBuf>::new());
+    fs::remove_dir_all(&root).unwrap();
+}

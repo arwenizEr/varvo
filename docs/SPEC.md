@@ -824,3 +824,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 83 | A guest's queued delete reaches only the home cluster, and compaction kept pointers of deleted memories | The purge tombstones every live pointer; compaction drops pointers of deleted memories |
 | 84 | The locator's term list keeps words of deleted text | The purge rebuilds the locator from the segments and the archive |
 | 85 | A live guest's drained inbox cannot be deleted under it | It is deleted when the guest exits; until then it may hold the bytes |
+| 86 | An expired cache result's tombstone would make every sleep purge the whole store | Expiry is not a delete: only `delete` starts a purge; expired results leave with normal compaction |
