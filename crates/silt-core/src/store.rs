@@ -1,5 +1,5 @@
-//! A store on disk: cluster folders, segments, cache files, and open-time recovery (SPEC "Store layout",
-//! "Recovery on open"). Routing, recall and the journal come in later phases.
+//! A store on disk: cluster folders, segments, cache files, open-time recovery (SPEC "Store layout",
+//! "Recovery on open"), shard writer threads with group commit, and the agent clock.
 
 use crate::format::*;
 use crate::manifest::Manifest;
@@ -7,6 +7,10 @@ use crate::os_io::{atomic_replace, durable_sync, sync_dir, try_lock};
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::{Arc, Mutex, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use std::os::unix::fs::{DirBuilderExt, FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -50,11 +54,10 @@ pub(crate) struct Ctx {
 }
 
 struct OpenSegment {
-    file: File,
+    file: Arc<File>,
     no: u32,
     len: u64,
     records: u32,
-    unsynced: bool,
 }
 
 pub struct Cluster {
@@ -84,7 +87,11 @@ impl Cluster {
         }
     }
 
-    pub fn segments(&self) -> &[u32] {
+    fn info(&self) -> ClusterInfo {
+        ClusterInfo { no: self.no, index: self.index.clone(), centroid: self.centroid.clone(), live: self.live, segments: self.segments.clone() }
+    }
+
+    pub(crate) fn segments(&self) -> &[u32] {
         &self.segments
     }
 
@@ -140,7 +147,7 @@ impl Cluster {
                     file.set_len(scan.end)?; // torn write
                     durable_sync(&file)?;
                 }
-                c.open = Some(OpenSegment { file, no: seg, len: scan.end, records: scan.records.len() as u32, unsynced: false });
+                c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32 });
             }
         }
         Ok(c)
@@ -266,34 +273,223 @@ impl Cluster {
         Ok(parse(&b[..n], ctx.embed)?)
     }
 
-    fn new_segment(&mut self, ctx: &Ctx) -> Result<(), Error> {
-        let no = self.segments.last().map_or(1, |n| n + 1);
-        let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, ctx.store_id), cluster_no: self.no, segment_no: no, created_at: now_micros() };
-        let path = self.seg_path(no);
-        atomic_replace(&ctx.tmp, &path, &h.encode())?;
-        let file = OpenOptions::new().read(true).write(true).open(&path)?;
-        self.segments.push(no);
-        self.open = Some(OpenSegment { file, no, len: SEGMENT_HEADER_LEN as u64, records: 0, unsynced: false });
-        Ok(())
+    /// Appends a record to the open segment, which the caller has made sure exists. Returns its
+    /// position, and the segment if it is now full: the caller seals it outside the lock.
+    fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<((u32, u64), Option<OpenSegment>)> {
+        let bytes = rec.encode();
+        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
+            return Err(Error::TooLarge);
+        }
+        let s = self.open.as_mut().expect("open segment");
+        let (seg, off) = (s.no, s.len);
+        s.file.write_all_at(&bytes, off)?;
+        s.len += bytes.len() as u64;
+        s.records += 1;
+        let end = s.len;
+        self.apply(seg, off, rec, ctx)?;
+        self.index.covered_through = (seg, end);
+        self.index_dirty = true;
+        Ok(((seg, off), if end >= ctx.seal_bytes { self.open.take() } else { None }))
+    }
+}
+
+fn new_segment(dir: &Path, cluster_no: u32, no: u32, ctx: &Ctx) -> Result<OpenSegment> {
+    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, ctx.store_id), cluster_no, segment_no: no, created_at: now_micros() };
+    let path = dir.join(format!("s{no:08x}.silt"));
+    atomic_replace(&ctx.tmp, &path, &h.encode())?;
+    let file = OpenOptions::new().read(true).write(true).open(&path)?;
+    Ok(OpenSegment { file: Arc::new(file), no, len: SEGMENT_HEADER_LEN as u64, records: 0 })
+}
+
+fn seal(s: &OpenSegment) -> Result<()> {
+    let f = SealFooter { record_count: s.records, records_bytes: s.len - SEGMENT_HEADER_LEN as u64, sealed_at: now_micros() };
+    s.file.write_all_at(&f.encode(), s.len)?;
+    durable_sync(&s.file)?;
+    Ok(())
+}
+
+/// A copy of one cluster's in-RAM state, for tests and benchmarks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ClusterInfo {
+    pub no: u32,
+    pub index: IndexFile,
+    pub centroid: Vec<f32>,
+    pub live: u32,
+    pub segments: Vec<u32>,
+}
+
+pub(crate) type Shared = Arc<RwLock<Cluster>>;
+
+/// The agent clock (SPEC "Strength model"): it moves only while the store is used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Clock {
+    pub agent_time: i64,
+    pub last_wall_time: i64,
+    pub idle_cap: i64,
+}
+
+impl Clock {
+    /// Adds the wall time since the last use, at most `idle_cap`, never a negative step.
+    pub fn tick(&mut self, wall: i64) -> i64 {
+        self.agent_time += (wall - self.last_wall_time).clamp(0, self.idle_cap);
+        self.last_wall_time = wall;
+        self.agent_time
+    }
+}
+
+pub(crate) struct Inner {
+    root: PathBuf,
+    pub(crate) manifest: Manifest,
+    pub(crate) ctx: Ctx,
+    pub(crate) clusters: RwLock<BTreeMap<u32, Shared>>,
+    // shortcut: max existing + 1, so a retired top cluster's number could be reused after a reopen;
+    // record the high-water mark in MANIFEST or the journal once clusters retire (Phase 6).
+    next_cluster_no: Mutex<u32>,
+    clock: Mutex<Clock>,
+}
+
+impl Inner {
+    pub(crate) fn cluster(&self, no: u32) -> Option<Shared> {
+        self.clusters.read().unwrap().get(&no).cloned()
     }
 
-    fn seal(&mut self) -> Result<(), Error> {
-        let s = self.open.take().expect("open segment");
-        let f = SealFooter { record_count: s.records, records_bytes: s.len - SEGMENT_HEADER_LEN as u64, sealed_at: now_micros() };
-        s.file.write_all_at(&f.encode(), s.len)?;
-        durable_sync(&s.file)?;
+    /// Appends through the cluster's lock without ever holding it during an fsync (SPEC "Readers").
+    /// Only the cluster's shard thread calls this, so the open segment cannot change in between.
+    fn append(&self, no: u32, rec: &Record) -> Result<(u32, u64)> {
+        let c = self.cluster(no).ok_or(Error::NoSuchCluster(no))?;
+        let need = {
+            let g = c.read().unwrap();
+            g.open.is_none().then(|| (g.dir.clone(), g.segments.last().map_or(1, |n| n + 1)))
+        };
+        if let Some((dir, seg)) = need {
+            let s = new_segment(&dir, no, seg, &self.ctx)?;
+            let mut g = c.write().unwrap();
+            g.segments.push(seg);
+            g.open = Some(s);
+        }
+        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
+        if let Some(s) = full {
+            if seal(&s).is_err() {
+                // keep it open so no newer segment follows an unsealed one; the next append retries
+                c.write().unwrap().open = Some(s);
+            }
+        }
+        Ok(pos)
+    }
+
+    /// Writes changed indexes and the centroids file. Segments must already be durable.
+    fn write_caches(&self) -> Result<()> {
+        let clusters = self.clusters.read().unwrap();
+        let mut entries = Vec::new();
+        for c in clusters.values() {
+            let mut c = c.write().unwrap();
+            if c.index_dirty {
+                atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &c.index.encode(self.ctx.store_id))?;
+                c.index_dirty = false;
+            }
+            let centroid = if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(&c.centroid) } else { Embedding::from_f32_f16(&c.centroid) };
+            entries.push(CentroidEntry { cluster_no: c.no, live_records: c.live, centroid });
+        }
+        let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
+        atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
         Ok(())
     }
 }
 
+enum Job {
+    Append(u32, Record, Option<Sender<Result<(u32, u64)>>>),
+    Flush(Sender<Result<()>>),
+}
+
+/// Resolves once an append is durable, after its group commit, to (segment_no, offset).
+#[must_use = "an append is only known to be durable once its Pending resolves"]
+pub struct Pending(Receiver<Result<(u32, u64)>>);
+
+impl Pending {
+    pub fn wait(self) -> Result<(u32, u64)> {
+        self.0.recv().unwrap_or(Err(Error::Closed))
+    }
+}
+
+/// Makes the shard's dirty segments durable, then answers everyone waiting on them.
+/// A caller waiting for its append to be durable, and where the record went.
+type Waiter = (Sender<Result<(u32, u64)>>, (u32, u64));
+
+fn commit(inner: &Inner, dirty: &mut BTreeSet<u32>, waiting: &mut Vec<Waiter>) -> Result<()> {
+    let mut res = Ok(());
+    for no in std::mem::take(dirty) {
+        let file = inner.cluster(no).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone()));
+        if let Some(Err(e)) = file.map(|f| durable_sync(&f)) {
+            res = Err(e);
+        }
+    }
+    for (done, pos) in waiting.drain(..) {
+        let _ = done.send(match &res {
+            Ok(()) => Ok(pos),
+            Err(e) => Err(Error::Io(std::io::Error::new(e.kind(), e.to_string()))),
+        });
+    }
+    res.map_err(Error::Io)
+}
+
+/// One shard thread: appends at once (readers see the record), acknowledges after the group commit.
+fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
+    let group = Duration::from_millis(inner.manifest.durability.group_commit_ms);
+    let (mut dirty, mut waiting, mut deadline) = (BTreeSet::new(), Vec::new(), None::<Instant>);
+    // Clusters with only unacknowledged appends (access records). They may be lost in a crash, so
+    // they wait for the next commit of their cluster or a flush rather than costing an fsync each.
+    let mut lazy = BTreeSet::new();
+    loop {
+        let job = match deadline {
+            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(d) => rx.recv_timeout(d.saturating_duration_since(Instant::now())),
+        };
+        match job {
+            Ok(Job::Append(no, rec, done)) => {
+                match inner.append(no, &rec) {
+                    Ok(pos) => match done {
+                        Some(d) => {
+                            dirty.insert(no);
+                            waiting.push((d, pos));
+                            deadline.get_or_insert_with(|| Instant::now() + group);
+                        }
+                        None => {
+                            lazy.insert(no);
+                        }
+                    },
+                    Err(e) => {
+                        if let Some(d) = done {
+                            let _ = d.send(Err(e));
+                        }
+                    }
+                }
+                // a steady stream of appends must not postpone the commit
+                if deadline.is_some_and(|d| Instant::now() >= d) {
+                    let _ = commit(&inner, &mut dirty, &mut waiting);
+                    deadline = None;
+                }
+            }
+            Ok(Job::Flush(done)) => {
+                dirty.append(&mut lazy);
+                let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
+                deadline = None;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let _ = commit(&inner, &mut dirty, &mut waiting);
+                deadline = None;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                dirty.append(&mut lazy);
+                let _ = commit(&inner, &mut dirty, &mut waiting);
+                return;
+            }
+        }
+    }
+}
+
 pub struct Store {
-    root: PathBuf,
-    pub manifest: Manifest,
-    pub(crate) ctx: Ctx,
-    pub(crate) clusters: BTreeMap<u32, Cluster>,
-    // shortcut: max existing + 1, so a retired top cluster's number could be reused after a reopen;
-    // record the high-water mark in MANIFEST or the journal once clusters retire (Phase 6).
-    next_cluster_no: u32,
+    pub(crate) inner: Arc<Inner>,
+    shards: Vec<(Sender<Job>, JoinHandle<()>)>,
     _lock: File,
 }
 
@@ -313,9 +509,10 @@ impl Store {
         Store::open(root)
     }
 
-    /// Opens a store and runs recovery: clean `tmp/`, recover open segments, rebuild missing caches.
+    /// Opens a store and runs recovery: clean `tmp/`, recover open segments, rebuild missing caches,
+    /// restore the agent clock. Then starts one writer thread per shard.
     // shortcut: holds the store LOCK for the whole session and no cluster LOCKs, since one process
-    // writes; owner/guest locking and per-shard cluster locks arrive in Phases 4 and 8.
+    // writes; owner/guest locking arrives in Phase 8.
     pub fn open(root: &Path) -> Result<Self, Error> {
         let lock = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("LOCK"))?;
         if !try_lock(&lock)? {
@@ -342,117 +539,154 @@ impl Store {
             .map(|f| f.clusters.into_iter().map(|e| (e.cluster_no, (e.live_records, e.centroid.to_f32()))).collect())
             .unwrap_or_default();
         let mut clusters = BTreeMap::new();
-        let centroids_complete = {
-            let mut all = true;
-            for e in fs::read_dir(root.join("clusters"))? {
-                let e = e?;
-                if let Some(no) = e.file_name().to_str().and_then(|n| parse_name(n, "c", "")) {
-                    let cen = centroids.remove(&no);
-                    all &= cen.is_some();
-                    clusters.insert(no, Cluster::open(no, e.path(), &ctx, cen)?);
-                }
+        let mut centroids_complete = true;
+        for e in fs::read_dir(root.join("clusters"))? {
+            let e = e?;
+            if let Some(no) = e.file_name().to_str().and_then(|n| parse_name(n, "c", "")) {
+                let cen = centroids.remove(&no);
+                centroids_complete &= cen.is_some();
+                clusters.insert(no, Cluster::open(no, e.path(), &ctx, cen)?);
             }
-            all && centroids.is_empty()
-        };
-        let next_cluster_no = clusters.keys().last().map_or(1, |n| n + 1);
-        let mut store = Store { root: root.to_owned(), manifest, ctx, clusters, next_cluster_no, _lock: lock };
-        if !centroids_complete || store.clusters.values().any(|c| c.index_dirty) {
-            store.write_caches()?;
         }
-        Ok(store)
+        centroids_complete &= centroids.is_empty();
+        let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
+
+        // The clock file is written only on close; after a crash, no record may be newer than the clock.
+        let newest = clusters.values().flat_map(|c| c.index.entries.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
+        let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
+        let now = now_micros();
+        let mut clock = Clock {
+            agent_time: saved.map_or(0, |c| c.agent_time).max(newest),
+            last_wall_time: saved.map_or(now, |c| c.last_wall_time),
+            idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
+        };
+        clock.tick(now);
+
+        let inner = Arc::new(Inner {
+            root: root.to_owned(),
+            next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1)),
+            clusters: RwLock::new(clusters.into_iter().map(|(n, c)| (n, Arc::new(RwLock::new(c)))).collect()),
+            manifest,
+            ctx,
+            clock: Mutex::new(clock),
+        });
+        if dirty {
+            inner.write_caches()?;
+        }
+        let n = thread::available_parallelism().map_or(4, |n| n.get());
+        let shards = (0..n)
+            .map(|_| {
+                let (tx, rx) = channel();
+                let i = inner.clone();
+                (tx, thread::spawn(move || shard_loop(i, rx)))
+            })
+            .collect();
+        Ok(Store { inner, shards, _lock: lock })
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.inner.manifest
     }
 
     pub fn root(&self) -> &Path {
-        &self.root
+        &self.inner.root
     }
 
-    pub fn clusters(&self) -> impl Iterator<Item = &Cluster> {
-        self.clusters.values()
+    pub fn clusters(&self) -> Vec<ClusterInfo> {
+        self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap().info()).collect()
     }
 
-    pub fn cluster(&self, no: u32) -> Option<&Cluster> {
-        self.clusters.get(&no)
+    pub fn cluster(&self, no: u32) -> Option<ClusterInfo> {
+        self.inner.cluster(no).map(|c| c.read().unwrap().info())
     }
 
-    pub fn create_cluster(&mut self) -> Result<u32, Error> {
-        let no = self.next_cluster_no;
-        let dir = self.root.join("clusters").join(format!("c{no:08x}"));
+    pub fn create_cluster(&self) -> Result<u32, Error> {
+        self.make_cluster(&mut self.inner.next_cluster_no.lock().unwrap())
+    }
+
+    /// Creates the first cluster if the store has none (SPEC "Write", step 4).
+    pub(crate) fn ensure_cluster(&self) -> Result<()> {
+        let mut next = self.inner.next_cluster_no.lock().unwrap();
+        if self.inner.clusters.read().unwrap().is_empty() {
+            self.make_cluster(&mut next)?;
+        }
+        Ok(())
+    }
+
+    fn make_cluster(&self, next: &mut u32) -> Result<u32> {
+        let no = *next;
+        let dir = self.inner.root.join("clusters").join(format!("c{no:08x}"));
         fs::create_dir(&dir)?;
-        sync_dir(&self.root.join("clusters"))?;
-        self.clusters.insert(no, Cluster::empty(no, dir, self.ctx.embed.dims));
-        self.next_cluster_no += 1;
+        sync_dir(&self.inner.root.join("clusters"))?;
+        self.inner.clusters.write().unwrap().insert(no, Arc::new(RwLock::new(Cluster::empty(no, dir, self.inner.ctx.embed.dims))));
+        *next += 1;
         Ok(no)
     }
 
-    /// Appends a record to a cluster's open segment and returns (segment_no, offset).
-    /// Not durable until [`Store::flush`].
-    pub fn append(&mut self, cluster_no: u32, rec: &Record) -> Result<(u32, u64), Error> {
-        let bytes = rec.encode();
-        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.ctx.max_record {
-            return Err(Error::TooLarge);
-        }
-        let Store { ctx, clusters, .. } = self;
-        let c = clusters.get_mut(&cluster_no).ok_or(Error::NoSuchCluster(cluster_no))?;
-        if c.open.is_none() {
-            c.new_segment(ctx)?;
-        }
-        let s = c.open.as_mut().unwrap();
-        let (seg, off) = (s.no, s.len);
-        s.file.write_all_at(&bytes, off)?;
-        s.len += bytes.len() as u64;
-        s.records += 1;
-        s.unsynced = true;
-        let end = s.len;
-        c.apply(seg, off, rec, ctx)?;
-        c.index.covered_through = (seg, end);
-        c.index_dirty = true;
-        if end >= ctx.seal_bytes {
-            c.seal()?;
-        }
-        Ok((seg, off))
+    /// Queues a record for its cluster's shard. Readers see it as soon as the shard has appended it;
+    /// it is durable when the returned [`Pending`] resolves.
+    pub fn append(&self, cluster_no: u32, rec: Record) -> Pending {
+        let (tx, rx) = channel();
+        self.send(cluster_no, Job::Append(cluster_no, rec, Some(tx)));
+        Pending(rx)
+    }
+
+    /// Queues a record nobody waits for (access records); it may be lost in a crash.
+    pub(crate) fn append_unacknowledged(&self, cluster_no: u32, rec: Record) {
+        self.send(cluster_no, Job::Append(cluster_no, rec, None));
+    }
+
+    fn send(&self, cluster_no: u32, job: Job) {
+        let _ = self.shards[cluster_no as usize % self.shards.len()].0.send(job);
     }
 
     pub fn read_record(&self, cluster_no: u32, seg: u32, off: u64) -> Result<Record, Error> {
-        let c = self.clusters.get(&cluster_no).ok_or(Error::NoSuchCluster(cluster_no))?;
-        c.read_record(seg, off, &self.ctx)
+        let c = self.inner.cluster(cluster_no).ok_or(Error::NoSuchCluster(cluster_no))?;
+        let g = c.read().unwrap();
+        g.read_record(seg, off, &self.inner.ctx)
     }
 
-    /// Makes every appended record durable.
-    pub fn flush(&mut self) -> Result<(), Error> {
-        for s in self.clusters.values_mut().filter_map(|c| c.open.as_mut()).filter(|s| s.unsynced) {
-            durable_sync(&s.file)?;
-            s.unsynced = false;
+    /// Makes every record queued so far durable.
+    pub fn flush(&self) -> Result<(), Error> {
+        let waits: Vec<_> = self
+            .shards
+            .iter()
+            .map(|(tx, _)| {
+                let (t, r) = channel();
+                let _ = tx.send(Job::Flush(t));
+                r
+            })
+            .collect();
+        waits.into_iter().try_for_each(|r| r.recv().unwrap_or(Err(Error::Closed)))
+    }
+
+    /// The agent clock, advanced to now.
+    pub fn agent_time(&self) -> i64 {
+        self.inner.clock.lock().unwrap().tick(now_micros())
+    }
+
+    fn stop(&mut self) {
+        for (tx, thread) in self.shards.drain(..) {
+            drop(tx);
+            let _ = thread.join();
         }
-        Ok(())
     }
 
-    /// Writes changed indexes and the centroids file. Segments must already be durable.
-    fn write_caches(&mut self) -> Result<(), Error> {
-        for c in self.clusters.values_mut().filter(|c| c.index_dirty) {
-            atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &c.index.encode(self.ctx.store_id))?;
-            c.index_dirty = false;
-        }
-        let file = CentroidsFile {
-            model_hash: self.manifest.model_hash(),
-            spec: self.ctx.embed,
-            clusters: self
-                .clusters
-                .values()
-                .map(|c| CentroidEntry {
-                    cluster_no: c.no,
-                    live_records: c.live,
-                    centroid: if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(&c.centroid) } else { Embedding::from_f32_f16(&c.centroid) },
-                })
-                .collect(),
-        };
-        atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
-        Ok(())
-    }
-
-    /// Flushes, then writes the caches. Dropping a store without closing is safe: the next open
-    /// catches the caches up, as after a crash.
+    /// Flushes, stops the writers, then writes the caches and the clock. Dropping a store without
+    /// closing is safe: queued records are still made durable, and the next open catches up.
     pub fn close(mut self) -> Result<(), Error> {
         self.flush()?;
-        self.write_caches()
+        self.stop();
+        self.inner.write_caches()?;
+        let c = *self.inner.clock.lock().unwrap();
+        let file = ClockFile { agent_time: c.agent_time, last_wall_time: c.last_wall_time };
+        atomic_replace(&self.inner.ctx.tmp, &self.inner.root.join("clock.silt"), &file.encode(self.inner.ctx.store_id))?;
+        Ok(())
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.stop();
     }
 }

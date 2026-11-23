@@ -46,23 +46,23 @@ fn version(id: Id) -> Record {
 fn child_writer() {
     let Ok(dir) = std::env::var(ENV) else { return };
     let root = std::path::Path::new(&dir);
-    let mut s = if root.join("MANIFEST").exists() {
+    let s = if root.join("MANIFEST").exists() {
         Store::open(root).unwrap()
     } else {
         let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
         m.segments.seal_bytes = 8192;
         Store::create(root, &m).unwrap()
     };
-    while s.clusters().count() < 4 {
+    while s.clusters().len() < 4 {
         s.create_cluster().unwrap();
     }
     let mut out = std::io::stdout().lock();
     loop {
-        let batch: Vec<Id> = (0..20).map(|_| new_id()).collect();
-        for id in &batch {
-            s.append(1 + id[15] as u32 % 4, &version(*id)).unwrap();
+        let batch: Vec<Id> = (0..500).map(|_| new_id()).collect();
+        let pending: Vec<_> = batch.iter().map(|id| s.append(1 + id[15] as u32 % 4, version(*id))).collect();
+        for p in pending {
+            p.wait().unwrap(); // acknowledged only after its group commit
         }
-        s.flush().unwrap();
         for id in &batch {
             writeln!(out, "ack {}", hex(id)).unwrap();
         }
@@ -97,7 +97,7 @@ fn kill_9_never_loses_an_acknowledged_write() {
 
         let s = Store::open(&dir).unwrap();
         let found: std::collections::HashMap<String, (u32, IndexEntry)> =
-            s.clusters().flat_map(|c| c.index.entries.iter().map(move |(id, e)| (hex(id), (c.no, *e)))).collect();
+            s.clusters().into_iter().flat_map(|c| c.index.entries.into_iter().map(move |(id, e)| (hex(&id), (c.no, e)))).collect();
         for h in &acked {
             let &(c, e) = found.get(h).unwrap_or_else(|| panic!("run {run}: acknowledged memory {h} lost"));
             let Record::Version(v) = s.read_record(c, e.segment_no, e.offset).unwrap() else { panic!("not a version") };

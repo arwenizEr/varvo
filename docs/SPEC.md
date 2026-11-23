@@ -92,7 +92,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
 | `tmp/` | No | Deleted on open |
 
-`clock.silt` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
+`clock.silt` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`, file\_crc `u32` of every byte before it. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
 
 `locator.silt` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster indexes and the archive.
 
@@ -633,6 +633,7 @@ The store lock also covers `locator.silt`, `clock.silt` and `focus.silt`. The cl
 - Sealed segments never change, so they are read freely.
 - An open segment is read up to its last record with a valid checksum.
 - Index, centroids and focus files are replaced atomically, so a reader sees the old or the new file, never a mix.
+- Inside one program, a reader copies what it needs from a cluster's in-RAM index under a short read lock and does all file reads without it. Writers never hold that lock during an fsync, so a reader never waits for a writer's disk work.
 
 ### Atomic replace
 
@@ -745,3 +746,10 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 42 | With a modern embedding model (bge-small-en-v1.5, 384 dims) on 221k real sentences, 12 folders found only 84% of the true top 10. Better k-means added about 1 point; the model's vectors are spread more evenly than averaged word vectors | Default probe raised to 24 (91%, 10 ms typical, 15 ms slowest 1% in Rust) |
 | 43 | meaning\_weight 0.2 was set with word vectors. With bge-small, meaning search beats exact words on LoCoMo (59% vs 52%) and fusion beats both | Default meaning\_weight raised to 0.7, the middle of the 0.6–0.8 plateau |
 | 44 | With bge-small, a margin of 0.01 gives pointers to 31% of memories, because its similarities sit closer together. They are worth about 4 extra folders, roughly what they cost to read | Margin kept at 0.01 for now; dropping pointers stays an open decision |
+
+### Found while building writers and the clock (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 45 | `clock.silt` had no checksum | It ends with a CRC32C of the whole file, like the other caches |
+| 46 | "Readers never take locks" could not hold for the in-RAM index a writer is changing in the same program | Readers take only a short in-RAM read lock to copy index data, never an OS file lock, and never wait for an fsync |

@@ -77,7 +77,7 @@ The only code that makes system calls that differ between macOS and Linux.
 
 - **Thread per shard.** Clusters are split into N shards (N = CPU cores, default). Each shard thread owns its clusters' locks and open segments, so no two threads write one cluster. This is the spec's "one writer per cluster".
 - Writes go to the owning shard's queue. The shard appends at once, so readers can see the record. It acknowledges after the next group commit (every `group_commit_ms` = 100 ms): one `durable_sync` per dirty segment, then all waiting callers return.
-- **Access records** from recalls go into the same queues. They are not waited on, and losing them in a crash is allowed.
+- **Access records** from recalls go into the same queues. They are not waited on, and losing them in a crash is allowed, so they never start a group commit of their own: they become durable with the next acknowledged write to their cluster, or at a flush.
 - The agent never blocks on a fsync unless it asks for a durable write. Then it waits at most about 100 ms.
 
 ### 6. Recall engine
@@ -91,7 +91,7 @@ The only code that makes system calls that differ between macOS and Linux.
 7. **Fuse** with weighted reciprocal rank fusion: `meaning_weight` (0.7 default) for meaning, the rest for keywords. On LoCoMo with bge-small, fusion found 62% of answer turns, against 52% for BM25 and 59% for meaning alone.
 8. Return the top K with trust levels. Queue access records, update `focus`, and send a prefetch hint for the next clusters.
 
-Recall never writes to a segment and never takes a lock.
+Recall never writes to a segment and never takes a file lock. It copies each cluster's index data under a short in-RAM read lock and reads files without it; writers never fsync while holding that lock.
 
 ### 7. Journal
 
