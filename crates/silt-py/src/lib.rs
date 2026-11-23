@@ -3,7 +3,7 @@
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
 use silt_core::format::{new_id, Id};
-use silt_core::{Manifest, NewMemory, RecallOpts};
+use silt_core::{Manifest, NewMemory, Pending, RecallOpts};
 use std::path::PathBuf;
 
 fn err(e: silt_core::Error) -> PyErr {
@@ -21,6 +21,8 @@ fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provena
 #[pyclass(name = "Store")]
 struct PyStore {
     inner: Option<silt_core::Store>,
+    /// Writes not yet known durable; `flush` waits for them and reports the first failure.
+    pending: std::sync::Mutex<Vec<Pending>>,
 }
 
 impl PyStore {
@@ -38,18 +40,20 @@ impl PyStore {
         if let Some(t) = target_records {
             m.clusters.target_records = t;
         }
-        Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?) })
+        Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?), pending: Default::default() })
     }
 
     #[staticmethod]
     fn open(path: PathBuf) -> PyResult<Self> {
-        Ok(PyStore { inner: Some(silt_core::Store::open(&path).map_err(err)?) })
+        Ok(PyStore { inner: Some(silt_core::Store::open(&path).map_err(err)?), pending: Default::default() })
     }
 
     /// Returns the new memory's id (hex). Durable after `flush`.
     #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{}"))]
     fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
-        self.store()?.write(&memory(text, embedding, trust, source_kind, provenance)).map(|id| hex(&id)).map_err(err)
+        let (id, p) = self.store()?.write(&memory(text, embedding, trust, source_kind, provenance)).map_err(err)?;
+        self.pending.lock().unwrap().push(p);
+        Ok(hex(&id))
     }
 
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{}"))]
@@ -69,10 +73,15 @@ impl PyStore {
     }
 
     fn flush(&mut self) -> PyResult<()> {
-        self.store()?.flush().map_err(err)
+        self.store()?.flush().map_err(err)?;
+        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        pending.into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)
     }
 
     fn close(&mut self) -> PyResult<()> {
+        if self.inner.is_some() {
+            self.flush()?;
+        }
         match self.inner.take() {
             Some(s) => s.close().map_err(err),
             None => Ok(()),
@@ -80,7 +89,7 @@ impl PyStore {
     }
 
     fn cluster_count(&mut self) -> PyResult<usize> {
-        Ok(self.store()?.clusters().count())
+        Ok(self.store()?.clusters().len())
     }
 }
 

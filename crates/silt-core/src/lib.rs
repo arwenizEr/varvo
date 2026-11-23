@@ -8,7 +8,7 @@ pub mod store;
 
 pub use manifest::Manifest;
 pub use memory::{Hit, NewMemory, RecallOpts};
-pub use store::Store;
+pub use store::{ClusterInfo, Pending, Store};
 
 use std::fmt;
 
@@ -22,6 +22,8 @@ pub enum Error {
     /// `create` on a folder that is not empty.
     Exists,
     NoSuchCluster(u32),
+    /// The store was closed, or a writer thread stopped, before the operation finished.
+    Closed,
     BadInput(&'static str),
     /// Record larger than `segments.max_record_bytes`.
     TooLarge,

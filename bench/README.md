@@ -9,6 +9,7 @@ VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk
 (cd crates/silt-py && VIRTUAL_ENV=../../bench/.venv ../../bench/.venv/bin/maturin develop --release)
 
 python3 bench/run.py fsync 5
+python3 bench/run.py writes 5
 bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
 bench/.venv/bin/python bench/run.py locomo
