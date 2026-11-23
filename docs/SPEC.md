@@ -161,6 +161,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "durability": { "group_commit_ms": 100 },
   "helper_model": { "default": "local" },
   "focus": { "max_entries": 64 },
+  "sleep": { "merge_similarity": 0.85 },
   "checksum": "crc32c:5a1f09c3"
 }
 ```
@@ -180,6 +181,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
+| `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
@@ -526,7 +528,7 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 
 1. Write any queued access records, then compute Bₑ for every live memory from the index.
 2. **Fade:** for each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
-3. **Merge:** group level-3 candidates in the cluster by similarity, and only with memories of the same trust level. Write one merged memory per group, with `sources` listing every member. Each member gets a final version with empty text and `links` = the merged memory.
+3. **Merge:** level-3 candidates are `normal` and `episode` memories at level 2 whose Bₑ is below the third threshold. Group them in the cluster greedily: a candidate and every not yet grouped candidate of the same trust whose cosine to it is at least `merge_similarity`. Only groups of two or more are merged. Write one merged memory per group, with `sources` listing every member. Each member gets a final version with empty text and `links` = the merged memory.
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
 6. **Merge clusters:** if a cluster holds fewer than `merge_below` (and is not the only one), move its memories and their notes into the nearest cluster the same way, then retire it.
@@ -534,7 +536,7 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and retire pointers that no longer apply or whose memory moved or was deleted, with a pointer-only tombstone. A pointer-only tombstone removes the index entry, so the pointer can be added again later and the memory can still move into that cluster.
 9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
 
-A merged memory is a new memory whose home is the cluster being cleaned. It starts with the summed access counts and the most recent access times of its members, their shared trust, and the highest importance among them. A level-2 memory with no similar neighbor of the same trust simply stays at level 2.
+A merged memory is a new memory whose home is the cluster being cleaned. Its text comes from the helper model, with every keep string of every member; its embedding is the mean of the members' embeddings; it is at level 3, with source\_kind 4. The merged memory and the members' final versions are written, and the members' gists archived, in one journal transaction. It starts with the summed access counts and the most recent access times of its members, their shared trust, and the highest importance among them. A level-2 memory with no similar neighbor of the same trust simply stays at level 2.
 
 ### Delete
 
@@ -789,3 +791,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 61 | Compacting a segment of access records dropped them, but the memory's version sat in another segment, so no header got the merged count: it lived only in the index, and a rebuild reset it | Such a memory's current version is copied too, with the merged state, unless its header already holds it |
 | 62 | Cluster numbers were to be "never reused", but the next one came from the highest folder; retiring the highest cluster would hand its number out again, and old pointers naming it would lead into an unrelated cluster | `clusters.next_no` in `MANIFEST`, rewritten by the transaction that retires a cluster |
 | 63 | A split or merge said "copy each current version" but not what happens to the cluster's notes, pointers and tombstones | Notes of moved memories move with them; pointers are dropped and rebuilt by pointer repair; tombstones and the deleted memories' records go with the retired cluster |
+| 64 | Merging at level 3 named no similarity for "group by similarity", no rule for who is a candidate, and no way to make the merged text | `sleep.merge_similarity`; candidates are gists below the third threshold; the helper merges the texts and every member's keep strings survive |
