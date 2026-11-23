@@ -598,6 +598,134 @@ impl Inner {
         Ok(())
     }
 
+    /// Writes a planned level-3 merge (step 3): the merged memory and each member's final version
+    /// (empty text, links = the merged memory), with the members' gists archived, in one
+    /// transaction. Skipped if a member changed since it was planned. Runs with every shard paused.
+    fn apply_merge(&self, plan: &crate::sleep::MergePlan) -> Result<bool> {
+        let no = plan.cluster;
+        let Some(c) = self.cluster(no) else { return Ok(false) };
+        let (mut raw, mut archived, mut entries) = (Vec::new(), Vec::new(), Vec::new());
+        {
+            let g = c.read().unwrap();
+            for (id, planned, _) in &plan.members {
+                match g.index.entries.get(id) {
+                    Some(e) if !e.deleted && (e.segment_no, e.offset) == (planned.segment_no, planned.offset) => entries.push(*e),
+                    _ => return Ok(false),
+                }
+                raw.extend(g.read_raw(planned.segment_no, planned.offset, &self.ctx)?);
+            }
+        }
+        let merged_id = new_id();
+        let now = now_micros();
+        let d = self.ctx.embed.dims as usize;
+        let mut mean = vec![0f32; d];
+        for (_, _, v) in &plan.members {
+            let x = v.embedding.to_f32();
+            let n = crate::memory::norm(&x).max(1e-12);
+            mean.iter_mut().zip(&x).for_each(|(m, y)| *m += y / n);
+        }
+        let embedding = if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(&mean) } else { Embedding::from_f32_f16(&mean) };
+        let mut times: Vec<i64> = entries.iter().flat_map(|e| e.last_access).filter(|t| *t != 0).collect();
+        times.sort_unstable_by(|a, b| b.cmp(a));
+        let first = &plan.members[0].2;
+        let mut recs = vec![Record::Version(VersionRecord {
+            class: if plan.members.iter().all(|m| m.2.class == first.class) { first.class } else { 0 },
+            level: 3,
+            source_kind: 4,
+            trust: first.trust, // every member has it: merges never mix trust
+            older_in_archive: false,
+            memory_id: merged_id,
+            version_id: new_id(),
+            prev_version_id: [0; 16],
+            created_at: now,
+            first_seen: entries.iter().map(|e| e.first_seen).min().unwrap_or(0),
+            last_access: [times.first().copied().unwrap_or(0), times.get(1).copied().unwrap_or(0), times.get(2).copied().unwrap_or(0)],
+            access_count: entries.iter().map(|e| e.access_count).sum(),
+            strength: 0.0,
+            expires_at: 0,
+            model_hash: self.manifest.model_hash(),
+            cluster_no: no,
+            importance: plan.members.iter().map(|m| m.2.importance).max().unwrap_or(0),
+            session_no: 0,
+            embedding,
+            body: Body {
+                text: Some(plan.text.clone()),
+                sources: Some(plan.members.iter().map(|(id, _, v)| (*id, v.version_id)).collect()),
+                provenance: Some(r#"{"derived":"merge"}"#.into()),
+                keep: (!plan.keep.is_empty()).then(|| plan.keep.clone()),
+                ..Default::default()
+            },
+        })];
+        for ((id, planned, v), e) in plan.members.iter().zip(&entries) {
+            archived.push(ArchivedVersion { version_id: v.version_id, cluster_no: no, segment_no: planned.segment_no, offset: planned.offset });
+            recs.push(Record::Version(VersionRecord {
+                level: 3,
+                source_kind: 4,
+                older_in_archive: true,
+                version_id: new_id(),
+                prev_version_id: v.version_id,
+                created_at: now,
+                access_count: e.access_count,
+                last_access: e.last_access,
+                memory_id: *id,
+                body: Body { text: Some(String::new()), links: Some(vec![merged_id]), provenance: v.body.provenance.clone(), ..Default::default() },
+                ..v.clone()
+            }));
+        }
+        self.journaled(no, &recs, raw, archived)?;
+        Ok(true)
+    }
+
+    /// Appends `recs` to cluster `no` and copies `replaced` into the archive in one journal transaction.
+    fn journaled(&self, no: u32, recs: &[Record], replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
+        let encoded: Vec<Vec<u8>> = recs.iter().map(Record::encode).collect();
+        if encoded.iter().any(|b| u32_at(b, 4) as usize > self.ctx.max_record) {
+            return Err(Error::TooLarge); // before COMMIT, as for rewrites
+        }
+        let size: u64 = encoded.iter().map(|b| b.len() as u64).sum();
+        let c = self.open_cluster(no)?;
+        if c.read().unwrap().open.as_ref().is_some_and(|s| s.records > 0 && s.len + size > self.ctx.seal_bytes) {
+            self.seal_open(&c, false); // every record lands in one open segment
+        }
+        let c = self.open_cluster(no)?;
+        let (file, seg, start) = {
+            let g = c.read().unwrap();
+            let s = g.open.as_ref().unwrap();
+            (s.file.clone(), s.no, s.len)
+        };
+        durable_sync(&file)?;
+        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        let mut j = self.journal.lock().unwrap();
+        let tx = j.next_tx();
+        let mut log = vec![Entry::Begin(Vec::new())];
+        let mut off = start;
+        for (r, b) in recs.iter().zip(&encoded) {
+            let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
+            log.push(Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id, bytes: b.clone() });
+            off += b.len() as u64;
+        }
+        if let Some(block) = &block {
+            let (archive_no, offset) = j.archive_end()?;
+            log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
+        }
+        log.push(Entry::Commit);
+        j.log(tx, &log)?;
+        let applied = (|| -> Result<()> {
+            for r in recs {
+                c.write().unwrap().append(r, &self.ctx)?;
+            }
+            if let Some(block) = &block {
+                j.archive_write(block)?;
+            }
+            durable_sync(&file)?;
+            j.log(tx, &[Entry::Applied])
+        })();
+        drop(j);
+        applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
+        self.seal_open(&c, true);
+        Ok(())
+    }
+
     /// Splits a cluster above split_at into clusters near target_records by k-means (step 5).
     fn split(&self, no: u32) -> Result<bool> {
         let Some(c) = self.cluster(no) else { return Ok(false) };
@@ -1150,9 +1278,14 @@ impl Store {
         Paused(resume, one)
     }
 
-    /// Sleep steps 7–9, while paused: compaction, pointer repair, then the caches.
-    pub(crate) fn maintain(&self) -> Result<(usize, usize, usize), Error> {
+    /// Sleep steps 3 and 5–9, while paused: planned merges, cluster splits and merges,
+    /// compaction, pointer repair, then the caches.
+    pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize), Error> {
         let _paused = self.pause();
+        let mut merged = 0;
+        for p in plans {
+            merged += self.inner.apply_merge(p)? as usize;
+        }
         let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
         for &no in &nos {
             if !self.inner.split(no)? {
@@ -1166,7 +1299,7 @@ impl Store {
         }
         let (added, retired) = self.inner.repair_pointers()?;
         self.inner.write_caches()?;
-        Ok((compacted, added, retired))
+        Ok((merged, compacted, added, retired))
     }
 
     /// Queues a journaled rewrite of the version at `old` in its home cluster.

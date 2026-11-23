@@ -1,5 +1,5 @@
-//! Sleep (SPEC "Operations", "Sleep"): fade weak memories into shorter versions, expire caches,
-//! compact segments, repair pointers. Merging and cluster splits and merges come next.
+//! Sleep (SPEC "Operations", "Sleep"): fade weak memories into shorter versions, merge old gists,
+//! expire caches, then (writers paused) split and merge clusters, compact, repair pointers.
 
 use crate::format::*;
 use crate::store::{now_micros, Store};
@@ -13,6 +13,20 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 /// appends any `keep` string the result lost, and the result can never raise trust.
 pub trait Gister {
     fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String;
+
+    /// Combines several gists of similar memories into one, under the same rules.
+    fn merge(&self, texts: &[String], _keep: &[String]) -> String {
+        texts.join("; ")
+    }
+}
+
+/// A level-3 merge planned before the writers pause, so the helper never runs while they wait.
+pub(crate) struct MergePlan {
+    pub(crate) cluster: u32,
+    /// Each member as it was when planned; a member that changed since cancels the merge.
+    pub(crate) members: Vec<(Id, IndexEntry, VersionRecord)>,
+    pub(crate) text: String,
+    pub(crate) keep: Vec<String>,
 }
 
 /// The fallback when no helper model is set up: keeps the opening words, half of them at level 1
@@ -32,6 +46,7 @@ impl Gister for Truncate {
 pub struct SleepReport {
     pub faded: usize,
     pub expired: usize,
+    pub merged: usize,
     pub compacted: usize,
     pub pointers_added: usize,
     pub pointers_retired: usize,
@@ -67,8 +82,62 @@ impl Store {
                 }
             }
         }
-        (report.compacted, report.pointers_added, report.pointers_retired) = self.maintain()?;
+        let plans = self.plan_merges(agent, gister)?;
+        (report.merged, report.compacted, report.pointers_added, report.pointers_retired) = self.maintain(&plans)?;
         Ok(report)
+    }
+
+    /// Step 3, planning: groups gists below the third threshold by trust and similarity and has
+    /// the helper write each group's merged text.
+    fn plan_merges(&self, agent: i64, gister: &dyn Gister) -> Result<Vec<MergePlan>> {
+        let (s, sim) = (&self.manifest().strength, self.manifest().sleep.merge_similarity as f32);
+        let mut plans = Vec::new();
+        for c in self.clusters() {
+            let mut cands = Vec::new();
+            for (id, e) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.level == 2 && (e.class == CLASS_NORMAL || e.class == CLASS_EPISODE)) {
+                let b = strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64;
+                if b < s.level_thresholds[2] {
+                    if let Record::Version(v) = self.read_record(c.no, e.segment_no, e.offset)? {
+                        let x = v.embedding.to_f32();
+                        cands.push((*id, *e, v, x));
+                    }
+                }
+            }
+            let mut used = vec![false; cands.len()];
+            for i in 0..cands.len() {
+                if used[i] {
+                    continue;
+                }
+                let group: Vec<usize> = (i..cands.len())
+                    .filter(|&j| !used[j] && cands[j].2.trust == cands[i].2.trust && (j == i || crate::memory::cosine(&cands[i].3, &cands[j].3) >= sim))
+                    .collect();
+                if group.len() < 2 {
+                    continue; // no similar neighbour of the same trust: it stays a gist
+                }
+                group.iter().for_each(|&j| used[j] = true);
+                let members: Vec<_> = group.iter().map(|&j| (cands[j].0, cands[j].1, cands[j].2.clone())).collect();
+                let texts: Vec<String> = members.iter().map(|m| m.2.body.text.clone().unwrap_or_default()).collect();
+                let mut keep: Vec<String> = Vec::new();
+                for k in members.iter().flat_map(|m| m.2.body.keep.iter().flatten()) {
+                    if !keep.contains(k) {
+                        keep.push(k.clone());
+                    }
+                }
+                let plain = texts.join("; ");
+                let mut text = gister.merge(&texts, &keep);
+                if text.trim().is_empty() || text.len() > plain.len() {
+                    text = plain; // untrusted helper output, as in fade
+                }
+                for k in &keep {
+                    if !text.contains(k.as_str()) {
+                        text.push(' ');
+                        text.push_str(k);
+                    }
+                }
+                plans.push(MergePlan { cluster: c.no, members, text, keep });
+            }
+        }
+        Ok(plans)
     }
 
     /// Replaces a memory's current version with a shorter one at `level`, archiving the old one.
