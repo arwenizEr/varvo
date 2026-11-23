@@ -833,3 +833,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 91 | The locator and centroids name the old clusters; `MANIFEST.bak` keeps the old model | The switch retires the locator and centroids, which the next open rebuilds, and replaces `MANIFEST.bak` too |
 | 92 | Step 5's abandon had no trigger after a crash | Every open, after recovery, abandons a change that did not commit |
 | 93 | The model hash comes from the model id alone, so a new model under the same id would look like the old one | A change needs a new model id |
+| 94 | A guest joining after the change's guest check, before the switch, would have its acknowledged writes dropped for carrying the old model | The change writes `embedding.next` before checking for guests; a guest creates its inbox, then refuses to join while `embedding.next` is set. A change that fails before the switch clears `embedding.next` at once |
