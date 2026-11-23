@@ -59,10 +59,10 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 ## Phase 5: journal, rewrite on surprise, trust
 
-- [ ] Journal files: APPEND with full bytes, REPLACE_FILE, COMMIT; replay on open; idempotent apply.
-- [ ] Archive files.
-- [ ] Rewrite on surprise: fast path, a pluggable judge returning exactly one of three outcomes, and trust applied by the store.
-- [ ] Trust rules 1–6, provenance field, importance only at trust ≥ 2, pinned only at trust 3.
+- [x] Journal files: APPEND with full bytes, REPLACE_FILE, COMMIT; replay on open; idempotent apply.
+- [x] Archive files.
+- [x] Rewrite on surprise: fast path, a pluggable judge returning exactly one of three outcomes, and trust applied by the store.
+- [x] Trust rules 1–6, provenance field, importance only at trust ≥ 2, pinned only at trust 3. (Rule 2, lowest trust for derived content, is applied where content is derived: fades and merges in Phase 6.)
 
 **Exit test:**
 - Kill during a journal transaction: after reopening, it is fully applied or fully absent.

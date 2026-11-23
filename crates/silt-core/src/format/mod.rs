@@ -2,11 +2,13 @@
 
 mod body;
 mod caches;
+mod journal;
 mod record;
 mod segment;
 
 pub use body::*;
 pub use caches::*;
+pub use journal::*;
 pub use record::*;
 pub use segment::*;
 

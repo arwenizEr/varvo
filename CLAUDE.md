@@ -68,7 +68,8 @@ cargo test                      # unit + format tests
 cargo test --test crash -- --ignored   # slow crash/kill tests
 python3 bench/run.py recall     # benchmarks, see docs/BENCHMARKS.md
 
-# Linux, through Docker (colima start first); test files go on an ext4 volume
+# Linux, through Docker (colima start first); test files go on an ext4 volume.
+# (A cross `cargo check --target x86_64-unknown-linux-gnu` no longer works: zstd builds C.)
 docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
   -e CARGO_TARGET_DIR=/target -e TMPDIR=/work -w /src rust:1 \
   sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'

@@ -1,14 +1,17 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
 pub mod format;
+mod journal;
 pub mod manifest;
 pub mod memory;
 pub mod os_io;
 pub mod store;
+pub mod surprise;
 
 pub use manifest::Manifest;
 pub use memory::{Hit, NewMemory, RecallOpts};
 pub use store::{ClusterInfo, Pending, Store};
+pub use surprise::{Action, Judge, Outcome};
 
 use std::fmt;
 
@@ -25,6 +28,12 @@ pub enum Error {
     /// The store was closed, or a writer thread stopped, before the operation finished.
     Closed,
     BadInput(&'static str),
+    /// Refused by a trust rule (SPEC "Trust and provenance").
+    Trust(&'static str),
+    /// No live memory with that id.
+    NotFound,
+    /// A rewrite named a version that is no longer the memory's current one.
+    Stale,
     /// Record larger than `segments.max_record_bytes`.
     TooLarge,
 }
