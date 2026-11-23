@@ -3,6 +3,7 @@ name = "silt-core"
 description = "Silt format and store"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [dependencies]
 crc32c = "0.6.9"
