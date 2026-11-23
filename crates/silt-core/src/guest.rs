@@ -68,6 +68,11 @@ impl Guest {
         Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()) })
     }
 
+    /// Removes the inbox of a guest that gave up before writing anything.
+    pub(crate) fn remove(self, root: &Path) {
+        let _ = fs::remove_file(root.join(format!("inbox/{}.silt", hex16(&self.id))));
+    }
+
     /// What a shard thread does for the owner, done to the inbox instead.
     pub(crate) fn queue(&self, job: Job) {
         match job {

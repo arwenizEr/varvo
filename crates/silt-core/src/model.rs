@@ -45,62 +45,72 @@ impl Store {
         if next.model_id == self.manifest().embedding.model_id || dims == 0 {
             return Err(Error::BadInput("the new model needs its own id and dims"));
         }
-        for e in fs::read_dir(root.join("inbox"))? {
-            let p = e?.path();
-            if p.extension().is_some_and(|x| x == "silt") && !try_lock(&File::open(&p)?)? {
-                return Err(Error::Locked); // a guest's queued writes would carry the old model
-            }
-        }
-        crate::guest::drain_all(&self.inner, &self.shard_txs())?;
-        for d in ["clusters.next", "clusters.old"] {
-            let _ = fs::remove_dir_all(root.join(d));
-        }
         let mut m = self.manifest().clone();
         m.embedding.next = Some(Box::new(next.clone()));
         m.save(&root)?;
+        // after `next` is written: a guest that joins later sees it and refuses, so every guest
+        // that could queue old-model writes has its inbox here already
+        let built = (|| -> Result<_> {
+            for e in fs::read_dir(root.join("inbox"))? {
+                let p = e?.path();
+                if p.extension().is_some_and(|x| x == "silt") && !try_lock(&File::open(&p)?)? {
+                    return Err(Error::Locked); // a guest's queued writes would carry the old model
+                }
+            }
+            crate::guest::drain_all(&self.inner, &self.shard_txs())?;
+            for d in ["clusters.next", "clusters.old"] {
+                let _ = fs::remove_dir_all(root.join(d));
+            }
 
-        // re-embed without any lock held, then again, paused, whatever changed meanwhile
-        let mut vectors: HashMap<Id, Vec<f32>> = HashMap::new();
-        for (v, _) in self.inner.everything()?.0 {
-            vectors.insert(v.version_id, checked(embed(v.body.text.as_deref().unwrap_or("")), dims)?);
-        }
-        let paused = self.pause();
-        self.inner.purge()?; // a deleted memory must not reach the new clusters
-        let (memories, replaced, archived) = self.inner.everything()?;
-        let d = dims as usize;
-        let mut data = Vec::with_capacity(memories.len() * d);
-        for (v, _) in &memories {
-            let x = match vectors.remove(&v.version_id) {
-                Some(x) => x,
-                None => checked(embed(v.body.text.as_deref().unwrap_or("")), dims)?,
-            };
-            let n = norm(&x).max(1e-12);
-            data.extend(x.iter().map(|a| a / n));
-        }
-        let k = memories.len().div_ceil(self.manifest().clusters.target_records as usize);
-        let cents = if k == 0 { Vec::new() } else { kmeans(&data, d, k, 25) };
-        let near = assign(&data, d, &cents);
-        let first = *self.inner.next_cluster_no.lock().unwrap();
-        let spec = EmbedSpec { dims, encoding: self.manifest().embed_spec().encoding };
-        let hash = { let mut n = m.clone(); n.embedding = next.clone(); n.model_hash() };
-        let mut groups: Vec<Vec<Record>> = vec![Vec::new(); cents.len() / d];
-        for (i, ((v, notes), (c, ..))) in memories.into_iter().zip(near).enumerate() {
-            let x = &data[i * d..(i + 1) * d];
-            let embedding = if spec.encoding == ENC_I8 { Embedding::from_f32_i8(x) } else { Embedding::from_f32_f16(x) };
-            groups[c].push(Record::Version(VersionRecord { cluster_no: first + c as u32, model_hash: hash, embedding, ..v }));
-            groups[c].extend(notes);
-        }
-        let next_dir = root.join("clusters.next");
-        fs::create_dir(&next_dir)?;
-        let mut used = 0;
-        for recs in groups.into_iter().filter(|g| !g.is_empty()) {
-            write_cluster(&next_dir, first + used, &recs, self.inner.ctx.store_id)?;
-            used += 1;
-        }
-        sync_dir(&next_dir)?;
-        sync_dir(&root)?;
-        m.embedding = next;
-        m.clusters.next_no = first + used;
+            // re-embed without any lock held, then again, paused, whatever changed meanwhile
+            let mut vectors: HashMap<Id, Vec<f32>> = HashMap::new();
+            for (v, _) in self.inner.everything()?.0 {
+                vectors.insert(v.version_id, checked(embed(v.body.text.as_deref().unwrap_or("")), dims)?);
+            }
+            let paused = self.pause();
+            self.inner.purge()?; // a deleted memory must not reach the new clusters
+            let (memories, replaced, archived) = self.inner.everything()?;
+            let d = dims as usize;
+            let mut data = Vec::with_capacity(memories.len() * d);
+            for (v, _) in &memories {
+                let x = match vectors.remove(&v.version_id) {
+                    Some(x) => x,
+                    None => checked(embed(v.body.text.as_deref().unwrap_or("")), dims)?,
+                };
+                let n = norm(&x).max(1e-12);
+                data.extend(x.iter().map(|a| a / n));
+            }
+            let k = memories.len().div_ceil(self.manifest().clusters.target_records as usize);
+            let cents = if k == 0 { Vec::new() } else { kmeans(&data, d, k, 25) };
+            let near = assign(&data, d, &cents);
+            let first = *self.inner.next_cluster_no.lock().unwrap();
+            let spec = EmbedSpec { dims, encoding: self.manifest().embed_spec().encoding };
+            let hash = { let mut n = m.clone(); n.embedding = next.clone(); n.model_hash() };
+            let mut groups: Vec<Vec<(VersionRecord, Vec<Record>)>> = vec![Vec::new(); cents.len() / d];
+            for (i, ((v, notes), (c, ..))) in memories.into_iter().zip(near).enumerate() {
+                let x = &data[i * d..(i + 1) * d];
+                let embedding = if spec.encoding == ENC_I8 { Embedding::from_f32_i8(x) } else { Embedding::from_f32_f16(x) };
+                groups[c].push((VersionRecord { model_hash: hash, embedding, ..v }, notes));
+            }
+            let next_dir = root.join("clusters.next");
+            fs::create_dir(&next_dir)?;
+            let mut used = 0;
+            for mems in groups.into_iter().filter(|g| !g.is_empty()) {
+                let no = first + used; // numbered after empty groups are dropped
+                let recs: Vec<Record> = mems.into_iter().flat_map(|(v, notes)| std::iter::once(Record::Version(VersionRecord { cluster_no: no, ..v })).chain(notes)).collect();
+                write_cluster(&next_dir, no, &recs, self.inner.ctx.store_id)?;
+                used += 1;
+            }
+            sync_dir(&next_dir)?;
+            sync_dir(&root)?;
+            m.embedding = next;
+            m.clusters.next_no = first + used;
+            Ok((paused, replaced, archived))
+        })();
+        // before the switch nothing else changed: abandoning leaves the store on the old model
+        let (paused, replaced, archived) = built.inspect_err(|_| {
+            let _ = abandon(&root);
+        })?;
         self.inner.switch(&m, replaced, archived)?;
         drop(paused);
         drop(self);
