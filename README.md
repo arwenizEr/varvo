@@ -24,7 +24,8 @@ Four ideas make it different:
 | Sleep at scale: growing a store by splitting alone (within 0.5 recall points of k-means) | Done |
 | Disk per memory over a simulated year: 2.7 KB with decay on, 2.3 KB with it off | Done |
 | Locator: recall detail, cache lookup, session replay, exact words in recall; focus | Done |
-| Several programs on one store, delete, embedding model change | Planned |
+| Several programs on one store: one owner, guests queue writes, takeover when the owner dies | Done |
+| Delete, embedding model change | Planned |
 
 How to use it: the [user guide](docs/guide/README.md).
 

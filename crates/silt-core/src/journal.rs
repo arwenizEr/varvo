@@ -132,7 +132,7 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
             }
             Ok(sync_dir(p.parent().unwrap())?)
         }
-        Entry::Begin(_) | Entry::Commit | Entry::Applied => Ok(()),
+        Entry::Begin(_) | Entry::Commit | Entry::Applied | Entry::Drain { .. } => Ok(()),
     }
 }
 
@@ -181,6 +181,11 @@ impl Journal {
             archive = Some((no as u32, f, end));
         }
         Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive })
+    }
+
+    /// A journal that is never written, for a guest.
+    pub(crate) fn idle(root: &Path, store_id: Id) -> Self {
+        Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None }
     }
 
     pub(crate) fn next_tx(&mut self) -> u64 {

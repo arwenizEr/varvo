@@ -51,6 +51,22 @@ impl PyStore {
         Ok(PyStore { inner: Some(silt_core::Store::open(&path).map_err(err)?), pending: Default::default() })
     }
 
+    /// Opens as the owner if no other program does, otherwise as a guest that queues its writes.
+    #[staticmethod]
+    fn join(path: PathBuf) -> PyResult<Self> {
+        Ok(PyStore { inner: Some(silt_core::Store::join(&path).map_err(err)?), pending: Default::default() })
+    }
+
+    fn is_owner(&mut self) -> PyResult<bool> {
+        Ok(self.store()?.is_owner())
+    }
+
+    /// A guest becomes the owner if the owner has gone. Returns whether this program owns the store.
+    fn take_over(&mut self) -> PyResult<bool> {
+        self.flush()?;
+        self.store()?.take_over().map_err(err)
+    }
+
     /// Returns the new memory's id (hex). Durable after `flush`.
     #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {

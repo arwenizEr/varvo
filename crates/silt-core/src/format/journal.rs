@@ -15,6 +15,7 @@ pub const ENTRY_REPLACE_FILE: u8 = 6;
 pub const ENTRY_RETIRE: u8 = 7;
 pub const ENTRY_COMMIT: u8 = 8;
 pub const ENTRY_APPLIED: u8 = 9;
+pub const ENTRY_DRAIN: u8 = 10;
 
 /// One archived version's place in its segment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,8 @@ pub enum Entry {
     ReplaceFile { tmp: String, path: String, crc: u32 },
     Commit,
     Applied,
+    /// An inbox (by guest id) and the offset this transaction drains it through.
+    Drain { inbox: Id, offset: u64 },
 }
 
 fn put_str(b: &mut Vec<u8>, s: &str) {
@@ -134,6 +137,11 @@ impl Entry {
             }
             Entry::Commit => ENTRY_COMMIT,
             Entry::Applied => ENTRY_APPLIED,
+            Entry::Drain { inbox, offset } => {
+                p.extend_from_slice(inbox);
+                p.extend_from_slice(&offset.to_le_bytes());
+                ENTRY_DRAIN
+            }
         };
         let mut b = Vec::with_capacity(ENTRY_HEAD + p.len() + 4);
         b.extend_from_slice(&JOURNAL_SYNC);
@@ -173,6 +181,7 @@ impl Entry {
             ENTRY_REPLACE_FILE => Entry::ReplaceFile { tmp: c.str()?, path: c.str()?, crc: c.u32()? },
             ENTRY_COMMIT => Entry::Commit,
             ENTRY_APPLIED => Entry::Applied,
+            ENTRY_DRAIN => Entry::Drain { inbox: c.id()?, offset: c.u64()? },
             _ => return invalid("unknown journal entry type"),
         };
         if !c.0.is_empty() {

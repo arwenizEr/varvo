@@ -66,6 +66,9 @@ const CLASS_EPISODE: u8 = 3;
 impl Store {
     /// One sleep pass over every cluster.
     pub fn sleep(&self, gister: &dyn Gister) -> Result<SleepReport, Error> {
+        if !self.is_owner() {
+            return Err(Error::Guest);
+        }
         self.flush()?; // step 1: queued access records first, so strength sees them
         let (agent, wall) = (self.agent_time(), now_micros());
         let s = &self.manifest().strength;

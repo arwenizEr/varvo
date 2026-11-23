@@ -1,6 +1,7 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
 pub mod format;
+mod guest;
 mod journal;
 mod locator;
 pub mod lookups;
@@ -43,6 +44,8 @@ pub enum Error {
     NeedsRecovery,
     /// Record larger than `segments.max_record_bytes`.
     TooLarge,
+    /// Only the owner program can do this (sleep, creating clusters); this one is a guest.
+    Guest,
 }
 
 impl fmt::Display for Error {
