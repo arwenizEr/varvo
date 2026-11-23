@@ -15,11 +15,11 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 ## Phase 1: format layer (no I/O)
 
-- [ ] Magic bytes, the 40-byte common header and its CRC.
-- [ ] The 160-byte version record header, the embedding block (float16, int8 + scale) and tagged body fields (critical < 0x4000, optional ≥ 0x4000).
-- [ ] The 48-byte small records: access, note, tombstone, pointer.
-- [ ] `scan_segment` with the torn-write rule.
-- [ ] UUIDv7, little-endian helpers, 8-byte alignment with zero padding.
+- [x] Magic bytes, the 40-byte common header and its CRC.
+- [x] The 160-byte version record header, the embedding block (float16, int8 + scale) and tagged body fields (critical < 0x4000, optional ≥ 0x4000).
+- [x] The 48-byte small records: access, note, tombstone, pointer.
+- [x] `scan_segment` with the torn-write rule.
+- [x] UUIDv7, little-endian helpers, 8-byte alignment with zero padding.
 
 **Exit test:**
 - Every record kind round-trips.

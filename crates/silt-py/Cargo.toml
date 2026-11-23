@@ -5,5 +5,3 @@ version.workspace = true
 edition.workspace = true
 publish = false
 
-[dependencies]
-silt-core = { path = "../silt-core" }

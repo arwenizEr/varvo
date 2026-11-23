@@ -1,5 +1,201 @@
-//! Format tests: round-trip and byte-flip checks per record kind (Phase 1).
-//! Fixture files live in tests/format/.
+//! Phase 1 exit tests (docs/PLAN.md): every record kind round-trips, every single-byte
+//! flip is detected, and cutting a segment at any offset keeps exactly the records before it.
+
+use silt_core::format::*;
+
+const MAX: usize = 1 << 20;
+const DIMS: u16 = 8;
+const PTR: EmbedSpec = EmbedSpec { dims: DIMS, encoding: ENC_F16 };
+const STORE: Id = [7; 16];
+
+fn vec8(seed: f32) -> Vec<f32> {
+    (0..DIMS).map(|i| (i as f32 + seed).sin()).collect()
+}
+
+fn version(embedding: Embedding, body: Body, class: u8) -> Record {
+    Record::Version(VersionRecord {
+        class,
+        level: 1,
+        source_kind: 2,
+        trust: 3,
+        older_in_archive: true,
+        memory_id: new_id(),
+        version_id: new_id(),
+        prev_version_id: new_id(),
+        created_at: 1_795_420_800_000_000,
+        first_seen: 1_000_000,
+        last_access: [3_000_000, 2_000_000, 1_000_000],
+        access_count: 3,
+        strength: -4.25,
+        expires_at: if class == 2 { 1_796_000_000_000_000 } else { 0 },
+        model_hash: [1, 2, 3, 4, 5, 6, 7, 8],
+        cluster_no: 0x412,
+        importance: 2,
+        session_no: 42,
+        embedding,
+        body,
+    })
+}
+
+fn small(body: SmallBody) -> Record {
+    Record::Small(SmallRecord { source_kind: 1, trust: 2, memory_id: new_id(), time: 123_456_789, body })
+}
+
+/// One record of every kind, with every body field set somewhere.
+fn samples() -> Vec<Record> {
+    let full = Body {
+        text: Some("User prefers tea — çay".into()),
+        sources: Some(vec![(new_id(), new_id()), (new_id(), new_id())]),
+        provenance: Some(r#"{"origin":"chat","session":"s1"}"#.into()),
+        links: Some(vec![new_id()]),
+        keep: Some(vec!["Paris".into(), "2026-11-23".into(), "".into()]),
+        cache_key: None,
+        keywords: Some(vec!["tea".into(), "user".into()]),
+        attributes: Some("{}".into()),
+        unknown_optional: vec![(0x4100, vec![9, 9, 9])],
+    };
+    let cache = Body { text: Some("tool result".into()), cache_key: Some([0xAB; 32]), ..Default::default() };
+    vec![
+        version(Embedding::from_f32_f16(&vec8(0.0)), full, 0),
+        version(Embedding::from_f32_i8(&vec8(1.0)), cache, 2),
+        version(Embedding::F16(vec![]), Body { text: Some(String::new()), links: Some(vec![]), ..Default::default() }, 3),
+        small(SmallBody::Access),
+        small(SmallBody::Note("adds: also likes green tea".into())),
+        small(SmallBody::Note(String::new())),
+        small(SmallBody::Tombstone),
+        small(SmallBody::Pointer { home_cluster: 77, embedding: Embedding::from_f32_f16(&vec8(2.0)) }),
+    ]
+}
+
+fn decode(b: &[u8]) -> Result<Record> {
+    let len = frame(b, MAX).ok_or(FormatError::BadChecksum)?;
+    parse(&b[..len], PTR)
+}
 
 #[test]
-fn harness_runs() {}
+fn every_record_kind_round_trips() {
+    for r in samples() {
+        let b = r.encode();
+        assert_eq!(b.len() % 8, 0);
+        assert_eq!(decode(&b).unwrap(), r);
+    }
+}
+
+#[test]
+fn every_byte_flip_is_detected() {
+    for r in samples() {
+        let b = r.encode();
+        for i in 0..b.len() {
+            for x in 1..=255u8 {
+                let mut d = b.clone();
+                d[i] ^= x;
+                assert!(decode(&d).is_err(), "flip {x:#x} at byte {i} of {r:?} went unnoticed");
+            }
+        }
+    }
+}
+
+#[test]
+fn headers_and_footer_detect_every_flip() {
+    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, STORE), cluster_no: 3, segment_no: 9, created_at: 5 };
+    let f = SealFooter { record_count: 2, records_bytes: 400, sealed_at: 6 };
+    let (hb, fb) = (h.encode(), f.encode());
+    assert_eq!(SegmentHeader::decode(&hb).unwrap(), h);
+    assert_eq!(SealFooter::decode(&fb).unwrap(), f);
+    assert_eq!(&hb[..8], &[0x89, b'S', b'L', b'T', 0x0D, 0x0A, 0x1A, 0x0A]);
+    for i in 0..hb.len() {
+        for x in 1..=255u8 {
+            let mut d = hb;
+            d[i] ^= x;
+            assert!(SegmentHeader::decode(&d).is_err(), "header byte {i}");
+        }
+    }
+    for i in 0..fb.len() {
+        for x in 1..=255u8 {
+            let mut d = fb;
+            d[i] ^= x;
+            assert!(SealFooter::decode(&d).is_none(), "footer byte {i}");
+        }
+    }
+}
+
+fn segment(sealed: bool) -> (Vec<u8>, Vec<(u64, Record)>) {
+    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, STORE), cluster_no: 1, segment_no: 1, created_at: 0 };
+    let mut b = h.encode().to_vec();
+    let mut recs = Vec::new();
+    for r in samples() {
+        recs.push((b.len() as u64, r.clone()));
+        b.extend(r.encode());
+    }
+    if sealed {
+        let f = SealFooter { record_count: recs.len() as u32, records_bytes: (b.len() - 64) as u64, sealed_at: 1 };
+        b.extend(f.encode());
+    }
+    (b, recs)
+}
+
+#[test]
+fn cutting_a_segment_keeps_exactly_the_records_before_the_cut() {
+    for sealed in [false, true] {
+        let (b, recs) = segment(sealed);
+        for cut in 0..=b.len() {
+            let s = scan_segment(&b[..cut], PTR, MAX);
+            if cut < SEGMENT_HEADER_LEN {
+                assert!(s.is_err());
+                continue;
+            }
+            let s = s.unwrap();
+            let want: Vec<_> = recs.iter().filter(|(o, r)| *o as usize + r.encode().len() <= cut).cloned().collect();
+            assert_eq!(s.records, want, "cut at {cut}");
+            assert_eq!(s.seal.is_some(), sealed && cut == b.len());
+            assert_eq!(s.end as usize, want.last().map_or(64, |(o, r)| *o as usize + r.encode().len()));
+        }
+    }
+}
+
+#[test]
+fn damaged_sealed_segment_is_refused() {
+    let (mut b, _) = segment(true);
+    let n = b.len();
+    b[n - 40] ^= 1; // inside the last record: footer still valid, records no longer fill it
+    assert!(scan_segment(&b, PTR, MAX).is_err());
+}
+
+#[test]
+fn checksum_valid_but_invalid_record_refuses_segment_instead_of_truncating() {
+    // An unknown critical tag (0x0100) slipped in through the optional list.
+    let bad = version(Embedding::F16(vec![]), Body { unknown_optional: vec![(0x0100, vec![1])], ..Default::default() }, 0);
+    assert_eq!(decode(&bad.encode()), Err(FormatError::UnknownCriticalTag(0x0100)));
+    let (mut b, _) = segment(false);
+    b.extend(bad.encode());
+    assert!(scan_segment(&b, PTR, MAX).is_err());
+}
+
+#[test]
+fn body_rejects_duplicate_and_overrunning_fields() {
+    let field = |tag: u16, v: &[u8]| [&tag.to_le_bytes()[..], &(v.len() as u32).to_le_bytes(), v].concat();
+    assert!(Body::decode(&[field(1, b"a"), field(1, b"b")].concat()).is_err());
+    assert!(Body::decode(&field(1, b"abc")[..8]).is_err());
+    assert!(Body::decode(&field(TAG_LINKS, &[0; 15])).is_err());
+    // Any order is accepted; unknown optional tags are kept.
+    let b = Body::decode(&[field(0x4999, b"x"), field(1, b"hi")].concat()).unwrap();
+    assert_eq!(b.text.as_deref(), Some("hi"));
+    assert_eq!(b.unknown_optional, vec![(0x4999, b"x".to_vec())]);
+}
+
+#[test]
+fn embeddings_convert_within_precision() {
+    let v = vec8(0.5);
+    for (e, tol) in [(Embedding::from_f32_f16(&v), 1e-3), (Embedding::from_f32_i8(&v), 1.0 / 127.0)] {
+        for (a, b) in v.iter().zip(e.to_f32()) {
+            assert!((a - b).abs() <= tol, "{a} vs {b}");
+        }
+    }
+}
+
+#[test]
+fn ids_are_uuidv7_and_sort_by_time() {
+    let ids: Vec<Id> = (0..1000).map(|_| new_id()).collect();
+    assert!(ids.iter().all(|id| id[6] >> 4 == 7 && id[8] >> 6 == 0b10));
+    assert!(ids.windows(2).all(|w| w[0] < w[1]));
+}
