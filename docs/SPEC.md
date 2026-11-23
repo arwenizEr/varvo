@@ -153,9 +153,9 @@ All binary files use the same building blocks and the same 40-byte file header.
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01 },
-  "recall": { "meaning_weight": 0.7 },
-  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576 },
-  "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6] },
+  "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5 },
+  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5 },
+  "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
   "cache": { "default_ttl_seconds": 604800 },
   "durability": { "group_commit_ms": 100 },
@@ -176,6 +176,9 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `segments.max_record_bytes` | Largest record; bigger content is split | 1 MiB |
 | `strength.decay` | ACT-R decay *d* | 0.5 |
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
+| `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
+| `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
+| `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
@@ -411,13 +414,15 @@ Recovery is run by the owner. When it finishes, the owner drains every inbox fro
 
 ## Strength model
 
-Strength is ACT-R base-level activation, computed from the header alone with Petrov's hybrid approximation. In our check it stayed within 0.03 of the exact value.
+Strength is ACT-R base-level activation, computed from the header alone with Petrov's hybrid approximation. When the older uses are evenly spread it stays within 0.03 of the exact value; with randomly placed uses its bias stays under 0.02 and its typical error is about 0.035 (see Accuracy check).
 
 **Exact form.** For a memory accessed n times, where tⱼ is the time since the j-th access (in seconds on the agent clock) and d is the decay (0.5):
 
 ```latex
 B = \ln \sum_{j=1}^{n} t_j^{-d}
 ```
+
+**Creation is the first use.** A memory's creation counts as its first access, at first\_seen: n = access\_count + 1, and the recent times are the newest three of first\_seen and last\_access. That is what the table below assumes.
 
 **Stored form.** Keeping every access time would grow without limit, so headers keep only the 3 most recent times, the count n, and the first time. The older accesses are assumed to be spread evenly between the first access and the 3rd most recent ([Petrov 2006](https://alexpetrov.com/pub/iccm06); a [2018 comparison](https://rd.springer.com/content/pdf/10.1007%2Fs42113-018-0015-3.pdf) found this hybrid form more accurate and more robust than ACT-R's older shortcut):
 
@@ -435,7 +440,7 @@ Here tₙ is the time since the first access. When n ≤ 3 the second term is ze
 
 Then last\_wall\_time is set to w. A short pause counts fully; a long idle gap counts as at most `idle_cap_seconds` (30 minutes by default). An agent left unused for 3 months comes back with its memories as they were. The clock never runs backward: if the wall clock jumps back, the step counts as zero.
 
-**Accuracy check** (random access times over 90 days, d = 0.5): exact vs approximate was −5.810 vs −5.783 at 5 accesses, −3.781 vs −3.778 at 20, and −2.665 vs −2.647 at 100.
+**Accuracy check** (2,000 trials each, uses over up to 90 days, d = 0.5). Evenly spread uses: mean error 0.019 at 5 uses, 0.022 at 20, 0.012 at 100. Uniformly random uses: mean signed error +0.016, +0.014, +0.004 (bias), mean absolute error 0.017, 0.037, 0.034, worst single case about 0.17. An error of 0.035 in strength is the same as misjudging a memory's age by about 7%.
 
 **What the default thresholds mean.** For a memory used once, B = −d · ln(t):
 
@@ -448,7 +453,7 @@ Then last\_wall\_time is set to w. A short pause counts fully; a long idle gap c
 
 Each extra use raises B, so a memory used often stays detailed far longer.
 
-**Importance (decided).** The header's importance byte raises strength before levels are checked: Bₑ = B + 0.5 × importance *(provisional)*. For a memory used once, "important" (+0.5) stays at each level about 2.7 times longer, and "critical" (+1.0) about 7.4 times longer. Only trust 2 or higher may set importance, so outside content can't make itself important.
+**Importance (decided).** The header's importance byte raises strength before levels are checked: Bₑ = B + `importance_boost` × importance, 0.5 by default *(provisional)*. For a memory used once, "important" (+0.5) stays at each level about 2.7 times longer, and "critical" (+1.0) about 7.4 times longer. Only trust 2 or higher may set importance, so outside content can't make itself important.
 
 **Rules by class:**
 
@@ -480,7 +485,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 2. Pick the `probe` clusters with the nearest centroids. If the cue holds exact terms such as names, numbers or codes, add the clusters the locator lists for those terms.
 3. Read those clusters, one sequential read each, in parallel. Skip deleted, expired and replaced versions.
 4. For each pointer record that matches, read the memory once from its home cluster.
-5. Score each memory: score = similarity + 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
+5. Score each memory: score = similarity + `strength_weight` × σ(Bₑ + `strength_offset`), by default 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
 6. Return the top K, each with its trust level.
 7. Queue one access record per returned memory for its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. Queued access records that were not yet written MAY be lost in a crash.
 8. Optional speed-up: advise the OS to pre-load the next-nearest clusters.
@@ -524,7 +529,7 @@ Runs when the agent is idle, one cluster at a time, by that cluster's writer. Ea
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
 6. **Merge clusters:** if a cluster holds fewer than `merge_below`, move its memories into the nearest cluster the same way, then retire it.
-7. **Compact:** if less than half of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index.
+7. **Compact:** if less than `compact_below` (half) of a sealed segment's bytes are still current *(provisional)*, archive its replaced versions that are not yet archived, copy its current records into the open segment with the merged access state (access\_count, last\_access) written into each header, and retire it. Access counts therefore never live only in the index.
 8. **Repair pointers:** add pointer records where a memory is now within `boundary_margin` of a second centroid, and tombstone pointers that no longer apply or whose memory moved.
 9. Rewrite the cluster's index, the centroids file and the locator by atomic replace.
 
@@ -768,3 +773,11 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 52 | "MUST carry a provenance field" did not say what counts | A JSON object with at least one key |
 | 53 | If a step after COMMIT failed, later appends could take the journaled offset; the redo at the next open then overwrote them. An oversized new version did exactly that | Inputs are checked before COMMIT; after a failed decided step the store refuses writes until it is reopened |
 | 54 | Recovery joined journal paths onto the store folder unchecked, so a damaged journal could delete or rename files outside the store | Absolute paths and `..` are refused |
+
+### Found while building sleep (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 55 | The importance boost, recall's strength weights and the compaction threshold were marked provisional but had no `MANIFEST` field, so they could only be constants in code | `strength.importance_boost`, `recall.strength_weight`, `recall.strength_offset`, `segments.compact_below`; a store without them uses the defaults |
+| 56 | The strength formula did not say whether creation counts as a use; a never-accessed memory would have no presentations and strength −∞ | Creation is the first use, at first\_seen |
+| 57 | The strength approximation was said to stay within 0.03 of the exact form, from a few single checks | Measured over 2,000 trials: within 0.03 when uses are evenly spread; with random uses the bias is under 0.02 but the typical error is about 0.035 |

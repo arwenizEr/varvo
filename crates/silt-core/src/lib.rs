@@ -5,12 +5,15 @@ mod journal;
 pub mod manifest;
 pub mod memory;
 pub mod os_io;
+pub mod sleep;
 pub mod store;
+pub mod strength;
 pub mod surprise;
 
 pub use manifest::Manifest;
 pub use memory::{Hit, NewMemory, RecallOpts};
 pub use store::{ClusterInfo, Pending, Store};
+pub use sleep::{Gister, SleepReport, Truncate};
 pub use surprise::{Action, Judge, Outcome};
 
 use std::fmt;

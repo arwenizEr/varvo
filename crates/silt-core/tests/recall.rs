@@ -19,6 +19,7 @@ fn store(name: &str, target: u32, margin: f64) -> (Store, PathBuf) {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     m.clusters.target_records = target;
     m.clusters.boundary_margin = margin;
+    m.recall.strength_weight = 0.0; // these tests compare against exact search by meaning
     (Store::create(&root, &m).unwrap(), root)
 }
 
@@ -38,7 +39,7 @@ fn vector(i: usize) -> Vec<f32> {
 }
 
 fn mem(i: usize, text: String) -> NewMemory {
-    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0 }
+    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new() }
 }
 
 fn opts(k: usize, probe: usize, w: f64) -> RecallOpts {

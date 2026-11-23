@@ -220,6 +220,21 @@ Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 emb
 
 A rewrite costs about four `F_FULLFSYNC`s on the Mac, which is why far fewer complete there in the same time (rewrite speed itself is not measured yet). Rewrites only happen on a surprise, so this is not on the common path.
 
+## Phase 6a: strength (2026-11-23)
+
+**Stored form vs exact ACT-R strength**, d = 0.5, 2,000 trials per row, uses over up to 90 days (`cargo test --test strength`):
+
+| Uses | Evenly spread: mean error | Random: mean signed error | Random: mean error |
+| --- | --- | --- | --- |
+| 1–3 | 0 (the header holds every use) | 0 | 0 |
+| 5 | 0.019 | +0.016 | 0.017 |
+| 20 | 0.022 | +0.014 | 0.037 |
+| 100 | 0.012 | +0.004 | 0.034 |
+
+The formula itself is within 0.03; the extra error with random uses is where they happen to fall, not bias. 0.035 in strength is about 7% in a memory's apparent age.
+
+**Strength in the recall score** (similarity + 0.3 × σ(Bₑ + 5.5)), 24 folders, warm, 221k sentences: 12.4 ms typical, 17.7 ms slowest 1%. A memory read only through a pointer needs its home cluster's entry for strength; looking it up only when it could still reach the top k keeps that at about 1 ms. These runs used the Phase 3 store after many benchmark runs had added access records to it; Phase 6c rebuilds it fresh.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".

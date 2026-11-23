@@ -1,0 +1,116 @@
+//! Phase 6a: sleep fades weak memories, keeps keep-strings, expires caches; strength in recall.
+
+use silt_core::format::*;
+use silt_core::{Manifest, NewMemory, RecallOpts, Store, Truncate};
+use std::fs;
+use std::path::PathBuf;
+
+const D: u16 = 4;
+const HOUR: i64 = 3_600_000_000;
+const LONG: &str = "On the trip the user said they moved to Paris in March and now work at the museum near the river with two colleagues every weekday";
+
+fn store(name: &str, f: impl FnOnce(&mut Manifest)) -> (Store, PathBuf) {
+    let root = std::env::temp_dir().join(format!("silt-sleep-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    f(&mut m);
+    (Store::create(&root, &m).unwrap(), root)
+}
+
+fn mem(text: &str, e: [f32; 4]) -> NewMemory {
+    NewMemory { text: text.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() }
+}
+
+fn write(s: &Store, m: NewMemory) -> Id {
+    let (id, p) = s.write(&m).unwrap();
+    p.wait().unwrap();
+    id
+}
+
+fn current(s: &Store, id: Id) -> VersionRecord {
+    s.current(id).unwrap().unwrap().2
+}
+
+#[test]
+fn weak_memories_fade_to_trimmed_then_gist_keeping_every_keep_string() {
+    let (s, root) = store("fade", |_| {});
+    let id = write(&s, NewMemory { keep: vec!["Paris".into(), "March".into()], ..mem(LONG, [1.0, 0.0, 0.0, 0.0]) });
+    let old = current(&s, id);
+
+    s.advance_agent_clock(HOUR); // used once, 1 h ago: B = -4.09, still verbatim
+    assert_eq!(s.sleep(&Truncate).unwrap().faded, 0);
+
+    s.advance_agent_clock(9 * HOUR); // 10 h: B = -5.24 < -5.1
+    assert_eq!(s.sleep(&Truncate).unwrap().faded, 1);
+    let v = current(&s, id);
+    let t = v.body.text.clone().unwrap();
+    assert_eq!((v.level, v.source_kind, v.trust, v.prev_version_id), (1, 4, 3, old.version_id));
+    assert!(t.len() < LONG.len() && t.contains("Paris") && t.contains("March"), "{t}");
+    assert_eq!(v.body.sources, Some(vec![(id, old.version_id)]));
+    assert_eq!(v.embedding, old.embedding, "placement unchanged");
+    assert_eq!(s.read_archive(1, 40).unwrap(), vec![Record::Version(old)], "verbatim version archived");
+
+    s.advance_agent_clock(40 * HOUR); // 50 h: B = -6.0 < -5.9
+    s.sleep(&Truncate).unwrap();
+    let v = current(&s, id);
+    let t = v.body.text.clone().unwrap();
+    assert_eq!(v.level, 2);
+    assert!(t.split_whitespace().count() <= 14 && t.contains("Paris") && t.contains("March"), "{t}");
+
+    s.advance_agent_clock(1000 * HOUR); // far below level 3: fading stops at the gist
+    assert_eq!(s.sleep(&Truncate).unwrap().faded, 0);
+    assert_eq!(current(&s, id).level, 2);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn importance_use_and_pinning_keep_memories_detailed() {
+    let (s, root) = store("keep", |_| {});
+    let plain = write(&s, mem(LONG, [1.0, 0.0, 0.0, 0.0]));
+    let critical = write(&s, NewMemory { importance: 2, ..mem(LONG, [0.0, 1.0, 0.0, 0.0]) });
+    let pinned = write(&s, NewMemory { class: CLASS_PINNED, ..mem(LONG, [0.0, 0.0, 1.0, 0.0]) });
+    let used = write(&s, mem(LONG, [0.0, 0.0, 0.0, 1.0]));
+    for _ in 0..10 {
+        s.advance_agent_clock(HOUR);
+        let t = s.agent_time();
+        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: used, time: t, body: SmallBody::Access })).wait().unwrap();
+    }
+    s.sleep(&Truncate).unwrap();
+    assert_eq!(current(&s, plain).level, 1, "10 h unused");
+    assert_eq!(current(&s, critical).level, 0, "critical: +1.0");
+    assert_eq!(current(&s, pinned).level, 0, "pinned never fades");
+    assert_eq!(current(&s, used).level, 0, "used every hour");
+    s.advance_agent_clock(500 * HOUR);
+    s.sleep(&Truncate).unwrap();
+    assert_eq!(current(&s, pinned).level, 0);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn expired_cache_memories_are_tombstoned() {
+    let (s, root) = store("expire", |m| m.cache.default_ttl_seconds = 1);
+    let cached = write(&s, NewMemory { class: CLASS_CACHE, ..mem("tool result: 42", [1.0, 0.0, 0.0, 0.0]) });
+    let kept = write(&s, mem("a normal memory", [1.0, 0.1, 0.0, 0.0]));
+    assert_eq!(s.sleep(&Truncate).unwrap().expired, 0);
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert_eq!(s.sleep(&Truncate).unwrap().expired, 1);
+    assert!(s.current(cached).unwrap().is_none());
+    let hits = s.recall("", &[1.0, 0.0, 0.0, 0.0], RecallOpts { k: 5, probe: None, meaning_weight: Some(1.0) }).unwrap();
+    assert_eq!(hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), vec![kept]);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn recall_prefers_the_stronger_of_two_equally_similar_memories() {
+    let (s, root) = store("rank", |_| {});
+    let weak = write(&s, mem("first", [1.0, 0.0, 0.0, 0.0]));
+    let strong = write(&s, mem("second", [1.0, 0.0, 0.0, 0.0]));
+    for _ in 0..5 {
+        let t = s.agent_time();
+        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: strong, time: t, body: SmallBody::Access })).wait().unwrap();
+    }
+    s.advance_agent_clock(5 * HOUR);
+    let hits = s.recall("", &[1.0, 0.0, 0.0, 0.0], RecallOpts { k: 2, probe: None, meaning_weight: Some(1.0) }).unwrap();
+    assert_eq!(hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), vec![strong, weak]);
+    fs::remove_dir_all(&root).unwrap();
+}
