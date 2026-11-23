@@ -204,6 +204,9 @@ fn manifest_checksum_and_backup() {
     fs::write(root.join("MANIFEST"), b"{ broken").unwrap();
     assert_eq!(Store::open(&root).unwrap().manifest, m, "falls back to MANIFEST.bak");
     assert_eq!(fs::read(root.join("MANIFEST")).unwrap(), bytes, "MANIFEST restored");
+    fs::write(root.join("MANIFEST.bak"), b"stale").unwrap();
+    drop(Store::open(&root).unwrap());
+    assert_eq!(fs::read(root.join("MANIFEST.bak")).unwrap(), bytes, "MANIFEST.bak repaired");
     fs::write(root.join("MANIFEST"), b"x").unwrap();
     fs::write(root.join("MANIFEST.bak"), b"x").unwrap();
     assert!(matches!(Store::open(&root), Err(Error::Manifest(_))));
