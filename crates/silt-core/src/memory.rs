@@ -3,6 +3,7 @@
 
 use crate::format::*;
 use crate::store::{now_micros, tokens, tokens_of, Pending, Store};
+use crate::strength::strength;
 use crate::Error;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
@@ -14,7 +15,7 @@ const RRF_K: f64 = 60.0;
 const BM25_K1: f64 = 1.2;
 const BM25_B: f64 = 0.75;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct NewMemory {
     pub text: String,
     pub embedding: Vec<f32>,
@@ -24,6 +25,8 @@ pub struct NewMemory {
     pub importance: u8,
     pub provenance: String,
     pub session_no: u64,
+    /// Exact strings (names, numbers, dates) every shorter version must still contain.
+    pub keep: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -244,7 +247,7 @@ impl Store {
             importance: m.importance,
             session_no: m.session_no,
             embedding: embedding.clone(),
-            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), ..Default::default() },
+            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), keep: (!m.keep.is_empty()).then(|| m.keep.clone()), ..Default::default() },
         });
         let pending = self.append(home.0, rec);
         let margin = manifest.clusters.boundary_margin as f32;
@@ -257,8 +260,7 @@ impl Store {
 
     /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
     /// Queues one access record per returned memory.
-    // shortcut: strength is left out of the score until it is computed (Phase 6), and exact terms
-    // do not add clusters until the locator exists (Phase 7).
+    // shortcut: exact terms do not add clusters until the locator exists (Phase 7).
     pub fn recall(&self, text: &str, q: &[f32], o: RecallOpts) -> Result<Vec<Hit>> {
         let ctx = &self.inner.ctx;
         if q.len() != ctx.embed.dims as usize {
@@ -315,7 +317,27 @@ impl Store {
                 }
             }
         }
-        let mut meaning: Vec<(Id, f32)> = best.iter().map(|(id, v)| (*id, v.0)).collect();
+        // score = similarity + strength_weight × σ(Bₑ + strength_offset) (SPEC "Recall", step 5)
+        let (decay, boost) = (self.manifest().strength.decay, self.manifest().strength.importance_boost);
+        let (sw, so) = (self.manifest().recall.strength_weight, self.manifest().recall.strength_offset);
+        let meaning_score = |e: Option<IndexEntry>, sim: f32| {
+            let b = e.filter(|_| sw != 0.0).map(|e| strength(agent, e.first_seen, e.last_access, e.access_count, decay) + boost * e.importance as f64);
+            sim as f64 + b.map_or(0.0, |b| sw / (1.0 + (-(b + so)).exp()))
+        };
+        let mut meaning: Vec<(Id, f64)> = best.iter().filter(|(_, v)| v.2.is_none()).map(|(id, &(sim, li, _))| (*id, meaning_score(loaded[li].entries.get(id).copied(), sim))).collect();
+        // A memory read only through a pointer needs its home's entry for strength. Look it up only
+        // if it could still reach the top k; below that, similarity alone sets its rank.
+        // shortcut: those lower ranks feed the fusion slightly low; keep strength in pointer
+        // records' clusters once pointers prove their worth (SPEC #44).
+        let mut homes: Vec<f64> = meaning.iter().map(|m| m.1).collect();
+        let bar = match o.k {
+            k if k == 0 || k > homes.len() || sw == 0.0 => f64::MIN,
+            k => *homes.select_nth_unstable_by(k - 1, |a, b| b.total_cmp(a)).1,
+        };
+        for (id, &(sim, _, home)) in best.iter().filter(|(_, v)| v.2.is_some()) {
+            let e = (sw != 0.0 && sim as f64 + sw >= bar).then(|| home.and_then(|h| self.inner.cluster(h)).and_then(|c| c.read().unwrap().index.entries.get(id).copied())).flatten();
+            meaning.push((*id, if e.is_some() { meaning_score(e, sim) } else { sim as f64 }));
+        }
         meaning.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         // BM25 over the keyword index of the clusters read.

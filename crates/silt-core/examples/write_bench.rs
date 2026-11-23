@@ -10,7 +10,7 @@ const DIMS: u16 = 384;
 
 fn mem(i: usize) -> NewMemory {
     let embedding = (0..DIMS).map(|j| ((i * 31 + j as usize) as f32).sin()).collect();
-    NewMemory { text: format!("{i:0>200}"), embedding, class: 0, source_kind: 1, trust: 2, importance: 0, provenance: r#"{"origin":"write_bench"}"#.into(), session_no: 0 }
+    NewMemory { text: format!("{i:0>200}"), embedding, class: 0, source_kind: 1, trust: 2, importance: 0, provenance: r#"{"origin":"write_bench"}"#.into(), session_no: 0, keep: Vec::new() }
 }
 
 /// `wait_each`: the caller waits for every write before the next; otherwise writes are pipelined
