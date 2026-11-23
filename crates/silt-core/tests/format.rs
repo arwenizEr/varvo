@@ -60,8 +60,8 @@ fn samples() -> Vec<Record> {
         version(Embedding::from_f32_i8(&vec8(1.0)), cache, 2),
         version(Embedding::F16(vec![]), Body { text: Some(String::new()), links: Some(vec![]), ..Default::default() }, 3),
         small(SmallBody::Access),
-        small(SmallBody::Note("adds: also likes green tea".into())),
-        small(SmallBody::Note(String::new())),
+        small(SmallBody::Note { text: "adds: also likes green tea".into(), conflict: false }),
+        small(SmallBody::Note { text: String::new(), conflict: true }),
         small(SmallBody::Tombstone),
         small(SmallBody::Pointer { home_cluster: 77, embedding: Embedding::from_f32_f16(&vec8(2.0)) }),
     ]

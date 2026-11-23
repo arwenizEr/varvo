@@ -15,6 +15,7 @@ pub const KIND_POINTER: u8 = 5;
 pub const ENC_F16: u8 = 1;
 pub const ENC_I8: u8 = 2;
 
+pub const CLASS_PINNED: u8 = 1;
 pub const CLASS_CACHE: u8 = 2;
 const FLAG_OLDER_IN_ARCHIVE: u8 = 0b10;
 
@@ -117,7 +118,8 @@ pub struct VersionRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SmallBody {
     Access,
-    Note(String),
+    /// `conflict`: a contradiction from a less-trusted source, kept for the user to settle.
+    Note { text: String, conflict: bool },
     Tombstone,
     Pointer { home_cluster: u32, embedding: Embedding },
 }
@@ -254,9 +256,10 @@ impl SmallRecord {
         let mut b = vec![0u8; SMALL_LEN];
         let (kind, extra) = match &self.body {
             SmallBody::Access => (KIND_ACCESS, 0),
-            SmallBody::Note(t) => {
-                put(&mut b, 36, &(t.len() as u32).to_le_bytes());
-                b.extend_from_slice(t.as_bytes());
+            SmallBody::Note { text, conflict } => {
+                put(&mut b, 36, &(text.len() as u32).to_le_bytes());
+                b[11] = *conflict as u8;
+                b.extend_from_slice(text.as_bytes());
                 (KIND_NOTE, 0)
             }
             SmallBody::Tombstone => (KIND_TOMBSTONE, 0),
@@ -281,7 +284,7 @@ impl SmallRecord {
 
     fn parse(b: &[u8], pointer_embed: EmbedSpec) -> Result<Self> {
         let (kind, source_kind, trust) = (b[8], b[9], b[10]);
-        if source_kind > 5 || trust > 3 || b[11] != 0 {
+        if source_kind > 5 || trust > 3 || b[11] > (kind == KIND_NOTE) as u8 {
             return invalid("field out of range");
         }
         let text_len = u32_at(b, 36) as usize;
@@ -297,7 +300,7 @@ impl SmallRecord {
             KIND_ACCESS => SmallBody::Access,
             KIND_TOMBSTONE => SmallBody::Tombstone,
             KIND_NOTE if b.len() != SMALL_LEN + text_len => return invalid("record_len"),
-            KIND_NOTE => SmallBody::Note(std::str::from_utf8(&b[SMALL_LEN..]).or_else(|_| invalid("utf-8"))?.to_owned()),
+            KIND_NOTE => SmallBody::Note { text: std::str::from_utf8(&b[SMALL_LEN..]).or_else(|_| invalid("utf-8"))?.to_owned(), conflict: b[11] == 1 },
             KIND_POINTER => SmallBody::Pointer {
                 home_cluster: at44,
                 embedding: Embedding::decode(&b[SMALL_LEN..], pointer_embed)?,

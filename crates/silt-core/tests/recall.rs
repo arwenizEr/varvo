@@ -38,7 +38,7 @@ fn vector(i: usize) -> Vec<f32> {
 }
 
 fn mem(i: usize, text: String) -> NewMemory {
-    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: "{}".into(), session_no: 0 }
+    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0 }
 }
 
 fn opts(k: usize, probe: usize, w: f64) -> RecallOpts {

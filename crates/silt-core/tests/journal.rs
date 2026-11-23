@@ -1,0 +1,234 @@
+//! Phase 5: journal transactions, the archive, rewrite on surprise, trust rules.
+
+use silt_core::format::*;
+use silt_core::{Action, Error, Judge, Manifest, NewMemory, Outcome, Store};
+use std::cell::Cell;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const D: u16 = 4;
+
+fn scratch(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("silt-journal-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    p
+}
+
+fn store(name: &str) -> (Store, PathBuf) {
+    let root = scratch(name);
+    (Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap(), root)
+}
+
+/// source_kind 0 user / 2 tool / 3 web; trust follows.
+fn mem(text: &str, e: [f32; 4], source_kind: u8, trust: u8) -> NewMemory {
+    NewMemory { text: text.into(), embedding: e.to_vec(), class: 0, source_kind, trust, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0 }
+}
+
+struct Says(Outcome, Cell<u32>);
+impl Judge for Says {
+    fn judge(&self, _memory: &str, _new: &str) -> Outcome {
+        self.1.set(self.1.get() + 1);
+        self.0
+    }
+}
+fn says(o: Outcome) -> Says {
+    Says(o, Cell::new(0))
+}
+
+const PARIS: [f32; 4] = [1.0, 0.2, 0.0, 0.0];
+const BERLIN: [f32; 4] = [0.6, 0.8, 0.0, 0.0];
+
+fn text_of(s: &Store, id: Id) -> String {
+    s.current(id).unwrap().unwrap().2.body.text.unwrap()
+}
+
+/// Notes in a cluster's segments, as (text, conflict).
+fn notes(root: &Path) -> Vec<(String, bool)> {
+    let m = Manifest::load(root).unwrap();
+    let mut out = Vec::new();
+    for e in fs::read_dir(root.join("clusters/c00000001")).unwrap() {
+        let p = e.unwrap().path();
+        if p.file_name().unwrap().to_str().unwrap().starts_with('s') {
+            let scan = scan_segment(&fs::read(&p).unwrap(), m.embed_spec(), 1 << 20).unwrap();
+            for (_, r) in scan.records {
+                if let Record::Small(SmallRecord { body: SmallBody::Note { text, conflict }, .. }) = r {
+                    out.push((text, conflict));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn a_less_trusted_contradiction_becomes_a_conflict_note() {
+    let (s, root) = store("trust");
+    let (id, p) = s.write(&mem("user lives in Paris", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    let web = mem("user lives in Berlin", BERLIN, 3, 0);
+    assert_eq!(s.rewrite_on_surprise(id, &web, &says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
+    assert_eq!(text_of(&s, id), "user lives in Paris", "trust 0 never changes a trust-3 memory");
+    assert_eq!(notes(&root), vec![("user lives in Berlin".to_string(), true)], "the disagreement stays visible");
+    assert!(!root.join("archive/a00000001.silt").exists(), "nothing was archived");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn an_equally_trusted_contradiction_rewrites_and_archives_the_old_version() {
+    let (s, root) = store("rewrite");
+    let (id, p) = s.write(&mem("user lives in Paris", PARIS, 0, 3)).unwrap();
+    let (seg, off) = p.wait().unwrap();
+    for t in 1..=2 {
+        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: t, body: SmallBody::Access })).wait().unwrap();
+    }
+    let Record::Version(old) = s.read_record(1, seg, off).unwrap() else { panic!() };
+    let action = s.rewrite_on_surprise(id, &mem("user lives in Berlin", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
+    let Action::Rewritten { version_id } = action else { panic!("{action:?}") };
+
+    let (_, e, v) = s.current(id).unwrap().unwrap();
+    assert_eq!((v.version_id, v.prev_version_id, v.body.text.as_deref()), (version_id, old.version_id, Some("user lives in Berlin")));
+    assert!(v.older_in_archive);
+    assert_eq!((v.access_count, e.access_count, v.first_seen), (2, 2, old.first_seen), "access state is kept");
+    let archived = s.read_archive(1, 40).unwrap();
+    assert_eq!(archived, vec![Record::Version(old)], "the old version is in the archive, byte for byte");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn near_copies_skip_the_judge_and_additions_become_notes() {
+    let (s, root) = store("fast");
+    let (id, p) = s.write(&mem("User  prefers tea", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    let judge = says(Outcome::Contradicts);
+    assert_eq!(s.rewrite_on_surprise(id, &mem("user prefers TEA", [0.0, 0.0, 1.0, 0.0], 0, 3), &judge).unwrap(), Action::Accessed);
+    assert_eq!(s.rewrite_on_surprise(id, &mem("same meaning", PARIS, 0, 3), &judge).unwrap(), Action::Accessed);
+    assert_eq!(judge.1.get(), 0, "the judge was never asked");
+    assert_eq!(s.rewrite_on_surprise(id, &mem("green tea too", BERLIN, 2, 1), &says(Outcome::Adds)).unwrap(), Action::Noted);
+    assert_eq!(notes(&root), vec![("green tea too".to_string(), false)]);
+    assert_eq!(text_of(&s, id), "User  prefers tea");
+    assert!(matches!(s.rewrite_on_surprise(new_id(), &mem("x", PARIS, 0, 3), &judge), Err(Error::NotFound)));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn writes_that_break_a_trust_rule_are_refused() {
+    let (s, root) = store("refuse");
+    let refused = |m: NewMemory| matches!(s.write(&m), Err(Error::Trust(_)));
+    assert!(refused(mem("web page claims trust 3", PARIS, 3, 3)));
+    assert!(refused(mem("tool claims trust 2", PARIS, 2, 2)));
+    assert!(refused(NewMemory { class: CLASS_PINNED, ..mem("agent pins", PARIS, 1, 2) }));
+    assert!(refused(NewMemory { importance: 1, ..mem("tool marks itself important", PARIS, 2, 1) }));
+    assert!(refused(NewMemory { provenance: "{}".into(), ..mem("no provenance", PARIS, 0, 3) }));
+    assert!(refused(NewMemory { provenance: "not json".into(), ..mem("bad provenance", PARIS, 0, 3) }));
+    assert!(s.write(&NewMemory { class: CLASS_PINNED, importance: 2, ..mem("user pins", PARIS, 0, 3) }).is_ok());
+    assert!(s.write(&NewMemory { importance: 1, ..mem("agent conclusion", PARIS, 1, 2) }).is_ok());
+    // a pinned memory can only be replaced at trust 3
+    let (pinned, p) = s.write(&NewMemory { class: CLASS_PINNED, ..mem("never forget", BERLIN, 0, 3) }).unwrap();
+    p.wait().unwrap();
+    assert_eq!(s.rewrite_on_surprise(pinned, &mem("forget it", PARIS, 1, 2), &says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    fs::create_dir_all(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let p = e.unwrap().path();
+        let t = to.join(p.file_name().unwrap());
+        if p.is_dir() {
+            copy_dir(&p, &t);
+        } else {
+            fs::copy(&p, &t).unwrap();
+        }
+    }
+}
+
+/// Builds the store as it was at a crash point: `before` (the store before the transaction) plus
+/// the first `keep` bytes of the journal the transaction wrote.
+fn crashed_at(before: &Path, journal: &[u8], keep: usize, name: &str) -> PathBuf {
+    let root = scratch(name);
+    copy_dir(before, &root);
+    fs::write(root.join("journal/000000000001.silt"), &journal[..keep]).unwrap();
+    root
+}
+
+#[test]
+fn recovery_applies_a_committed_transaction_fully_or_drops_it() {
+    let (s, before) = store("recover");
+    let (id, p) = s.write(&mem("user lives in Paris", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    s.close().unwrap();
+
+    let after = scratch("recover-after");
+    copy_dir(&before, &after);
+    let s = Store::open(&after).unwrap();
+    s.rewrite_on_surprise(id, &mem("user lives in Berlin", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
+    drop(s); // like a crash once the transaction is done: the journal stays
+    let journal = fs::read(after.join("journal/000000000001.silt")).unwrap();
+    let entries = read_entries(&journal);
+    assert_eq!(entries.len(), 5, "BEGIN, APPEND, ARCHIVE, COMMIT, APPLIED");
+    let at = |i: usize| entries[i].0;
+    let seg = after.join("clusters/c00000001/s00000001.silt");
+    let applied_len = fs::metadata(&seg).unwrap().len();
+
+    // Crash after COMMIT, before anything was applied: recovery redoes it all.
+    let r = crashed_at(&before, &journal, at(4), "recover-redo");
+    let s = Store::open(&r).unwrap();
+    assert_eq!(text_of(&s, id), "user lives in Berlin");
+    assert_eq!(s.read_archive(1, 40).unwrap().len(), 1);
+    assert_eq!(fs::metadata(r.join("clusters/c00000001/s00000001.silt")).unwrap().len(), applied_len);
+    assert_eq!(fs::read_dir(r.join("journal")).unwrap().count(), 0, "journal cleared");
+    drop(s);
+
+    // Crash before COMMIT, or in the middle of writing it: nothing happened.
+    for keep in [at(3), at(3) + 10] {
+        let r = crashed_at(&before, &journal, keep, "recover-drop");
+        let s = Store::open(&r).unwrap();
+        assert_eq!(text_of(&s, id), "user lives in Paris");
+        assert!(s.read_archive(1, 40).is_err(), "no archive block");
+        drop(s);
+        fs::remove_dir_all(&r).unwrap();
+    }
+
+    // Crash after applying, before APPLIED: redoing is harmless.
+    let mut half = fs::read(after.join("journal/000000000001.silt")).unwrap();
+    half.truncate(at(4));
+    fs::write(after.join("journal/000000000001.silt"), &half).unwrap();
+    let s = Store::open(&after).unwrap();
+    assert_eq!(text_of(&s, id), "user lives in Berlin");
+    assert_eq!(s.read_archive(1, 40).unwrap().len(), 1);
+    assert_eq!(fs::metadata(&seg).unwrap().len(), applied_len, "nothing appended twice");
+    drop(s);
+    for p in [before, after, r] {
+        fs::remove_dir_all(p).unwrap();
+    }
+}
+
+#[test]
+fn journal_entries_round_trip_and_detect_damage() {
+    let entries = vec![
+        Entry::Begin(vec!["clusters/c00000002".into()]),
+        Entry::Append { cluster_no: 3, segment_no: 4, offset: 64, version_id: new_id(), bytes: vec![7; 24] },
+        Entry::Archive { archive_no: 1, offset: 40, versions: vec![ArchivedVersion { version_id: new_id(), cluster_no: 3, segment_no: 1, offset: 64 }], block: archive_block(&[1; 48]) },
+        Entry::ReplaceFile { tmp: "tmp/x.1".into(), path: "centroids.silt".into(), crc: 9 },
+        Entry::Commit,
+        Entry::Applied,
+    ];
+    let mut b = vec![0u8; 40];
+    for e in &entries {
+        b.extend(e.encode(42));
+    }
+    let got: Vec<Entry> = read_entries(&b).into_iter().map(|(_, tx, e)| { assert_eq!(tx, 42); e }).collect();
+    assert_eq!(got, entries);
+    for i in 40..b.len() {
+        let mut d = b.clone();
+        d[i] ^= 0x04;
+        assert!(read_entries(&d) != read_entries(&b), "flip at byte {i} went unnoticed");
+    }
+    let block = archive_block(&[5; 100]);
+    assert_eq!(read_block(&block), Some((block.len(), vec![5; 100])));
+    for i in 0..block.len() {
+        let mut d = block.clone();
+        d[i] ^= 0x04;
+        assert!(read_block(&d).is_none(), "block byte {i}");
+    }
+}

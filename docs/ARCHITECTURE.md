@@ -100,6 +100,7 @@ Write-ahead log for anything touching more than one file: a contradicting rewrit
 - Entries carry the full bytes they will append (APPEND), or the file they replace (REPLACE_FILE), and end with COMMIT.
 - Order: write the entries → durable_sync the journal → apply → mark applied.
 - On open, committed but unapplied transactions are re-applied (all steps are idempotent). Uncommitted ones are dropped.
+- A rewrite runs as a job on its cluster's shard thread, so no other append can take the journaled offset. One store-wide lock covers the journal and the archive for the length of a transaction; rewrites are rare, so they simply queue behind each other.
 
 ### 8. Strength and clock
 
