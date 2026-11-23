@@ -8,7 +8,7 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 - [x] Choose the core language. **Recommended: Rust.** Reasons: exact byte layouts, real threads for thread-per-shard, easy `fcntl` calls, no GC pauses in recall, and Python bindings via PyO3 for benchmarks. Python reached 19 ms per recall; compiled code should be several times faster.
 - [x] Create the repo layout: `crates/silt-core`, `crates/silt-py`, `bench/`, `docs/`.
-- [x] Set up `cargo test`, a format-test folder, and GitHub Actions running on macOS and Linux. (CI file written; not yet run, no git remote.)
+- [x] Set up `cargo test`, a format-test folder, and GitHub Actions running on macOS and Linux. (CI deferred by decision on 2026-11-23: no workflow yet; tests run locally on macOS.)
 - [x] Check that the name "silt" and the `.silt` extension are free on crates.io, PyPI and npm. If not, choose a package name now (the format name can stay). (2026-11-23: `silt` is taken on all three. Packages: `silt-core` on crates.io, `silt-memory` on PyPI and npm; all free that day. Format name and `.silt` stay.)
 
 **Exit test:** an empty `cargo test` passes on both OSes in CI.
