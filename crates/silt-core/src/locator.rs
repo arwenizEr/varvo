@@ -75,20 +75,37 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     let mut l = saved.unwrap_or_default();
     l.covered.retain(|no, _| clusters.contains_key(no));
     for (no, c) in clusters {
-        let from = l.covered.get(no).copied().unwrap_or((0, 0));
-        for &seg in c.segments().iter().filter(|s| **s >= from.0) {
-            let bytes = fs::read(c.seg_path(seg))?;
-            let scan = scan_segment(&bytes, spec, max_record)?;
-            for (off, rec) in scan.records.iter().filter(|(off, _)| (seg, *off) >= from) {
-                let end = off + align8(u32_at(&bytes, *off as usize + 4) as usize) as u64;
-                l.note(*no, (seg, end), rec);
-                changed = true;
-            }
-            l.covered.insert(*no, (seg, scan.end));
-        }
+        changed |= catch_up_cluster(&mut l, *no, c, max_record, spec)?;
     }
     changed |= catch_up_archive(&mut l, root, max_record, spec)?;
     Ok((l, changed))
+}
+
+/// A locator built from nothing but the segments and the archive, as delete needs: it holds no
+/// word of a memory that is gone.
+pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared>, max_record: usize, spec: EmbedSpec) -> Result<LocatorFile> {
+    let mut l = LocatorFile::default();
+    for (no, c) in clusters {
+        catch_up_cluster(&mut l, *no, &c.read().unwrap(), max_record, spec)?;
+    }
+    catch_up_archive(&mut l, root, max_record, spec)?;
+    Ok(l)
+}
+
+/// Applies cluster `no`'s records after the point the locator covered; true if there were any.
+fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, max_record: usize, spec: EmbedSpec) -> Result<bool> {
+    let (from, mut changed) = (l.covered.get(&no).copied().unwrap_or((0, 0)), false);
+    for &seg in c.segments().iter().filter(|s| **s >= from.0) {
+        let bytes = fs::read(c.seg_path(seg))?;
+        let scan = scan_segment(&bytes, spec, max_record)?;
+        for (off, rec) in scan.records.iter().filter(|(off, _)| (seg, *off) >= from) {
+            let end = off + align8(u32_at(&bytes, *off as usize + 4) as usize) as u64;
+            l.note(no, (seg, end), rec);
+            changed = true;
+        }
+        l.covered.insert(no, (seg, scan.end));
+    }
+    Ok(changed)
 }
 
 /// Applies the archive blocks written after the point the locator covered; true if there were any.

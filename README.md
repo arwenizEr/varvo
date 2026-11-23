@@ -25,7 +25,8 @@ Four ideas make it different:
 | Disk per memory over a simulated year: 2.7 KB with decay on, 2.3 KB with it off | Done |
 | Locator: recall detail, cache lookup, session replay, exact words in recall; focus | Done |
 | Several programs on one store: one owner, guests queue writes, takeover when the owner dies | Done |
-| Delete, embedding model change | Planned |
+| Delete: hidden at once, removed from every file at the next sleep | Done |
+| Embedding model change | Planned |
 
 How to use it: the [user guide](docs/guide/README.md).
 

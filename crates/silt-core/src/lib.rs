@@ -1,6 +1,7 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
 pub mod format;
+mod delete;
 mod guest;
 mod journal;
 mod locator;

@@ -83,6 +83,8 @@ pub struct Cluster {
     /// Memories whose version was indexed here since the last sleep (written, rewritten, moved in):
     /// the ones pointer repair checks for new pointers.
     fresh: BTreeSet<Id>,
+    /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
+    pub(crate) doomed: BTreeSet<Id>,
 }
 
 impl Cluster {
@@ -98,11 +100,16 @@ impl Cluster {
             index_dirty: true,
             touched: true,
             fresh: BTreeSet::new(),
+            doomed: BTreeSet::new(),
         }
     }
 
     fn info(&self) -> ClusterInfo {
         ClusterInfo { no: self.no, index: self.index.clone(), centroid: self.centroid.clone(), live: self.live, segments: self.segments.clone() }
+    }
+
+    pub(crate) fn open_no(&self) -> Option<u32> {
+        self.open.as_ref().map(|s| s.no)
     }
 
     pub(crate) fn segments(&self) -> &[u32] {
@@ -169,6 +176,10 @@ impl Cluster {
         }
         // the first sleep after an open checks every memory's pointers: what changed before is unknown
         c.fresh = c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).collect();
+        // A deleted memory still awaits its purge while its entry points at a version: the purge's
+        // compaction moves the entry to the tombstone's copy.
+        let doomed: Vec<Id> = c.index.entries.iter().filter(|(_, e)| e.deleted).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
+        c.doomed = doomed.into_iter().collect();
         Ok(c)
     }
 
@@ -253,12 +264,14 @@ impl Cluster {
                 SmallBody::Tombstone { pointer_only: false } => match old {
                     None => {
                         self.index.entries.insert(id, IndexEntry { segment_no: seg, offset: off, deleted: true, ..Default::default() });
+                        self.doomed.insert(id);
                     }
                     Some(o) if !o.deleted => {
                         if home_live.is_some() {
                             self.unindex(id, o, ctx)?;
                         }
                         self.index.entries.get_mut(&id).unwrap().deleted = true;
+                        self.doomed.insert(id);
                     }
                     // a later copy of the tombstone (compaction) is where it now lives
                     Some(_) => {
@@ -416,7 +429,7 @@ pub(crate) struct Inner {
     /// Never below MANIFEST's clusters.next_no, so retired numbers stay retired.
     pub(crate) next_cluster_no: Mutex<u32>,
     pub(crate) clock: Mutex<Clock>,
-    journal: Mutex<Journal>,
+    pub(crate) journal: Mutex<Journal>,
     /// Set when a committed transaction failed to apply; every write is refused until a reopen.
     pub(crate) needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
@@ -936,16 +949,17 @@ impl Inner {
         };
         let mut done = 0;
         for seg in sealed {
-            done += self.compact_segment(&c, no, seg, &dir, false)? as usize;
+            done += self.compact_segment(&c, no, seg, &dir, false, false)? as usize;
         }
         // a small cluster may never fill a segment, so a big enough open one is a candidate too (SPEC #65)
         if let Some((seg, _)) = open.filter(|o| o.1 >= self.manifest.segments.compact_open_bytes) {
-            done += self.compact_segment(&c, no, seg, &dir, true)? as usize;
+            done += self.compact_segment(&c, no, seg, &dir, true, false)? as usize;
         }
         Ok(done)
     }
 
-    fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool) -> Result<bool> {
+    /// `force` compacts whatever the live share, as delete needs.
+    pub(crate) fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool, force: bool) -> Result<bool> {
         let path = dir.join(format!("s{seg:08x}.silt"));
         let bytes = fs::read(&path)?;
         let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
@@ -986,13 +1000,13 @@ impl Inner {
                     // only while the pointer has not been added back, or it would retire the new one
                     SmallBody::Tombstone { pointer_only: true } if e.is_none() => keep.push(rec.clone()),
                     SmallBody::Tombstone { .. } => {}
-                    SmallBody::Pointer { .. } if here && e.unwrap().pointer => keep.push(rec.clone()),
+                    SmallBody::Pointer { .. } if here && alive && e.unwrap().pointer => keep.push(rec.clone()),
                     SmallBody::Pointer { .. } => {}
                 },
             }
         }
         let live: usize = keep.iter().map(|r| r.encode().len()).sum();
-        if live as f64 >= self.manifest.segments.compact_below * (scan.end as f64 - SEGMENT_HEADER_LEN as f64) {
+        if !force && live as f64 >= self.manifest.segments.compact_below * (scan.end as f64 - SEGMENT_HEADER_LEN as f64) {
             return Ok(false);
         }
         if open {
@@ -1558,8 +1572,10 @@ impl Store {
         Ok(faded)
     }
 
-    pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize), Error> {
+    pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize, usize), Error> {
         let _paused = self.pause();
+        // first: a compaction that drops a deleted version would hide that it still needs purging
+        let (purged, mut compacted) = self.inner.purge()?;
         let mut merged = 0;
         for p in plans {
             merged += self.inner.apply_merge(p)? as usize;
@@ -1571,7 +1587,6 @@ impl Store {
             }
         }
         let touched: BTreeSet<u32> = self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.touched).map(|g| g.no).collect();
-        let mut compacted = 0;
         for &no in &touched {
             compacted += self.inner.compact(no)?;
         }
@@ -1582,7 +1597,7 @@ impl Store {
             g.fresh.clear();
         }
         self.inner.write_caches()?;
-        Ok((merged, compacted, added, retired))
+        Ok((merged, compacted, added, retired, purged))
     }
 
     /// Queues a journaled rewrite of the version at `old` in its home cluster.

@@ -138,6 +138,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 3. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2). The helper writes them first; then, writers paused, each cluster's fades go into one journal transaction with the old versions archived. `keep` strings always survive.
 4. **Plan merges** (writers still running): gists below the third threshold are grouped by trust and `merge_similarity`, and the helper writes each group's text.
 5. **Pause the writers** (appends queue; recall keeps running; one pause at a time), then:
+   - purge what was deleted since the last sleep (see Delete below);
    - apply each merge plan that is still current: one merged memory, a final empty version per member, members' gists archived;
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
    - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
@@ -145,6 +146,14 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
    - write the indexes, centroids, locator and focus.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
+
+Delete: `delete` appends tombstones (home, and pointer cluster), which hides the memory at once and adds it to its cluster's `doomed` set. On open, a deleted memory is doomed again while its index entry still points at a version. The first step of maintenance is the purge, with the writers paused:
+1. read every segment for records of the doomed memories and for current versions whose `sources` name one; tombstone those, and repeat until none is found;
+2. tombstone any live pointer to them;
+3. rewrite each archive file that holds one of their versions (REPLACE_FILE), then reopen the archive;
+4. force-compact every segment that holds their records;
+5. delete every journal file, since APPEND and ARCHIVE entries carry record bytes;
+6. rebuild the locator from the segments and the archive, so their words leave the term list.
 
 ### 11. Rewrite on surprise
 

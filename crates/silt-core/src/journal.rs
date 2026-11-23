@@ -155,34 +155,58 @@ impl Journal {
     /// Opens after [`recover`]: finds the archive's valid end and cuts any torn tail. Blocks are
     /// checked by crc as they stream past, never decompressed, so memory use stays constant.
     pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64) -> Result<Self> {
-        let mut archive = None;
-        if let Some((no, path)) = numbered(&root.join("archive"), "a", 8, 16)?.pop() {
-            let f = OpenOptions::new().read(true).write(true).open(&path)?;
-            let len = f.metadata()?.len();
-            let mut r = std::io::BufReader::with_capacity(1 << 20, &f);
-            std::io::Seek::seek(&mut r, std::io::SeekFrom::Start(40))?;
-            let (mut end, mut head, mut body) = (40u64, [0u8; 12], Vec::new());
-            while end + 12 <= len && std::io::Read::read_exact(&mut r, &mut head).is_ok() {
-                let n = u32_at(&head, 0) as u64;
-                if end + 12 + n > len {
-                    break;
-                }
-                body.resize(n as usize, 0);
-                std::io::Read::read_exact(&mut r, &mut body)?;
-                if crc(&[&head[..8], &body]) != u32_at(&head, 8) {
-                    break;
-                }
-                end += 12 + n;
-            }
-            if end < len {
-                f.set_len(end)?;
-                durable_sync(&f)?;
-            }
-            archive = Some((no as u32, f, end));
-        }
-        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive })
+        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive: open_archive(root)? })
     }
 
+    /// Reopens the archive after its file was replaced.
+    pub(crate) fn reload_archive(&mut self) -> Result<()> {
+        self.archive = open_archive(&self.root)?;
+        Ok(())
+    }
+
+    /// Deletes every journal file; the caller makes sure every transaction in them is applied
+    /// (delete needs this: their APPEND and ARCHIVE entries hold record bytes).
+    pub(crate) fn retire_all(&mut self) -> Result<()> {
+        self.file = None;
+        for (_, p) in numbered(&self.root.join("journal"), "", 12, 10)? {
+            fs::remove_file(p)?;
+        }
+        sync_dir(&self.root.join("journal"))?;
+        Ok(())
+    }
+}
+
+/// The newest archive file with its valid end, cutting any torn tail.
+fn open_archive(root: &Path) -> Result<Option<(u32, File, u64)>> {
+    let mut archive = None;
+    if let Some((no, path)) = numbered(&root.join("archive"), "a", 8, 16)?.pop() {
+        let f = OpenOptions::new().read(true).write(true).open(&path)?;
+        let len = f.metadata()?.len();
+        let mut r = std::io::BufReader::with_capacity(1 << 20, &f);
+        std::io::Seek::seek(&mut r, std::io::SeekFrom::Start(40))?;
+        let (mut end, mut head, mut body) = (40u64, [0u8; 12], Vec::new());
+        while end + 12 <= len && std::io::Read::read_exact(&mut r, &mut head).is_ok() {
+            let n = u32_at(&head, 0) as u64;
+            if end + 12 + n > len {
+                break;
+            }
+            body.resize(n as usize, 0);
+            std::io::Read::read_exact(&mut r, &mut body)?;
+            if crc(&[&head[..8], &body]) != u32_at(&head, 8) {
+                break;
+            }
+            end += 12 + n;
+        }
+        if end < len {
+            f.set_len(end)?;
+            durable_sync(&f)?;
+        }
+        archive = Some((no as u32, f, end));
+    }
+    Ok(archive)
+}
+
+impl Journal {
     /// A journal that is never written, for a guest.
     pub(crate) fn idle(root: &Path, store_id: Id) -> Self {
         Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None }
@@ -248,6 +272,39 @@ pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, max_record
         let len = frame(&raw[o..], max_record).ok_or(FormatError::BadChecksum)?;
         out.push(parse(&raw[o..o + len], spec)?);
         o += align8(len);
+    }
+    Ok(out)
+}
+
+/// The archive files that hold a version of a memory in `gone`, each rebuilt without them:
+/// (store-relative path, new bytes). Blocks without such a version are kept byte for byte.
+pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>, max_record: usize, spec: EmbedSpec) -> Result<Vec<(String, Vec<u8>)>> {
+    let mut out = Vec::new();
+    for (no, path) in numbered(&root.join("archive"), "a", 8, 16)? {
+        let b = fs::read(&path)?;
+        let (mut new, mut o, mut changed) = (b[..40.min(b.len())].to_vec(), 40, false);
+        while let Some((n, raw)) = b.get(o..).and_then(read_block) {
+            let mut kept = Vec::new();
+            let mut r = 0;
+            while r < raw.len() {
+                let len = frame(&raw[r..], max_record).ok_or(FormatError::BadChecksum)?;
+                if gone.contains(&parse(&raw[r..r + len], spec)?.memory_id()) {
+                    changed = true;
+                } else {
+                    kept.extend_from_slice(&raw[r..r + align8(len)]);
+                }
+                r += align8(len);
+            }
+            match kept.len() == raw.len() {
+                true => new.extend_from_slice(&b[o..o + n]),
+                false if !kept.is_empty() => new.extend(archive_block(&kept)),
+                false => {}
+            }
+            o += n;
+        }
+        if changed {
+            out.push((format!("archive/a{no:08x}.silt"), new));
+        }
     }
     Ok(out)
 }
