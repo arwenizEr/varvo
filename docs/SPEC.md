@@ -391,7 +391,7 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the 
 | RETIRE | 7 | Path of a file or cluster folder to remove; redoing it when the path is gone does nothing |
 | COMMIT | 8 | none |
 | APPLIED | 9 | none |
-| DRAIN | 10 | Inbox id and the offset this transaction applies it through |
+| DRAIN | 10 | Inbox id (the guest id, 16 bytes) and the offset `u64` this transaction applies it through. Redoing it does nothing; the REPLACE\_FILE of the `.mark` in the same transaction carries the offset |
 
 ### Write order for one transaction
 
@@ -602,11 +602,18 @@ Any number of programs may open a store at once. One of them is the **owner** an
 | Delete, access records | Writes them | Queues a tombstone or access record |
 | Sleep, journal, model change | Runs them | Never |
 
-**Draining.** At every group commit (100 ms by default) the owner reads what is new in each inbox and applies it in one journal transaction that also records, in a DRAIN entry and the inbox's `.mark` file, how far it got. After a crash nothing is applied twice or skipped. The owner checks trust exactly as for its own writes. If a queued rewrite names a `prev_version_id` that is no longer the current version, someone else changed the memory first: the owner keeps the queued version as a note instead.
+**Draining.** At every group commit (100 ms by default) the owner reads what is new in each inbox and applies it in one journal transaction that also records, in a DRAIN entry and the inbox's `.mark` file, how far it got. After a crash nothing is applied twice or skipped. The owner checks trust exactly as for its own writes. If a queued rewrite names a `prev_version_id` that is no longer the current version, someone else changed the memory first: the owner keeps the queued version as a note instead. In detail, for each queued record in order:
+
+- A version of a memory the store does not hold, with `prev_version_id` zero: a new memory. Its home is the nearest cluster, written into its cluster\_no.
+- A version whose `prev_version_id` is the current version: a rewrite. The old version is archived in the same transaction.
+- Any other version: kept as a note on the memory if it still exists, otherwise dropped.
+- An access record, note or tombstone: appended in the memory's home cluster; dropped if the memory is unknown.
+
+A record that fails the trust rules is dropped. "Current" and "home" include records earlier in the same drain.
 
 **Seeing the latest.** Segments only grow, so a guest sees new records by reading past where it last stopped. It reloads an index, the centroids or the locator when that file has been replaced. A guest's write is visible to itself at once and to other programs after the next drain, at most about 0.1 seconds later.
 
-**Inbox files.** One per guest, `inbox/<guest id>.silt` (file\_type 9): the common header, then ordinary records of kinds 1–4 with cluster\_no zero. The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
+**Inbox files.** One per guest, `inbox/<guest id>.silt` (file\_type 9; the guest id is a new UUIDv7 each time a guest opens, written as 32 lowercase hex digits): the common header, then ordinary records of kinds 1–3 with cluster\_no zero. Guests never queue pointers; sleep adds them. `inbox/<guest id>.mark` is 12 bytes: the offset `u64` drained through, then a CRC32C of those 8 bytes. With no `.mark`, draining starts at offset 40. The owner never cuts a guest's file: it drains up to the first record that fails its checks, and deletes the inbox once drained to there and its lock is free (the inbox first, then its `.mark`). The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
 
 **When the owner exits or dies,** its `OWNER` lock is released by the operating system. The next guest to notice takes the lock, runs recovery, and becomes the owner. Until then guests keep reading and queueing as normal.
 
@@ -803,3 +810,8 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 71 | Focus said pinned\_until zero means "until removed", and that unpinned entries are evicted, so every entry looked pinned; the focus file had no checksum | Zero means not pinned; the file ends with a CRC32C; recall adds returned memories |
 | 72 | The cache key's "fixed order" did not say how the tool name and arguments are joined | Tool name, one zero byte, then the arguments as the caller writes them |
 | 73 | Cache files (indexes, centroids, locator, focus) could be saved after a decided step had failed, recording records that recovery may later roll back | No cache file is written while the store needs recovery; the next open rebuilds them past their last saved points |
+| 74 | The `.mark` file had no layout | 12 bytes: offset and its CRC32C; written by REPLACE\_FILE in the drain transaction |
+| 75 | DRAIN had no byte layout and no redo rule | Inbox id (16) and offset; redo does nothing |
+| 76 | How the owner applies each kind of queued record was not defined | New memory, rewrite, note or dropped, as listed under Draining |
+| 77 | "The torn-write rule for each inbox" would have the owner cut a file a live guest is writing | The owner never cuts an inbox; it drains up to the first bad record and deletes the inbox once its guest is gone |
+| 78 | Queued pointers would need the owner to trust a guest's choice of cluster | Guests queue no pointers; sleep's pointer repair adds them |
