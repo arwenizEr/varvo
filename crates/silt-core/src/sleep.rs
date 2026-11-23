@@ -158,9 +158,9 @@ impl Store {
     fn plan_fade(&self, home: u32, id: Id, e: &IndexEntry, level: u8, b: f64, gister: &dyn Gister) -> Result<Option<FadePlan>, Error> {
         let Record::Version(old) = self.read_record(home, e.segment_no, e.offset)? else { return Ok(None) };
         let keep = old.body.keep.clone().unwrap_or_default();
-        // shortcut: shortens the current version, so a gist is made from the trimmed text; make it
-        // from the archived original once the locator can find it.
-        let original = old.body.text.as_deref().unwrap_or("");
+        // a gist is made from the verbatim original when the archive has it, not from the trimmed text
+        let verbatim = if level >= 2 && old.level > 0 { self.archived_version(id, Some(0))?.and_then(|v| v.body.text) } else { None };
+        let original = verbatim.as_deref().or(old.body.text.as_deref()).unwrap_or("");
         let mut text = gister.shorten(original, level, &keep);
         // Helper output is untrusted: an empty or longer "shortening" would lose the memory or, past
         // max_record_bytes, stop the whole sleep. Fall back to plain truncation.

@@ -40,6 +40,7 @@ let (id, durable) = store.write(&NewMemory {
     trust: 3,
     provenance: r#"{"origin":"chat"}"#.into(),
     keep: vec!["Thursday".into()],
+    session_no: 7,                 // optional: groups memories for replay
     ..Default::default()
 })?;
 durable.wait()?;
@@ -65,7 +66,7 @@ Makes every write queued so far durable, without waiting for the next group comm
 
 ### `store.recall(text, &embedding, RecallOpts) -> Result<Vec<Hit>>`
 
-Returns the best memories for a cue, ranked by meaning (with strength) and exact words. `RecallOpts { k, probe, meaning_weight }`:
+Returns the best memories for a cue, ranked by meaning (with strength) and exact words. A rare word in the cue (held by at most `recall.exact_term_clusters` clusters, like a name or a code) also brings in the clusters that hold it. `RecallOpts { k, probe, meaning_weight }`:
 - `k` is how many to return;
 - `probe` is how many clusters to read (`None` takes the setting);
 - `meaning_weight` sets the balance: `1.0` is meaning only, `0.0` exact words only, `None` takes the setting.
@@ -81,11 +82,65 @@ A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue) and `
 
 ### `store.current(id) -> Result<Option<(cluster, IndexEntry, VersionRecord)>>`
 
-The memory's home cluster, its index entry (with merged access counts) and its current version, or `None` if it does not exist or is deleted.
+The memory's home cluster, its index entry (with merged access counts) and its current version, or `None` if it does not exist or is deleted. One lookup through the locator.
 
 ```rust
 if let Some((_, entry, version)) = store.current(id)? {
     println!("{:?} used {} times", version.body.text, entry.access_count);
+}
+```
+
+### `store.recall_detail(id, level) -> Result<Option<VersionRecord>>`
+
+An older version of a memory from the archive: the newest one at `level` (`Some(0)` verbatim, `Some(1)` trimmed), or with `None` the most detailed one. The memory itself does not change; the lookup counts as one use.
+
+```rust
+// the memory faded to a gist; get the full text back
+if let Some(original) = store.recall_detail(id, None)? {
+    println!("{}", original.body.text.unwrap_or_default());
+}
+```
+
+### `lookups::cache_key(tool, args) -> [u8; 32]` and `store.cache_get(tool, args) -> Result<Option<VersionRecord>>`
+
+Stores and finds a tool result by its exact call. Write the result as a `cache` memory with `cache_key: Some(cache_key(tool, args))`; `cache_get` returns it until it expires (`cache.default_ttl_seconds`). Write `args` the same way every time, for example JSON with sorted keys.
+
+```rust
+use silt_core::lookups::cache_key;
+let args = r#"{"city":"Paris"}"#;
+if store.cache_get("weather", args)?.is_none() {
+    let result = "sunny, 21 C"; // call the tool
+    store.write(&NewMemory {
+        text: result.into(),
+        embedding: emb.clone(),
+        class: silt_core::format::CLASS_CACHE,
+        cache_key: Some(cache_key("weather", args)),
+        trust: 1,
+        source_kind: 2, // tool
+        provenance: r#"{"tool":"weather"}"#.into(),
+        ..Default::default()
+    })?.1.wait()?;
+}
+```
+
+### `store.replay(session_no) -> Result<Vec<VersionRecord>>`
+
+The current versions of one session's memories, in the order they were written. Set `session_no` on each `NewMemory` to group them.
+
+```rust
+for v in store.replay(7)? {
+    println!("{}", v.body.text.unwrap_or_default());
+}
+```
+
+### `store.focus()`, `store.focus_pin(id, until)`, `store.focus_remove(id)`
+
+Focus is the working-memory list: recall adds what it returns, and when it holds more than `focus.max_entries` the weakest entry that is not pinned is dropped. `focus_pin` keeps a memory in focus until agent time `until` (`i64::MAX` for good); `focus_remove` takes it out. Pinned-class memories are always added back when the store opens. Each `FocusEntry` has `memory_id`, `added_at` and `pinned_until`.
+
+```rust
+store.focus_pin(id, i64::MAX);
+for e in store.focus() {
+    println!("{:?} since {}", e.memory_id, e.added_at);
 }
 ```
 
@@ -207,6 +262,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `SegmentHeader::{encode, decode}`, `SealFooter::{encode, decode}` | A segment's header and seal footer |
 | `scan_segment(bytes, spec, max) -> Scan` | Every valid record in a segment file, with the torn-write rule |
 | `IndexFile::{encode, decode}`, `IndexEntry` | A cluster's index cache |
+| `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: where each memory, term, cache key and session lives |
+| `encode_focus`, `decode_focus`, `FocusEntry` | The focus file |
 | `CentroidsFile::{encode, decode}`, `CentroidEntry` | The centroids cache |
 | `ClockFile::{encode, decode}` | The agent clock file |
 | `Entry::encode`, `read_entries(bytes)`, `ArchivedVersion` | Journal entries |

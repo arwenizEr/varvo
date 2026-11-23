@@ -234,3 +234,180 @@ impl ClockFile {
         Ok(ClockFile { agent_time: i64_at(b, 40), last_wall_time: i64_at(b, 48) })
     }
 }
+
+/// One archived version as the locator lists it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArchivedAt {
+    pub version_id: Id,
+    pub level: u8,
+    pub archive_no: u32,
+    pub offset: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocatorMemory {
+    pub home: u32,
+    /// Zero if none.
+    pub pointer: u32,
+    /// Oldest first.
+    pub archived: Vec<ArchivedAt>,
+}
+
+/// `locator.silt` (file_type 8): where each memory, term, cache key and session lives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LocatorFile {
+    /// How far each cluster's records were read: (segment_no, offset).
+    pub covered: BTreeMap<u32, (u32, u64)>,
+    /// How far the archive was read: (archive file number, offset).
+    pub archive_covered: (u32, u64),
+    pub memories: BTreeMap<Id, LocatorMemory>,
+    pub terms: BTreeMap<String, BTreeSet<u32>>,
+    pub cache_keys: BTreeMap<[u8; 32], Id>,
+    /// Memory ids in write order (UUIDv7 order is creation order).
+    pub sessions: BTreeMap<u64, BTreeSet<Id>>,
+}
+
+fn take_u32(b: &[u8], o: &mut usize) -> Result<u32> {
+    Ok(u32_at(take(b, o, 4)?, 0))
+}
+
+fn take_u64(b: &[u8], o: &mut usize) -> Result<u64> {
+    Ok(u64_at(take(b, o, 8)?, 0))
+}
+
+impl LocatorFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let mut b = CommonHeader::new(file_type::LOCATOR, store_id).encode().to_vec();
+        let u32s = |b: &mut Vec<u8>, v: u32| b.extend_from_slice(&v.to_le_bytes());
+        u32s(&mut b, self.covered.len() as u32);
+        for (no, (seg, off)) in &self.covered {
+            u32s(&mut b, *no);
+            u32s(&mut b, *seg);
+            b.extend_from_slice(&off.to_le_bytes());
+        }
+        u32s(&mut b, self.archive_covered.0);
+        b.extend_from_slice(&self.archive_covered.1.to_le_bytes());
+        u32s(&mut b, self.memories.len() as u32);
+        for (id, m) in &self.memories {
+            b.extend_from_slice(id);
+            u32s(&mut b, m.home);
+            u32s(&mut b, m.pointer);
+            u32s(&mut b, m.archived.len() as u32);
+            for a in &m.archived {
+                b.extend_from_slice(&a.version_id);
+                b.extend_from_slice(&[a.level, 0, 0, 0]);
+                u32s(&mut b, a.archive_no);
+                b.extend_from_slice(&a.offset.to_le_bytes());
+            }
+        }
+        u32s(&mut b, self.terms.len() as u32);
+        for (t, cs) in &self.terms {
+            u32s(&mut b, t.len() as u32);
+            b.extend_from_slice(t.as_bytes());
+            u32s(&mut b, cs.len() as u32);
+            cs.iter().for_each(|c| u32s(&mut b, *c));
+        }
+        u32s(&mut b, self.cache_keys.len() as u32);
+        for (k, id) in &self.cache_keys {
+            b.extend_from_slice(k);
+            b.extend_from_slice(id);
+        }
+        u32s(&mut b, self.sessions.len() as u32);
+        for (s, ids) in &self.sessions {
+            b.extend_from_slice(&s.to_le_bytes());
+            u32s(&mut b, ids.len() as u32);
+            ids.iter().for_each(|id| b.extend_from_slice(id));
+        }
+        with_crc(b)
+    }
+
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let b = checked(b)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::LOCATOR || h.store_id != store_id {
+            return invalid("not this store's locator");
+        }
+        let (mut l, mut o) = (LocatorFile::default(), 40);
+        for _ in 0..take_u32(b, &mut o)? {
+            let no = take_u32(b, &mut o)?;
+            let seg = take_u32(b, &mut o)?;
+            l.covered.insert(no, (seg, take_u64(b, &mut o)?));
+        }
+        l.archive_covered = (take_u32(b, &mut o)?, take_u64(b, &mut o)?);
+        for _ in 0..take_u32(b, &mut o)? {
+            let id = id_at(take(b, &mut o, 16)?, 0);
+            let (home, pointer) = (take_u32(b, &mut o)?, take_u32(b, &mut o)?);
+            let mut archived = Vec::new();
+            for _ in 0..take_u32(b, &mut o)? {
+                let version_id = id_at(take(b, &mut o, 16)?, 0);
+                let lv = take(b, &mut o, 4)?;
+                if lv[1..] != [0; 3] || lv[0] > 3 {
+                    return invalid("archived level");
+                }
+                archived.push(ArchivedAt { version_id, level: lv[0], archive_no: take_u32(b, &mut o)?, offset: take_u64(b, &mut o)? });
+            }
+            l.memories.insert(id, LocatorMemory { home, pointer, archived });
+        }
+        for _ in 0..take_u32(b, &mut o)? {
+            let n = take_u32(b, &mut o)? as usize;
+            let t = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?.to_owned();
+            let cs = (0..take_u32(b, &mut o)?).map(|_| take_u32(b, &mut o)).collect::<Result<_>>()?;
+            l.terms.insert(t, cs);
+        }
+        for _ in 0..take_u32(b, &mut o)? {
+            let k: [u8; 32] = take(b, &mut o, 32)?.try_into().unwrap();
+            l.cache_keys.insert(k, id_at(take(b, &mut o, 16)?, 0));
+        }
+        for _ in 0..take_u32(b, &mut o)? {
+            let s = take_u64(b, &mut o)?;
+            let ids = (0..take_u32(b, &mut o)?).map(|_| Ok(id_at(take(b, &mut o, 16)?, 0))).collect::<Result<_>>()?;
+            l.sessions.insert(s, ids);
+        }
+        if o != b.len() {
+            return invalid("trailing bytes");
+        }
+        Ok(l)
+    }
+}
+
+/// One focus entry: a memory the agent is using now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FocusEntry {
+    pub memory_id: Id,
+    /// Agent clock.
+    pub added_at: i64,
+    /// Agent clock; never evicted before it; zero = not pinned.
+    pub pinned_until: i64,
+}
+
+/// `focus.silt` (file_type 4).
+pub fn encode_focus(entries: &[FocusEntry], store_id: Id) -> Vec<u8> {
+    let mut b = CommonHeader::new(file_type::FOCUS, store_id).encode().to_vec();
+    b.extend_from_slice(&(entries.len() as u32).to_le_bytes());
+    for e in entries {
+        b.extend_from_slice(&e.memory_id);
+        b.extend_from_slice(&e.added_at.to_le_bytes());
+        b.extend_from_slice(&e.pinned_until.to_le_bytes());
+    }
+    with_crc(b)
+}
+
+pub fn decode_focus(b: &[u8], store_id: Id) -> Result<Vec<FocusEntry>> {
+    let b = checked(b)?;
+    let h = CommonHeader::decode(b)?;
+    if h.file_type != file_type::FOCUS || h.store_id != store_id {
+        return invalid("not this store's focus file");
+    }
+    let mut o = 40;
+    let n = take_u32(b, &mut o)?;
+    let entries = (0..n)
+        .map(|_| {
+            let x = take(b, &mut o, 32)?;
+            Ok(FocusEntry { memory_id: id_at(x, 0), added_at: i64_at(x, 16), pinned_until: i64_at(x, 24) })
+        })
+        .collect::<Result<_>>()?;
+    if o != b.len() {
+        return invalid("trailing bytes");
+    }
+    Ok(entries)
+}

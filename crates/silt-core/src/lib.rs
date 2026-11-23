@@ -2,6 +2,8 @@
 
 pub mod format;
 mod journal;
+mod locator;
+pub mod lookups;
 pub mod manifest;
 pub mod memory;
 pub mod os_io;

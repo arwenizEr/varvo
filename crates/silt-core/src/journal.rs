@@ -218,13 +218,14 @@ impl Journal {
         Ok((*no, *len))
     }
 
-    /// Writes a block at the archive's end and makes it durable.
-    pub(crate) fn archive_write(&mut self, block: &[u8]) -> Result<()> {
-        let (_, f, len) = self.archive.as_mut().expect("archive_end first");
+    /// Writes a block at the archive's end, makes it durable, and returns where it went.
+    pub(crate) fn archive_write(&mut self, block: &[u8]) -> Result<(u32, u64)> {
+        let (no, f, len) = self.archive.as_mut().expect("archive_end first");
+        let at = (*no, *len);
         f.write_all_at(block, *len)?;
         *len += block.len() as u64;
         durable_sync(f)?;
-        Ok(())
+        Ok(at)
     }
 }
 

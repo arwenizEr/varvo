@@ -391,6 +391,8 @@ pub(crate) struct Inner {
     needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
     maintaining: Mutex<()>,
+    pub(crate) locator: RwLock<LocatorFile>,
+    pub(crate) focus: Mutex<Vec<FocusEntry>>,
 }
 
 impl Inner {
@@ -403,8 +405,23 @@ impl Inner {
     fn append(&self, no: u32, rec: &Record) -> Result<(u32, u64)> {
         let c = self.open_cluster(no)?;
         let pos = c.write().unwrap().append(rec, &self.ctx)?;
+        self.located(no, &c, rec);
         self.seal_open(&c, true);
         Ok(pos)
+    }
+
+    /// Tells the locator about a record cluster `no` just appended.
+    fn located(&self, no: u32, c: &Shared, rec: &Record) {
+        let covered = c.read().unwrap().index.covered_through;
+        self.locator.write().unwrap().note(no, covered, rec);
+    }
+
+    /// Tells the locator about an archive block just written at `at`.
+    fn located_archive(&self, at: (u32, u64), block: &[u8]) -> Result<()> {
+        let (n, raw) = read_block(block).ok_or(FormatError::BadChecksum)?;
+        let recs = crate::locator::block_records(&raw, self.ctx.max_record, self.ctx.embed)?;
+        self.locator.write().unwrap().note_archive(at.0, at.1, at.1 + n as u64, &recs);
+        Ok(())
     }
 
     /// Records as the archive keeps them: version records without their embedding (SPEC #66).
@@ -477,8 +494,10 @@ impl Inner {
         // may append to the store, or it would take the journaled offset and be overwritten by the redo.
         let applied = (|| -> Result<(u32, u64)> {
             let pos = c.write().unwrap().append(rec, &self.ctx)?;
+            self.located(no, &c, rec);
             debug_assert_eq!(pos, (seg, off));
-            j.archive_write(&block)?;
+            let at = j.archive_write(&block)?;
+            self.located_archive(at, &block)?;
             durable_sync(&file)?;
             j.log(tx, &[Entry::Applied])?;
             Ok(pos)
@@ -591,14 +610,17 @@ impl Inner {
         log.push(Entry::Commit);
         j.log(tx, &log)?;
         let applied = (|| -> Result<()> {
-            for (_, _, c, file, _, _, recs) in &targets {
+            for (no, _, c, file, _, _, recs) in &targets {
+                let no = *no;
                 for r in recs {
                     c.write().unwrap().append(r, &self.ctx)?;
+                    self.located(no, c, r);
                 }
                 durable_sync(file)?;
             }
             if let Some(block) = &block {
-                j.archive_write(block)?;
+                let at = j.archive_write(block)?;
+                self.located_archive(at, block)?;
             }
             fs::rename(self.root.join(&tmp), self.root.join("MANIFEST"))?;
             sync_dir(&self.root.join("tmp"))?;
@@ -761,9 +783,11 @@ impl Inner {
         let applied = (|| -> Result<()> {
             for r in recs {
                 c.write().unwrap().append(r, &self.ctx)?;
+                self.located(no, &c, r);
             }
             if let Some(block) = &block {
-                j.archive_write(block)?;
+                let at = j.archive_write(block)?;
+                self.located_archive(at, block)?;
             }
             durable_sync(&file)?;
             j.log(tx, &[Entry::Applied])
@@ -941,9 +965,11 @@ impl Inner {
         let applied = (|| -> Result<()> {
             for r in &keep {
                 c.write().unwrap().append(r, &self.ctx)?;
+                self.located(no, &c, r);
             }
             if let Some(block) = &block {
-                j.archive_write(block)?;
+                let at = j.archive_write(block)?;
+                self.located_archive(at, block)?;
             }
             durable_sync(&file)?;
             c.write().unwrap().segments.retain(|s| *s != seg);
@@ -1051,6 +1077,10 @@ impl Inner {
         }
         let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
         atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
+        let locator = self.locator.read().unwrap().encode(self.ctx.store_id);
+        atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &locator)?;
+        let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
+        atomic_replace(&self.ctx.tmp, &self.root.join("focus.silt"), &focus)?;
         Ok(())
     }
 }
@@ -1230,6 +1260,17 @@ impl Store {
         }
         centroids_complete &= centroids.is_empty();
         let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
+        let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
+        let dirty = dirty || located;
+        // losing the focus file never loses pinned memories (SPEC "Focus")
+        let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
+        for c in clusters.values() {
+            for (id, _) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
+                if !focus.iter().any(|f| f.memory_id == *id) {
+                    focus.push(FocusEntry { memory_id: *id, added_at: 0, pinned_until: i64::MAX });
+                }
+            }
+        }
 
         // The clock file is written only on close; after a crash, no record may be newer than the clock.
         let newest = clusters.values().flat_map(|c| c.index.entries.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
@@ -1253,6 +1294,8 @@ impl Store {
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
+            locator: RwLock::new(locator),
+            focus: Mutex::new(focus),
         });
         if dirty {
             inner.write_caches()?;
@@ -1394,18 +1437,15 @@ impl Store {
     }
 
     /// A memory's home cluster, merged index entry and current version, if it is live.
-    // shortcut: looks in every cluster's index; a store-wide locator would make this one lookup.
     pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
-        let clusters: Vec<Shared> = self.inner.clusters.read().unwrap().values().cloned().collect();
-        for c in clusters {
-            let g = c.read().unwrap();
-            if let Some(e) = g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer) {
-                if let Record::Version(v) = g.read_record(e.segment_no, e.offset, &self.inner.ctx)? {
-                    return Ok(Some((g.no, *e, v)));
-                }
-            }
-        }
-        Ok(None)
+        let home = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.home);
+        let Some(c) = home.and_then(|h| self.inner.cluster(h)) else { return Ok(None) };
+        let g = c.read().unwrap();
+        let Some(e) = g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer).copied() else { return Ok(None) };
+        Ok(match g.read_record(e.segment_no, e.offset, &self.inner.ctx)? {
+            Record::Version(v) => Some((g.no, e, v)),
+            _ => None,
+        })
     }
 
     /// The records in the archive block at `offset` of archive file `archive_no`.

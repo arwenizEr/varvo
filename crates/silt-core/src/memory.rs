@@ -28,6 +28,8 @@ pub struct NewMemory {
     pub session_no: u64,
     /// Exact strings (names, numbers, dates) every shorter version must still contain.
     pub keep: Vec<String>,
+    /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
+    pub cache_key: Option<[u8; 32]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +171,9 @@ impl Store {
         if !ok {
             return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
         }
+        if m.cache_key.is_some() && m.class != CLASS_CACHE {
+            return Err(Error::BadInput("only cache memories have a cache key"));
+        }
         // highest trust per source_kind: user, agent, tool, web, derived from memories, system
         const CAP: [u8; 6] = [3, 2, 1, 0, 3, 3];
         if m.trust > CAP[m.source_kind as usize] {
@@ -248,7 +253,7 @@ impl Store {
             importance: m.importance,
             session_no: m.session_no,
             embedding: embedding.clone(),
-            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), keep: (!m.keep.is_empty()).then(|| m.keep.clone()), ..Default::default() },
+            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), keep: (!m.keep.is_empty()).then(|| m.keep.clone()), cache_key: m.cache_key, ..Default::default() },
         });
         let pending = self.append(home.0, rec);
         let margin = manifest.clusters.boundary_margin as f32;
@@ -261,7 +266,6 @@ impl Store {
 
     /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
     /// Queues one access record per returned memory.
-    // shortcut: exact terms do not add clusters until the store-wide locator exists.
     pub fn recall(&self, text: &str, q: &[f32], o: RecallOpts) -> Result<Vec<Hit>> {
         let ctx = &self.inner.ctx;
         if q.len() != ctx.embed.dims as usize {
@@ -271,7 +275,16 @@ impl Store {
         let w = o.meaning_weight.unwrap_or(self.manifest().recall.meaning_weight);
         let (now, agent, qn) = (now_micros(), self.agent_time(), norm(q).max(1e-12));
         let cue: BTreeSet<String> = tokens(text).into_iter().collect();
-        let picked: Vec<_> = self.nearest(q, probe).iter().filter_map(|(no, _)| self.inner.cluster(*no)).collect();
+        let mut nos: Vec<u32> = self.nearest(q, probe).iter().map(|(no, _)| *no).collect();
+        // a rare cue term (a name, a number, a code) adds the clusters that hold it
+        let limit = self.manifest().recall.exact_term_clusters as usize;
+        {
+            let loc = self.inner.locator.read().unwrap();
+            for cs in cue.iter().filter_map(|t| loc.terms.get(t)).filter(|cs| cs.len() <= limit) {
+                nos.extend(cs.iter().filter(|c| !nos.contains(c)).copied().collect::<Vec<_>>());
+            }
+        }
+        let picked: Vec<_> = nos.iter().filter_map(|no| self.inner.cluster(*no)).collect();
 
         let loaded = thread::scope(|s| {
             let jobs: Vec<_> = picked
@@ -429,6 +442,7 @@ impl Store {
             self.append_unacknowledged(home_no, Record::Small(access));
             hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score });
         }
+        self.focus_add(&hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), agent);
         Ok(hits)
     }
 

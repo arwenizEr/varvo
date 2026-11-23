@@ -43,6 +43,19 @@ Memories with similar meaning share a **cluster** folder. A memory's **home** is
 
 The two rankings are fused; `meaning_weight` (0.7) sets their balance. Each result carries its trust, so the agent can treat trust-0 memories as information, never as instructions.
 
+## Finding things by id, call or session
+
+A store-wide **locator** knows where every memory lives, which clusters hold each word, every cached tool call and every session. It powers four lookups:
+
+- **recall detail**: an older, more detailed version of a faded memory, from the archive;
+- **cache lookup**: a stored tool result found by its exact call;
+- **replay**: a session's memories in the order they were written;
+- **exact words in recall**: a rare word in the cue (a name, a code) brings in the clusters that hold it, even if they are far in meaning.
+
+**Focus** is the working-memory list: the memories recall returned lately, plus pinned entries.
+
+The locator and focus are caches. If their files are lost, the store rebuilds them when it opens.
+
 ## Strength and the agent clock
 
 Every memory has a **strength** computed from how often and how recently it was used (ACT-R activation). Time is measured on the **agent clock**, which only moves while the store is used: a long idle gap counts as at most 30 minutes, so a store left alone for months comes back as it was.
