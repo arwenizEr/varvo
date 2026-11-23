@@ -59,6 +59,8 @@ pub struct SegmentParams {
     pub max_record_bytes: u32,
     #[serde(default = "default_compact_below")]
     pub compact_below: f64,
+    #[serde(default = "default_compact_open_bytes")]
+    pub compact_open_bytes: u64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrengthParams {
@@ -79,6 +81,9 @@ fn default_strength_offset() -> f64 {
 }
 fn default_compact_below() -> f64 {
     0.5
+}
+fn default_compact_open_bytes() -> u64 {
+    1 << 20
 }
 fn default_importance_boost() -> f64 {
     0.5
@@ -127,7 +132,7 @@ impl Manifest {
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "float16".into(), metric: "cosine".into() },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01, next_no: 1 },
             recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset() },
-            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below() },
+            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes() },
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
             cache: CacheParams { default_ttl_seconds: 604_800 },

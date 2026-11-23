@@ -21,7 +21,8 @@ Four ideas make it different:
 | Shard writers, group commit, agent clock | Done |
 | Journal, archive, rewrite on surprise, trust rules | Done |
 | Sleep: strength, fading, merging old gists, cache expiry, compaction, pointer repair, cluster split and merge | Done |
-| Sleep at scale: growing a store by splitting alone, disk use over a long run | In progress |
+| Sleep at scale: growing a store by splitting alone (within 0.5 recall points of k-means) | Done |
+| Keeping disk use per memory low with decay on (the archive keeps whole old records) | In progress |
 | Store-wide locator, focus, several programs on one store, delete, embedding model change | Planned |
 
 How to use it: the [user guide](docs/guide/README.md).

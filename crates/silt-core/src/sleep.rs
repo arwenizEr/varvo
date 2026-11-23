@@ -20,6 +20,14 @@ pub trait Gister {
     }
 }
 
+/// A fade planned before the writers pause: the new, shorter version of one memory.
+pub(crate) struct FadePlan {
+    pub(crate) cluster: u32,
+    /// Where the memory's current version was when planned; if it moved, the fade is dropped.
+    pub(crate) planned: IndexEntry,
+    pub(crate) version: VersionRecord,
+}
+
 /// A level-3 merge planned before the writers pause, so the helper never runs while they wait.
 pub(crate) struct MergePlan {
     pub(crate) cluster: u32,
@@ -62,13 +70,13 @@ impl Store {
         let (agent, wall) = (self.agent_time(), now_micros());
         let s = &self.manifest().strength;
         let mut report = SleepReport::default();
+        let (mut expiring, mut fades) = (Vec::new(), Vec::new());
         for c in self.clusters() {
             for (id, e) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if e.class == CLASS_CACHE && e.expires_at != 0 && e.expires_at <= wall {
                     // tombstones carry wall-clock time (SPEC "Small records")
                     let t = SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: wall, body: SmallBody::Tombstone { pointer_only: false } };
-                    self.append(c.no, Record::Small(t)).wait()?;
-                    report.expired += 1;
+                    expiring.push(self.append(c.no, Record::Small(t)));
                     continue;
                 }
                 if e.class != CLASS_NORMAL && e.class != CLASS_EPISODE {
@@ -77,11 +85,16 @@ impl Store {
                 let b = strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64;
                 // level 3 is reached only by merging (step 3), so fading stops at the gist
                 let level = (s.level_thresholds.iter().filter(|t| b < **t).count() as u8).min(2);
-                if level > e.level && self.fade(c.no, *id, e, level, b, gister)? {
-                    report.faded += 1;
+                if level > e.level {
+                    fades.extend(self.plan_fade(c.no, *id, e, level, b, gister)?);
                 }
             }
         }
+        report.expired = expiring.len();
+        for p in expiring {
+            p.wait()?; // one group commit for all of them
+        }
+        report.faded = self.apply_fades(&fades)?; // before merge planning, so new gists can merge now
         let plans = self.plan_merges(agent, gister)?;
         (report.merged, report.compacted, report.pointers_added, report.pointers_retired) = self.maintain(&plans)?;
         Ok(report)
@@ -140,10 +153,10 @@ impl Store {
         Ok(plans)
     }
 
-    /// Replaces a memory's current version with a shorter one at `level`, archiving the old one.
-    /// Returns false if the memory changed meanwhile.
-    fn fade(&self, home: u32, id: Id, e: &IndexEntry, level: u8, b: f64, gister: &dyn Gister) -> Result<bool, Error> {
-        let Record::Version(old) = self.read_record(home, e.segment_no, e.offset)? else { return Ok(false) };
+    /// Step 2, planning: the shorter version at `level` that will replace the memory's current
+    /// one, the old one going to the archive.
+    fn plan_fade(&self, home: u32, id: Id, e: &IndexEntry, level: u8, b: f64, gister: &dyn Gister) -> Result<Option<FadePlan>, Error> {
+        let Record::Version(old) = self.read_record(home, e.segment_no, e.offset)? else { return Ok(None) };
         let keep = old.body.keep.clone().unwrap_or_default();
         // shortcut: shortens the current version, so a gist is made from the trimmed text; make it
         // from the archived original once the locator can find it.
@@ -175,10 +188,6 @@ impl Store {
             body: Body { text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
             ..old
         };
-        match self.rewrite(home, Record::Version(v), (e.segment_no, e.offset)).wait() {
-            Ok(_) => Ok(true),
-            Err(Error::Stale) => Ok(false),
-            Err(err) => Err(err),
-        }
+        Ok(Some(FadePlan { cluster: home, planned: *e, version: v }))
     }
 }

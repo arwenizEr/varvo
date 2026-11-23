@@ -62,6 +62,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `segments.seal_bytes` | 8 MiB | A segment file is closed and a new one started at this size; journal files roll over at it too |
 | `segments.max_record_bytes` | 1 MiB | The largest record; bigger writes fail with `TooLarge` |
 | `segments.compact_below` | 0.5 *(provisional)* | Sleep compacts a closed segment when less than this share of it is current |
+| `segments.compact_open_bytes` | 1 MiB *(provisional)* | The open segment is also compacted, sealed first, once it is at least this big. Small clusters rarely fill a segment, so without this their old versions would stay forever |
 
 ## Strength and fading
 

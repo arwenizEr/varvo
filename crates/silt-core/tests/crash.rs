@@ -234,3 +234,111 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
     eprintln!("{oks} acknowledged rewrites; {in_flight} of 30 kills hit a rewrite in flight; {checked} memory checks: every rewrite fully applied or absent");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const SLEEP_ENV: &str = "SILT_SLEEP_DIR";
+const FILLER: &str = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
+
+fn original(h: &str) -> String {
+    format!("memory {h} {FILLER}")
+}
+
+/// Runs only as the child of `kill_9_during_sleep_loses_nothing`: write, use, let time pass, sleep.
+#[test]
+#[ignore]
+fn child_sleeper() {
+    let Ok(dir) = std::env::var(SLEEP_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    let s = if root.join("MANIFEST").exists() {
+        Store::open(root).unwrap()
+    } else {
+        let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+        m.segments.seal_bytes = 8192;
+        (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 4);
+        m.sleep.merge_similarity = 0.9;
+        Store::create(root, &m).unwrap()
+    };
+    let mut out = std::io::stdout().lock();
+    for round in 0..u64::MAX {
+        let batch: Vec<(Id, silt_core::Pending)> = (0..40)
+            .map(|i| {
+                let seed = new_id();
+                let topic = (round as usize * 3 + i) % 5;
+                let embedding = (0..DIMS as usize).map(|d| if d == topic { 4.0 } else { 0.0 } + seed[d] as f32 / 512.0).collect();
+                let id_text = original(&hex(&seed));
+                let (id, p) = s.write(&silt_core::NewMemory { text: id_text, embedding, trust: 3, provenance: r#"{"origin":"crash"}"#.into(), ..Default::default() }).unwrap();
+                writeln!(out, "text {} {}", hex(&id), hex(&seed)).unwrap();
+                (id, p)
+            })
+            .collect();
+        for (id, p) in batch {
+            p.wait().unwrap();
+            writeln!(out, "ack {}", hex(&id)).unwrap();
+        }
+        out.flush().unwrap();
+        s.advance_agent_clock(30 * 3_600_000_000);
+        writeln!(out, "sleep").unwrap();
+        out.flush().unwrap();
+        s.sleep(&silt_core::Truncate).unwrap();
+        writeln!(out, "slept").unwrap();
+        out.flush().unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_sleep_loses_nothing() {
+    use std::collections::HashMap;
+    let dir = std::env::temp_dir().join(format!("silt-crash-sleep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let (mut seeds, mut acked): (HashMap<String, String>, Vec<String>) = (HashMap::new(), Vec::new());
+    let (mut in_sleep, mut checks, mut derived) = (0, 0, 0);
+    for run in 0..30 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_sleeper", "--ignored", "--nocapture"])
+            .env(SLEEP_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(if run == 0 { 1500 } else { 100 + new_id()[15] as u64 * 3 }));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let lines = reader.join().unwrap();
+        in_sleep += lines.last().is_some_and(|l| l == "sleep") as u32;
+        for l in &lines {
+            let mut w = l.split(' ');
+            match (w.next(), w.next(), w.next()) {
+                (Some("text"), Some(id), Some(seed)) => drop(seeds.insert(id.into(), seed.into())),
+                (Some("ack"), Some(id), None) => acked.push(id.into()),
+                _ => {}
+            }
+        }
+        assert!(!acked.is_empty(), "child acknowledged nothing; is it running?");
+
+        let s = Store::open(&dir).unwrap();
+        assert_eq!(std::fs::read_dir(dir.join("journal")).unwrap().count(), 0, "run {run}: journal not cleared");
+        let parse = |h: &str| -> Id { (0..16).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap() };
+        for h in &acked {
+            let want = original(&seeds[h]);
+            let (_, _, v) = s.current(parse(h)).unwrap().unwrap_or_else(|| panic!("run {run}: acknowledged memory {h} lost"));
+            let text = v.body.text.clone().unwrap();
+            if text.is_empty() {
+                let m = v.body.links.as_ref().and_then(|l| l.first()).unwrap_or_else(|| panic!("run {run}: {h} emptied without a merge"));
+                let (_, _, mv) = s.current(*m).unwrap().unwrap_or_else(|| panic!("run {run}: {h} merged into a memory that is gone"));
+                assert!(mv.body.text.unwrap().contains(&format!("memory {}", seeds[h])), "run {run}: merged text lost {h}");
+                derived += 1;
+            } else {
+                let (t, o): (Vec<&str>, Vec<&str>) = (text.split_whitespace().collect(), want.split_whitespace().collect());
+                assert!(t.len() <= o.len() && t == o[..t.len()], "run {run}: {h} holds {text:?}");
+                derived += (t.len() < o.len()) as u32;
+            }
+            checks += 1;
+        }
+    }
+    assert!(in_sleep >= 5, "only {in_sleep} kills landed in a sleep");
+    assert!(derived > 0, "nothing faded or merged; the test did not exercise sleep");
+    eprintln!("{} acknowledged memories; {in_sleep} of 30 kills landed in a sleep; {checks} checks, {derived} of them on faded or merged memories: nothing lost", acked.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
