@@ -132,6 +132,7 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
             }
             Ok(sync_dir(p.parent().unwrap())?)
         }
+        Entry::SwitchClusters => switch_clusters(root),
         Entry::Begin(_) | Entry::Commit | Entry::Applied | Entry::Drain { .. } => Ok(()),
     }
 }
@@ -174,6 +175,24 @@ impl Journal {
         sync_dir(&self.root.join("journal"))?;
         Ok(())
     }
+}
+
+/// Moves `clusters.next/` into place. Safe to repeat from any point: while `clusters.next/`
+/// exists the switch has not finished, and `clusters.old/` says whether the old one moved yet.
+pub(crate) fn switch_clusters(root: &Path) -> Result<()> {
+    let (cur, next, old) = (root.join("clusters"), root.join("clusters.next"), root.join("clusters.old"));
+    if next.exists() {
+        if !old.exists() {
+            fs::rename(&cur, &old)?;
+        }
+        fs::rename(&next, &cur)?;
+        sync_dir(root)?;
+    }
+    if old.exists() {
+        fs::remove_dir_all(&old)?;
+        sync_dir(root)?;
+    }
+    Ok(())
 }
 
 /// The newest archive file with its valid end, cutting any torn tail.
@@ -307,4 +326,38 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod switch_tests {
+    use super::switch_clusters;
+    use std::fs;
+
+    /// From every state a crash can leave, redoing the switch ends with only the new clusters.
+    #[test]
+    fn the_switch_finishes_from_every_state() {
+        for state in 0..4 {
+            let root = std::env::temp_dir().join(format!("silt-switch-{state}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&root);
+            let (cur, next, old) = (root.join("clusters"), root.join("clusters.next"), root.join("clusters.old"));
+            fs::create_dir_all(&cur).unwrap();
+            fs::write(cur.join("a"), "old").unwrap();
+            fs::create_dir_all(&next).unwrap();
+            fs::write(next.join("b"), "new").unwrap();
+            if state >= 1 {
+                fs::rename(&cur, &old).unwrap(); // the old one moved aside
+            }
+            if state >= 2 {
+                fs::rename(&next, &cur).unwrap(); // the new one in place
+            }
+            if state >= 3 {
+                fs::remove_dir_all(&old).unwrap(); // done
+            }
+            switch_clusters(&root).unwrap();
+            switch_clusters(&root).unwrap(); // and again: redo is safe to repeat
+            assert_eq!(fs::read_to_string(cur.join("b")).unwrap(), "new", "state {state}");
+            assert!(!cur.join("a").exists() && !next.exists() && !old.exists(), "state {state}");
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
 }

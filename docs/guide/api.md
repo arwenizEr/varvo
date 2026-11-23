@@ -197,6 +197,22 @@ impl Judge for MyJudge {
 let action = store.rewrite_on_surprise(id, &NewMemory { text: "Meeting moved to Friday".into(), ..new_info }, &MyJudge)?;
 ```
 
+### `store.change_model(model_id, dims, &embed) -> Result<Store>`
+
+Moves every memory to a new embedding model in one step:
+1. it re-embeds every current version with `embed(text)`;
+2. it builds new clusters beside the old ones;
+3. one journal transaction switches over.
+
+Until the switch, the store stays on the old model. A crash at any point leaves it on the old model or the new one, never half of each. It consumes the store and returns it reopened on the new model. On an error, open it again: it is still on the old model.
+
+It needs a new `model_id`, and no guest may be open (`Locked`). Memories written while it runs are included. Archived versions keep the old model's vectors (none, in fact); they are only fetched by id.
+
+```rust
+let store = store.change_model("bge-base-en-v1.5", 768, &|text| my_new_model.embed(text))?;
+assert_eq!(store.manifest().embedding.dims, 768);
+```
+
 ### `store.delete(id) -> Result<()>`
 
 Deletes a memory for real. From the moment it returns, recall, `current`, `recall_detail`, `cache_get` and `replay` never show it. The next `sleep` removes every copy of its content from the store's files:

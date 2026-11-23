@@ -74,6 +74,10 @@ Every memory has a **strength** computed from how often and how recently it was 
 
 Every replaced version goes to the archive first, compressed and without its embedding: fading and merging never lose anything silently. Shortening and merging use a **helper** you can plug in (the `Gister` trait). The built-in one, `Truncate`, keeps the opening words.
 
+## Changing the embedding model
+
+Vectors from two models can't be compared, so the store is never half old and half new. `change_model` re-embeds every memory with your new model and builds new clusters beside the old ones. Then one step switches: the new clusters move into place and `MANIFEST` names the new model. Until that step the store stays on the old model, and a crash before it simply drops the unfinished work. Tests kill the process at random points during a change: every time, the store opened with every memory, on one model or the other.
+
 ## Delete
 
 `delete` is the only thing that removes content for real. The memory is hidden at once. The next sleep then removes its text from every file:

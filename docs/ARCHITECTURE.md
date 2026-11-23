@@ -155,6 +155,20 @@ Delete: `delete` appends tombstones (home, and pointer cluster), which hides the
 5. delete every journal file, since APPEND and ARCHIVE entries carry record bytes;
 6. rebuild the locator from the segments and the archive, so their words leave the term list.
 
+Model change (`change_model`, owner only, no guests open):
+1. Write `embedding.next` to `MANIFEST`.
+2. With no lock held, re-embed every current version with the caller's model.
+3. Pause the writers. Purge deletes, gather every cluster again, and re-embed whatever changed since step 2.
+4. k-means into clusters of about `target_records`, written as new cluster folders under `clusters.next/` and fsynced.
+5. One transaction:
+   - archive the old clusters' replaced versions;
+   - SWITCH_CLUSTERS (`clusters/` → `clusters.old/`, `clusters.next/` → `clusters/`, remove `clusters.old/`);
+   - REPLACE_FILE `MANIFEST` and `MANIFEST.bak` (new model, no `next`);
+   - RETIRE the locator and centroids.
+6. Reopen: indexes, centroids and locator are rebuilt, and the next sleep adds pointers.
+
+On open, after recovery, a change that did not commit is abandoned: `clusters.next/` removed, `embedding.next` cleared.
+
 ### 11. Rewrite on surprise
 
 Input: memory M and new information C.
