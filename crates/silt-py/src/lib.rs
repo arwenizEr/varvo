@@ -1,4 +1,4 @@
-//! Python bindings for Silt: just enough for the benchmarks (docs/PLAN.md, Phase 3).
+//! Python bindings for Silt: just enough for the benchmarks.
 
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;

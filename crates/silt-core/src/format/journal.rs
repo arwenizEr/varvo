@@ -25,7 +25,7 @@ pub struct ArchivedVersion {
     pub offset: u64,
 }
 
-// shortcut: DRAIN arrives with guests (Phase 8).
+// shortcut: DRAIN arrives with guest programs and their inboxes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     /// Paths the transaction may create, relative to the store folder.

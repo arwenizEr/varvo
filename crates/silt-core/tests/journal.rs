@@ -1,4 +1,4 @@
-//! Phase 5: journal transactions, the archive, rewrite on surprise, trust rules.
+//! Journal transactions, the archive, rewrite on surprise, trust rules.
 
 use silt_core::format::*;
 use silt_core::{Action, Error, Judge, Manifest, NewMemory, Outcome, Store};

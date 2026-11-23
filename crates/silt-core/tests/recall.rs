@@ -1,4 +1,4 @@
-//! Phase 3: routing, k-means bulk load, recall, pointers, BM25 and fusion.
+//! Routing, k-means bulk load, recall, pointers, BM25 and fusion.
 
 use silt_core::format::*;
 use silt_core::{Error, Manifest, NewMemory, RecallOpts, Store};

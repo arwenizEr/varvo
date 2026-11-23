@@ -2,3 +2,9 @@
 __pycache__/
 bench/.venv/
 bench/data/
+docs/PLAN.md
+docs/CONTINUATION.md
+DECISIONS.md
+.DS_Store
+.env
+.env.*

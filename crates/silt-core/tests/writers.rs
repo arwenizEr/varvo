@@ -1,4 +1,4 @@
-//! Phase 4: shard writers with group commit, access records from recall, the agent clock.
+//! Shard writers with group commit, access records from recall, the agent clock.
 
 use silt_core::format::*;
 use silt_core::store::{now_micros, Clock};

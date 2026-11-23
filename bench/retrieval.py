@@ -1,4 +1,4 @@
-"""Phase 3 retrieval benchmarks: recall@10 vs exact search on real sentences, and LoCoMo evidence retrieval.
+"""Retrieval benchmarks: recall@10 vs exact search on real sentences, and LoCoMo evidence retrieval.
 
 Data and embeddings are cached in bench/data/ (not committed).
 """

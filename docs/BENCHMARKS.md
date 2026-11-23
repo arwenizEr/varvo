@@ -139,7 +139,7 @@ Apple M1, 16 GB, APPLE SSD AP0256Q, APFS, macOS 26.6.2. 1 KiB appends to one fil
 
 A durable write per record is 118× slower than plain fsync on this Mac, against 13× for grouping on the Linux VM. Grouping every 100 ms makes durable writes 1,370× faster and keeps 88% of the plain-fsync grouped speed. Group commit stays the default; a caller that waits for durability waits up to about 100 ms plus one 13–26 ms flush.
 
-## Phase 3: a modern embedding model, compiled recall (2026-11-23)
+## A modern embedding model, compiled recall (2026-11-23)
 
 Apple M1, 16 GB, APFS, macOS 26.6.2. Model `BAAI/bge-small-en-v1.5` (384 dims, float16 on disk). Raw numbers in `bench/results/recall_2026-11-23.json` and `bench/results/locomo_2026-11-23.json`.
 
@@ -187,7 +187,7 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 - **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
 - **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
 
-## Phase 4: shard writers and group commit (2026-11-23)
+## Shard writers and group commit (2026-11-23)
 
 Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 embedding, 200-byte text) through the full write path: routing, encoding, index update, shard queue, group commit. One cluster, so one shard thread. 5 s per mode (`python3 bench/run.py writes 5`, raw numbers in `bench/results/writes_2026-11-23.json`).
 
@@ -209,7 +209,7 @@ Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 emb
 | macOS, APFS | 10,000 | 0 |
 | Linux, ext4 (Colima VM) | 35,000 | 0 |
 
-## Phase 5: journal transactions (2026-11-23)
+## Journal transactions (2026-11-23)
 
 **kill -9 during rewrites** (`cargo test --release --test crash -- --ignored`): a child rewrites memories back to back. Each rewrite is one journal transaction: a new version appended and the old one copied into the archive, about four durable syncs. The parent kills it at random, reopens, and checks every memory: its text is one it was given, no acknowledged rewrite is lost, its current version is never in the archive, and a rewritten memory's previous version always is.
 
@@ -220,7 +220,7 @@ Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 emb
 
 A rewrite costs about four `F_FULLFSYNC`s on the Mac, which is why far fewer complete there in the same time (rewrite speed itself is not measured yet). Rewrites only happen on a surprise, so this is not on the common path.
 
-## Phase 6a: strength (2026-11-23)
+## Strength (2026-11-23)
 
 **Stored form vs exact ACT-R strength**, d = 0.5, 2,000 trials per row, uses over up to 90 days (`cargo test --test strength`):
 
@@ -233,13 +233,13 @@ A rewrite costs about four `F_FULLFSYNC`s on the Mac, which is why far fewer com
 
 The formula itself is within 0.03; the extra error with random uses is where they happen to fall, not bias. 0.035 in strength is about 7% in a memory's apparent age.
 
-**Strength in the recall score** (similarity + 0.3 × σ(Bₑ + 5.5)), 24 folders, warm, 221k sentences: 12.4 ms typical, 17.7 ms slowest 1%. A memory read only through a pointer needs its home cluster's entry for strength; looking it up only when it could still reach the top k keeps that at about 1 ms. These runs used the Phase 3 store after many benchmark runs had added access records to it; Phase 6c rebuilds it fresh.
+**Strength in the recall score** (similarity + 0.3 × σ(Bₑ + 5.5)), 24 folders, warm, 221k sentences: 12.4 ms typical, 17.7 ms slowest 1%. A memory read only through a pointer needs its home cluster's entry for strength; looking it up only when it could still reach the top k keeps that at about 1 ms. These runs used the store from the modern-embedding benchmark after many benchmark runs had added access records to it; the next sleep benchmarks rebuild it fresh.
 
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
-2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "Phase 3".
-3. ~~**A modern embedding model**~~: done with bge-small, see "Phase 3". Pointers still undecided.
+2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "A modern embedding model, compiled recall".
+3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
 4. **LongMemEval** S and M, and **LoCoMo answer accuracy**, with an LLM answering.
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. **Split on arrival** vs k-means up front.

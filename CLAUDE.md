@@ -19,8 +19,8 @@ Four ideas make it different:
 | --- | --- |
 | `docs/SPEC.md` | The format spec v0.1. **The source of truth**: byte layouts, file types, operations, trust rules, decisions |
 | `docs/ARCHITECTURE.md` | How an implementation is built: components, threads, data flow |
-| `docs/PLAN.md` | Build order in phases, with an exit test for each phase |
-| `docs/BENCHMARKS.md` | Results from the Python prototype, and what must still be measured |
+| `docs/BENCHMARKS.md` | Measured results, and what must still be measured |
+| `docs/guide/` | The user guide: quickstart, concepts, API, CLI, settings |
 
 If code and `SPEC.md` disagree, the spec wins. If the spec is wrong, change the spec first, in a separate commit, and say why. Add a line to its "Review findings" section.
 
@@ -52,15 +52,15 @@ Put all platform calls in one small module (`platform` / `os_io`). Nothing else 
 
 ## Conventions
 
-- **Language:** Rust for the core library (recommended in `docs/PLAN.md`, Phase 0). There will be a thin Python binding for benchmarks. If a different language is chosen, update this line and the commands below.
+- **Language:** Rust for the core library, with a thin Python binding (`crates/silt-py`) for benchmarks.
 - **Layout:** `crates/silt-core` (format + store), `crates/silt-py` (bindings), `bench/` (Python benchmark scripts), `docs/`.
 - **No `mmap` as the main I/O path.** Use `pread` / `pwrite` plus hints (see ARCHITECTURE, "Why no mmap").
 - **Byte layouts come from SPEC.md tables, field by field.** Each record kind gets a round-trip test and a test that flips every byte.
 - **Provisional values** (marked in the spec) live in `MANIFEST`, never as constants in code.
 - **Benchmarks write results** to `bench/results/<name>_<date>.json` and record the machine (chip, RAM, disk, macOS version).
-- Keep changes small. Don't add features from later phases early.
+- Keep changes small: one feature at a time, each with its tests.
 
-## Commands (once Phase 0 sets them up)
+## Commands
 
 ```bash
 cargo build --release
@@ -75,9 +75,34 @@ docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
   sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
 ```
 
+## Private planning files: never commit them
+
+- `docs/PLAN.md`, `docs/CONTINUATION.md` and `DECISIONS.md` are private.
+- Never `git add -f` them, never remove them from `.gitignore`, never copy their text into a tracked file, commit message, PR or issue.
+- Run `git status` before every commit and check none is staged.
+- You may read them and tick their checkboxes locally.
+
+## Keep the docs current: part of every piece of work
+
+- No task is done until the docs match the code. After each piece of work, check and update every one the change touches:
+
+  | File | What it must match |
+  | --- | --- |
+  | `README.md` | Status, working features, commands, example |
+  | `docs/ARCHITECTURE.md` | Components, threads, data flow, design choices |
+  | `docs/guide/` | User docs: API, CLI, settings, errors, behavior |
+  | `docs/SPEC.md` | On-disk bytes or required behavior (spec first, in its own commit) |
+
+- Update docs in the same commit as the code, never "later".
+- Every public function, CLI command and setting needs an entry in `docs/guide/`. Without one, the work is not done.
+- Examples in README and the guide must run. Rerun them after API changes.
+- Write user docs in plain, simple English with an example per command.
+- In your final message, name the docs you checked, even if none needed changes.
+
 ## Definition of done for any change
 
-1. Tests pass on macOS (and on Linux in CI once it exists).
+1. Tests pass on macOS, and on Linux through Docker (see Commands).
 2. New on-disk bytes match SPEC.md exactly; a format test proves it.
 3. Crash safety: if the change touches writes, a kill -9 test covers it.
-4. Docs updated: SPEC.md if behavior changed, PLAN.md checkbox ticked.
+4. Docs match the code, in the same commit: README, ARCHITECTURE, `docs/guide/` (every public function, command and setting), and SPEC.md if behavior changed. Examples rerun.
+5. `git status` shows no private planning file staged.

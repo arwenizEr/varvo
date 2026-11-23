@@ -208,7 +208,7 @@ impl Store {
     pub fn write_many(&self, ms: &[NewMemory]) -> Result<Vec<Id>> {
         let target = self.manifest().clusters.target_records as usize;
         // shortcut: two bulk loads racing into an empty store both run k-means and both create
-        // clusters; nothing is lost, and sleep merges small clusters (Phase 6).
+        // clusters; nothing is lost, and sleep merges small clusters.
         let placed: Vec<(Id, Pending)> = if !self.inner.clusters.read().unwrap().is_empty() || ms.len() < 2 * target {
             ms.iter().map(|m| self.write(m)).collect::<Result<_>>()?
         } else {
@@ -261,7 +261,7 @@ impl Store {
 
     /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
     /// Queues one access record per returned memory.
-    // shortcut: exact terms do not add clusters until the locator exists (Phase 7).
+    // shortcut: exact terms do not add clusters until the store-wide locator exists.
     pub fn recall(&self, text: &str, q: &[f32], o: RecallOpts) -> Result<Vec<Hit>> {
         let ctx = &self.inner.ctx;
         if q.len() != ctx.embed.dims as usize {

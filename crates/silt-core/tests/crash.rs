@@ -210,7 +210,7 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
         if let Ok(b) = std::fs::read(dir.join("archive/a00000001.silt")) {
             let mut o = 40;
             while let Some((n, raw)) = read_block(&b[o..]) {
-                archived.insert(<Id>::try_from(&raw[32..48]).unwrap()); // one version per block in Phase 5
+                archived.insert(<Id>::try_from(&raw[32..48]).unwrap()); // rewrites archive one version per block
                 o += n;
             }
             assert_eq!(o, b.len(), "run {run}: archive has a torn tail after recovery");
