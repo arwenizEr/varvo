@@ -63,7 +63,8 @@ def fresh_store(name, **kw):
     path = DATA / "stores" / name
     shutil.rmtree(path, ignore_errors=True)
     path.parent.mkdir(parents=True, exist_ok=True)
-    return silt_memory.Store.create(str(path), MODEL, 384, **kw)
+    # these benchmarks measure the index and keyword fusion, so strength stays out of the ranking
+    return silt_memory.Store.create(str(path), MODEL, 384, strength_weight=0.0, **kw)
 
 
 def ms(xs):

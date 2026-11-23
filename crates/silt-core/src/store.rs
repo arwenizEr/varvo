@@ -643,7 +643,7 @@ impl Store {
         let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
         let now = now_micros();
         let mut clock = Clock {
-            agent_time: saved.map_or(0, |c| c.agent_time).max(newest),
+            agent_time: saved.map_or(0, |c| c.agent_time).max(newest).max(1), // zero means "no access" in headers
             last_wall_time: saved.map_or(now, |c| c.last_wall_time),
             idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
         };
@@ -780,6 +780,11 @@ impl Store {
     /// The agent clock, advanced to now.
     pub fn agent_time(&self) -> i64 {
         self.inner.clock.lock().unwrap().tick(now_micros())
+    }
+
+    /// Moves the agent clock forward without waiting, for simulations and tests. Never backward.
+    pub fn advance_agent_clock(&self, micros: i64) {
+        self.inner.clock.lock().unwrap().agent_time += micros.max(0);
     }
 
     fn stop(&mut self) {

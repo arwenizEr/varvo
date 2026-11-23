@@ -43,11 +43,17 @@ pub struct ClusterParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecallParams {
     pub meaning_weight: f64,
+    #[serde(default = "default_strength_weight")]
+    pub strength_weight: f64,
+    #[serde(default = "default_strength_offset")]
+    pub strength_offset: f64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SegmentParams {
     pub seal_bytes: u64,
     pub max_record_bytes: u32,
+    #[serde(default = "default_compact_below")]
+    pub compact_below: f64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrengthParams {
@@ -55,6 +61,22 @@ pub struct StrengthParams {
     pub clock: String,
     pub idle_cap_seconds: u64,
     pub level_thresholds: [f64; 3],
+    #[serde(default = "default_importance_boost")]
+    pub importance_boost: f64,
+}
+
+// Defaults for fields added after the first stores were written (SPEC #55).
+fn default_strength_weight() -> f64 {
+    0.3
+}
+fn default_strength_offset() -> f64 {
+    5.5
+}
+fn default_compact_below() -> f64 {
+    0.5
+}
+fn default_importance_boost() -> f64 {
+    0.5
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurpriseParams {
@@ -88,9 +110,9 @@ impl Manifest {
             created_at,
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "float16".into(), metric: "cosine".into() },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01 },
-            recall: RecallParams { meaning_weight: 0.7 },
-            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20 },
-            strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6] },
+            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset() },
+            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below() },
+            strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
             cache: CacheParams { default_ttl_seconds: 604_800 },
             durability: DurabilityParams { group_commit_ms: 100 },

@@ -77,7 +77,7 @@ impl Store {
                     importance: m.importance,
                     session_no: m.session_no,
                     embedding: self.encode(&c.embedding),
-                    body: Body { text: Some(c.text.clone()), provenance: Some(c.provenance.clone()), ..Default::default() },
+                    body: Body { text: Some(c.text.clone()), provenance: Some(c.provenance.clone()), keep: (!c.keep.is_empty()).then(|| c.keep.clone()), ..Default::default() },
                 };
                 match self.rewrite(home, Record::Version(v), (e.segment_no, e.offset)).wait() {
                     Ok(_) => Action::Rewritten { version_id },
