@@ -111,11 +111,11 @@ All binary files use the same building blocks and the same 40-byte file header.
 | --- | --- |
 | Byte order | Little-endian for every integer and float |
 | Integers | `u8`, `u16`, `u32`, `u64` unsigned; `i64` signed |
-| Ids | 16-byte UUIDv7 ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)): time-ordered, so ids sort by creation time |
+| Ids | 16-byte UUIDv7 ([RFC 9562](https://www.rfc-editor.org/rfc/rfc9562)): time-ordered, so ids sort by creation time. Stored in RFC 9562 byte order (big-endian), the one exception to little-endian, so comparing the raw bytes sorts by time |
 | Time | `i64` microseconds since 1970-01-01 UTC |
 | Text | UTF-8, prefixed by its byte length as `u32` |
 | Checksums | CRC32C (Castagnoli), as `u32` |
-| Embeddings | `u16` dimensions, `u8` encoding (1 = float16, 2 = int8 with a `float32` scale), then the values |
+| Embeddings | Described by `u16` dimensions and `u8` encoding (1 = float16, 2 = int8 with a `float32` scale), kept in the enclosing header or `MANIFEST`. The embedding bytes are the values only: float16 is `dims` IEEE 754 binary16 values; int8 is the `float32` scale, then `dims` signed bytes, each value = byte × scale |
 | Alignment | Every record starts on an 8-byte boundary; padding bytes are zero |
 
 **Magic bytes** (8 bytes, PNG-style):
@@ -205,7 +205,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | --- | --- | --- | --- |
 | 0 | 4 | sync | ASCII `RCD1`; lets a reader find the next record after damage |
 | 4 | 4 | record\_len | Whole record in bytes, without end padding |
-| 8 | 2 | header\_len | 160 in v0.1; readers skip any extra header bytes |
+| 8 | 2 | header\_len | 160 in v0.1; always a multiple of 8; readers skip any extra header bytes |
 | 10 | 1 | kind | 1 |
 | 11 | 1 | class | 0 normal, 1 pinned, 2 cache, 3 episode |
 | 12 | 1 | level | 0 verbatim, 1 trimmed, 2 gist, 3 merged |
@@ -229,7 +229,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 136 | 4 | body\_len |  |
 | 140 | 4 | body\_crc | CRC32C of embedding + body |
 | 144 | 8 | session\_no | Session this version was written in; zero if none |
-| 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156–159 |
+| 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156 up to header\_len |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -250,6 +250,8 @@ The embedding follows the header, then the body, then zero padding to an 8-byte 
 | 40 | 4 | crc (of bytes 0–39, bytes 44–47 and everything after byte 47) |
 | 44 | 4 | reserved |
 
+Byte 8 tells the two layouts apart: in a version record it is the low byte of header\_len, a multiple of 8; in a small record it is the kind, 2–5. A record's length is 48 for access and tombstone records, 48 + text\_len for a note (the text follows byte 47, with no other prefix) and 48 + the embedding for a pointer.
+
 In small records, `time` is on the agent clock, except in tombstones, where it is wall-clock time so the delete deadline can be checked. `created_at` and `expires_at` in version records stay on the wall clock, because people read them and cache expiry is about real time.
 
 A **pointer** record (kind 5) marks a memory whose home is another cluster. Offset 44 holds the home cluster number, text\_len is zero, and the memory's embedding follows the 48 bytes in the `MANIFEST` encoding; the crc covers it. A pointer has no body and no strength of its own.
@@ -265,9 +267,11 @@ The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0
 | `0x0003` | provenance | UTF-8 JSON: origin URI, tool name, session id, author |
 | `0x0004` | links | List of 16-byte memory ids this memory is associated with |
 | `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
+| `0x0006` | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name and its arguments, written in a fixed order |
 | `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
 | `0x4002` | attributes | UTF-8 JSON, free-form application data |
-| 0x0006 | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name and its arguments, written in a fixed order |
+
+List-valued fields (`keep`, `keywords`) hold each string as `u32` length + UTF-8, one after another. Writers write fields in increasing tag order; readers accept any order. A tag that appears twice, a field running past the body, or a fixed-size list whose length is not a multiple of its item size makes the record unreadable.
 
 ## Segment, index and other files
 
@@ -281,15 +285,16 @@ Segments and the archive hold the data; the index, centroids and focus files are
 | 40 | 4 | cluster\_no |
 | 44 | 4 | segment\_no |
 | 48 | 8 | created\_at |
-| 56 | 8 | reserved (zero) |
+| 56 | 4 | header\_crc2: CRC32C of bytes 0–55 |
+| 60 | 4 | reserved (zero) |
 | 64 | … | Records, each 8-byte aligned |
 | end | 32 | Seal footer (sealed segments only) |
 
 **Seal footer:** ASCII `SEAL` (4), record\_count `u32`, records\_bytes `u64`, sealed\_at `i64`, footer\_crc `u32` over the previous 24 bytes, reserved `u32`.
 
-A segment is sealed when its last 32 bytes are a valid footer. Nothing is ever written after the footer.
+records\_bytes is the length from offset 64 to the start of the footer, and record\_count the number of records in it. A segment is sealed when its last 32 bytes are a valid footer whose records\_bytes equals the file length − 96. Nothing is ever written after the footer.
 
-**Reading an open segment after a crash:** read records from offset 64 in order. Stop at the first record whose sync, length or checksum is wrong, or that runs past the end of the file. That record and everything after it are a torn write: the writer MUST truncate the file there before appending again.
+**Reading an open segment after a crash:** read records from offset 64 in order. Stop at the first record whose sync, length or checksum is wrong, or that runs past the end of the file. That record and everything after it are a torn write: the writer MUST truncate the file there before appending again. A record counts only if its zero padding is also present and zero, so the next record starts on an 8-byte boundary. A record whose checksums pass but whose content is invalid (an unknown critical tag, a value out of range) is not a torn write: the reader refuses the segment instead of truncating it, so nothing is lost silently.
 
 ### Index (`.silt`, file\_type 2)
 
@@ -704,3 +709,15 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 30 | On LoCoMo, exact-word search found 60% of answer turns in the top 10 against 38% for meaning search (word vectors); the spec had no rule for combining them | Recall fuses BM25 and meaning rankings with a per-store meaning\_weight, default 0.2 |
 | 31 | A boundary margin of 0.02 gave pointers to 32% of real memories for under 1 point of recall at equal reading | Margin lowered to 0.01; pointers may be dropped entirely if a real embedding model confirms the small gain |
 | 32 | Uneven folders (largest 5,057 at 1M) caused slow recalls | split\_at lowered from 2048 to 1024 |
+
+### Found while building the format layer (2026-11-23)
+
+| # | Problem | Fix |
+| --- | --- | --- |
+| 33 | Segment header bytes 40–63 (cluster\_no, segment\_no, created\_at) were outside every checksum | Bytes 56–59 now hold a CRC32C of bytes 0–55 |
+| 34 | The embedding layout inside records was unclear: whether the 3-byte dims/encoding prefix repeats, and where the int8 scale goes | Records hold the values only; dims and encoding come from the header or `MANIFEST`; int8 is the scale, then the bytes |
+| 35 | Version and small records could not be told apart reliably: byte 8 is header\_len in one and kind in the other. Extra header bytes after 160 had no checksum | header\_len is a multiple of 8, so byte 8 = 2–5 means a small record; header\_crc covers the header up to header\_len |
+| 36 | "Little-endian everywhere" would reverse UUIDv7 bytes, so ids would no longer sort by time | Ids are stored in RFC 9562 byte order |
+| 37 | `keep` and `keywords` hold lists of strings with no encoding given; field order and duplicate tags were undefined | Each string is `u32` length + UTF-8; tags are written in increasing order; a duplicate makes the record unreadable |
+| 38 | The torn-write rule did not say whether a record whose padding was cut counts, and would truncate a checksum-valid record that only had a bad field, losing it silently | A record counts only with its padding present; a checksum-valid but invalid record makes the reader refuse the segment |
+| 39 | Seal footer's records\_bytes was not defined | It is the length from offset 64 to the footer, and must equal file length − 96 |
