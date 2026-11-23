@@ -377,6 +377,8 @@ pub(crate) struct Inner {
     journal: Mutex<Journal>,
     /// Set when a committed transaction failed to apply; every write is refused until a reopen.
     needs_recovery: AtomicBool,
+    /// Held while the writers are paused for maintenance.
+    maintaining: Mutex<()>,
 }
 
 impl Inner {
@@ -611,8 +613,12 @@ impl Inner {
         for (m, (b, ..)) in mems.into_iter().zip(crate::memory::assign(&data, d, &cents)) {
             groups[b].push(m);
         }
+        let groups: Vec<_> = groups.into_iter().filter(|g| !g.is_empty()).collect();
+        if groups.len() < 2 {
+            return Ok(false); // k-means found no structure; moving it whole would repeat every sleep
+        }
         let mut dests = Vec::new();
-        for g in groups.into_iter().filter(|g| !g.is_empty()) {
+        for g in groups {
             let mut next = self.next_cluster_no.lock().unwrap();
             dests.push((*next, true, g));
             *next += 1;
@@ -640,6 +646,8 @@ impl Inner {
 
     /// Compacts every sealed segment of cluster `no` whose current share is under compact_below
     /// (SPEC "Sleep", step 7), each in one journal transaction. Runs with every shard paused.
+    // shortcut: reads every sealed segment on every sleep to measure its live share; track dead
+    // bytes per segment in RAM if sleep on large stores gets slow.
     fn compact(&self, no: u32) -> Result<usize> {
         let Some(c) = self.cluster(no) else { return Ok(0) };
         let (sealed, dir) = {
@@ -960,8 +968,10 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     }
 }
 
-/// While alive, every shard writer is parked; dropping it lets them run again.
-pub(crate) struct Paused(#[allow(dead_code)] Vec<Sender<()>>);
+/// While alive, every shard writer is parked; dropping it lets them run again (the senders drop
+/// first, then the lock).
+#[allow(dead_code)]
+pub(crate) struct Paused<'a>(Vec<Sender<()>>, std::sync::MutexGuard<'a, ()>);
 
 pub struct Store {
     pub(crate) inner: Arc<Inner>,
@@ -1049,6 +1059,7 @@ impl Store {
             clock: Mutex::new(clock),
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
             needs_recovery: AtomicBool::new(false),
+            maintaining: Mutex::new(()),
         });
         if dirty {
             inner.write_caches()?;
@@ -1122,7 +1133,9 @@ impl Store {
 
     /// Parks every shard writer, so the caller is the store's only writer until the guard drops.
     /// Appends queue meanwhile; recall keeps running.
-    pub(crate) fn pause(&self) -> Paused {
+    pub(crate) fn pause(&self) -> Paused<'_> {
+        // One pause at a time: two would each park some shards and wait forever for the rest.
+        let one = self.inner.maintaining.lock().unwrap();
         let (mut parked, mut resume) = (Vec::new(), Vec::new());
         for (tx, _) in &self.shards {
             let (p_tx, p_rx) = channel();
@@ -1134,7 +1147,7 @@ impl Store {
         for p in parked {
             let _ = p.recv();
         }
-        Paused(resume)
+        Paused(resume, one)
     }
 
     /// Sleep steps 7–9, while paused: compaction, pointer repair, then the caches.
