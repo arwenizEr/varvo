@@ -112,7 +112,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 - APPEND entries carry the record's full bytes; ARCHIVE entries carry the whole compressed block, so redo never depends on the compressor.
 - Recovery refuses journal paths outside the store.
 - One store-wide lock covers the journal and the archive for the length of a transaction.
-- The archive holds zstd blocks of whole records exactly as they were in their segment. A journal file is replaced once it is fully applied and larger than `seal_bytes`.
+- The archive holds zstd blocks of records as they were in their segment, versions without their embedding: archived versions are only fetched by id, never by meaning. A journal file is replaced once it is fully applied and larger than `seal_bytes`.
 
 ### 8. Strength and clock
 

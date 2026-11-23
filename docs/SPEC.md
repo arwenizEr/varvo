@@ -354,7 +354,7 @@ Focus holds at most `focus.max_entries` memories (64 by default, *provisional*).
 
 ### Archive (`.silt`, file\_type 6)
 
-Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records, exactly as they were in their segment, each with its zero padding. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
 
 ### Locator (`.silt`, file\_type 8)
 
@@ -557,7 +557,7 @@ Vectors from two models cannot be compared, so the store is never half old and h
 1. Record the new model in `MANIFEST` as `embedding.next`. Recall and writes keep using the old model and the old clusters, which stay the only home of every memory.
 2. In the background, re-embed every current version and write a copy into new clusters under `clusters.next/`, with their own centroids. Note how far the job has read in each old cluster.
 3. Take every cluster lock and copy whatever was written or changed since step 2 passed it. Then one journal transaction renames `clusters.next/` to `clusters/`, replaces the centroids, the locator and `MANIFEST`, and retires the old folders. The next sleep rebuilds the pointers.
-4. Archived versions keep their old embeddings. They are only ever fetched by id, so this is harmless.
+4. Archived versions have no embeddings to re-embed: they are only ever fetched by id.
 5. To abandon the change before step 3, delete `clusters.next/` and remove `embedding.next`. Nothing else was touched.
 
 ## Trust and provenance
@@ -794,3 +794,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 63 | A split or merge said "copy each current version" but not what happens to the cluster's notes, pointers and tombstones | Notes of moved memories move with them; pointers are dropped and rebuilt by pointer repair; tombstones and the deleted memories' records go with the retired cluster |
 | 64 | Merging at level 3 named no similarity for "group by similarity", no rule for who is a candidate, and no way to make the merged text | `sleep.merge_similarity`; candidates are gists below the third threshold; the helper merges the texts and every member's keep strings survive |
 | 65 | Compaction only looked at sealed segments, but a cluster of about 500 memories rarely fills an 8 MiB segment, so faded and merged versions left their old copies in the open segment forever: over a simulated year, decay made the store larger | An open segment of at least `compact_open_bytes` is a compaction candidate too |
+| 66 | The archive kept whole records, embeddings included, for every fade, merge and rewrite. Over a simulated year that was about 2 KB per memory, most of what decay added to disk, though archived versions are never searched by meaning | Archived version records are stored without their embedding |

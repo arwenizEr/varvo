@@ -407,6 +407,20 @@ impl Inner {
         Ok(pos)
     }
 
+    /// Records as the archive keeps them: version records without their embedding (SPEC #66).
+    fn for_archive(&self, raw: &[u8]) -> Result<Vec<u8>> {
+        let (mut out, mut o) = (Vec::with_capacity(raw.len()), 0);
+        while o < raw.len() {
+            let len = frame(&raw[o..], self.ctx.max_record).ok_or(FormatError::BadChecksum)?;
+            match parse(&raw[o..o + len], self.ctx.embed)? {
+                Record::Version(v) => out.extend(Record::Version(VersionRecord { embedding: Embedding::F16(Vec::new()), ..v }).encode()),
+                _ => out.extend_from_slice(&raw[o..o + align8(len)]),
+            }
+            o += align8(len);
+        }
+        Ok(out)
+    }
+
     /// The cluster, with an open segment to append to.
     fn open_cluster(&self, no: u32) -> Result<Shared> {
         if self.needs_recovery.load(Ordering::SeqCst) {
@@ -448,7 +462,7 @@ impl Inner {
             return Err(Error::TooLarge); // before COMMIT: a decided step must not fail on its input
         }
         durable_sync(&file)?; // earlier plain writes first, so the journaled offset follows no gap
-        let block = archive_block(&old_bytes);
+        let block = archive_block(&self.for_archive(&old_bytes)?);
         let mut j = self.journal.lock().unwrap();
         let (archive_no, aoff) = j.archive_end()?;
         let tx = j.next_tx();
@@ -557,7 +571,7 @@ impl Inner {
                 off += b.len() as u64;
             }
         }
-        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
         if let Some(block) = &block {
             let (archive_no, offset) = j.archive_end()?;
             log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
@@ -728,7 +742,7 @@ impl Inner {
             (s.file.clone(), s.no, s.len)
         };
         durable_sync(&file)?;
-        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
         let mut j = self.journal.lock().unwrap();
         let tx = j.next_tx();
         let mut log = vec![Entry::Begin(Vec::new())];
@@ -916,7 +930,7 @@ impl Inner {
             steps.push(Entry::Append { cluster_no: no, segment_no: oseg, offset: off, version_id, bytes: b.clone() });
             off += b.len() as u64;
         }
-        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
         if let Some(block) = &block {
             let (archive_no, offset) = j.archive_end()?;
             steps.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });

@@ -58,7 +58,7 @@ Every memory has a **strength** computed from how often and how recently it was 
 5. **compacts** files that are mostly old records;
 6. **repairs pointers**.
 
-Every replaced version goes to the archive first: fading and merging never lose anything silently. Shortening and merging use a **helper** you can plug in (the `Gister` trait). The built-in one, `Truncate`, keeps the opening words.
+Every replaced version goes to the archive first, compressed and without its embedding: fading and merging never lose anything silently. Shortening and merging use a **helper** you can plug in (the `Gister` trait). The built-in one, `Truncate`, keeps the opening words.
 
 ## New information about a memory
 

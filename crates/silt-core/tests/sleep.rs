@@ -48,7 +48,8 @@ fn weak_memories_fade_to_trimmed_then_gist_keeping_every_keep_string() {
     assert!(t.len() < LONG.len() && t.contains("Paris") && t.contains("March"), "{t}");
     assert_eq!(v.body.sources, Some(vec![(id, old.version_id)]));
     assert_eq!(v.embedding, old.embedding, "placement unchanged");
-    assert_eq!(s.read_archive(1, 40).unwrap(), vec![Record::Version(old)], "verbatim version archived");
+    let kept = VersionRecord { embedding: Embedding::F16(Vec::new()), ..old.clone() };
+    assert_eq!(s.read_archive(1, 40).unwrap(), vec![Record::Version(kept)], "verbatim version archived, without its embedding");
 
     s.advance_agent_clock(40 * HOUR); // 50 h: B = -6.0 < -5.9
     s.sleep(&Truncate).unwrap();
