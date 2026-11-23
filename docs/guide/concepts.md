@@ -81,8 +81,16 @@ Every replaced version goes to the archive first, compressed and without its emb
 - otherwise your **judge** (the `Judge` trait) says *consistent*, *adds* or *contradicts*;
 - **the store applies trust**: a contradiction from an equally or more trusted source writes a new version. One from a less trusted source becomes a conflict note, and the memory stays as it was.
 
+## Several programs on one store
+
+Open a store with `join` and any number of programs can use it at once. The first one is the **owner**: it does all writing into the clusters and runs sleep. The others are **guests**: they read the files directly and queue their writes in an inbox file of their own. Nobody waits for anybody.
+
+- A guest's write is durable as soon as it is in its inbox. The guest sees it at once; everyone else sees it once the owner applies it, about 0.1 seconds later.
+- The owner checks a guest's writes against the same trust rules as its own. If a guest rewrites a memory that someone else changed first, the guest's version is kept as a note.
+- If the owner exits or dies, a guest calls `take_over` and becomes the owner. Nothing is applied twice: each inbox records how far it was applied in the same journal transaction that applies it.
+
 ## Durability and crashes
 
 - A write is on disk once its `Pending` resolves. Writes are grouped and synced every 100 ms by default; on macOS that sync is `F_FULLFSYNC`.
 - Changes that touch several files (rewrites, fades, merges, compaction, splits) go through a **journal**. After a crash, reopening the store finishes them or drops them; never half.
-- Tests kill the process at random during writes, rewrites and sleep. No acknowledged memory has been lost, and no change was left half-done.
+- Tests kill the process at random during writes, rewrites, sleep and the owner's draining of guest inboxes. No acknowledged memory has been lost, and no change was left half-done.

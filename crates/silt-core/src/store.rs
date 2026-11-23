@@ -19,7 +19,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
-fn hex16(id: &Id) -> String {
+pub(crate) fn hex16(id: &Id) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
@@ -45,7 +45,7 @@ pub fn terms_of(body: &Body) -> BTreeSet<String> {
     tokens_of(body).into_iter().collect()
 }
 
-fn parse_name(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
+pub(crate) fn parse_name(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
     let hex = name.strip_prefix(prefix)?.strip_suffix(suffix)?;
     (hex.len() == 8).then(|| u32::from_str_radix(hex, 16).ok()).flatten()
 }
@@ -55,8 +55,8 @@ pub(crate) struct Ctx {
     pub(crate) store_id: Id,
     pub(crate) embed: EmbedSpec,
     pub(crate) max_record: usize,
-    seal_bytes: u64,
-    tmp: PathBuf,
+    pub(crate) seal_bytes: u64,
+    pub(crate) tmp: PathBuf,
 }
 
 struct OpenSegment {
@@ -86,7 +86,7 @@ pub struct Cluster {
 }
 
 impl Cluster {
-    fn empty(no: u32, dir: PathBuf, dims: u16) -> Self {
+    pub(crate) fn empty(no: u32, dir: PathBuf, dims: u16) -> Self {
         Cluster {
             no,
             dir,
@@ -115,7 +115,8 @@ impl Cluster {
 
     /// Loads the index and catches it up from the segments, or rebuilds it when it (or the
     /// centroid) is missing, damaged or ahead of the data. Applies the torn-write rule.
-    fn open(no: u32, dir: PathBuf, ctx: &Ctx, centroid: Option<(u32, Vec<f32>)>) -> Result<Self, Error> {
+    /// A guest opens read-only: no torn tail is cut and no segment is opened for appending.
+    fn open(no: u32, dir: PathBuf, ctx: &Ctx, centroid: Option<(u32, Vec<f32>)>, writable: bool) -> Result<Self, Error> {
         let mut c = Cluster::empty(no, dir, ctx.embed.dims);
         for e in fs::read_dir(&c.dir)? {
             if let Some(n) = e?.file_name().to_str().and_then(|n| parse_name(n, "s", ".silt")) {
@@ -145,7 +146,7 @@ impl Cluster {
                 return Err(FormatError::Invalid("segment belongs elsewhere").into());
             }
             if seg == from.0 && scan.end < from.1 {
-                return Cluster::open(no, c.dir, ctx, None); // index claims more than the data holds
+                return Cluster::open(no, c.dir, ctx, None, writable); // index claims more than the data holds
             }
             for (off, rec) in &scan.records {
                 if (seg, *off) >= from {
@@ -154,7 +155,7 @@ impl Cluster {
                 }
             }
             c.index.covered_through = (seg, scan.end);
-            if scan.seal.is_none() {
+            if scan.seal.is_none() && writable {
                 if Some(seg) != last {
                     return Err(FormatError::Invalid("unsealed segment before the last").into());
                 }
@@ -171,8 +172,34 @@ impl Cluster {
         Ok(c)
     }
 
+    /// A guest's catch-up: applies the records written past `covered_through`, in the segments
+    /// now on disk, and returns each with the point it ends at.
+    pub(crate) fn catch_up(&mut self, on_disk: &[u32], ctx: &Ctx) -> Result<Vec<Caught>, Error> {
+        let mut out = Vec::new();
+        let new: Vec<u32> = on_disk.iter().filter(|s| !self.segments.contains(s)).copied().collect();
+        self.segments.extend(new);
+        let from = self.index.covered_through;
+        for seg in self.segments.clone().into_iter().filter(|s| *s >= from.0) {
+            let start = if seg == from.0 && from.1 > 0 { from.1 } else { SEGMENT_HEADER_LEN as u64 };
+            let f = File::open(self.seg_path(seg))?;
+            let len = f.metadata()?.len();
+            let mut b = vec![0u8; len.saturating_sub(start) as usize];
+            f.read_exact_at(&mut b, start)?;
+            let mut o = 0;
+            while let Some(n) = frame(&b[o..], ctx.max_record) {
+                let rec = parse(&b[o..o + n], ctx.embed)?;
+                let off = start + o as u64;
+                o += align8(n);
+                self.apply(seg, off, &rec, ctx)?;
+                out.push(((seg, start + o as u64), rec));
+            }
+            self.index.covered_through = (seg, start + o as u64);
+        }
+        Ok(out)
+    }
+
     /// Updates the index, terms and centroid for one record, in segment order (SPEC "Index").
-    fn apply(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
+    pub(crate) fn apply(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
         let id = rec.memory_id();
         let old = self.index.entries.get(&id).copied();
         let home_live = old.filter(|e| !e.pointer && !e.deleted);
@@ -292,7 +319,7 @@ impl Cluster {
     }
 
     /// A record's checked bytes, padding included, exactly as they are in the segment.
-    fn read_raw(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Error> {
+    pub(crate) fn read_raw(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Error> {
         let f = File::open(self.seg_path(seg))?;
         let mut head = [0u8; 8];
         f.read_exact_at(&mut head, off)?;
@@ -359,6 +386,9 @@ pub struct ClusterInfo {
     pub segments: Vec<u32>,
 }
 
+/// A record a guest's catch-up applied, with the (segment, offset) it ends at.
+pub(crate) type Caught = ((u32, u64), Record);
+
 pub(crate) type Shared = Arc<RwLock<Cluster>>;
 
 /// The agent clock (SPEC "Strength model"): it moves only while the store is used.
@@ -379,23 +409,35 @@ impl Clock {
 }
 
 pub(crate) struct Inner {
-    root: PathBuf,
+    pub(crate) root: PathBuf,
     pub(crate) manifest: Manifest,
     pub(crate) ctx: Ctx,
     pub(crate) clusters: RwLock<BTreeMap<u32, Shared>>,
     /// Never below MANIFEST's clusters.next_no, so retired numbers stay retired.
-    next_cluster_no: Mutex<u32>,
-    clock: Mutex<Clock>,
+    pub(crate) next_cluster_no: Mutex<u32>,
+    pub(crate) clock: Mutex<Clock>,
     journal: Mutex<Journal>,
     /// Set when a committed transaction failed to apply; every write is refused until a reopen.
-    needs_recovery: AtomicBool,
+    pub(crate) needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
     maintaining: Mutex<()>,
     pub(crate) locator: RwLock<LocatorFile>,
     pub(crate) focus: Mutex<Vec<FocusEntry>>,
+    /// Set when this program is a guest (SPEC "Several programs").
+    pub(crate) guest: Option<crate::guest::Guest>,
 }
 
 impl Inner {
+    pub(crate) fn make_cluster(&self, next: &mut u32) -> Result<u32> {
+        let no = *next;
+        let dir = self.root.join("clusters").join(format!("c{no:08x}"));
+        fs::create_dir(&dir)?;
+        sync_dir(&self.root.join("clusters"))?;
+        self.clusters.write().unwrap().insert(no, Arc::new(RwLock::new(Cluster::empty(no, dir, self.ctx.embed.dims))));
+        *next += 1;
+        Ok(no)
+    }
+
     pub(crate) fn cluster(&self, no: u32) -> Option<Shared> {
         self.clusters.read().unwrap().get(&no).cloned()
     }
@@ -748,53 +790,90 @@ impl Inner {
 
     /// Appends `recs` to cluster `no` and copies `replaced` into the archive in one journal transaction.
     fn journaled(&self, no: u32, recs: &[Record], replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
-        let encoded: Vec<Vec<u8>> = recs.iter().map(Record::encode).collect();
-        if encoded.iter().any(|b| u32_at(b, 4) as usize > self.ctx.max_record) {
-            return Err(Error::TooLarge); // before COMMIT, as for rewrites
+        self.journaled_many(vec![(no, recs.to_vec())], replaced, archived, Vec::new(), Vec::new())
+    }
+
+    /// Appends each group's records to its cluster, archives `replaced`, and replaces each file in
+    /// `replace` (a store-relative path, with its new bytes), all in one transaction. `extra`
+    /// entries are logged before COMMIT. The caller is the only writer of those clusters.
+    pub(crate) fn journaled_many(&self, groups: Vec<(u32, Vec<Record>)>, replaced: Vec<u8>, archived: Vec<ArchivedVersion>, extra: Vec<Entry>, replace: Vec<(String, Vec<u8>)>) -> Result<()> {
+        let mut targets = Vec::new();
+        for (no, recs) in groups.into_iter().filter(|(_, r)| !r.is_empty()) {
+            let encoded: Vec<Vec<u8>> = recs.iter().map(Record::encode).collect();
+            if encoded.iter().any(|b| u32_at(b, 4) as usize > self.ctx.max_record) {
+                return Err(Error::TooLarge); // before COMMIT, as for rewrites
+            }
+            let size: u64 = encoded.iter().map(|b| b.len() as u64).sum();
+            let c = self.open_cluster(no)?;
+            if c.read().unwrap().open.as_ref().is_some_and(|s| s.records > 0 && s.len + size > self.ctx.seal_bytes) {
+                self.seal_open(&c, false); // every record lands in one open segment
+            }
+            let c = self.open_cluster(no)?;
+            let (file, seg, start) = {
+                let g = c.read().unwrap();
+                let s = g.open.as_ref().unwrap();
+                (s.file.clone(), s.no, s.len)
+            };
+            durable_sync(&file)?;
+            targets.push((no, c, file, seg, start, recs, encoded));
         }
-        let size: u64 = encoded.iter().map(|b| b.len() as u64).sum();
-        let c = self.open_cluster(no)?;
-        if c.read().unwrap().open.as_ref().is_some_and(|s| s.records > 0 && s.len + size > self.ctx.seal_bytes) {
-            self.seal_open(&c, false); // every record lands in one open segment
-        }
-        let c = self.open_cluster(no)?;
-        let (file, seg, start) = {
-            let g = c.read().unwrap();
-            let s = g.open.as_ref().unwrap();
-            (s.file.clone(), s.no, s.len)
-        };
-        durable_sync(&file)?;
         let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let mut tmps = Vec::new();
+        for (_, bytes) in &replace {
+            let tmp = format!("tmp/replace.{}", hex16(&new_id()));
+            let mut f = File::create(self.root.join(&tmp))?;
+            std::io::Write::write_all(&mut f, bytes)?;
+            durable_sync(&f)?;
+            tmps.push(tmp);
+        }
         let mut j = self.journal.lock().unwrap();
         let tx = j.next_tx();
         let mut log = vec![Entry::Begin(Vec::new())];
-        let mut off = start;
-        for (r, b) in recs.iter().zip(&encoded) {
-            let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
-            log.push(Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id, bytes: b.clone() });
-            off += b.len() as u64;
+        for (no, _, _, seg, start, recs, encoded) in &targets {
+            let mut off = *start;
+            for (r, b) in recs.iter().zip(encoded) {
+                let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
+                log.push(Entry::Append { cluster_no: *no, segment_no: *seg, offset: off, version_id, bytes: b.clone() });
+                off += b.len() as u64;
+            }
         }
         if let Some(block) = &block {
             let (archive_no, offset) = j.archive_end()?;
             log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
         }
+        log.extend(extra);
+        for (tmp, (path, bytes)) in tmps.iter().zip(&replace) {
+            log.push(Entry::ReplaceFile { tmp: tmp.clone(), path: path.clone(), crc: crc(&[bytes]) });
+        }
         log.push(Entry::Commit);
         j.log(tx, &log)?;
         let applied = (|| -> Result<()> {
-            for r in recs {
-                c.write().unwrap().append(r, &self.ctx)?;
-                self.located(no, &c, r);
+            for (no, c, file, _, _, recs, _) in &targets {
+                for r in recs {
+                    c.write().unwrap().append(r, &self.ctx)?;
+                    self.located(*no, c, r);
+                }
+                durable_sync(file)?;
             }
             if let Some(block) = &block {
                 let at = j.archive_write(block)?;
                 self.located_archive(at, block)?;
             }
-            durable_sync(&file)?;
+            for (tmp, (path, _)) in tmps.iter().zip(&replace) {
+                fs::rename(self.root.join(tmp), self.root.join(path))?;
+            }
+            if let Some((path, _)) = replace.first() {
+                // shortcut: every replaced file of one transaction shares a folder
+                sync_dir(&self.root.join("tmp"))?;
+                sync_dir(self.root.join(path).parent().unwrap())?;
+            }
             j.log(tx, &[Entry::Applied])
         })();
         drop(j);
         applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
-        self.seal_open(&c, true);
+        for (_, c, ..) in &targets {
+            self.seal_open(c, true);
+        }
         Ok(())
     }
 
@@ -1090,7 +1169,7 @@ impl Inner {
 }
 
 
-enum Job {
+pub(crate) enum Job {
     Append(u32, Record, Option<Sender<Result<(u32, u64)>>>),
     /// cluster, new version, position of the version it replaces
     Rewrite(u32, Record, (u32, u64), Sender<Result<(u32, u64)>>),
@@ -1195,6 +1274,25 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     }
 }
 
+/// Parks every shard writer, so the caller is the store's only writer until the guard drops.
+/// Appends queue meanwhile; recall keeps running.
+pub(crate) fn pause_shards<'a>(inner: &'a Inner, txs: &[Sender<Job>]) -> Paused<'a> {
+    // One pause at a time: two would each park some shards and wait forever for the rest.
+    let one = inner.maintaining.lock().unwrap();
+    let (mut parked, mut resume) = (Vec::new(), Vec::new());
+    for tx in txs {
+        let (p_tx, p_rx) = channel();
+        let (r_tx, r_rx) = channel();
+        let _ = tx.send(Job::Pause(p_tx, r_rx));
+        parked.push(p_rx);
+        resume.push(r_tx);
+    }
+    for p in parked {
+        let _ = p.recv();
+    }
+    Paused(resume, one)
+}
+
 /// While alive, every shard writer is parked; dropping it lets them run again (the senders drop
 /// first, then the lock).
 #[allow(dead_code)]
@@ -1203,7 +1301,77 @@ pub(crate) struct Paused<'a>(Vec<Sender<()>>, std::sync::MutexGuard<'a, ()>);
 pub struct Store {
     pub(crate) inner: Arc<Inner>,
     shards: Vec<(Sender<Job>, JoinHandle<()>)>,
-    _lock: File,
+    /// The owner's inbox drain thread and the sender that stops it.
+    drain: Option<(Sender<()>, JoinHandle<()>)>,
+    /// The owner's lock on `OWNER`; a guest holds its inbox's lock instead.
+    _lock: Option<File>,
+}
+
+/// The `OWNER` lock if no other program holds it.
+fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
+    let f = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("OWNER"))?;
+    Ok(try_lock(&f)?.then_some(f))
+}
+
+fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
+    let manifest = Manifest::load(root).map_err(Error::Manifest)?;
+    if !manifest.writable() {
+        return Err(Error::Manifest("store has a newer minor version".into()));
+    }
+    let ctx = Ctx {
+        store_id: manifest.store_id(),
+        embed: manifest.embed_spec(),
+        max_record: manifest.segments.max_record_bytes as usize,
+        seal_bytes: manifest.segments.seal_bytes,
+        tmp: root.join("tmp"),
+    };
+    Ok((manifest, ctx))
+}
+
+type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool);
+
+/// Every cluster, the locator, focus and the clock, from the files; `writable` is false for a
+/// guest, which changes nothing on disk. The flag returned says whether a cache needs writing.
+pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) -> Result<Loaded, Error> {
+    let mut centroids: BTreeMap<u32, (u32, Vec<f32>)> = fs::read(root.join("centroids.silt"))
+        .ok()
+        .and_then(|b| CentroidsFile::decode(&b, ctx.store_id).ok())
+        .filter(|f| f.model_hash == manifest.model_hash() && f.spec == ctx.embed)
+        .map(|f| f.clusters.into_iter().map(|e| (e.cluster_no, (e.live_records, e.centroid.to_f32()))).collect())
+        .unwrap_or_default();
+    let mut clusters = BTreeMap::new();
+    let mut centroids_complete = true;
+    for e in fs::read_dir(root.join("clusters"))? {
+        let e = e?;
+        if let Some(no) = e.file_name().to_str().and_then(|n| parse_name(n, "c", "")) {
+            let cen = centroids.remove(&no);
+            centroids_complete &= cen.is_some();
+            clusters.insert(no, Cluster::open(no, e.path(), ctx, cen, writable)?);
+        }
+    }
+    centroids_complete &= centroids.is_empty();
+    let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
+    let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
+    // losing the focus file never loses pinned memories (SPEC "Focus")
+    let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
+    for c in clusters.values() {
+        for (id, _) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
+            if !focus.iter().any(|f| f.memory_id == *id) {
+                focus.push(FocusEntry { memory_id: *id, added_at: 0, pinned_until: i64::MAX });
+            }
+        }
+    }
+    // The clock file is written only on close; after a crash, no record may be newer than the clock.
+    let newest = clusters.values().flat_map(|c| c.index.entries.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
+    let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
+    let now = now_micros();
+    let mut clock = Clock {
+        agent_time: saved.map_or(0, |c| c.agent_time).max(newest).max(1), // zero means "no access" in headers
+        last_wall_time: saved.map_or(now, |c| c.last_wall_time),
+        idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
+    };
+    clock.tick(now);
+    Ok((clusters, locator, focus, clock, dirty || located))
 }
 
 impl Store {
@@ -1222,71 +1390,66 @@ impl Store {
         Store::open(root)
     }
 
-    /// Opens a store and runs recovery: clean `tmp/`, recover open segments, rebuild missing caches,
-    /// restore the agent clock. Then starts one writer thread per shard.
-    // shortcut: holds the store LOCK for the whole session and no cluster LOCKs, since one process
-    // writes; owner/guest locking for several programs is not built yet.
+    /// Opens a store as its owner and runs recovery: clean `tmp/`, recover open segments, rebuild
+    /// missing caches, restore the agent clock. Then starts one writer thread per shard and the
+    /// inbox drain. `Locked` if another program owns the store; use [`Store::join`] to share it.
     pub fn open(root: &Path) -> Result<Self, Error> {
-        let lock = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("LOCK"))?;
-        if !try_lock(&lock)? {
-            return Err(Error::Locked);
+        let lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        Store::open_owner(root, lock)
+    }
+
+    /// Opens a store as its owner if no other program does, otherwise as a guest that reads the
+    /// files directly and queues its writes for the owner (SPEC "Several programs").
+    pub fn join(root: &Path) -> Result<Self, Error> {
+        match owner_lock(root)? {
+            Some(lock) => Store::open_owner(root, lock),
+            None => {
+                let (manifest, ctx) = load_manifest(root)?;
+                let (clusters, locator, focus, clock, _) = load(root, &manifest, &ctx, false)?;
+                let guest = crate::guest::Guest::create(root, ctx.store_id)?;
+                let inner = Arc::new(Inner {
+                    root: root.to_owned(),
+                    next_cluster_no: Mutex::new(0),
+                    clusters: RwLock::new(clusters.into_iter().map(|(n, c)| (n, Arc::new(RwLock::new(c)))).collect()),
+                    journal: Mutex::new(Journal::idle(root, ctx.store_id)),
+                    manifest,
+                    ctx,
+                    clock: Mutex::new(clock),
+                    needs_recovery: AtomicBool::new(false),
+                    maintaining: Mutex::new(()),
+                    locator: RwLock::new(locator),
+                    focus: Mutex::new(focus),
+                    guest: Some(guest),
+                });
+                Ok(Store { inner, shards: Vec::new(), drain: None, _lock: None })
+            }
         }
-        let manifest = Manifest::load(root).map_err(Error::Manifest)?;
-        if !manifest.writable() {
-            return Err(Error::Manifest("store has a newer minor version".into()));
+    }
+
+    /// Whether this program owns the store; a guest queues its writes.
+    pub fn is_owner(&self) -> bool {
+        self.inner.guest.is_none()
+    }
+
+    /// A guest becomes the owner if the owner has exited or died: it runs recovery and drains every
+    /// inbox, its own included. Returns whether this program is now the owner.
+    pub fn take_over(&mut self) -> Result<bool, Error> {
+        if self.is_owner() {
+            return Ok(true);
         }
-        let ctx = Ctx {
-            store_id: manifest.store_id(),
-            embed: manifest.embed_spec(),
-            max_record: manifest.segments.max_record_bytes as usize,
-            seal_bytes: manifest.segments.seal_bytes,
-            tmp: root.join("tmp"),
-        };
+        let root = self.inner.root.clone();
+        let Some(lock) = owner_lock(&root)? else { return Ok(false) };
+        *self = Store::open_owner(&root, lock)?;
+        Ok(true)
+    }
+
+    fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
+        let (manifest, ctx) = load_manifest(root)?;
         journal::recover(root, ctx.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
-        let mut centroids: BTreeMap<u32, (u32, Vec<f32>)> = fs::read(root.join("centroids.silt"))
-            .ok()
-            .and_then(|b| CentroidsFile::decode(&b, ctx.store_id).ok())
-            .filter(|f| f.model_hash == manifest.model_hash() && f.spec == ctx.embed)
-            .map(|f| f.clusters.into_iter().map(|e| (e.cluster_no, (e.live_records, e.centroid.to_f32()))).collect())
-            .unwrap_or_default();
-        let mut clusters = BTreeMap::new();
-        let mut centroids_complete = true;
-        for e in fs::read_dir(root.join("clusters"))? {
-            let e = e?;
-            if let Some(no) = e.file_name().to_str().and_then(|n| parse_name(n, "c", "")) {
-                let cen = centroids.remove(&no);
-                centroids_complete &= cen.is_some();
-                clusters.insert(no, Cluster::open(no, e.path(), &ctx, cen)?);
-            }
-        }
-        centroids_complete &= centroids.is_empty();
-        let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
-        let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
-        let dirty = dirty || located;
-        // losing the focus file never loses pinned memories (SPEC "Focus")
-        let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
-        for c in clusters.values() {
-            for (id, _) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
-                if !focus.iter().any(|f| f.memory_id == *id) {
-                    focus.push(FocusEntry { memory_id: *id, added_at: 0, pinned_until: i64::MAX });
-                }
-            }
-        }
-
-        // The clock file is written only on close; after a crash, no record may be newer than the clock.
-        let newest = clusters.values().flat_map(|c| c.index.entries.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
-        let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
-        let now = now_micros();
-        let mut clock = Clock {
-            agent_time: saved.map_or(0, |c| c.agent_time).max(newest).max(1), // zero means "no access" in headers
-            last_wall_time: saved.map_or(now, |c| c.last_wall_time),
-            idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
-        };
-        clock.tick(now);
-
+        let (clusters, locator, focus, clock, dirty) = load(root, &manifest, &ctx, true)?;
         let (store_id, seal_bytes) = (ctx.store_id, ctx.seal_bytes);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
@@ -1300,19 +1463,23 @@ impl Store {
             maintaining: Mutex::new(()),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
+            guest: None,
         });
         if dirty {
             inner.write_caches()?;
         }
         let n = thread::available_parallelism().map_or(4, |n| n.get());
-        let shards = (0..n)
+        let shards: Vec<(Sender<Job>, JoinHandle<()>)> = (0..n)
             .map(|_| {
                 let (tx, rx) = channel();
                 let i = inner.clone();
                 (tx, thread::spawn(move || shard_loop(i, rx)))
             })
             .collect();
-        Ok(Store { inner, shards, _lock: lock })
+        let (stop, stopped) = channel::<()>();
+        let (i, txs) = (inner.clone(), shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>());
+        let drain = thread::spawn(move || crate::guest::drain_loop(&i, &txs, stopped));
+        Ok(Store { inner, shards, drain: Some((stop, drain)), _lock: Some(lock) })
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -1332,27 +1499,21 @@ impl Store {
     }
 
     pub fn create_cluster(&self) -> Result<u32, Error> {
-        self.make_cluster(&mut self.inner.next_cluster_no.lock().unwrap())
+        if !self.is_owner() {
+            return Err(Error::Guest);
+        }
+        self.inner.make_cluster(&mut self.inner.next_cluster_no.lock().unwrap())
     }
 
     /// Creates the first cluster if the store has none (SPEC "Write", step 4).
     pub(crate) fn ensure_cluster(&self) -> Result<()> {
         let mut next = self.inner.next_cluster_no.lock().unwrap();
         if self.inner.clusters.read().unwrap().is_empty() {
-            self.make_cluster(&mut next)?;
+            self.inner.make_cluster(&mut next)?;
         }
         Ok(())
     }
 
-    fn make_cluster(&self, next: &mut u32) -> Result<u32> {
-        let no = *next;
-        let dir = self.inner.root.join("clusters").join(format!("c{no:08x}"));
-        fs::create_dir(&dir)?;
-        sync_dir(&self.inner.root.join("clusters"))?;
-        self.inner.clusters.write().unwrap().insert(no, Arc::new(RwLock::new(Cluster::empty(no, dir, self.inner.ctx.embed.dims))));
-        *next += 1;
-        Ok(no)
-    }
 
     /// Queues a record for its cluster's shard. Readers see it as soon as the shard has appended it;
     /// it is durable when the returned [`Pending`] resolves.
@@ -1368,27 +1529,18 @@ impl Store {
     }
 
     fn send(&self, cluster_no: u32, job: Job) {
+        if let Some(g) = &self.inner.guest {
+            return g.queue(job);
+        }
         let _ = self.shards[cluster_no as usize % self.shards.len()].0.send(job);
     }
 
     /// Parks every shard writer, so the caller is the store's only writer until the guard drops.
     /// Appends queue meanwhile; recall keeps running.
     pub(crate) fn pause(&self) -> Paused<'_> {
-        // One pause at a time: two would each park some shards and wait forever for the rest.
-        let one = self.inner.maintaining.lock().unwrap();
-        let (mut parked, mut resume) = (Vec::new(), Vec::new());
-        for (tx, _) in &self.shards {
-            let (p_tx, p_rx) = channel();
-            let (r_tx, r_rx) = channel();
-            let _ = tx.send(Job::Pause(p_tx, r_rx));
-            parked.push(p_rx);
-            resume.push(r_tx);
-        }
-        for p in parked {
-            let _ = p.recv();
-        }
-        Paused(resume, one)
+        pause_shards(&self.inner, &self.shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>())
     }
+
 
     /// Sleep steps 3 and 5–9, while paused: planned merges, cluster splits and merges,
     /// compaction, pointer repair, then the caches.
@@ -1442,6 +1594,7 @@ impl Store {
 
     /// A memory's home cluster, merged index entry and current version, if it is live.
     pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
+        self.inner.refresh()?;
         let home = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.home);
         let Some(c) = home.and_then(|h| self.inner.cluster(h)) else { return Ok(None) };
         let g = c.read().unwrap();
@@ -1465,6 +1618,9 @@ impl Store {
 
     /// Makes every record queued so far durable.
     pub fn flush(&self) -> Result<(), Error> {
+        if let Some(g) = &self.inner.guest {
+            return g.sync();
+        }
         let waits: Vec<_> = self
             .shards
             .iter()
@@ -1488,6 +1644,10 @@ impl Store {
     }
 
     fn stop(&mut self) {
+        if let Some((stop, thread)) = self.drain.take() {
+            drop(stop);
+            let _ = thread.join();
+        }
         for (tx, thread) in self.shards.drain(..) {
             drop(tx);
             let _ = thread.join();
@@ -1497,6 +1657,9 @@ impl Store {
     /// Flushes, stops the writers, then writes the caches and the clock. Dropping a store without
     /// closing is safe: queued records are still made durable, and the next open catches up.
     pub fn close(mut self) -> Result<(), Error> {
+        if !self.is_owner() {
+            return self.flush();
+        }
         self.flush()?;
         self.stop();
         self.inner.write_caches()?;

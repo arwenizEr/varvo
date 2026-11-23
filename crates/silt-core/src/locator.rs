@@ -87,6 +87,13 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
             l.covered.insert(*no, (seg, scan.end));
         }
     }
+    changed |= catch_up_archive(&mut l, root, max_record, spec)?;
+    Ok((l, changed))
+}
+
+/// Applies the archive blocks written after the point the locator covered; true if there were any.
+pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, max_record: usize, spec: EmbedSpec) -> Result<bool> {
+    let mut changed = false;
     let mut files: Vec<(u32, std::path::PathBuf)> = Vec::new();
     for e in fs::read_dir(root.join("archive"))? {
         let p = e?.path();
@@ -106,5 +113,5 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
             changed = true;
         }
     }
-    Ok((l, changed))
+    Ok(changed)
 }

@@ -91,6 +91,14 @@ python3 bench/run.py year 365
 
 Simulates 365 active days (50 writes, 20 recalls, 4 agent hours and a sleep per day), once with decay on and once with nothing fading, and reports the bytes in clusters, archive and journal every 30 days.
 
+### `guests`: what guests' writes cost the owner's recall
+
+```bash
+python3 bench/run.py guests 20000
+```
+
+Loads 20,000 memories, then has 4 guests write as fast as they can, pausing every 50 ms, and compares the owner's recall time while they write and while they pause. A control repeats this with the 4 guests writing to a second store instead.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash

@@ -17,10 +17,34 @@ let store = Store::create(Path::new("/tmp/my-store"), &m)?;
 
 ### `Store::open(root) -> Result<Store>`
 
-Opens an existing store and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program has it open.
+Opens an existing store as its **owner** and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program owns it; use `join` to share it.
 
 ```rust
 let store = Store::open(Path::new("/tmp/my-store"))?;
+```
+
+### `Store::join(root) -> Result<Store>`
+
+Opens a store that other programs may have open too. The first program becomes the owner, exactly as with `open`. Every later one is a **guest**:
+
+- it reads the store's files directly, and recall also searches its own queued writes, so it sees them at once;
+- its writes go to its own inbox file and are durable when their `Pending` resolves;
+- the owner applies them within about one group commit (100 ms), and other programs see them after that;
+- it cannot `sleep` or `create_cluster` (`Error::Guest`).
+
+```rust
+let store = Store::join(Path::new("/tmp/my-store"))?;
+println!("owner: {}", store.is_owner());
+```
+
+### `store.is_owner()` and `store.take_over() -> Result<bool>`
+
+`take_over` makes a guest the owner if the owner has exited or died: it runs recovery and applies every inbox, its own included. It returns whether this program owns the store now; while the owner is alive it returns `false` and changes nothing.
+
+```rust
+if !store.is_owner() && store.take_over()? {
+    store.sleep(&silt_core::Truncate)?; // now allowed
+}
 ```
 
 ### `store.close() -> Result<()>`
@@ -277,7 +301,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Io(e)` | A file operation failed | Check the disk and permissions |
 | `Format(e)` | A file is damaged or from another store | Restore from a copy; caches are rebuilt automatically |
 | `Manifest(msg)` | `MANIFEST` and `MANIFEST.bak` are both bad, or the store is from a newer version | Restore `MANIFEST`, or use a newer Silt |
-| `Locked` | Another program has the store open | Close it there first |
+| `Locked` | `open` while another program owns the store | Close it there, or use `join` |
 | `Exists` | `create` on a folder that is not empty | Use `open`, or an empty folder |
 | `NoSuchCluster(n)` | A cluster number that does not exist | Use `clusters()` for valid numbers |
 | `Closed` | The store was closed, or a writer thread stopped, before the operation finished | Reopen the store |
@@ -287,13 +311,16 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Stale` | A rewrite named a version that is no longer current | Rare; the store turns it into a note |
 | `NeedsRecovery` | A change failed halfway; writes are refused | Close and reopen the store; recovery finishes it |
 | `TooLarge` | A record is over `max_record_bytes` | Split the content into several memories |
+| `Guest` | `sleep` or `create_cluster` from a guest | Let the owner do it, or `take_over` once it has gone |
 
 ## Python binding (`silt_memory`)
 
 | Method | What it does |
 | --- | --- |
 | `Store.create(path, model_id, dims, target_records=None, strength_weight=None)` | New store; optionally set those two settings |
-| `Store.open(path)` | Opens a store |
+| `Store.open(path)` | Opens a store as its owner |
+| `Store.join(path)` | Opens as the owner if no other program does, otherwise as a guest |
+| `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}')` | Writes one memory; returns its id (hex). Durable after `flush()` |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust)` tuples, best first |

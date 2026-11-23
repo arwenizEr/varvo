@@ -57,9 +57,13 @@ def year(days="365"):
     return example("year_sim", days)
 
 
+def guests(memories="20000"):
+    return example("guests_bench", memories)
+
+
 def benchmarks():
-    if sys.argv[1] in ("fsync", "writes", "year"):
-        return {"fsync": fsync, "writes": writes, "year": year}
+    if sys.argv[1] in ("fsync", "writes", "year", "guests"):
+        return {"fsync": fsync, "writes": writes, "year": year, "guests": guests}
     import retrieval  # numpy, torch: only in the venv
 
     return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow}

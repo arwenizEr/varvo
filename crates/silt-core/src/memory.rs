@@ -142,6 +142,23 @@ struct Loaded {
 }
 
 impl Loaded {
+    /// Similarity to the cue of every entry read.
+    fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<()> {
+        for (id, e) in &self.entries {
+            let b = &self.segs[&e.segment_no][e.offset as usize..];
+            let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+            let Some(emb) = embedding_of(&b[..len], ctx.embed)?.filter(|x| x.spec().dims as usize == q.len()) else { continue };
+            let x = emb.to_f32();
+            let sim = dot(q, &x) / (qn * norm(&x).max(1e-12));
+            let home = match (e.pointer, parse(&b[..len], ctx.embed)?) {
+                (true, Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
+                _ => None,
+            };
+            self.cands.push((*id, sim, home));
+        }
+        Ok(())
+    }
+
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
         let Some(e) = self.entries.get(id) else { return Ok(None) };
         let b = &self.segs[&e.segment_no][e.offset as usize..];
@@ -154,41 +171,12 @@ impl Loaded {
 }
 
 impl Store {
-    /// Clusters by cosine between `q` and their centroid, best first. Empty clusters rank last.
-    // shortcut: scans every centroid per call, fine for thousands of clusters; keep a normalized
-    // matrix in RAM once stores reach ~10k clusters.
     fn nearest(&self, q: &[f32], n: usize) -> Vec<(u32, f32)> {
-        let mut r: Vec<(u32, f32)> = self.inner.clusters.read().unwrap().values().map(|c| { let c = c.read().unwrap(); (c.no, cosine(q, &c.centroid)) }).collect();
-        r.sort_by(|a, b| b.1.total_cmp(&a.1));
-        r.truncate(n);
-        r
+        self.inner.nearest(q, n)
     }
 
-    /// Input limits, then the trust rules (SPEC "Trust and provenance"): content can never claim
-    /// more trust than its source may.
     pub(crate) fn check(&self, m: &NewMemory) -> Result<()> {
-        let ok = m.embedding.len() == self.inner.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
-        if !ok {
-            return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
-        }
-        if m.cache_key.is_some() && m.class != CLASS_CACHE {
-            return Err(Error::BadInput("only cache memories have a cache key"));
-        }
-        // highest trust per source_kind: user, agent, tool, web, derived from memories, system
-        const CAP: [u8; 6] = [3, 2, 1, 0, 3, 3];
-        if m.trust > CAP[m.source_kind as usize] {
-            return Err(Error::Trust("trust above what this source may claim"));
-        }
-        if m.class == CLASS_PINNED && m.trust < 3 {
-            return Err(Error::Trust("pinned memories need trust 3"));
-        }
-        if m.importance > 0 && m.trust < 2 {
-            return Err(Error::Trust("importance needs trust 2 or higher"));
-        }
-        if !serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&m.provenance).is_ok_and(|p| !p.is_empty()) {
-            return Err(Error::Trust("provenance must be a JSON object with at least one key"));
-        }
-        Ok(())
+        self.inner.check(m)
     }
 
     pub(crate) fn encode(&self, v: &[f32]) -> Embedding {
@@ -203,6 +191,9 @@ impl Store {
     /// The memory is durable when the returned [`Pending`] resolves.
     pub fn write(&self, m: &NewMemory) -> Result<(Id, Pending)> {
         self.check(m)?;
+        if !self.is_owner() {
+            return Ok(self.place(m, (0, 0.0), None)); // queued; the owner picks its cluster
+        }
         self.ensure_cluster()?;
         let near = self.nearest(&m.embedding, 2);
         Ok(self.place(m, near[0], near.get(1).copied()))
@@ -214,7 +205,8 @@ impl Store {
         let target = self.manifest().clusters.target_records as usize;
         // shortcut: two bulk loads racing into an empty store both run k-means and both create
         // clusters; nothing is lost, and sleep merges small clusters.
-        let placed: Vec<(Id, Pending)> = if !self.inner.clusters.read().unwrap().is_empty() || ms.len() < 2 * target {
+        let one_by_one = !self.is_owner() || !self.inner.clusters.read().unwrap().is_empty() || ms.len() < 2 * target;
+        let placed: Vec<(Id, Pending)> = if one_by_one {
             ms.iter().map(|m| self.write(m)).collect::<Result<_>>()?
         } else {
             ms.iter().try_for_each(|m| self.check(m))?;
@@ -271,6 +263,7 @@ impl Store {
         if q.len() != ctx.embed.dims as usize {
             return Err(Error::BadInput("cue embedding dims"));
         }
+        self.inner.refresh()?;
         let probe = o.probe.unwrap_or(self.manifest().clusters.probe as usize);
         let w = o.meaning_weight.unwrap_or(self.manifest().recall.meaning_weight);
         let (now, agent, qn) = (now_micros(), self.agent_time(), norm(q).max(1e-12));
@@ -316,24 +309,15 @@ impl Store {
                                 Err(e) => return Err(e.into()),
                             }
                         };
-                        for (id, e) in &l.entries {
-                            let b = &l.segs[&e.segment_no][e.offset as usize..];
-                            let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-                            let Some(emb) = embedding_of(&b[..len], ctx.embed)?.filter(|x| x.spec().dims as usize == q.len()) else { continue };
-                            let x = emb.to_f32();
-                            let sim = dot(q, &x) / (qn * norm(&x).max(1e-12));
-                            let home = match (e.pointer, parse(&b[..len], ctx.embed)?) {
-                                (true, Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
-                                _ => None,
-                            };
-                            l.cands.push((*id, sim, home));
-                        }
+                        l.candidates(q, qn, ctx)?;
                         Ok(l)
                     })
                 })
                 .collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect::<Result<Vec<_>>>()
         })?;
+        // first, so a guest's own queued version wins over the older one the owner holds
+        let loaded: Vec<Loaded> = self.mine(q, qn, &cue)?.into_iter().chain(loaded).collect();
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
         let mut best: HashMap<Id, (f32, usize, Option<u32>)> = HashMap::new();
@@ -446,6 +430,27 @@ impl Store {
         Ok(hits)
     }
 
+    /// A guest's own queued versions that the owner has not drained yet, as one more cluster read.
+    fn mine(&self, q: &[f32], qn: f32, cue: &BTreeSet<String>) -> Result<Option<Loaded>> {
+        let Some(g) = &self.inner.guest else { return Ok(None) };
+        let latest: HashMap<Id, VersionRecord> = g.mine.lock().unwrap().iter().map(|(_, v)| (v.memory_id, v.clone())).collect();
+        if latest.is_empty() {
+            return Ok(None);
+        }
+        let ctx = &self.inner.ctx;
+        let (mut c, mut seg) = (crate::store::Cluster::empty(0, self.inner.root.clone(), ctx.embed.dims), Vec::new());
+        for v in latest.into_values() {
+            let rec = Record::Version(v);
+            c.apply(0, seg.len() as u64, &rec, ctx)?;
+            seg.extend(rec.encode());
+        }
+        let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
+        let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new() };
+        l.candidates(q, qn, ctx)?;
+        Ok(Some(l))
+    }
+
     /// The current version of a memory in its home cluster, if it is still there.
     fn home_version(&self, home: u32, id: &Id) -> Result<Option<VersionRecord>> {
         let Some(c) = self.inner.cluster(home) else { return Ok(None) };
@@ -455,5 +460,45 @@ impl Store {
             Record::Version(v) => Some(v),
             _ => None,
         })
+    }
+}
+
+/// Highest trust per source_kind: user, agent, tool, web, derived from memories, system.
+pub(crate) const TRUST_CAP: [u8; 6] = [3, 2, 1, 0, 3, 3];
+
+impl crate::store::Inner {
+    /// Clusters by cosine between `q` and their centroid, best first. Empty clusters rank last.
+    // shortcut: scans every centroid per call, fine for thousands of clusters; keep a normalized
+    // matrix in RAM once stores reach ~10k clusters.
+    pub(crate) fn nearest(&self, q: &[f32], n: usize) -> Vec<(u32, f32)> {
+        let mut r: Vec<(u32, f32)> = self.clusters.read().unwrap().values().map(|c| { let c = c.read().unwrap(); (c.no, cosine(q, &c.centroid)) }).collect();
+        r.sort_by(|a, b| b.1.total_cmp(&a.1));
+        r.truncate(n);
+        r
+    }
+
+    /// Input limits, then the trust rules (SPEC "Trust and provenance"): content can never claim
+    /// more trust than its source may.
+    pub(crate) fn check(&self, m: &NewMemory) -> Result<()> {
+        let ok = m.embedding.len() == self.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
+        if !ok {
+            return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
+        }
+        if m.cache_key.is_some() && m.class != CLASS_CACHE {
+            return Err(Error::BadInput("only cache memories have a cache key"));
+        }
+        if m.trust > TRUST_CAP[m.source_kind as usize] {
+            return Err(Error::Trust("trust above what this source may claim"));
+        }
+        if m.class == CLASS_PINNED && m.trust < 3 {
+            return Err(Error::Trust("pinned memories need trust 3"));
+        }
+        if m.importance > 0 && m.trust < 2 {
+            return Err(Error::Trust("importance needs trust 2 or higher"));
+        }
+        if !serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&m.provenance).is_ok_and(|p| !p.is_empty()) {
+            return Err(Error::Trust("provenance must be a JSON object with at least one key"));
+        }
+        Ok(())
     }
 }

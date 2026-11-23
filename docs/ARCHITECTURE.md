@@ -26,7 +26,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  └──────────────────────────────────────────────────────────────────────────┘
                  │
                  ▼
-   <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  LOCK
+   <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  OWNER  inbox/
              clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt
              journal/  archive/  tmp/
 ```
@@ -154,9 +154,20 @@ Input: memory M and new information C.
 - Otherwise the `Judge` returns exactly one of consistent / adds / contradicts.
 - **The store, not the judge, applies trust.** Contradicts with C.trust ≥ M.trust → a new version through the journal, the old one archived. Lower trust → a conflict note. Adds → a note.
 
-### 12. Several programs: owner and guests (not built yet)
+### 12. Several programs: owner and guests
 
-The design: the first program to lock `<store>/OWNER` writes; others read directly and queue writes in their own inbox file, drained by the owner at every group commit. Today one program opens a store at a time (`<store>/LOCK`).
+- **Owner:** the program holding the `<store>/OWNER` lock. `open` insists on it; `join` takes it if free.
+- **Guest:** every other program that calls `join`.
+  - It loads the clusters and the locator read-only: no torn tail cut, no segment opened for writing.
+  - Its writes go to `inbox/<guest id>.silt`, which it holds locked; every acknowledged write is fsynced. It queues no pointers.
+  - Its view catches up at most once per group commit, reading each cluster's records past `covered_through` and new archive blocks. When clusters or segments have come or gone it reloads everything.
+  - Recall also scores its own versions that the owner has not applied yet, as one more cluster. They drop out once its `.mark` passes them.
+- **Drain:** a thread in the owner, run every group commit.
+  - It reads what is new in each inbox, from its `.mark` up to the first record that fails its checks.
+  - With the writers paused, it applies everything in **one** journal transaction: appends into each record's cluster, archive copies for rewrites, one DRAIN entry and one REPLACE_FILE of the `.mark` per inbox.
+  - A crash leaves either nothing applied with the mark unmoved, or everything applied with the mark moved, so nothing is applied twice.
+  - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
+- **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
 ## Data flow examples
 
