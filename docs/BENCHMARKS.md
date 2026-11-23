@@ -158,6 +158,15 @@ Apple M1, 16 GB, APFS, macOS 26.6.2. Model `BAAI/bge-small-en-v1.5` (384 dims, f
 
 Exact search finds the source sentence 85% of the time (word vectors: 80%).
 
+**Cold page cache** (`sudo -v && bench/.venv/bin/python bench/run.py recall --cold`): `sudo purge` before every query, store kept open so its indexes stay in RAM, as in a running agent; 30 queries each.
+
+| Folders read | Warm typical | Cold typical | Cold slowest of 30 |
+| --- | --- | --- | --- |
+| 12 | 5.7 ms | 23.0 ms | 34.0 ms |
+| **24** | 10.7 ms | **28.9 ms** | 46.7 ms |
+
+Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the folders adds only 6 ms of that, because the reads run in parallel. Cold recall at 24 folders matches the Python prototype's cold time at 12 (28 ms).
+
 - **12 folders no longer reach 90%.** Word vectors did (91%); bge-small spreads its vectors more evenly, so the true neighbours sit in more folders. Training k-means on all the data instead of a sample added only about 1 point (simulated in numpy, which matched the store within 0.4 points). The default probe is now 24 (SPEC #42).
 - **Compiled recall is fast enough to read twice as many folders:** 24 folders take 10 ms against Python's 19 ms for 12.
 - **Pointers:** margin 0.01 gave pointers to 31% of memories (16% with word vectors). Simulated at equal recall they are worth about 4 extra folders, roughly what the extra records cost to read. Kept for now (SPEC #44).
@@ -181,7 +190,7 @@ Exact search finds the source sentence 85% of the time (word vectors: 80%).
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
-2. **Cold recall on APFS** with `sudo purge`, vs warm.
+2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "Phase 3".
 3. ~~**A modern embedding model**~~: done with bge-small, see "Phase 3". Pointers still undecided.
 4. **LongMemEval** S and M, and **LoCoMo answer accuracy**, with an LLM answering.
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
