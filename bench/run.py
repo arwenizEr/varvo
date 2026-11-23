@@ -1,4 +1,7 @@
-"""Silt benchmarks. Usage: python3 bench/run.py fsync [seconds per mode]
+"""Silt benchmarks. Usage:
+    python3 bench/run.py fsync [seconds per mode]
+    bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
+    bench/.venv/bin/python bench/run.py locomo
 
 Results go to bench/results/<name>_<date>.json with the machine they ran on.
 """
@@ -39,9 +42,17 @@ def fsync(seconds="3"):
     return json.loads(out)
 
 
+def benchmarks():
+    if sys.argv[1] == "fsync":
+        return {"fsync": fsync}
+    import retrieval  # numpy, torch: only in the venv
+
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo}
+
+
 def main():
     name, args = sys.argv[1], sys.argv[2:]
-    result = {"benchmark": name, "date": datetime.date.today().isoformat(), "machine": machine(), "result": {"fsync": fsync}[name](*args)}
+    result = {"benchmark": name, "date": datetime.date.today().isoformat(), "machine": machine(), "result": benchmarks()[name](*args)}
     out = ROOT / "bench/results" / f"{name}_{result['date']}.json"
     out.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))

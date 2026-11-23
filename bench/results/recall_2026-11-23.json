@@ -1,0 +1,93 @@
+{
+  "benchmark": "recall",
+  "date": "2026-11-23",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "memories": 220910,
+    "queries": 500,
+    "clusters": 432,
+    "load_seconds": 78.1,
+    "exact_source_in_top10": 0.854,
+    "by_probe": {
+      "1": {
+        "warm": {
+          "recall_at_10": 0.3994,
+          "source_in_top10": 0.382,
+          "typical_ms": 1.39,
+          "slowest_1pct_ms": 2.85
+        }
+      },
+      "3": {
+        "warm": {
+          "recall_at_10": 0.6048,
+          "source_in_top10": 0.526,
+          "typical_ms": 2.12,
+          "slowest_1pct_ms": 3.81
+        }
+      },
+      "6": {
+        "warm": {
+          "recall_at_10": 0.736,
+          "source_in_top10": 0.62,
+          "typical_ms": 3.29,
+          "slowest_1pct_ms": 5.76
+        }
+      },
+      "12": {
+        "warm": {
+          "recall_at_10": 0.8352,
+          "source_in_top10": 0.688,
+          "typical_ms": 5.55,
+          "slowest_1pct_ms": 8.45
+        }
+      },
+      "16": {
+        "warm": {
+          "recall_at_10": 0.8724,
+          "source_in_top10": 0.72,
+          "typical_ms": 7.01,
+          "slowest_1pct_ms": 11.61
+        }
+      },
+      "20": {
+        "warm": {
+          "recall_at_10": 0.892,
+          "source_in_top10": 0.736,
+          "typical_ms": 8.35,
+          "slowest_1pct_ms": 12.94
+        }
+      },
+      "24": {
+        "warm": {
+          "recall_at_10": 0.9108,
+          "source_in_top10": 0.756,
+          "typical_ms": 10.22,
+          "slowest_1pct_ms": 14.54
+        }
+      },
+      "28": {
+        "warm": {
+          "recall_at_10": 0.9226,
+          "source_in_top10": 0.762,
+          "typical_ms": 11.92,
+          "slowest_1pct_ms": 18.17
+        }
+      },
+      "32": {
+        "warm": {
+          "recall_at_10": 0.935,
+          "source_in_top10": 0.774,
+          "typical_ms": 12.88,
+          "slowest_1pct_ms": 17.48
+        }
+      }
+    }
+  }
+}

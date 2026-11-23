@@ -139,13 +139,52 @@ Apple M1, 16 GB, APPLE SSD AP0256Q, APFS, macOS 26.6.2. 1 KiB appends to one fil
 
 A durable write per record is 118× slower than plain fsync on this Mac, against 13× for grouping on the Linux VM. Grouping every 100 ms makes durable writes 1,370× faster and keeps 88% of the plain-fsync grouped speed. Group commit stays the default; a caller that waits for durability waits up to about 100 ms plus one 13–26 ms flush.
 
+## Phase 3: a modern embedding model, compiled recall (2026-11-23)
+
+Apple M1, 16 GB, APFS, macOS 26.6.2. Model `BAAI/bge-small-en-v1.5` (384 dims, float16 on disk). Raw numbers in `bench/results/recall_2026-11-23.json` and `bench/results/locomo_2026-11-23.json`.
+
+**Real sentences** (`bench/.venv/bin/python bench/run.py recall`): 220,910 unique sentences of 4+ words from the same NLTK corpora, 500 queries made by dropping half the words of a stored sentence. Bulk load by k-means took 31 s into 432 folders. Meaning-only ranking, warm page cache:
+
+| Folders read | Recall@10 | Source sentence in top 10 | Typical | Slowest 1% |
+| --- | --- | --- | --- | --- |
+| 1 | 40% | 38% | 1.4 ms | 2.9 ms |
+| 3 | 60% | 53% | 2.1 ms | 3.8 ms |
+| 6 | 74% | 62% | 3.3 ms | 5.8 ms |
+| 12 | 84% | 69% | 5.6 ms | 8.5 ms |
+| 16 | 87% | 72% | 7.0 ms | 11.6 ms |
+| 20 | 89% | 74% | 8.4 ms | 12.9 ms |
+| **24 (new default)** | **91%** | 76% | **10.2 ms** | 14.5 ms |
+| 32 | 94% | 77% | 12.9 ms | 17.5 ms |
+
+Exact search finds the source sentence 85% of the time (word vectors: 80%).
+
+- **12 folders no longer reach 90%.** Word vectors did (91%); bge-small spreads its vectors more evenly, so the true neighbours sit in more folders. Training k-means on all the data instead of a sample added only about 1 point (simulated in numpy, which matched the store within 0.4 points). The default probe is now 24 (SPEC #42).
+- **Compiled recall is fast enough to read twice as many folders:** 24 folders take 10 ms against Python's 19 ms for 12.
+- **Pointers:** margin 0.01 gave pointers to 31% of memories (16% with word vectors). Simulated at equal recall they are worth about 4 extra folders, roughly what the extra records cost to read. Kept for now (SPEC #44).
+
+**LoCoMo evidence retrieval** (`bench/.venv/bin/python bench/run.py locomo`): one store per conversation, 1,532 questions (category 5 and questions without valid evidence left out), each turn stored as `speaker: text`, questions embedded with the bge query prefix. Share of answer turns in the top 10:
+
+| meaning\_weight | 0 (BM25 only) | 0.2 | 0.4 | 0.5 | 0.6 | **0.7** | 0.8 | 0.9 | 1 (meaning only) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Found | 52.2% | 57.6% | 60.9% | 61.7% | 62.2% | **62.0%** | 62.3% | 59.9% | 58.8% |
+
+| Question type | BM25 only | Meaning only | Fused (0.8) |
+| --- | --- | --- | --- |
+| Multi-hop | 21% | 38% | 40% |
+| Temporal | 63% | 68% | 72% |
+| Open-domain | 27% | 35% | 39% |
+| Single-hop | 61% | 65% | 69% |
+
+- **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
+- **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
 2. **Cold recall on APFS** with `sudo purge`, vs warm.
-3. **A modern embedding model** (from Hugging Face): recall@10, LoCoMo retrieval, re-set `meaning_weight`, decide on pointers.
+3. ~~**A modern embedding model**~~: done with bge-small, see "Phase 3". Pointers still undecided.
 4. **LongMemEval** S and M, and **LoCoMo answer accuracy**, with an LLM answering.
-5. **Compiled recall speed** vs Python's 19 ms.
+5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. **Split on arrival** vs k-means up front.
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
 8. **Guests:** inbox draining under load; the owner's recall latency with 4 guests writing.

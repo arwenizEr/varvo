@@ -1,0 +1,16 @@
+# Benchmarks
+
+`fsync` runs with the system Python. The retrieval benchmarks need a virtual env with the Python binding:
+
+```bash
+brew install uv
+uv venv --python 3.12 bench/.venv
+VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk
+(cd crates/silt-py && VIRTUAL_ENV=../../bench/.venv ../../bench/.venv/bin/maturin develop --release)
+
+python3 bench/run.py fsync 5
+bench/.venv/bin/python bench/run.py recall          # add --cold after `sudo -v` to also measure a cold page cache
+bench/.venv/bin/python bench/run.py locomo
+```
+
+Corpora, the LoCoMo file, embeddings and stores are cached in `bench/data/` (not committed). Results go to `bench/results/<name>_<date>.json` with the machine they ran on.

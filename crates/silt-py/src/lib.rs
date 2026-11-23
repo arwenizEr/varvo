@@ -1,1 +1,90 @@
-//! Python bindings for Silt. Filled in during Phase 3 (docs/PLAN.md).
+//! Python bindings for Silt: just enough for the benchmarks (docs/PLAN.md, Phase 3).
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
+use silt_core::format::{new_id, Id};
+use silt_core::{Manifest, NewMemory, RecallOpts};
+use std::path::PathBuf;
+
+fn err(e: silt_core::Error) -> PyErr {
+    PyRuntimeError::new_err(e.to_string())
+}
+
+fn hex(id: &Id) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0 }
+}
+
+#[pyclass(name = "Store")]
+struct PyStore {
+    inner: Option<silt_core::Store>,
+}
+
+impl PyStore {
+    fn store(&mut self) -> PyResult<&mut silt_core::Store> {
+        self.inner.as_mut().ok_or_else(|| PyRuntimeError::new_err("store is closed"))
+    }
+}
+
+#[pymethods]
+impl PyStore {
+    #[staticmethod]
+    #[pyo3(signature = (path, model_id, dims, target_records=None))]
+    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>) -> PyResult<Self> {
+        let mut m = Manifest::new(model_id, dims, new_id(), silt_core::store::now_micros());
+        if let Some(t) = target_records {
+            m.clusters.target_records = t;
+        }
+        Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?) })
+    }
+
+    #[staticmethod]
+    fn open(path: PathBuf) -> PyResult<Self> {
+        Ok(PyStore { inner: Some(silt_core::Store::open(&path).map_err(err)?) })
+    }
+
+    /// Returns the new memory's id (hex). Durable after `flush`.
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{}"))]
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
+        self.store()?.write(&memory(text, embedding, trust, source_kind, provenance)).map(|id| hex(&id)).map_err(err)
+    }
+
+    #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{}"))]
+    fn write_many(&mut self, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
+        if texts.len() != embeddings.len() {
+            return Err(PyRuntimeError::new_err("texts and embeddings differ in length"));
+        }
+        let ms: Vec<NewMemory> = texts.into_iter().zip(embeddings).map(|(t, e)| memory(t, e, trust, source_kind, provenance)).collect();
+        Ok(self.store()?.write_many(&ms).map_err(err)?.iter().map(hex).collect())
+    }
+
+    /// Returns (id, text, score, similarity, trust) per hit, best first.
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None))]
+    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<(String, String, f64, f32, u8)>> {
+        let hits = self.store()?.recall(text, &embedding, RecallOpts { k, probe, meaning_weight }).map_err(err)?;
+        Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust)).collect())
+    }
+
+    fn flush(&mut self) -> PyResult<()> {
+        self.store()?.flush().map_err(err)
+    }
+
+    fn close(&mut self) -> PyResult<()> {
+        match self.inner.take() {
+            Some(s) => s.close().map_err(err),
+            None => Ok(()),
+        }
+    }
+
+    fn cluster_count(&mut self) -> PyResult<usize> {
+        Ok(self.store()?.clusters().count())
+    }
+}
+
+#[pymodule]
+fn silt_memory(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyStore>()
+}
