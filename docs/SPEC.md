@@ -414,7 +414,7 @@ Recovery is run by the owner. When it finishes, the owner drains every inbox fro
 
 ## Strength model
 
-Strength is ACT-R base-level activation, computed from the header alone with Petrov's hybrid approximation. In our check it stayed within 0.03 of the exact value.
+Strength is ACT-R base-level activation, computed from the header alone with Petrov's hybrid approximation. When the older uses are evenly spread it stays within 0.03 of the exact value; with randomly placed uses its bias stays under 0.02 and its typical error is about 0.035 (see Accuracy check).
 
 **Exact form.** For a memory accessed n times, where tⱼ is the time since the j-th access (in seconds on the agent clock) and d is the decay (0.5):
 
@@ -440,7 +440,7 @@ Here tₙ is the time since the first access. When n ≤ 3 the second term is ze
 
 Then last\_wall\_time is set to w. A short pause counts fully; a long idle gap counts as at most `idle_cap_seconds` (30 minutes by default). An agent left unused for 3 months comes back with its memories as they were. The clock never runs backward: if the wall clock jumps back, the step counts as zero.
 
-**Accuracy check** (random access times over 90 days, d = 0.5): exact vs approximate was −5.810 vs −5.783 at 5 accesses, −3.781 vs −3.778 at 20, and −2.665 vs −2.647 at 100.
+**Accuracy check** (2,000 trials each, uses over up to 90 days, d = 0.5). Evenly spread uses: mean error 0.019 at 5 uses, 0.022 at 20, 0.012 at 100. Uniformly random uses: mean signed error +0.016, +0.014, +0.004 (bias), mean absolute error 0.017, 0.037, 0.034, worst single case about 0.17. An error of 0.035 in strength is the same as misjudging a memory's age by about 7%.
 
 **What the default thresholds mean.** For a memory used once, B = −d · ln(t):
 
@@ -780,3 +780,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | --- | --- | --- |
 | 55 | The importance boost, recall's strength weights and the compaction threshold were marked provisional but had no `MANIFEST` field, so they could only be constants in code | `strength.importance_boost`, `recall.strength_weight`, `recall.strength_offset`, `segments.compact_below`; a store without them uses the defaults |
 | 56 | The strength formula did not say whether creation counts as a use; a never-accessed memory would have no presentations and strength −∞ | Creation is the first use, at first\_seen |
+| 57 | The strength approximation was said to stay within 0.03 of the exact form, from a few single checks | Measured over 2,000 trials: within 0.03 when uses are evenly spread; with random uses the bias is under 0.02 but the typical error is about 0.035 |
