@@ -94,7 +94,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 
 `clock.silt` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`, file\_crc `u32` of every byte before it. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
 
-`locator.silt` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster indexes and the archive.
+`locator.silt` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster segments and the archive.
 
 **Naming rules:**
 
@@ -153,7 +153,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
-  "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5 },
+  "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5, "exact_term_clusters": 8 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
@@ -179,6 +179,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.decay` | ACT-R decay *d* | 0.5 |
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
+| `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
@@ -274,7 +275,7 @@ The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0
 | `0x0003` | provenance | UTF-8 JSON: origin URI, tool name, session id, author |
 | `0x0004` | links | List of 16-byte memory ids this memory is associated with |
 | `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
-| `0x0006` | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name and its arguments, written in a fixed order |
+| `0x0006` | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
 | `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
 | `0x4002` | attributes | UTF-8 JSON, free-form application data |
 
@@ -348,9 +349,9 @@ Common header, model\_hash `u64`, dims `u16`, encoding `u8`, count `u32`, then p
 
 ### Focus (`.silt`, file\_type 4)
 
-Common header, count `u32`, then per entry: memory\_id (16), added\_at `i64`, pinned\_until `i64` (zero = until removed). It lists only ids; contents come from the segments.
+Common header, count `u32`, then per entry: memory\_id (16), added\_at `i64` (agent clock), pinned\_until `i64` (agent clock; the entry is never evicted before it; zero = not pinned), then a file\_crc `u32` of every byte before it. It lists only ids; contents come from the segments.
 
-Focus holds at most `focus.max_entries` memories (64 by default, *provisional*). When it is full, the entry with the lowest strength that is not pinned is removed. On open, every `pinned`-class memory found in the indexes is added back, so losing the focus file never loses pinned memories.
+Focus holds at most `focus.max_entries` memories (64 by default, *provisional*). Recall adds each returned memory, or refreshes its added\_at. When it is full, the entry with the lowest strength that is not pinned is removed. On open, every `pinned`-class memory found in the indexes is added back, so losing the focus file never loses pinned memories.
 
 ### Archive (`.silt`, file\_type 6)
 
@@ -358,16 +359,16 @@ Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, cr
 
 ### Locator (`.silt`, file\_type 8)
 
-One per store. It is kept in RAM while the store is open, caught up from the cluster indexes on open, and written by atomic replace during sleep and on clean close. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
+One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
 
-Common header, then four sections. Each is a count `u32` followed by sorted entries:
+Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, segment\_no `u32`, offset `u64`; the archive's covered point: archive file number `u32`, offset `u64`; then four sections, each a count `u32` followed by sorted entries; and last a file\_crc `u32` of every byte before it.
 
 | Section | Entry | Used for |
 | --- | --- | --- |
-| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), then its archived versions: version\_id (16), archive file number `u32`, offset `u64` | Delete, `links`, `sources`, pointers, recall detail |
-| Terms | term text, then the cluster numbers that hold it | Exact-word search across the store |
+| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64` | Delete, `links`, `sources`, pointers, recall detail |
+| Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. A cluster may have lost the term since; a reader checks that cluster's index | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
-| Sessions | session\_no `u64`, then its memory ids in write order | Replaying an episode in order |
+| Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order | Replaying an episode in order |
 
 ## Journal and crash recovery
 
@@ -486,7 +487,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 ### Recall
 
 1. Embed the cue.
-2. Pick the `probe` clusters with the nearest centroids. If the cue holds exact terms such as names, numbers or codes, add the clusters the locator lists for those terms.
+2. Pick the `probe` clusters with the nearest centroids. A cue term held by at most `recall.exact_term_clusters` clusters is rare (a name, a number, a code): add the clusters the locator lists for it.
 3. Read those clusters, one sequential read each, in parallel. Skip deleted, expired and replaced versions.
 4. For each pointer record that matches, read the memory once from its home cluster.
 5. Score each memory: score = similarity + `strength_weight` × σ(Bₑ + `strength_offset`), by default 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
@@ -795,3 +796,9 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 64 | Merging at level 3 named no similarity for "group by similarity", no rule for who is a candidate, and no way to make the merged text | `sleep.merge_similarity`; candidates are gists below the third threshold; the helper merges the texts and every member's keep strings survive |
 | 65 | Compaction only looked at sealed segments, but a cluster of about 500 memories rarely fills an 8 MiB segment, so faded and merged versions left their old copies in the open segment forever: over a simulated year, decay made the store larger | An open segment of at least `compact_open_bytes` is a compaction candidate too |
 | 66 | The archive kept whole records, embeddings included, for every fade, merge and rewrite. Over a simulated year that was about 2 KB per memory, most of what decay added to disk, though archived versions are never searched by meaning | Archived version records are stored without their embedding |
+| 67 | The locator's sections had no byte layout and no checksum | Laid out field by field; ends with a CRC32C of the file |
+| 68 | "Caught up from the cluster indexes on open" could not work: session numbers and cache keys are not in the indexes, so a crash after the last save lost them | The file records how far it covered each cluster and the archive, and is caught up from the records after those points; rebuilding reads the segments |
+| 69 | Recall detail "at a level" needed each archived version's level, which the locator did not hold | Archived entries carry the level |
+| 70 | "Exact terms such as names, numbers or codes" had no rule | A cue term held by at most `recall.exact_term_clusters` clusters counts as exact |
+| 71 | Focus said pinned\_until zero means "until removed", and that unpinned entries are evicted, so every entry looked pinned; the focus file had no checksum | Zero means not pinned; the file ends with a CRC32C; recall adds returned memories |
+| 72 | The cache key's "fixed order" did not say how the tool name and arguments are joined | Tool name, one zero byte, then the arguments as the caller writes them |

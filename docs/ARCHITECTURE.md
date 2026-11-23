@@ -15,7 +15,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  │      │                                                                   │
  │  Embedder (yours)            Helper models (yours: Gister, Judge)        │
  │      │                                                                   │
- │  Router ── centroids in RAM                                              │
+ │  Router ── centroids in RAM ── locator (ids, words, cache keys, sessions)│
  │      │                                                                   │
  │  Shard writers (one thread per shard of clusters)                        │
  │      │   append records, group commit, access records                    │
@@ -26,7 +26,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  └──────────────────────────────────────────────────────────────────────────┘
                  │
                  ▼
-   <store>/  MANIFEST(.bak)  centroids.silt  clock.silt  LOCK
+   <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  LOCK
              clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt
              journal/  archive/  tmp/
 ```
@@ -102,7 +102,9 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 If compaction or a split retired a segment or cluster after the copy, the reader copies the index again, or skips a cluster that no longer exists.
 
-*(not built yet)* Exact terms adding clusters through a store-wide locator; `focus`; prefetch hints for the next clusters.
+A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. Returned memories go into focus.
+
+*(not built yet)* Prefetch hints for the next clusters.
 
 ### 7. Journal and archive
 
@@ -114,13 +116,20 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 - One store-wide lock covers the journal and the archive for the length of a transaction.
 - The archive holds zstd blocks of records as they were in their segment, versions without their embedding: archived versions are only fetched by id, never by meaning. A journal file is replaced once it is fully applied and larger than `seal_bytes`.
 
-### 8. Strength and clock
+### 8. Locator and focus
+
+- The **locator** lives in RAM: each memory's home, pointer cluster and archived versions (with their level), each term's clusters, each cache key's memory, each session's memories. Every append and every archive block updates it as it is written.
+- It is saved with the other caches, with how far it had read each cluster and the archive. On open it reads only what came after; if its file is lost it reads every segment and the archive.
+- It powers `current`, `recall_detail`, `cache_get`, `replay` and exact terms in recall.
+- **Focus** holds up to `focus.max_entries` memories; recall adds what it returns, and the weakest entry that is not pinned is dropped. Pinned-class memories are added back on open.
+
+### 9. Strength and clock
 
 - The **agent clock** moves only while the store is used: each use adds the wall gap, at most `idle_cap_seconds`. It never runs backward.
 - Strength is ACT-R base-level activation from the header alone (use count, creation time, three latest uses), with Petrov's approximation, plus `importance_boost` × importance. Creation counts as the first use.
 - Level thresholds (−5.1 / −5.9 / −6.6) give level 1 (trimmed), 2 (gist) and 3 (merged).
 
-### 9. Sleep
+### 10. Sleep
 
 `Store::sleep(gister)` runs these steps:
 
@@ -133,11 +142,11 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
    - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
    - repair pointers: memories indexed since the last sleep (or, after an open, all of them) get pointers computed; every existing pointer is checked against its home;
-   - write the indexes, centroids and clock.
+   - write the indexes, centroids, locator and focus.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
 
-### 10. Rewrite on surprise
+### 11. Rewrite on surprise
 
 Input: memory M and new information C.
 
@@ -145,7 +154,7 @@ Input: memory M and new information C.
 - Otherwise the `Judge` returns exactly one of consistent / adds / contradicts.
 - **The store, not the judge, applies trust.** Contradicts with C.trust ≥ M.trust → a new version through the journal, the old one archived. Lower trust → a conflict note. Adds → a note.
 
-### 11. Several programs: owner and guests (not built yet)
+### 12. Several programs: owner and guests (not built yet)
 
 The design: the first program to lock `<store>/OWNER` writes; others read directly and queue writes in their own inbox file, drained by the owner at every group commit. Today one program opens a store at a time (`<store>/LOCK`).
 

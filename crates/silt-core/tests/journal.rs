@@ -21,7 +21,7 @@ fn store(name: &str) -> (Store, PathBuf) {
 
 /// source_kind 0 user / 2 tool / 3 web; trust follows.
 fn mem(text: &str, e: [f32; 4], source_kind: u8, trust: u8) -> NewMemory {
-    NewMemory { text: text.into(), embedding: e.to_vec(), class: 0, source_kind, trust, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new() }
+    NewMemory { text: text.into(), embedding: e.to_vec(), class: 0, source_kind, trust, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None }
 }
 
 struct Says(Outcome, Cell<u32>);

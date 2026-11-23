@@ -1,0 +1,191 @@
+//! The locator and its lookups: recall detail, cache lookup, replay, exact terms, focus. The exit
+//! test: every lookup still works after the locator file is deleted, or left stale by a crash.
+
+use silt_core::format::*;
+use silt_core::lookups::cache_key;
+use silt_core::{Manifest, NewMemory, RecallOpts, Store, Truncate};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const D: u16 = 4;
+const HOUR: i64 = 3_600_000_000;
+const LONG: &str = "The user said they moved to Paris in March and now work at the museum near the river with two colleagues every weekday";
+
+fn scratch(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("silt-lookups-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    p
+}
+
+fn mem(text: &str, e: [f32; 4]) -> NewMemory {
+    NewMemory { text: text.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() }
+}
+
+fn write(s: &Store, m: NewMemory) -> Id {
+    let (id, p) = s.write(&m).unwrap();
+    p.wait().unwrap();
+    id
+}
+
+fn dir(i: usize) -> [f32; 4] {
+    let a = i as f32 * 0.37;
+    [a.cos(), a.sin(), (i % 5) as f32 * 0.3, (i % 7) as f32 * 0.2]
+}
+
+struct Fixture {
+    faded: Id,
+    session: Vec<Id>,
+    code: Id,
+}
+
+/// A store with a twice-faded memory, a cached tool result, a session, and a rare code word in a
+/// cluster far from its meaning.
+fn fixture(root: &Path) -> (Store, Fixture) {
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.merge_below, m.recall.strength_weight) = (16, 1, 0.0);
+    let s = Store::create(root, &m).unwrap();
+    let mut ms: Vec<NewMemory> = (0..120).map(|i| mem(&format!("ordinary note {i}"), dir(i))).collect();
+    ms[37].text = "the vault code is zx4471".into();
+    let ids = s.write_many(&ms).unwrap();
+    let faded = write(&s, NewMemory { keep: vec!["Paris".into()], ..mem(LONG, [0.0, 0.0, 1.0, 0.0]) });
+    write(&s, NewMemory { class: CLASS_CACHE, cache_key: Some(cache_key("weather", r#"{"city":"Paris"}"#)), ..mem("sunny, 21 C", [0.0, 1.0, 0.0, 0.0]) });
+    let session: Vec<Id> = ["first", "second", "third"].iter().map(|t| write(&s, NewMemory { session_no: 7, ..mem(t, dir(3)) })).collect();
+    s.advance_agent_clock(10 * HOUR);
+    s.sleep(&Truncate).unwrap(); // level 1
+    s.advance_agent_clock(40 * HOUR);
+    s.sleep(&Truncate).unwrap(); // level 2
+    (s, Fixture { faded, session, code: ids[37] })
+}
+
+fn check_lookups(s: &Store, f: &Fixture, why: &str) {
+    assert_eq!(s.current(f.faded).unwrap().unwrap().2.level, 2, "{why}");
+    let verbatim = s.recall_detail(f.faded, None).unwrap().unwrap_or_else(|| panic!("{why}: no detail"));
+    assert_eq!((verbatim.level, verbatim.body.text.as_deref()), (0, Some(LONG)), "{why}: most detailed");
+    assert_eq!(s.recall_detail(f.faded, Some(1)).unwrap().unwrap().level, 1, "{why}: at level 1");
+    assert!(s.recall_detail(f.faded, Some(2)).unwrap().is_none(), "{why}: level 2 is current, not archived");
+
+    let hit = s.cache_get("weather", r#"{"city":"Paris"}"#).unwrap().unwrap_or_else(|| panic!("{why}: cache miss"));
+    assert_eq!(hit.body.text.as_deref(), Some("sunny, 21 C"));
+    assert!(s.cache_get("weather", r#"{"city":"Berlin"}"#).unwrap().is_none(), "{why}");
+
+    let replay: Vec<String> = s.replay(7).unwrap().into_iter().map(|v| v.body.text.unwrap()).collect();
+    assert_eq!(replay, ["first", "second", "third"], "{why}: replay in write order");
+    assert_eq!(s.replay(7).unwrap().iter().map(|v| v.memory_id).collect::<Vec<_>>(), f.session);
+
+    // meaning points far away and only one cluster is read; the rare term finds it anyway
+    let hits = s.recall("what is the zx4471 code", &[0.0, 0.0, 0.0, 1.0], RecallOpts { k: 3, probe: Some(1), meaning_weight: Some(0.3) }).unwrap();
+    assert!(hits.iter().any(|h| h.memory_id == f.code), "{why}: exact term missed");
+}
+
+#[test]
+fn every_lookup_works_and_survives_a_lost_or_stale_locator() {
+    let root = scratch("exit");
+    let (s, f) = fixture(&root);
+    check_lookups(&s, &f, "live");
+    s.close().unwrap();
+
+    let s = Store::open(&root).unwrap();
+    check_lookups(&s, &f, "reopened");
+    drop(s);
+
+    fs::remove_file(root.join("locator.silt")).unwrap();
+    let s = Store::open(&root).unwrap();
+    check_lookups(&s, &f, "locator deleted");
+    assert!(root.join("locator.silt").exists(), "rebuilt and written back");
+    s.close().unwrap();
+
+    // a crash after the last save: newer records must be found by catching up
+    let s = Store::open(&root).unwrap();
+    let late = write(&s, NewMemory { session_no: 7, ..mem("fourth", dir(3)) });
+    write(&s, NewMemory { class: CLASS_CACHE, cache_key: Some(cache_key("weather", "{}")), ..mem("cloudy", [0.0, 1.0, 0.1, 0.0]) });
+    drop(s); // no close: locator.silt is stale
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.replay(7).unwrap().last().unwrap().memory_id, late, "caught up from the segments");
+    assert!(s.cache_get("weather", "{}").unwrap().is_some());
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn without_the_exact_term_rule_the_rare_word_is_missed() {
+    let root = scratch("no-exact");
+    let (s, f) = fixture(&root);
+    s.close().unwrap();
+    let mut m = Manifest::load(&root).unwrap();
+    m.recall.exact_term_clusters = 0;
+    m.save(&root).unwrap();
+    let s = Store::open(&root).unwrap();
+    let hits = s.recall("what is the zx4471 code", &[0.0, 0.0, 0.0, 1.0], RecallOpts { k: 3, probe: Some(1), meaning_weight: Some(0.3) }).unwrap();
+    assert!(hits.iter().all(|h| h.memory_id != f.code), "the test must need the rule");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn expired_cache_results_are_not_returned() {
+    let root = scratch("cache-ttl");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.cache.default_ttl_seconds = 1;
+    let s = Store::create(&root, &m).unwrap();
+    write(&s, NewMemory { class: CLASS_CACHE, cache_key: Some(cache_key("ls", "/")), ..mem("a b c", [1.0, 0.0, 0.0, 0.0]) });
+    assert!(s.cache_get("ls", "/").unwrap().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    assert!(s.cache_get("ls", "/").unwrap().is_none());
+    assert!(matches!(s.write(&NewMemory { cache_key: Some([1; 32]), ..mem("not a cache", [1.0, 0.0, 0.0, 0.0]) }), Err(silt_core::Error::BadInput(_))));
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn focus_keeps_the_strongest_and_the_pinned() {
+    let root = scratch("focus");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.focus.max_entries = 3;
+    let s = Store::create(&root, &m).unwrap();
+    let pinned_class = write(&s, NewMemory { class: CLASS_PINNED, ..mem("always", [0.0, 0.0, 0.0, 1.0]) });
+    for i in 0..6 {
+        write(&s, mem(&format!("m{i}"), dir(i)));
+    }
+    let r = |q: [f32; 4]| s.recall("", &q, RecallOpts { k: 1, probe: None, meaning_weight: Some(1.0) }).unwrap()[0].memory_id;
+    let first = r(dir(0));
+    s.focus_pin(first, i64::MAX);
+    for i in 1..6 {
+        r(dir(i));
+    }
+    let f = s.focus();
+    assert!(f.iter().any(|e| e.memory_id == first), "a pinned entry is never evicted");
+    assert!(f.len() <= 3, "at most max_entries: {}", f.len());
+    s.focus_remove(first);
+    assert!(s.focus().iter().all(|e| e.memory_id != first));
+    s.close().unwrap();
+    fs::remove_file(root.join("focus.silt")).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert!(s.focus().iter().any(|e| e.memory_id == pinned_class), "losing the focus file never loses pinned memories");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn locator_and_focus_files_round_trip_and_detect_damage() {
+    let root = scratch("files");
+    let (s, _) = fixture(&root);
+    let store_id = s.manifest().store_id();
+    s.close().unwrap();
+    let loc = fs::read(root.join("locator.silt")).unwrap();
+    let decoded = LocatorFile::decode(&loc, store_id).unwrap();
+    assert_eq!(decoded.encode(store_id), loc);
+    assert!(decoded.memories.values().any(|m| m.archived.len() == 2), "two archived versions of the faded memory");
+    let focus = fs::read(root.join("focus.silt")).unwrap();
+    assert_eq!(encode_focus(&decode_focus(&focus, store_id).unwrap(), store_id), focus);
+    for i in 0..loc.len() {
+        let mut d = loc.clone();
+        d[i] ^= 0x10;
+        assert!(LocatorFile::decode(&d, store_id).is_err(), "locator byte {i}");
+    }
+    for i in 0..focus.len() {
+        let mut d = focus.clone();
+        d[i] ^= 0x10;
+        assert!(decode_focus(&d, store_id).is_err(), "focus byte {i}");
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
