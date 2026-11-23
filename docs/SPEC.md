@@ -825,3 +825,10 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 84 | The locator's term list keeps words of deleted text | The purge rebuilds the locator from the segments and the archive |
 | 85 | A live guest's drained inbox cannot be deleted under it | It is deleted when the guest exits; until then it may hold the bytes |
 | 86 | An expired cache result's tombstone would make every sleep purge the whole store | Expiry is not a delete: only `delete` starts a purge; expired results leave with normal compaction |
+| 87 | Where the new model's vectors come from was not said, nor what happens to guests' queued writes | The caller passes the new model as a function. v0.1 runs the change in the foreground, and refuses while a guest is open, since its queued writes carry the old model |
+| 88 | No journal entry could move a folder, and a plain rename is not safe to redo | SWITCH\_CLUSTERS (kind 11, no payload): `clusters/` moves to `clusters.old/`, `clusters.next/` to `clusters/`, then `clusters.old/` is removed; while `clusters.next/` exists the switch is unfinished, and `clusters.old/` says whether the first move happened |
+| 89 | Replaced versions not yet archived lived only in the old clusters, so the switch would lose them | The switch transaction archives them first |
+| 90 | A deleted memory not yet purged would be copied into the new clusters | The change purges first |
+| 91 | The locator and centroids name the old clusters; `MANIFEST.bak` keeps the old model | The switch retires the locator and centroids, which the next open rebuilds, and replaces `MANIFEST.bak` too |
+| 92 | Step 5's abandon had no trigger after a crash | Every open, after recovery, abandons a change that did not commit |
+| 93 | The model hash comes from the model id alone, so a new model under the same id would look like the old one | A change needs a new model id |
