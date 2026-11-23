@@ -298,7 +298,19 @@ records\_bytes is the length from offset 64 to the start of the footer, and reco
 
 ### Index (`.silt`, file\_type 2)
 
-One per cluster. Header: common header, cluster\_no `u32`, entry\_count `u32`, then one `covered_through` pair (segment\_no `u32`, offset `u64`) saying how far the segments were read. A reader catches up by scanning only the bytes after that point.
+One per cluster. A reader catches up by scanning only the segment bytes after `covered_through`.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 40 | Common header |
+| 40 | 4 | cluster\_no |
+| 44 | 4 | entry\_count |
+| 48 | 4 | covered\_through segment\_no (zero if the cluster has no segment) |
+| 52 | 4 | term\_count |
+| 56 | 8 | covered\_through offset: the end of the last record read in that segment |
+| 64 | 80 × entry\_count | Entries |
+| … | … | Keyword section |
+| end | 4 | file\_crc: CRC32C of every byte before it |
 
 Entries are sorted by memory\_id, 80 bytes each:
 
@@ -317,13 +329,15 @@ Entries are sorted by memory\_id, 80 bytes each:
 | 71 | 1 | flags: bit 0 deleted, bit 1 pointer (the memory's home is another cluster), bits 2–3 importance |
 | 72 | 8 | expires\_at |
 
-A keyword section MUST follow: for each term, the term text and the list of memory ids holding it.
+A keyword section MUST follow: for each term, sorted by its bytes: term length `u32`, the UTF-8 term, id count `u32`, then the sorted memory ids holding it. Only live memories whose home is this cluster have terms.
+
+How records build the entries, in segment order: a version sets the entry from its header, but keeps the entry's access state (count and times) if that count is higher than the header's; an access adds one to the count and its time to last\_access; a tombstone sets the deleted flag; a pointer makes a pointer entry whose segment and offset are the pointer record's; notes change nothing.
 
 Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters.
 
 ### Centroids (`.silt`, file\_type 3)
 
-Common header, model\_hash `u64`, dims `u16`, encoding `u8`, count `u32`, then per cluster: cluster\_no `u32`, live\_records `u32`, centroid vector. At 1,024 float16 dimensions this is about 2 KB per cluster, so 10,000 clusters fit in about 20 MB of RAM.
+Common header, model\_hash `u64`, dims `u16`, encoding `u8`, count `u32`, then per cluster: cluster\_no `u32`, live\_records `u32`, centroid vector, and last a file\_crc `u32` of every byte before it. A centroid is the mean embedding of the cluster's live memories; a cluster with none has a zero vector. At 1,024 float16 dimensions this is about 2 KB per cluster, so 10,000 clusters fit in about 20 MB of RAM.
 
 ### Focus (`.silt`, file\_type 4)
 
@@ -721,3 +735,5 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 37 | `keep` and `keywords` hold lists of strings with no encoding given; field order and duplicate tags were undefined | Each string is `u32` length + UTF-8; tags are written in increasing order; a duplicate makes the record unreadable |
 | 38 | The torn-write rule did not say whether a record whose padding was cut counts, and would truncate a checksum-valid record that only had a bad field, losing it silently | A record counts only with its padding present; a checksum-valid but invalid record makes the reader refuse the segment |
 | 39 | Seal footer's records\_bytes was not defined | It is the length from offset 64 to the footer, and must equal file length − 96 |
+| 40 | The index and centroids files had no checksum, and the index's keyword section had no byte layout | Both end with a CRC32C of the whole file; the keyword section is laid out byte by byte; the index header is reordered so the u64 is 8-byte aligned |
+| 41 | How access records and new versions combine into an index entry was undefined, so a rewrite that copied the access state into its header would count it twice | A version keeps the entry's access state if the entry's count is higher; otherwise its header replaces it |
