@@ -58,6 +58,8 @@ pub struct SleepReport {
     pub compacted: usize,
     pub pointers_added: usize,
     pub pointers_retired: usize,
+    /// Deleted memories (and what was made from them) whose content was removed from every file.
+    pub purged: usize,
 }
 
 const CLASS_NORMAL: u8 = 0;
@@ -99,7 +101,7 @@ impl Store {
         }
         report.faded = self.apply_fades(&fades)?; // before merge planning, so new gists can merge now
         let plans = self.plan_merges(agent, gister)?;
-        (report.merged, report.compacted, report.pointers_added, report.pointers_retired) = self.maintain(&plans)?;
+        (report.merged, report.compacted, report.pointers_added, report.pointers_retired, report.purged) = self.maintain(&plans)?;
         Ok(report)
     }
 

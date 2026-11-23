@@ -197,9 +197,24 @@ impl Judge for MyJudge {
 let action = store.rewrite_on_surprise(id, &NewMemory { text: "Meeting moved to Friday".into(), ..new_info }, &MyJudge)?;
 ```
 
+### `store.delete(id) -> Result<()>`
+
+Deletes a memory for real. From the moment it returns, recall, `current`, `recall_detail`, `cache_get` and `replay` never show it. The next `sleep` removes every copy of its content from the store's files:
+- old versions in the archive and in the journal;
+- notes on it;
+- any memory made from it, such as a merge that included it.
+
+`NotFound` if there is no such live memory. A guest can delete too: the owner applies it, and the owner's next sleep purges it.
+
+```rust
+store.delete(id)?;
+let report = store.sleep(&silt_core::Truncate)?;
+assert!(report.purged >= 1);
+```
+
 ### `store.sleep(&gister) -> Result<SleepReport>`
 
-Runs housekeeping (see [Concepts](concepts.md#sleep)). `SleepReport` counts `faded`, `merged`, `expired`, `compacted`, `pointers_added` and `pointers_retired`.
+Runs housekeeping (see [Concepts](concepts.md#sleep)). `SleepReport` counts `faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired` and `purged` (deleted memories, and memories made from them, removed from every file).
 
 ```rust
 let report = store.sleep(&silt_core::Truncate)?;
@@ -307,7 +322,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Closed` | The store was closed, or a writer thread stopped, before the operation finished | Reopen the store |
 | `BadInput(msg)` | Wrong embedding dimensions, or a class, trust, source kind or importance out of range | Fix the input |
 | `Trust(msg)` | A trust rule refused the write | Lower the trust, add provenance, or drop pinned or importance |
-| `NotFound` | `rewrite_on_surprise` on a memory that does not exist | Check the id |
+| `NotFound` | `rewrite_on_surprise` or `delete` on a memory that does not exist | Check the id |
 | `Stale` | A rewrite named a version that is no longer current | Rare; the store turns it into a note |
 | `NeedsRecovery` | A change failed halfway; writes are refused | Close and reopen the store; recovery finishes it |
 | `TooLarge` | A record is over `max_record_bytes` | Split the content into several memories |
@@ -324,7 +339,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}')` | Writes one memory; returns its id (hex). Durable after `flush()` |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust)` tuples, best first |
-| `store.sleep()` | One housekeeping pass with the built-in `Truncate` helper; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`) |
+| `store.sleep()` | One housekeeping pass with the built-in `Truncate` helper; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
+| `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |

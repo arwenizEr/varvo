@@ -55,7 +55,8 @@ fn state(s: &Store, ids: &[Id]) -> State {
 }
 
 /// 20 memories buried under access records, with notes, a conflict note, a rewrite and a delete.
-fn busy_store(root: &Path) -> (Store, Vec<Id>) {
+/// `delete`: also delete one memory, which makes the next sleep purge (and retire the journal).
+fn busy_store(root: &Path, delete: bool) -> (Store, Vec<Id>) {
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
     m.segments.seal_bytes = 4096;
     let s = Store::create(root, &m).unwrap();
@@ -72,14 +73,16 @@ fn busy_store(root: &Path) -> (Store, Vec<Id>) {
     assert_eq!(s.rewrite_on_surprise(ids[0], &mem("adds a detail", dir(7), 0, 3), &Says(Outcome::Adds)).unwrap(), Action::Noted);
     assert_eq!(s.rewrite_on_surprise(ids[1], &mem("web disagrees", dir(8), 3, 0), &Says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
     assert!(matches!(s.rewrite_on_surprise(ids[2], &mem("memory 2, corrected", dir(9), 0, 3), &Says(Outcome::Contradicts)).unwrap(), Action::Rewritten { .. }));
-    s.append(1, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: ids[3], time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
+    if delete {
+        s.append(1, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: ids[3], time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
+    }
     (s, ids)
 }
 
 #[test]
 fn compaction_keeps_texts_access_counts_notes_and_deletions() {
     let root = scratch("compact");
-    let (s, ids) = busy_store(&root);
+    let (s, ids) = busy_store(&root, true);
     let before = state(&s, &ids);
     let segments = s.clusters()[0].segments.len();
     assert!(segments > 4, "test must seal several segments");
@@ -109,7 +112,7 @@ fn compaction_keeps_texts_access_counts_notes_and_deletions() {
 #[test]
 fn recall_keeps_working_while_sleep_compacts() {
     let root = scratch("compact-recall");
-    let (s, _) = busy_store(&root);
+    let (s, _) = busy_store(&root, true);
     std::thread::scope(|sc| {
         let h = sc.spawn(|| s.sleep(&Truncate).unwrap());
         for _ in 0..200 {
@@ -138,7 +141,7 @@ fn copy_dir(from: &Path, to: &Path) {
 #[test]
 fn a_crash_anywhere_in_compaction_loses_nothing() {
     let before_dir = scratch("compact-crash-before");
-    let (s, ids) = busy_store(&before_dir);
+    let (s, ids) = busy_store(&before_dir, false);
     let before = state(&s, &ids);
     s.close().unwrap();
     let after = scratch("compact-crash-after");
@@ -219,7 +222,7 @@ fn pointers_are_added_retired_and_added_back() {
 #[test]
 fn concurrent_sleeps_do_not_deadlock() {
     let root = scratch("concurrent-sleep");
-    let s = std::sync::Arc::new(busy_store(&root).0);
+    let s = std::sync::Arc::new(busy_store(&root, true).0);
     let (done, wait) = std::sync::mpsc::channel();
     // detached threads, so a deadlock fails the test instead of hanging it
     for _ in 0..4 {

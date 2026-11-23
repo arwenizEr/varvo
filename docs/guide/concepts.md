@@ -69,9 +69,22 @@ Every memory has a **strength** computed from how often and how recently it was 
 3. **merges** very old gists that are similar and equally trusted into one memory. Each member keeps an empty version that links to it, and recall returns the merged memory instead;
 4. **splits** clusters that grew too big, and **merges** clusters that became too small;
 5. **compacts** files that are mostly old records;
-6. **repairs pointers**.
+6. **repairs pointers**;
+7. **purges deleted memories**, first of all (see below).
 
 Every replaced version goes to the archive first, compressed and without its embedding: fading and merging never lose anything silently. Shortening and merging use a **helper** you can plug in (the `Gister` trait). The built-in one, `Truncate`, keeps the opening words.
+
+## Delete
+
+`delete` is the only thing that removes content for real. The memory is hidden at once. The next sleep then removes its text from every file:
+- the segments, by compacting each one that holds it;
+- the archive, by rewriting it;
+- the journal, by deleting its files;
+- the locator, by rebuilding it.
+
+Any memory made from it, such as a merge it was part of, is deleted too. A test deletes a memory with an old version, a note and a merge, then checks that its text is in no file of the store, compressed or not.
+
+One exception: if a guest wrote the memory, its inbox file still holds the text until that guest exits.
 
 ## New information about a memory
 

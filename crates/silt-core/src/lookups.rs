@@ -43,7 +43,9 @@ impl Store {
 
     /// `recall_detail` without counting a use.
     pub(crate) fn archived_version(&self, id: Id, level: Option<u8>) -> Result<Option<VersionRecord>> {
-        self.inner.refresh()?;
+        if self.current(id)?.is_none() {
+            return Ok(None); // deleted: hidden at once, before sleep removes it
+        }
         let archived = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.archived.clone()).unwrap_or_default();
         // newest first, so the first match (or the first lowest level) is the newest
         let pick = match level {

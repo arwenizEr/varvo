@@ -14,6 +14,14 @@ fn hex(id: &Id) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+fn parse_hex(s: &str) -> Option<Id> {
+    let mut id = [0u8; 16];
+    for (i, b) in id.iter_mut().enumerate() {
+        *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    (s.len() == 32).then_some(id)
+}
+
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
     NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None }
 }
@@ -94,7 +102,13 @@ impl PyStore {
     /// One sleep pass with the built-in truncating helper. Returns what it did.
     fn sleep(&mut self) -> PyResult<std::collections::HashMap<&'static str, usize>> {
         let r = self.store()?.sleep(&silt_core::Truncate).map_err(err)?;
-        Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired)].into())
+        Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired), ("purged", r.purged)].into())
+    }
+
+    /// Deletes a memory by its hex id; the next `sleep` removes its content from every file.
+    fn delete(&mut self, memory_id: &str) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.delete(id).map_err(err)
     }
 
     fn flush(&mut self) -> PyResult<()> {
