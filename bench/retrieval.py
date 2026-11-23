@@ -108,12 +108,16 @@ def recall(*flags):
     for probe in [1, 3, 6, 12, 16, 20, 24, 28, 32]:
         run(probe)  # warm the page cache
         rows[probe] = {"warm": run(probe)}
-        if "--cold" in flags:
-            store.close()
-            subprocess.run(["sudo", "-n", "purge"], check=True)
-            store = silt_memory.Store.open(str(DATA / "stores" / "recall"))
-            rows[probe]["cold"] = run(probe)
-        print(probe, rows[probe])
+        if "--cold" in flags and probe in (12, 24):
+            # Empty the page cache before every query; the open store keeps its indexes in RAM, as an agent would.
+            times = []
+            for qi in range(30):
+                subprocess.run(["sudo", "-n", "purge"], check=True)
+                t = time.perf_counter()
+                store.recall("", qemb[qi].tolist(), k=10, probe=probe, meaning_weight=1.0)
+                times.append(time.perf_counter() - t)
+            rows[probe]["cold"] = {"queries": len(times), **ms(times)}
+        print(probe, rows[probe], flush=True)
     exact_source = float(np.mean([int(picks[i]) in set(exact[i].tolist()) for i in range(len(queries))]))
     clusters = store.cluster_count()
     store.close()
