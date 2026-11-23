@@ -1484,8 +1484,13 @@ impl Store {
             Some(lock) => Store::open_owner(root, lock),
             None => {
                 let (manifest, ctx) = load_manifest(root)?;
-                let (clusters, locator, focus, clock, _) = load(root, &manifest, &ctx, false)?;
                 let guest = crate::guest::Guest::create(root, ctx.store_id)?;
+                // the inbox exists before this check, so a model change either sees it or we see the change
+                if Manifest::load(root).map_err(Error::Manifest)?.embedding.next.is_some() {
+                    guest.remove(root);
+                    return Err(Error::Locked);
+                }
+                let (clusters, locator, focus, clock, _) = load(root, &manifest, &ctx, false)?;
                 let inner = Arc::new(Inner {
                     root: root.to_owned(),
                     next_cluster_no: Mutex::new(0),

@@ -190,3 +190,26 @@ fn copy_dir(from: &Path, to: &Path) {
         }
     }
 }
+
+#[test]
+fn guests_cannot_join_during_a_change_and_a_failed_change_lets_them_back() {
+    let root = scratch("race");
+    fixture(&root);
+    let s = Store::open(&root).unwrap();
+    // what a change in progress looks like on disk
+    let mut m = Manifest::load(&root).unwrap();
+    let mut next = m.embedding.clone();
+    next.model_id = "new-model".into();
+    m.embedding.next = Some(Box::new(next));
+    m.save(&root).unwrap();
+    assert!(matches!(Store::join(&root), Err(silt_core::Error::Locked)));
+    assert_eq!(fs::read_dir(root.join("inbox")).unwrap().count(), 0, "the refused guest left no inbox");
+    // a model that gives the wrong length fails the change; the store stays on the old model
+    assert!(matches!(s.change_model("new-model", NEW, &|t| model(t, OLD)), Err(silt_core::Error::BadInput(_))));
+    assert!(Manifest::load(&root).unwrap().embedding.next.is_none(), "abandoned at once");
+    let g = Store::join(&root).unwrap();
+    assert!(g.is_owner(), "the failed change consumed the owner, so this one owns it");
+    assert_eq!(g.manifest().embedding.model_id, "old-model");
+    drop(g);
+    fs::remove_dir_all(&root).unwrap();
+}
