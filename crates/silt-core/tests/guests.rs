@@ -137,6 +137,26 @@ fn a_guest_sees_its_own_writes_at_once_and_others_after_the_drain() {
 }
 
 #[test]
+fn a_damaged_mark_holds_back_only_its_own_inbox() {
+    let root = scratch("badmark");
+    create(&root);
+    let owner = Store::open(&root).unwrap();
+    let (a, b) = (Store::join(&root).unwrap(), Store::join(&root).unwrap());
+    let (ia, p) = a.write(&mem("first guest", 1)).unwrap();
+    p.wait().unwrap();
+    let find = || fs::read_dir(root.join("inbox")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "mark"));
+    // the mark is replaced a moment after the records are visible
+    wait_until("the first drain", || owner.current(ia).unwrap().is_some() && find().is_some());
+    let mark = find().unwrap();
+    fs::write(&mark, [0xff; 12]).unwrap();
+    let (ib, p) = b.write(&mem("second guest", 2)).unwrap();
+    p.wait().unwrap();
+    wait_until("the other inbox drained", || owner.current(ib).unwrap().is_some());
+    drop((a, b, owner));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_guest_takes_over_when_the_owner_exits() {
     let root = scratch("takeover");
     create(&root);

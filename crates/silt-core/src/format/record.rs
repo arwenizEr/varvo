@@ -47,7 +47,12 @@ impl Embedding {
 
     pub fn to_f32(&self) -> Vec<f32> {
         match self {
-            Embedding::F16(v) => v.iter().map(|b| half::f16::from_bits(*b).to_f32()).collect(),
+            Embedding::F16(v) => {
+                use half::slice::{HalfBitsSliceExt, HalfFloatSliceExt};
+                let mut out = vec![0.0; v.len()];
+                v.reinterpret_cast::<half::f16>().convert_to_f32_slice(&mut out); // SIMD where the CPU has it
+                out
+            }
             Embedding::I8 { scale, values } => values.iter().map(|q| *q as f32 * scale).collect(),
         }
     }

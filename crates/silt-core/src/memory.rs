@@ -150,8 +150,9 @@ impl Loaded {
             let Some(emb) = embedding_of(&b[..len], ctx.embed)?.filter(|x| x.spec().dims as usize == q.len()) else { continue };
             let x = emb.to_f32();
             let sim = dot(q, &x) / (qn * norm(&x).max(1e-12));
-            let home = match (e.pointer, parse(&b[..len], ctx.embed)?) {
-                (true, Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
+            // only a pointer needs a full parse, for its home cluster
+            let home = match e.pointer.then(|| parse(&b[..len], ctx.embed)).transpose()? {
+                Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
                 _ => None,
             };
             self.cands.push((*id, sim, home));

@@ -128,9 +128,10 @@ pub(crate) fn drain_all(inner: &Inner, txs: &[Sender<Job>]) -> Result<()> {
         let path = e?.path();
         let Some(id) = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".silt")).and_then(parse_id) else { continue };
         let mark = format!("inbox/{}.mark", hex16(&id));
-        let from = read_mark(&inner.root.join(&mark))?;
+        // a damaged inbox or mark holds back only that inbox, never the others
+        let Ok(from) = read_mark(&inner.root.join(&mark)) else { continue };
         let bytes = fs::read(&path)?;
-        let h = CommonHeader::decode(&bytes)?;
+        let Ok(h) = CommonHeader::decode(&bytes) else { continue };
         if h.file_type != file_type::INBOX || h.store_id != inner.ctx.store_id {
             continue;
         }
