@@ -551,6 +551,8 @@ Delete removes content for real; it is the only operation that does.
 
 Steps 2–4 MUST finish within a set time *(provisional: 24 hours)*; until then the memory is hidden but its bytes may still be on disk.
 
+Steps 2–4 run at the start of the next sleep, with the writers paused, in this order: delete what was made from it (repeated until nothing more is found), tombstone any pointer still live, rewrite the archive, compact, delete the journal files, rebuild the locator from the segments and archive. The archive goes before compaction because a compaction that drops the version also removes the sign that the memory still awaits its purge. A guest's inbox is deleted once its guest has exited; until then the part already drained may still hold the bytes.
+
 ### Changing the embedding model
 
 Vectors from two models cannot be compared, so the store is never half old and half new. The new placement is built beside the old one, then switched in one step.
@@ -816,3 +818,9 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 77 | "The torn-write rule for each inbox" would have the owner cut a file a live guest is writing | The owner never cuts an inbox; it drains up to the first bad record and deletes the inbox once its guest is gone |
 | 78 | Queued pointers would need the owner to trust a guest's choice of cluster | Guests queue no pointers; sleep's pointer repair adds them |
 | 79 | A damaged `.mark` or inbox header had no rule, and stopped the drain of every inbox | That inbox is skipped until repaired; the others drain as normal |
+| 80 | Delete did not say when steps 2–4 run | At the start of the next sleep, writers paused; sleeping at least daily meets the 24 hours |
+| 81 | "Regenerate each without the deleted content, or delete it too" left the choice open | v0.1 deletes every memory whose current version lists a deleted one in `sources`, until none is left |
+| 82 | A crash between compaction and the archive rewrite would leave the archive copy with nothing marking it for purging | The archive is rewritten first; journal files go last (recovery deletes them anyway) |
+| 83 | A guest's queued delete reaches only the home cluster, and compaction kept pointers of deleted memories | The purge tombstones every live pointer; compaction drops pointers of deleted memories |
+| 84 | The locator's term list keeps words of deleted text | The purge rebuilds the locator from the segments and the archive |
+| 85 | A live guest's drained inbox cannot be deleted under it | It is deleted when the guest exits; until then it may hold the bytes |
