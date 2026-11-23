@@ -815,3 +815,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 76 | How the owner applies each kind of queued record was not defined | New memory, rewrite, note or dropped, as listed under Draining |
 | 77 | "The torn-write rule for each inbox" would have the owner cut a file a live guest is writing | The owner never cuts an inbox; it drains up to the first bad record and deletes the inbox once its guest is gone |
 | 78 | Queued pointers would need the owner to trust a guest's choice of cluster | Guests queue no pointers; sleep's pointer repair adds them |
+| 79 | A damaged `.mark` or inbox header had no rule, and stopped the drain of every inbox | That inbox is skipped until repaired; the others drain as normal |
