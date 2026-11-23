@@ -90,7 +90,8 @@ fn an_equally_trusted_contradiction_rewrites_and_archives_the_old_version() {
     assert!(v.older_in_archive);
     assert_eq!((v.access_count, e.access_count, v.first_seen), (2, 2, old.first_seen), "access state is kept");
     let archived = s.read_archive(1, 40).unwrap();
-    assert_eq!(archived, vec![Record::Version(old)], "the old version is in the archive, byte for byte");
+    let kept = VersionRecord { embedding: Embedding::F16(Vec::new()), ..old };
+    assert_eq!(archived, vec![Record::Version(kept)], "the old version is in the archive, all but its embedding");
     fs::remove_dir_all(&root).unwrap();
 }
 

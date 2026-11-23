@@ -95,7 +95,7 @@ Reads one record at a known position, for example one returned by `Pending::wait
 
 ### `store.read_archive(archive_no, offset) -> Result<Vec<Record>>`
 
-Reads the old versions in one archive block.
+Reads the old versions in one archive block. They come back without embeddings: the archive drops them, since old versions are only looked up by id.
 
 ## Store: new information and housekeeping
 

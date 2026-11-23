@@ -254,10 +254,12 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 | Decay off | 2,068 B | 0 | 270 B | 2,338 B |
 | Decay on, before open segments could be compacted | 2,839 B | 2,011 B | 389 B | 5,238 B |
 | Decay on, with `compact_open_bytes` | 2,218 B | 2,011 B | 329 B | 4,560 B |
+| Decay on, archive without embeddings (SPEC #66) | 2,218 B | 326 B | 170 B | **2,713 B** |
 
 - Disk per memory stays about flat over the year in every mode: total disk grows in a straight line with the number of memories, never faster. A fixed total is not possible while nothing may be lost: every replaced version is kept in the archive.
 - Before the fix, compaction never ran: clusters of about 500 memories never fill an 8 MiB segment, so faded and merged versions left their old copies in the open segment (SPEC #65).
-- The archive is most of what decay adds: every fade and merge archives the whole old record, 768-byte embedding included, although archived versions are only fetched by id.
+- The archive was most of what decay added: every fade and merge archived the whole old record, 768-byte embedding included, although archived versions are only fetched by id. Without the embedding it is six times smaller, and decay costs 16% more disk per memory than no decay. With decay on, disk per memory falls over the year (3,966, 3,404 and 2,713 bytes at days 90, 180 and 365), so total disk grows more slowly than the number of memories.
+- Cluster files stay slightly larger than with decay off: compaction waits until half of a segment is dead, and merges add the merged memories' own records.
 
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
 
