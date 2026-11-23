@@ -1,5 +1,5 @@
-//! Sleep (SPEC "Operations", "Sleep"): fade weak memories into shorter versions, expire caches.
-//! Merging, cluster splits and merges, compaction and pointer repair come in the next steps.
+//! Sleep (SPEC "Operations", "Sleep"): fade weak memories into shorter versions, expire caches,
+//! compact segments, repair pointers. Merging and cluster splits and merges come next.
 
 use crate::format::*;
 use crate::store::{now_micros, Store};
@@ -32,6 +32,9 @@ impl Gister for Truncate {
 pub struct SleepReport {
     pub faded: usize,
     pub expired: usize,
+    pub compacted: usize,
+    pub pointers_added: usize,
+    pub pointers_retired: usize,
 }
 
 const CLASS_NORMAL: u8 = 0;
@@ -48,7 +51,7 @@ impl Store {
             for (id, e) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if e.class == CLASS_CACHE && e.expires_at != 0 && e.expires_at <= wall {
                     // tombstones carry wall-clock time (SPEC "Small records")
-                    let t = SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: wall, body: SmallBody::Tombstone };
+                    let t = SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: wall, body: SmallBody::Tombstone { pointer_only: false } };
                     self.append(c.no, Record::Small(t)).wait()?;
                     report.expired += 1;
                     continue;
@@ -64,6 +67,7 @@ impl Store {
                 }
             }
         }
+        (report.compacted, report.pointers_added, report.pointers_retired) = self.maintain()?;
         Ok(report)
     }
 

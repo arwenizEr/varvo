@@ -6,7 +6,7 @@ use crate::journal::{self, Journal};
 use crate::manifest::Manifest;
 use crate::os_io::{atomic_replace, durable_sync, sync_dir, try_lock};
 use crate::Error;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -115,7 +115,9 @@ impl Cluster {
             let b = fs::read(c.dir.join("index.silt")).ok()?;
             let idx = IndexFile::decode(&b, ctx.store_id).ok()?;
             let (seg, _) = idx.covered_through;
-            (idx.cluster_no == no && (seg == 0 || c.segments.contains(&seg))).then_some((idx, cen))
+            // an entry in a retired segment means a compaction finished after this index was written
+            let current = idx.entries.values().all(|e| c.segments.contains(&e.segment_no));
+            (idx.cluster_no == no && current && (seg == 0 || c.segments.contains(&seg))).then_some((idx, cen))
         });
         let mut from = (0, 0);
         if let Some((idx, (live, cen))) = loaded {
@@ -163,8 +165,6 @@ impl Cluster {
         match rec {
             Record::Version(v) => {
                 if old.is_some_and(|e| e.deleted) {
-                    // shortcut: a tombstoned pointer reads as a deleted memory, so a memory later moved
-                    // home into this cluster would be ignored; tell the two apart when sleep moves memories (Phase 6).
                     return Ok(()); // a deleted memory never comes back
                 }
                 if let Some(o) = home_live {
@@ -203,7 +203,12 @@ impl Cluster {
                     }
                 }
                 SmallBody::Note { .. } => {}
-                SmallBody::Tombstone => match old {
+                SmallBody::Tombstone { pointer_only: true } => {
+                    if old.is_some_and(|e| e.pointer) {
+                        self.index.entries.remove(&id); // the pointer can be added again later
+                    }
+                }
+                SmallBody::Tombstone { pointer_only: false } => match old {
                     None => {
                         self.index.entries.insert(id, IndexEntry { segment_no: seg, offset: off, deleted: true, ..Default::default() });
                     }
@@ -213,7 +218,11 @@ impl Cluster {
                         }
                         self.index.entries.get_mut(&id).unwrap().deleted = true;
                     }
-                    _ => {}
+                    // a later copy of the tombstone (compaction) is where it now lives
+                    Some(_) => {
+                        let e = self.index.entries.get_mut(&id).unwrap();
+                        (e.segment_no, e.offset) = (seg, off);
+                    }
                 },
                 SmallBody::Pointer { .. } => {
                     if old.is_none_or(|e| e.pointer && !e.deleted) {
@@ -282,9 +291,9 @@ impl Cluster {
         Ok(b)
     }
 
-    /// Appends a record to the open segment, which the caller has made sure exists. Returns its
-    /// position, and the segment if it is now full: the caller seals it outside the lock.
-    fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<((u32, u64), Option<OpenSegment>)> {
+    /// Appends a record to the open segment, which the caller has made sure exists, and returns
+    /// its position. The caller seals a full segment afterwards, outside the lock.
+    fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<(u32, u64)> {
         let bytes = rec.encode();
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
             return Err(Error::TooLarge);
@@ -305,7 +314,7 @@ impl Cluster {
         }
         self.index.covered_through = (seg, end);
         self.index_dirty = true;
-        Ok(((seg, off), if end >= ctx.seal_bytes { self.open.take() } else { None }))
+        Ok((seg, off))
     }
 }
 
@@ -376,8 +385,8 @@ impl Inner {
     /// Only the cluster's shard thread calls this, so the open segment cannot change in between.
     fn append(&self, no: u32, rec: &Record) -> Result<(u32, u64)> {
         let c = self.open_cluster(no)?;
-        let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
-        seal_if_full(&c, full);
+        let pos = c.write().unwrap().append(rec, &self.ctx)?;
+        self.seal_open(&c, true);
         Ok(pos)
     }
 
@@ -435,18 +444,215 @@ impl Inner {
         ])?;
         // Decided: recovery finishes it at the next open if a step below fails. Until then nothing
         // may append to the store, or it would take the journaled offset and be overwritten by the redo.
-        let applied = (|| -> Result<((u32, u64), Option<OpenSegment>)> {
-            let (pos, full) = c.write().unwrap().append(rec, &self.ctx)?;
+        let applied = (|| -> Result<(u32, u64)> {
+            let pos = c.write().unwrap().append(rec, &self.ctx)?;
             debug_assert_eq!(pos, (seg, off));
             j.archive_write(&block)?;
             durable_sync(&file)?;
             j.log(tx, &[Entry::Applied])?;
-            Ok((pos, full))
+            Ok(pos)
         })();
         drop(j);
-        let (pos, full) = applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
-        seal_if_full(&c, full);
+        let pos = applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
+        self.seal_open(&c, true);
         Ok(pos)
+    }
+
+    /// Compacts every sealed segment of cluster `no` whose current share is under compact_below
+    /// (SPEC "Sleep", step 7), each in one journal transaction. Runs with every shard paused.
+    fn compact(&self, no: u32) -> Result<usize> {
+        let Some(c) = self.cluster(no) else { return Ok(0) };
+        let (sealed, dir) = {
+            let g = c.read().unwrap();
+            let open = g.open.as_ref().map(|s| s.no);
+            (g.segments.iter().copied().filter(|s| Some(*s) != open).collect::<Vec<_>>(), g.dir.clone())
+        };
+        let mut done = 0;
+        for seg in sealed {
+            done += self.compact_segment(&c, no, seg, &dir)? as usize;
+        }
+        Ok(done)
+    }
+
+    fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path) -> Result<bool> {
+        let path = dir.join(format!("s{seg:08x}.silt"));
+        let bytes = fs::read(&path)?;
+        let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
+        let entries = c.read().unwrap().index.entries.clone();
+        let (mut keep, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());
+        let mut accessed = BTreeSet::new(); // memories whose dropped access records live elsewhere
+        for (off, rec) in &scan.records {
+            let id = rec.memory_id();
+            let e = entries.get(&id);
+            let here = e.is_some_and(|e| (e.segment_no, e.offset) == (seg, *off));
+            let alive = e.is_some_and(|e| !e.deleted);
+            match rec {
+                Record::Version(v) if here && alive => keep.push(Record::Version(VersionRecord { access_count: e.unwrap().access_count, last_access: e.unwrap().last_access, ..v.clone() })),
+                // a replaced version goes to the archive unless the version that replaced it says an
+                // older one is already there (rewrites and fades always archive)
+                Record::Version(v) if alive && !e.unwrap().pointer => {
+                    let cur = entries[&id];
+                    let in_archive = match c.read().unwrap().read_record(cur.segment_no, cur.offset, &self.ctx)? {
+                        Record::Version(cv) => cv.older_in_archive || cv.version_id == v.version_id, // an earlier copy
+                        _ => false,
+                    };
+                    if !in_archive {
+                        let len = align8(u32_at(&bytes, *off as usize + 4) as usize);
+                        replaced.extend_from_slice(&bytes[*off as usize..*off as usize + len]);
+                        archived.push(ArchivedVersion { version_id: v.version_id, cluster_no: no, segment_no: seg, offset: *off });
+                    }
+                }
+                Record::Version(_) => {}
+                Record::Small(s) => match &s.body {
+                    SmallBody::Access => {
+                        if alive && !here && e.is_some_and(|e| !e.pointer) {
+                            accessed.insert(id);
+                        }
+                    }
+                    SmallBody::Note { .. } if alive => keep.push(rec.clone()),
+                    SmallBody::Note { .. } => {}
+                    SmallBody::Tombstone { pointer_only: false } => keep.push(rec.clone()),
+                    // only while the pointer has not been added back, or it would retire the new one
+                    SmallBody::Tombstone { pointer_only: true } if e.is_none() => keep.push(rec.clone()),
+                    SmallBody::Tombstone { .. } => {}
+                    SmallBody::Pointer { .. } if here && e.unwrap().pointer => keep.push(rec.clone()),
+                    SmallBody::Pointer { .. } => {}
+                },
+            }
+        }
+        let live: usize = keep.iter().map(|r| r.encode().len()).sum();
+        if live as f64 >= self.manifest.segments.compact_below * (scan.end as f64 - SEGMENT_HEADER_LEN as f64) {
+            return Ok(false);
+        }
+        // Dropped access records must reach a header, or the counts would live only in the index:
+        // copy a memory's current version too, unless its header already holds the merged state.
+        for id in accessed {
+            let e = entries[&id];
+            if let Record::Version(v) = c.read().unwrap().read_record(e.segment_no, e.offset, &self.ctx)? {
+                if (v.access_count, v.last_access) != (e.access_count, e.last_access) {
+                    keep.push(Record::Version(VersionRecord { access_count: e.access_count, last_access: e.last_access, ..v }));
+                }
+            }
+        }
+        let encoded: Vec<Vec<u8>> = keep.iter().map(Record::encode).collect();
+        let live: usize = encoded.iter().map(Vec::len).sum();
+        // every copy lands in one open segment, so the journaled offsets stay valid
+        if c.read().unwrap().open.as_ref().is_some_and(|s| s.len + live as u64 > self.ctx.seal_bytes) {
+            self.seal_open(c, false);
+        }
+        let c = self.open_cluster(no)?;
+        let (file, oseg, start) = {
+            let g = c.read().unwrap();
+            let s = g.open.as_ref().unwrap();
+            (s.file.clone(), s.no, s.len)
+        };
+        durable_sync(&file)?;
+        let mut j = self.journal.lock().unwrap();
+        let tx = j.next_tx();
+        let mut steps = vec![Entry::Begin(Vec::new())];
+        let mut off = start;
+        for (r, b) in keep.iter().zip(&encoded) {
+            let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
+            steps.push(Entry::Append { cluster_no: no, segment_no: oseg, offset: off, version_id, bytes: b.clone() });
+            off += b.len() as u64;
+        }
+        let block = (!replaced.is_empty()).then(|| archive_block(&replaced));
+        if let Some(block) = &block {
+            let (archive_no, offset) = j.archive_end()?;
+            steps.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
+        }
+        steps.push(Entry::Retire(format!("clusters/c{no:08x}/s{seg:08x}.silt")));
+        steps.push(Entry::Commit);
+        j.log(tx, &steps)?;
+        let applied = (|| -> Result<()> {
+            for r in &keep {
+                c.write().unwrap().append(r, &self.ctx)?;
+            }
+            if let Some(block) = &block {
+                j.archive_write(block)?;
+            }
+            durable_sync(&file)?;
+            c.write().unwrap().segments.retain(|s| *s != seg);
+            fs::remove_file(&path)?; // readers that copied the old index read the cluster again
+            sync_dir(dir)?;
+            j.log(tx, &[Entry::Applied])
+        })();
+        drop(j);
+        applied.inspect_err(|_| self.needs_recovery.store(true, Ordering::SeqCst))?;
+        self.seal_open(&c, true);
+        Ok(true)
+    }
+
+    /// Adds pointers where a memory is now within boundary_margin of a second centroid, and
+    /// retires pointers that no longer apply or lead to the wrong home (SPEC "Sleep", step 8).
+    /// Runs with every shard paused; a missing pointer is harmless, so no journal is needed.
+    // shortcut: reads every live memory's embedding; keep embeddings in the index entries if
+    // sleep at millions of memories gets slow.
+    fn repair_pointers(&self) -> Result<(usize, usize)> {
+        let margin = self.manifest.clusters.boundary_margin as f32;
+        let clusters: Vec<Shared> = self.clusters.read().unwrap().values().cloned().collect();
+        let cents: Vec<(u32, Vec<f32>)> = clusters.iter().map(|c| c.read().unwrap()).filter(|g| g.live > 0).map(|g| (g.no, g.centroid.clone())).collect();
+        let mut want: HashMap<(Id, u32), (u32, Embedding)> = HashMap::new(); // (memory, pointer cluster) -> (home, embedding)
+        let mut have: HashMap<(Id, u32), u32> = HashMap::new(); // (memory, pointer cluster) -> home it names
+        for c in &clusters {
+            let g = c.read().unwrap();
+            for (id, e) in g.index.entries.iter().filter(|(_, e)| !e.deleted) {
+                match g.read_record(e.segment_no, e.offset, &self.ctx)? {
+                    Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) if e.pointer => {
+                        have.insert((*id, g.no), home_cluster);
+                    }
+                    Record::Version(v) if !e.pointer && v.embedding.spec() == self.ctx.embed => {
+                        let x = v.embedding.to_f32();
+                        let mut near: Vec<(u32, f32)> = cents.iter().map(|(n, cen)| (*n, crate::memory::cosine(&x, cen))).collect();
+                        near.sort_by(|a, b| b.1.total_cmp(&a.1));
+                        let best = near.iter().find(|n| n.0 == g.no).map_or(near[0].1, |n| n.1.max(near[0].1));
+                        if let Some(&(second, s2)) = near.iter().find(|n| n.0 != g.no) {
+                            if s2 >= best - margin {
+                                want.insert((*id, second), (g.no, v.embedding));
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (mut added, mut retired, mut touched) = (0, 0, BTreeSet::new());
+        for (&(id, pc), &home) in &have {
+            if want.get(&(id, pc)).is_none_or(|w| w.0 != home) {
+                self.append(pc, &Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: now_micros(), body: SmallBody::Tombstone { pointer_only: true } }))?;
+                touched.insert(pc);
+                retired += 1;
+            }
+        }
+        for ((id, pc), (home, embedding)) in want {
+            if have.get(&(id, pc)) != Some(&home) {
+                self.append(pc, &Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding } }))?;
+                touched.insert(pc);
+                added += 1;
+            }
+        }
+        for no in touched {
+            if let Some(f) = self.cluster(no).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone())) {
+                durable_sync(&f)?;
+            }
+        }
+        Ok((added, retired))
+    }
+
+    /// Seals the open segment: if it has reached seal_bytes, or (`only_if_full` false) if it holds
+    /// any record. The footer's fsync runs outside the lock.
+    fn seal_open(&self, c: &Shared, only_if_full: bool) {
+        let s = {
+            let mut g = c.write().unwrap();
+            let due = g.open.as_ref().is_some_and(|s| if only_if_full { s.len >= self.ctx.seal_bytes } else { s.records > 0 });
+            if due { g.open.take() } else { None }
+        };
+        if let Some(s) = s {
+            if seal(&s).is_err() {
+                // keep it open so no newer segment follows an unsealed one; the next append retries
+                c.write().unwrap().open = Some(s);
+            }
+        }
     }
 
     /// Writes changed indexes and the centroids file. Segments must already be durable.
@@ -468,20 +674,14 @@ impl Inner {
     }
 }
 
-fn seal_if_full(c: &Shared, full: Option<OpenSegment>) {
-    if let Some(s) = full {
-        if seal(&s).is_err() {
-            // keep it open so no newer segment follows an unsealed one; the next append retries
-            c.write().unwrap().open = Some(s);
-        }
-    }
-}
 
 enum Job {
     Append(u32, Record, Option<Sender<Result<(u32, u64)>>>),
     /// cluster, new version, position of the version it replaces
     Rewrite(u32, Record, (u32, u64), Sender<Result<(u32, u64)>>),
     Flush(Sender<Result<()>>),
+    /// Commit, report parked, then wait until the resume side is dropped.
+    Pause(Sender<()>, Receiver<()>),
 }
 
 /// Resolves once an append is durable, after its group commit, to (segment_no, offset).
@@ -560,6 +760,13 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
                 deadline = None;
             }
+            Ok(Job::Pause(parked, resume)) => {
+                dirty.append(&mut lazy);
+                let _ = commit(&inner, &mut dirty, &mut waiting);
+                deadline = None;
+                let _ = parked.send(());
+                let _ = resume.recv();
+            }
             Err(RecvTimeoutError::Timeout) => {
                 let _ = commit(&inner, &mut dirty, &mut waiting);
                 deadline = None;
@@ -572,6 +779,9 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
         }
     }
 }
+
+/// While alive, every shard writer is parked; dropping it lets them run again.
+pub(crate) struct Paused(#[allow(dead_code)] Vec<Sender<()>>);
 
 pub struct Store {
     pub(crate) inner: Arc<Inner>,
@@ -728,6 +938,36 @@ impl Store {
 
     fn send(&self, cluster_no: u32, job: Job) {
         let _ = self.shards[cluster_no as usize % self.shards.len()].0.send(job);
+    }
+
+    /// Parks every shard writer, so the caller is the store's only writer until the guard drops.
+    /// Appends queue meanwhile; recall keeps running.
+    pub(crate) fn pause(&self) -> Paused {
+        let (mut parked, mut resume) = (Vec::new(), Vec::new());
+        for (tx, _) in &self.shards {
+            let (p_tx, p_rx) = channel();
+            let (r_tx, r_rx) = channel();
+            let _ = tx.send(Job::Pause(p_tx, r_rx));
+            parked.push(p_rx);
+            resume.push(r_tx);
+        }
+        for p in parked {
+            let _ = p.recv();
+        }
+        Paused(resume)
+    }
+
+    /// Sleep steps 7–9, while paused: compaction, pointer repair, then the caches.
+    pub(crate) fn maintain(&self) -> Result<(usize, usize, usize), Error> {
+        let _paused = self.pause();
+        let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        let mut compacted = 0;
+        for no in nos {
+            compacted += self.inner.compact(no)?;
+        }
+        let (added, retired) = self.inner.repair_pointers()?;
+        self.inner.write_caches()?;
+        Ok((compacted, added, retired))
     }
 
     /// Queues a journaled rewrite of the version at `old` in its home cluster.
