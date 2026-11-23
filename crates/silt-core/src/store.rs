@@ -286,7 +286,14 @@ impl Cluster {
         s.len += bytes.len() as u64;
         s.records += 1;
         let end = s.len;
-        self.apply(seg, off, rec, ctx)?;
+        if let Err(e) = self.apply(seg, off, rec, ctx) {
+            // Undo, so the segment never holds a record the index skipped: later appends would move
+            // covered_through past it and no reopen would catch it up. apply fails before changing anything.
+            let s = self.open.as_mut().expect("open segment");
+            (s.len, s.records) = (off, s.records - 1);
+            s.file.set_len(off)?;
+            return Err(e);
+        }
         self.index.covered_through = (seg, end);
         self.index_dirty = true;
         Ok(((seg, off), if end >= ctx.seal_bytes { self.open.take() } else { None }))
