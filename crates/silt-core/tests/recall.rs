@@ -54,13 +54,13 @@ fn exact(q: &[f32], n: usize, k: usize) -> HashSet<usize> {
 
 #[test]
 fn bulk_load_makes_clusters_and_full_probe_matches_exact_search() {
-    let (mut s, root) = store("bulk", 32, 0.0);
+    let (s, root) = store("bulk", 32, 0.0);
     let n = 2000;
     let ids = s.write_many(&(0..n).map(|i| mem(i, format!("memory {i}"))).collect::<Vec<_>>()).unwrap();
     s.flush().unwrap();
     let k = n.div_ceil(32);
-    assert_eq!(s.clusters().count(), k);
-    assert!(s.clusters().all(|c| c.live > 0), "every k-means cluster got members");
+    assert_eq!(s.clusters().len(), k);
+    assert!(s.clusters().iter().all(|c| c.live > 0), "every k-means cluster got members");
     let index_of: std::collections::HashMap<Id, usize> = ids.iter().enumerate().map(|(i, id)| (*id, i)).collect();
     let (mut got, mut partial) = (0, 0);
     for qi in (0..n).step_by(97) {
@@ -78,11 +78,12 @@ fn bulk_load_makes_clusters_and_full_probe_matches_exact_search() {
 
 #[test]
 fn keyword_ranking_finds_rare_words_and_fusion_mixes_both() {
-    let (mut s, root) = store("bm25", 512, 0.0);
+    let (s, root) = store("bm25", 512, 0.0);
     for i in 0..300 {
-        s.write(&mem(i, format!("ordinary note number {i}"))).unwrap();
+        let _ = s.write(&mem(i, format!("ordinary note number {i}"))).unwrap();
     }
-    let rare = s.write(&mem(7, "the access code is zebra42".into())).unwrap();
+    let rare = s.write(&mem(7, "the access code is zebra42".into())).unwrap().0;
+    s.flush().unwrap();
     let q = vector(13);
     assert_eq!(s.recall("what is the zebra42 code", &q, opts(5, 12, 0.0)).unwrap()[0].memory_id, rare);
     let meaning = s.recall("what is the zebra42 code", &q, opts(5, 12, 1.0)).unwrap();
@@ -94,10 +95,11 @@ fn keyword_ranking_finds_rare_words_and_fusion_mixes_both() {
 
 #[test]
 fn pointers_lead_home_and_each_memory_is_returned_once() {
-    let (mut s, root) = store("ptr", 32, 2.0); // margin 2: every memory also gets a pointer
+    let (s, root) = store("ptr", 32, 2.0); // margin 2: every memory also gets a pointer
     let n = 1000;
     s.write_many(&(0..n).map(|i| mem(i, format!("m{i}"))).collect::<Vec<_>>()).unwrap();
-    assert!(s.clusters().flat_map(|c| c.index.entries.values()).filter(|e| e.pointer).count() >= n * 9 / 10);
+    s.flush().unwrap(); // pointers are not waited for
+    assert!(s.clusters().iter().flat_map(|c| c.index.entries.values()).filter(|e| e.pointer).count() >= n * 9 / 10);
     for probe in [1, 3, 40] {
         let hits = s.recall("", &vector(5), opts(20, probe, 1.0)).unwrap();
         assert_eq!(hits.len(), 20);
@@ -109,10 +111,10 @@ fn pointers_lead_home_and_each_memory_is_returned_once() {
 
 #[test]
 fn deleted_memories_are_not_returned_and_recall_survives_reopen() {
-    let (mut s, root) = store("delete", 512, 0.0);
-    let ids: Vec<Id> = (0..50).map(|i| s.write(&mem(i, format!("fact {i}"))).unwrap()).collect();
+    let (s, root) = store("delete", 512, 0.0);
+    let ids: Vec<Id> = (0..50).map(|i| s.write(&mem(i, format!("fact {i}"))).unwrap().0).collect();
     let tomb = SmallRecord { source_kind: 0, trust: 3, memory_id: ids[0], time: 0, body: SmallBody::Tombstone };
-    s.append(1, &Record::Small(tomb)).unwrap();
+    s.append(1, Record::Small(tomb)).wait().unwrap();
     let before = s.recall("fact", &vector(0), opts(50, 12, 0.5)).unwrap();
     assert_eq!(before.len(), 49);
     assert!(before.iter().all(|h| h.memory_id != ids[0] && h.trust == 3));
@@ -124,7 +126,7 @@ fn deleted_memories_are_not_returned_and_recall_survives_reopen() {
 
 #[test]
 fn bad_input_is_refused_before_anything_is_written() {
-    let (mut s, root) = store("bad", 512, 0.0);
+    let (s, root) = store("bad", 512, 0.0);
     let mut m = mem(0, "x".into());
     m.trust = 4;
     assert!(matches!(s.write(&m), Err(Error::BadInput(_))));
@@ -132,6 +134,6 @@ fn bad_input_is_refused_before_anything_is_written() {
     m.embedding.pop();
     assert!(matches!(s.write(&m), Err(Error::BadInput(_))));
     assert!(matches!(s.recall("", &[0.0; 3], opts(1, 1, 1.0)), Err(Error::BadInput(_))));
-    assert_eq!(s.clusters().count(), 0);
+    assert_eq!(s.clusters().len(), 0);
     fs::remove_dir_all(&root).unwrap();
 }

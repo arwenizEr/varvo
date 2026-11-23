@@ -1,5 +1,6 @@
 """Silt benchmarks. Usage:
     python3 bench/run.py fsync [seconds per mode]
+    python3 bench/run.py writes [seconds per mode]
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
 
@@ -35,16 +36,24 @@ def machine():
     return {"chip": platform.processor(), "os": platform.platform()}
 
 
-def fsync(seconds="3"):
-    subprocess.run(["cargo", "build", "--release", "--example", "fsync_bench"], cwd=ROOT, check=True)
+def example(name, seconds):
+    subprocess.run(["cargo", "build", "--release", "--example", name], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "bench") as d:
-        out = sh(str(ROOT / "target/release/examples/fsync_bench"), d, seconds)
+        out = sh(str(ROOT / "target/release/examples" / name), d, seconds)
     return json.loads(out)
 
 
+def fsync(seconds="3"):
+    return example("fsync_bench", seconds)
+
+
+def writes(seconds="3"):
+    return example("write_bench", seconds)
+
+
 def benchmarks():
-    if sys.argv[1] == "fsync":
-        return {"fsync": fsync}
+    if sys.argv[1] in ("fsync", "writes"):
+        return {"fsync": fsync, "writes": writes}
     import retrieval  # numpy, torch: only in the venv
 
     return {"recall": retrieval.recall, "locomo": retrieval.locomo}
