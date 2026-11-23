@@ -1,0 +1,36 @@
+{
+  "benchmark": "writes",
+  "date": "2026-11-23",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "record_bytes_about": 1024,
+    "seconds_per_mode": 5,
+    "fsync_each_write_waited": {
+      "writes": 1470,
+      "seconds": 5.001,
+      "writes_per_s": 294,
+      "ack_ms_p50": 3.065,
+      "ack_ms_p99": 5.023
+    },
+    "group_10ms_pipelined": {
+      "writes": 486179,
+      "seconds": 5.113,
+      "writes_per_s": 95082,
+      "ack_ms_p50": 34.269,
+      "ack_ms_p99": 111.402
+    },
+    "group_100ms_pipelined": {
+      "writes": 495125,
+      "seconds": 5.1,
+      "writes_per_s": 97077,
+      "ack_ms_p50": 73.78,
+      "ack_ms_p99": 134.289
+    }
+  }
+}

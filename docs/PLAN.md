@@ -50,10 +50,10 @@ The earlier Python prototype covered phases 1–3 partly and some of 4. Its resu
 
 ## Phase 4: writers, group commit, crash safety
 
-- [ ] Thread per shard; write queues; acknowledge after group commit.
-- [ ] Access-record queue from recall.
-- [ ] Agent clock (`clock.silt`): 30-minute idle cap, never runs backward.
-- [ ] **Crash tests:** kill -9 a writer at random times, 30+ runs. Zero acknowledged memories may be lost or wrong. Repeat on APFS.
+- [x] Thread per shard; write queues; acknowledge after group commit.
+- [x] Access-record queue from recall.
+- [x] Agent clock (`clock.silt`): 30-minute idle cap, never runs backward.
+- [x] **Crash tests:** kill -9 a writer at random times, 30+ runs. Zero acknowledged memories may be lost or wrong. Repeat on APFS.
 
 **Exit test:** crash tests pass on macOS and Linux. Write speed is recorded for each durability mode.
 

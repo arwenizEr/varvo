@@ -187,6 +187,28 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 - **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
 - **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
 
+## Phase 4: shard writers and group commit (2026-11-23)
+
+Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 embedding, 200-byte text) through the full write path: routing, encoding, index update, shard queue, group commit. One cluster, so one shard thread. 5 s per mode (`python3 bench/run.py writes 5`, raw numbers in `bench/results/writes_2026-11-23.json`).
+
+| Mode | Writes/s | Ack typical | Ack slowest 1% |
+| --- | --- | --- | --- |
+| Durable per write (`F_FULLFSYNC`), caller waits each | 294 | 3.1 ms | 5.0 ms |
+| Group commit 10 ms, writes pipelined | 95,082 | 34 ms | 111 ms |
+| Group commit 100 ms, writes pipelined | 97,077 | 74 ms | 134 ms |
+
+- Waiting on each write runs at the raw `F_FULLFSYNC` rate (293/s), so the store adds nothing measurable there.
+- Pipelined writes are bound by the one shard thread applying records (about 97k/s, against 402k/s for raw appends), not by the disk. Their ack time includes time queued behind that thread, which is why 10 ms grouping still waits 34 ms typically. Writes spread over many clusters use one shard thread per core.
+
+**Access records must not cost an fsync each.** The first build committed every recall's access records like acknowledged writes. Each recall dirtied about 10 clusters, and their `F_FULLFSYNC`s every 100 ms competed with recall's reads: at 24 folders, recall went from 10.2 to 13.1 ms typical and from 14.5 to 48.3 ms in the slowest 1%. Access records may be lost in a crash, so they now wait for their cluster's next acknowledged commit or a flush: 10.6 ms typical, 15.0 ms slowest 1%, the same as without them (10.4 / 14.8).
+
+**kill -9 with shard writers and group commit** (`cargo test --release --test crash -- --ignored`): a child acknowledges a memory only after its group commit; 30 kills per platform, batches of 500.
+
+| Platform | Acknowledged memories | Lost or wrong |
+| --- | --- | --- |
+| macOS, APFS | 10,000 | 0 |
+| Linux, ext4 (Colima VM) | 35,000 | 0 |
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".

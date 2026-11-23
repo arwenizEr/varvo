@@ -55,23 +55,26 @@ fn small(id: Id, time: i64, body: SmallBody) -> Record {
 }
 
 /// Every kind of change: new memories, rewrites, accesses, notes, tombstones, pointers.
-fn fill(s: &mut Store) -> Vec<u32> {
+fn fill(s: &Store) -> Vec<u32> {
     let cs: Vec<u32> = (0..3).map(|_| s.create_cluster().unwrap()).collect();
-    let mut ids = Vec::new();
+    let (mut ids, mut pend) = (Vec::new(), Vec::new());
     for i in 0..240u32 {
         let c = cs[i as usize % 3];
         let id = new_id();
-        s.append(c, &version(id, i, &format!("memory {i} about topic{} and tea", i % 7))).unwrap();
+        pend.push(s.append(c, version(id, i, &format!("memory {i} about topic{} and tea", i % 7))));
         ids.push((c, id));
         let (pc, pid) = ids[i as usize / 2];
         match i % 6 {
-            0 => drop(s.append(pc, &small(pid, i as i64 * 1000, SmallBody::Access)).unwrap()),
-            1 => drop(s.append(pc, &version(pid, 1000 + i, &format!("rewritten {i} coffee"))).unwrap()),
-            2 => drop(s.append(pc, &small(pid, 5, SmallBody::Note("adds context".into()))).unwrap()),
-            3 if i % 4 == 3 => drop(s.append(pc, &small(pid, 9, SmallBody::Tombstone)).unwrap()),
-            4 => drop(s.append(cs[(i as usize / 2 + 1) % 3],&small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: emb(i) })).unwrap()),
+            0 => pend.push(s.append(pc, small(pid, i as i64 * 1000, SmallBody::Access))),
+            1 => pend.push(s.append(pc, version(pid, 1000 + i, &format!("rewritten {i} coffee")))),
+            2 => pend.push(s.append(pc, small(pid, 5, SmallBody::Note("adds context".into())))),
+            3 if i % 4 == 3 => pend.push(s.append(pc, small(pid, 9, SmallBody::Tombstone))),
+            4 => pend.push(s.append(cs[(i as usize / 2 + 1) % 3], small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: emb(i) }))),
             _ => {}
         }
+    }
+    for p in pend {
+        p.wait().unwrap();
     }
     cs
 }
@@ -79,7 +82,7 @@ fn fill(s: &mut Store) -> Vec<u32> {
 type Snapshot = BTreeMap<u32, (IndexFile, u32, Vec<f32>, Vec<u32>)>;
 
 fn snapshot(s: &Store) -> Snapshot {
-    s.clusters().map(|c| (c.no, (c.index.clone(), c.live, c.centroid.clone(), c.segments().to_vec()))).collect()
+    s.clusters().into_iter().map(|c| (c.no, (c.index, c.live, c.centroid, c.segments))).collect()
 }
 
 /// Indexes must match exactly; centroids within float16 rounding.
@@ -105,8 +108,8 @@ fn remove_caches(root: &Path) {
 #[test]
 fn rebuild_from_segments_gives_the_same_store() {
     let root = scratch("rebuild");
-    let mut s = Store::create(&root, &manifest(4096)).unwrap();
-    fill(&mut s);
+    let s = Store::create(&root, &manifest(4096)).unwrap();
+    fill(&s);
     let live = snapshot(&s);
     assert!(live.values().all(|(_, _, _, segs)| segs.len() > 2), "test must cross seal_bytes");
     assert!(live.values().any(|(i, ..)| i.entries.values().any(|e| e.deleted)));
@@ -126,11 +129,11 @@ fn rebuild_from_segments_gives_the_same_store() {
 #[test]
 fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
     let root = scratch("crash");
-    let mut s = Store::create(&root, &manifest(1 << 20)).unwrap();
+    let s = Store::create(&root, &manifest(1 << 20)).unwrap();
     let c = s.create_cluster().unwrap();
     let ids: Vec<Id> = (0..50).map(|_| new_id()).collect();
     for (i, id) in ids.iter().enumerate() {
-        s.append(c, &version(*id, i as u32, "flushed")).unwrap();
+        let _ = s.append(c, version(*id, i as u32, "flushed"));
     }
     s.flush().unwrap();
     let before = snapshot(&s);
@@ -141,10 +144,10 @@ fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
     let torn = &version(new_id(), 99, "torn").encode()[..100];
     fs::write(&seg, [fs::read(&seg).unwrap(), torn.to_vec()].concat()).unwrap();
 
-    let mut s = Store::open(&root).unwrap();
+    let s = Store::open(&root).unwrap();
     assert_same(&before, &snapshot(&s));
     assert_eq!(fs::metadata(&seg).unwrap().len(), good_len, "torn tail truncated");
-    s.append(c, &version(new_id(), 100, "after recovery")).unwrap();
+    s.append(c, version(new_id(), 100, "after recovery")).wait().unwrap();
     s.close().unwrap();
     assert_eq!(Store::open(&root).unwrap().cluster(c).unwrap().index.entries.len(), 51);
     fs::remove_dir_all(&root).unwrap();
@@ -153,13 +156,13 @@ fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
 #[test]
 fn stale_index_is_caught_up_from_the_segments() {
     let root = scratch("catchup");
-    let mut s = Store::create(&root, &manifest(2048)).unwrap();
-    fill(&mut s);
+    let s = Store::create(&root, &manifest(2048)).unwrap();
+    fill(&s);
     s.close().unwrap();
-    let mut s = Store::open(&root).unwrap();
-    let c = s.clusters().next().unwrap().no;
+    let s = Store::open(&root).unwrap();
+    let c = s.clusters()[0].no;
     for i in 0..40 {
-        s.append(c, &version(new_id(), 5000 + i, "late")).unwrap();
+        let _ = s.append(c, version(new_id(), 5000 + i, "late"));
     }
     s.flush().unwrap();
     let live = snapshot(&s);
@@ -202,7 +205,7 @@ fn manifest_checksum_and_backup() {
     }
 
     fs::write(root.join("MANIFEST"), b"{ broken").unwrap();
-    assert_eq!(Store::open(&root).unwrap().manifest, m, "falls back to MANIFEST.bak");
+    assert_eq!(Store::open(&root).unwrap().manifest().clone(), m, "falls back to MANIFEST.bak");
     assert_eq!(fs::read(root.join("MANIFEST")).unwrap(), bytes, "MANIFEST restored");
     fs::write(root.join("MANIFEST.bak"), b"stale").unwrap();
     drop(Store::open(&root).unwrap());
@@ -216,9 +219,9 @@ fn manifest_checksum_and_backup() {
 #[test]
 fn cache_files_detect_every_flip() {
     let root = scratch("cacheflip");
-    let mut s = Store::create(&root, &manifest(4096)).unwrap();
-    fill(&mut s);
-    let store_id = s.manifest.store_id();
+    let s = Store::create(&root, &manifest(4096)).unwrap();
+    fill(&s);
+    let store_id = s.manifest().store_id();
     s.close().unwrap();
     let idx = fs::read(root.join("clusters/c00000001/index.silt")).unwrap();
     let cen = fs::read(root.join("centroids.silt")).unwrap();

@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/silt-core", "crates/silt-py"]
+# the binding links against Python, so it is built with maturin (bench/README.md)
+default-members = ["crates/silt-core"]
 
 [workspace.package]
 version = "0.1.0"

@@ -206,3 +206,31 @@ impl CentroidsFile {
         Ok(CentroidsFile { model_hash: head[..8].try_into().unwrap(), spec, clusters })
     }
 }
+
+/// `clock.silt` (file_type 7): the agent clock, in microseconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockFile {
+    pub agent_time: i64,
+    pub last_wall_time: i64,
+}
+
+impl ClockFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let mut b = CommonHeader::new(file_type::CLOCK, store_id).encode().to_vec();
+        b.extend_from_slice(&self.agent_time.to_le_bytes());
+        b.extend_from_slice(&self.last_wall_time.to_le_bytes());
+        with_crc(b)
+    }
+
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let b = checked(b)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::CLOCK || h.store_id != store_id {
+            return invalid("not this store's clock");
+        }
+        if b.len() != 56 {
+            return invalid("clock length");
+        }
+        Ok(ClockFile { agent_time: i64_at(b, 40), last_wall_time: i64_at(b, 48) })
+    }
+}

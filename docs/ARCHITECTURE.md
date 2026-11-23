@@ -77,7 +77,7 @@ The only code that makes system calls that differ between macOS and Linux.
 
 - **Thread per shard.** Clusters are split into N shards (N = CPU cores, default). Each shard thread owns its clusters' locks and open segments, so no two threads write one cluster. This is the spec's "one writer per cluster".
 - Writes go to the owning shard's queue. The shard appends at once, so readers can see the record. It acknowledges after the next group commit (every `group_commit_ms` = 100 ms): one `durable_sync` per dirty segment, then all waiting callers return.
-- **Access records** from recalls go into the same queues. They are not waited on, and losing them in a crash is allowed.
+- **Access records** from recalls go into the same queues. They are not waited on, and losing them in a crash is allowed, so they never start a group commit of their own: they become durable with the next acknowledged write to their cluster, or at a flush.
 - The agent never blocks on a fsync unless it asks for a durable write. Then it waits at most about 100 ms.
 
 ### 6. Recall engine
