@@ -99,7 +99,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
    Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file. Sleep's scans and the rebuilds on open read segments with the don't-cache hint (`os_io::read_once`), so they don't push the vectors files out.
 3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
-4. **Keyword ranking:** BM25 over the clusters' keyword indexes.
+4. **Keyword ranking:** BM25 over the clusters' keyword indexes. Each worker reads the texts that hold a cue word and keeps only their length and cue-word counts; the main thread does the arithmetic, and only the hits returned read their text again.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
 6. A memory merged into another (level 3, empty text, a link) is replaced by the merged memory; each memory appears once.
 7. One access record is queued per returned memory.

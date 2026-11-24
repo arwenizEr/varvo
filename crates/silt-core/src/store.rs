@@ -47,6 +47,23 @@ pub fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).map(str::to_owned).collect()
 }
 
+/// A version's token count and how often each of `cue` (sorted) occurs in it: what BM25 needs
+/// from `tokens_of`, without building the token list.
+pub(crate) fn term_counts(body: &Body, cue: &[String]) -> (usize, Vec<u32>) {
+    let (mut n, mut tf) = (0, vec![0u32; cue.len()]);
+    let mut add = |t: &str| {
+        n += 1;
+        if let Ok(i) = cue.binary_search_by(|c| c.as_str().cmp(t)) {
+            tf[i] += 1;
+        }
+    };
+    match &body.keywords {
+        Some(k) => k.iter().filter(|t| !t.is_empty()).for_each(|t| add(t)),
+        None => body.text.as_deref().unwrap_or("").to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).for_each(add),
+    }
+    (n, tf)
+}
+
 /// Keyword-index terms of a version.
 pub fn terms_of(body: &Body) -> BTreeSet<String> {
     tokens_of(body).into_iter().collect()
