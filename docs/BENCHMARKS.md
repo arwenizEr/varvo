@@ -240,7 +240,7 @@ SOAR's weight from 0.5 to 4 measured alike. Spilling only near boundaries lands 
 | 16 | 86.6%, 3.06 ms | **93.0%**, 4.84 ms |
 | 24 | 90.4%, 4.53 ms | **95.5%**, 6.48 ms |
 
-New stores read 16 clusters: more found than 24 before, in about the same time. That needs half again the vectors-file bytes (125 → 187 MB) and 37% more segment bytes (200 → 274 MB): every memory now has a pointer record, which carries its embedding. (Times here were inflated by a long GPU job running on the same machine; they will be measured again once it is quiet.)
+New stores read 16 clusters: more found than 24 before, in about the same time. The cost is on disk only, RAM barely changes: the vectors files grow from 125 to 187 MB (+50%) and the segments from 200 to 274 MB (+37%), because every memory now has a pointer record, which carries its embedding. (Times here were inflated by a long GPU job running on the same machine; they will be measured again once it is quiet.)
 
 **Rotated int8** (SPEC #113, 2026-11-24). Full scan of the 221k sentences, top 10 against the exact float32 top 10, for each way to store a vector in about a byte per dimension:
 
