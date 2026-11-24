@@ -1,5 +1,6 @@
-//! The vector cache changes nothing but speed: recall with a warm cache, kept current through
-//! writes, rewrites and deletes, returns exactly what a cold recall right after reopening returns.
+//! The vectors file changes nothing but speed: recall through it returns exactly what reading the
+//! segments whole returns, through writes, rewrites and deletes, and with the file stale, missing
+//! or damaged.
 
 use silt_core::format::*;
 use silt_core::{Judge, Manifest, NewMemory, Outcome, RecallOpts, Store};
@@ -16,7 +17,7 @@ impl Judge for Says {
 }
 
 fn scratch(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("silt-vcache-{name}-{}", std::process::id()));
+    let p = std::env::temp_dir().join(format!("silt-vfile-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&p);
     p
 }
@@ -45,14 +46,14 @@ fn recall_all(s: &Store) -> Got {
         .collect()
 }
 
-fn run(root: &Path, cache_bytes: u64) {
+/// Writes a store, changes it, and checks recall through the vectors files (after a reopen) against
+/// recall through the segments (before any file was written). Leaves the store closed.
+fn run(root: &Path) {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
-    (m.clusters.target_records, m.recall.strength_weight, m.recall.cache_bytes) = (128, 0.0, cache_bytes);
+    (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
     let s = Store::create(root, &m).unwrap();
     let ids = s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     assert!(s.clusters().len() > 8);
-    let cold = recall_all(&s);
-    assert_eq!(recall_all(&s), cold, "warm recall equals the recall that filled it");
 
     // change the store under a warm cache
     for i in 2000..2100 {
@@ -65,39 +66,27 @@ fn run(root: &Path, cache_bytes: u64) {
         s.delete(id).unwrap();
     }
     s.flush().unwrap();
-    let warm = recall_all(&s);
-    s.close().unwrap();
+    let no_files = !root.join("clusters").read_dir().unwrap().any(|c| c.unwrap().path().join("vectors.silt").exists());
+    assert!(no_files, "this recall must go through the segments");
+    let segments = recall_all(&s);
+    s.close().unwrap(); // writes the vectors files
 
     let s = Store::open(root).unwrap();
-    assert_eq!(recall_all(&s), warm, "a cache kept current gives what a cold read gives");
+    assert_eq!(recall_all(&s), segments, "through the vectors files: exactly what the segments give");
     drop(s);
 }
 
 #[test]
-fn a_warm_cache_returns_exactly_what_a_cold_read_returns() {
+fn the_vectors_file_returns_exactly_what_the_segments_return() {
     let root = scratch("exact");
-    run(&root, 256 << 20);
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn a_tiny_cache_evicts_and_still_returns_the_same() {
-    let root = scratch("tiny");
-    run(&root, 20_000); // room for about one cluster at a time
-    fs::remove_dir_all(&root).unwrap();
-}
-
-#[test]
-fn no_cache_returns_the_same() {
-    let root = scratch("off");
-    run(&root, 0);
+    run(&root);
     fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]
 fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
     let root = scratch("file");
-    run(&root, 0); // leaves the store closed, with a vectors file in every cluster
+    run(&root); // leaves the store closed, with a vectors file in every cluster
     let files = || -> Vec<PathBuf> {
         fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("vectors.silt")).filter(|p| p.exists()).collect()
     };
