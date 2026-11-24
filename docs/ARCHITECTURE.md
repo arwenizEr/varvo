@@ -106,7 +106,7 @@ If compaction or a split retired a segment or cluster after the copy, the reader
 
 A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. Returned memories go into focus.
 
-**Vector cache.** Each cluster holds an optional map from memory id to its embedding (float32), norm, and home cluster if it is a pointer. `Cluster::apply` keeps it current: when the record just applied is now its memory's entry, its vector goes in; when the entry is gone or deleted, it comes out. The whole cache stays under `recall.cache_bytes` (256 MiB); a fill that would pass it drops the clusters used least recently. Scores are computed from the same float32 values a cold read decodes, so results are identical (`tests/vector_cache.rs` compares them bit for bit).
+**Vector cache.** Each cluster holds an optional map from memory id to its embedding (float32), norm, and home cluster if it is a pointer. `Cluster::apply` keeps it current: when the record just applied is now its memory's entry, its vector goes in; when the entry is gone or deleted, it comes out. The whole cache stays under `recall.cache_bytes`; a fill that would pass it drops the clusters used least recently. It is off by default (0): the OS page cache is Silt's working memory, and this would be a second copy. Scores are computed from the same float32 values a cold read decodes, so results are identical (`tests/vector_cache.rs` compares them bit for bit).
 
 Maps keyed by memory id use a cheap hash with a per-process key (ids are UUIDv7, so their last 8 bytes are random). SipHash, the default, was a fifth of recall's time.
 

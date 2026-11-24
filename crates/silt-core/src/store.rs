@@ -95,8 +95,58 @@ pub struct Cluster {
 /// The vector cache's clusters: (use counter, cluster -> (bytes when filled, last use)).
 type CacheLru = (u64, BTreeMap<u32, (usize, u64)>);
 
-/// memory id -> (embedding, its norm, home cluster if a pointer)
-pub(crate) type Vectors = IdMap<(Vec<f32>, f32, Option<u32>)>;
+/// A cluster's vector cache: every row an entry's embedding (contiguous, so a recall scans it in
+/// order instead of chasing one allocation per memory), its norm, and its home if a pointer.
+#[derive(Clone, Default)]
+pub(crate) struct Vectors {
+    pub(crate) ids: Vec<Id>,
+    pub(crate) norms: Vec<f32>,
+    pub(crate) homes: Vec<Option<u32>>,
+    pub(crate) data: Vec<f32>,
+    row: IdMap<usize>,
+}
+
+impl Vectors {
+    pub(crate) fn len(&self) -> usize {
+        self.ids.len()
+    }
+
+    pub(crate) fn row(&self, r: usize) -> &[f32] {
+        let d = self.data.len() / self.ids.len();
+        &self.data[r * d..(r + 1) * d]
+    }
+
+    pub(crate) fn insert(&mut self, id: Id, x: Vec<f32>, n: f32, home: Option<u32>) {
+        match self.row.get(&id) {
+            Some(&r) => {
+                let d = x.len();
+                self.data[r * d..(r + 1) * d].copy_from_slice(&x);
+                (self.norms[r], self.homes[r]) = (n, home);
+            }
+            None => {
+                self.row.insert(id, self.ids.len());
+                self.ids.push(id);
+                self.norms.push(n);
+                self.homes.push(home);
+                self.data.extend_from_slice(&x);
+            }
+        }
+    }
+
+    /// Moves the last row into the removed one's place.
+    pub(crate) fn remove(&mut self, id: &Id) {
+        let Some(r) = self.row.remove(id) else { return };
+        let (last, d) = (self.ids.len() - 1, self.data.len() / self.ids.len());
+        if r != last {
+            self.data.copy_within(last * d..(last + 1) * d, r * d);
+            self.row.insert(self.ids[last], r);
+        }
+        self.ids.swap_remove(r);
+        self.norms.swap_remove(r);
+        self.homes.swap_remove(r);
+        self.data.truncate(last * d);
+    }
+}
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
 /// and a per-process key keeps an outsider from choosing colliding ids. SipHash, the default,
@@ -277,11 +327,11 @@ impl Cluster {
             match (e, emb) {
                 // this record is now the memory's entry
                 (Some(e), Some((emb, home))) if (e.segment_no, e.offset) == (seg, off) => match vector(emb, ctx) {
-                    Some((x, n)) => drop(Arc::make_mut(vecs).insert(id, (x, n, home))),
-                    None => drop(Arc::make_mut(vecs).remove(&id)),
+                    Some((x, n)) => Arc::make_mut(vecs).insert(id, x, n, home),
+                    None => Arc::make_mut(vecs).remove(&id),
                 },
                 (Some(_), _) => {}
-                (None, _) => drop(Arc::make_mut(vecs).remove(&id)),
+                (None, _) => Arc::make_mut(vecs).remove(&id),
             }
         }
         r
@@ -554,7 +604,7 @@ impl Inner {
     pub(crate) fn cache_fill(&self, c: &Shared, no: u32, applied: u64, vecs: Vectors) {
         let bytes = vecs.len() * (self.ctx.embed.dims as usize * 4 + 64);
         let cap = self.manifest.recall.cache_bytes as usize;
-        if bytes > cap || vecs.is_empty() {
+        if bytes > cap || vecs.len() == 0 {
             return;
         }
         let mut lru = self.cache_lru.lock().unwrap();
@@ -1898,5 +1948,32 @@ impl Store {
 impl Drop for Store {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod vectors_tests {
+    use super::Vectors;
+
+    #[test]
+    fn insert_replace_and_remove_keep_rows_matched_to_ids() {
+        let mut v = Vectors::default();
+        let id = |n: u8| [n; 16];
+        for n in 0..5u8 {
+            v.insert(id(n), vec![n as f32; 3], n as f32, None);
+        }
+        v.insert(id(2), vec![20.0; 3], 2.5, Some(9)); // replace in place
+        v.remove(&id(0)); // the last row moves into row 0
+        v.remove(&id(7)); // absent: nothing happens
+        assert_eq!(v.len(), 4);
+        for r in 0..v.len() {
+            let n = v.ids[r][0];
+            let want = if n == 2 { (20.0, 2.5, Some(9)) } else { (n as f32, n as f32, None) };
+            assert_eq!((v.row(r)[0], v.norms[r], v.homes[r]), want, "row {r} holds id {n}");
+        }
+        for n in [1u8, 2, 3, 4] {
+            v.remove(&id(n));
+        }
+        assert_eq!((v.len(), v.data.len()), (0, 0));
     }
 }

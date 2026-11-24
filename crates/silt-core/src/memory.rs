@@ -150,6 +150,8 @@ struct Loaded {
     cands: Vec<(Id, f32, Option<u32>)>,
     /// Set when the vector cache answered and `segs` is empty: texts are read one record at a time.
     cluster: Option<crate::store::Shared>,
+    /// Meaning score of each home candidate, computed in the worker (NaN for pointers).
+    scores: Vec<f64>,
     /// The segment files those reads opened, kept for this recall only. A segment is append-only,
     /// so the bytes at an offset never change, even after compaction retires the file.
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
@@ -161,7 +163,7 @@ const TEXT_READS: usize = 64;
 impl Loaded {
     /// Similarity to the cue of every entry read, and the vectors that fill the cache.
     fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<crate::store::Vectors> {
-        let mut vecs = IdMap::with_capacity_and_hasher(self.entries.len(), Default::default());
+        let mut vecs = crate::store::Vectors::default();
         for (id, e) in &self.entries {
             let b = &self.segs[&e.segment_no][e.offset as usize..];
             let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
@@ -173,16 +175,16 @@ impl Loaded {
                 _ => None,
             };
             self.cands.push((*id, sim, home));
-            vecs.insert(*id, (x, n, home));
+            vecs.insert(*id, x, n, home);
         }
         Ok(vecs)
     }
 
     /// The same candidates from the vector cache, without reading the cluster.
     fn cached(&mut self, vecs: &crate::store::Vectors, q: &[f32], qn: f32) {
-        for id in self.entries.keys() {
-            if let Some((x, n, home)) = vecs.get(id) {
-                self.cands.push((*id, dot(q, x) / (qn * n), *home));
+        for r in 0..vecs.len() {
+            if self.entries.contains_key(&vecs.ids[r]) {
+                self.cands.push((vecs.ids[r], dot(q, vecs.row(r)) / (qn * vecs.norms[r]), vecs.homes[r]));
             }
         }
     }
@@ -333,13 +335,26 @@ impl Store {
         }
         let picked: Vec<_> = nos.iter().filter_map(|no| self.inner.cluster(*no)).collect();
 
+        // score = similarity + strength_weight × σ(Bₑ + strength_offset) (SPEC "Recall", step 5)
+        let (decay, boost) = (self.manifest().strength.decay, self.manifest().strength.importance_boost);
+        let (sw, so) = (self.manifest().recall.strength_weight, self.manifest().recall.strength_offset);
+        let meaning_score = |e: Option<IndexEntry>, sim: f32| {
+            let b = e.filter(|_| sw != 0.0).map(|e| strength(agent, e.first_seen, e.last_access, e.access_count, decay) + boost * e.importance as f64);
+            sim as f64 + b.map_or(0.0, |b| sw / (1.0 + (-(b + so)).exp()))
+        };
+        // each worker scores its own home candidates, so strength runs on every core
+        let scored = |mut l: Loaded| {
+            l.scores = l.cands.iter().map(|&(id, sim, home)| if home.is_none() { meaning_score(l.entries.get(&id).copied(), sim) } else { f64::NAN }).collect();
+            l
+        };
         let (cue, inner) = (&cue, &self.inner);
         let load = |c: &crate::store::Shared| -> Result<Loaded> {
             let mut attempt = 0;
             let (mut l, applied) = loop {
                 let (mut l, paths, applied, warm) = {
                     let g = c.read().unwrap();
-                    let entries = g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)).collect();
+                    let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
+                    entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
                     let terms: HashMap<String, Vec<Id>> = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
@@ -347,13 +362,13 @@ impl Store {
                     // common here but rare elsewhere costs one read per record, still correct
                     let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
                     let warm = few.then(|| g.vecs.lock().unwrap().clone()).flatten();
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm)
                 };
                 if let Some(vecs) = warm {
                     l.cached(&vecs, q, qn);
                     l.cluster = Some(c.clone());
                     inner.cache_used(l.no);
-                    return Ok(l);
+                    return Ok(scored(l));
                 }
                 let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
                     l.segs.insert(n, fs::read(p)?);
@@ -372,7 +387,7 @@ impl Store {
             };
             let vecs = l.candidates(q, qn, ctx)?;
             inner.cache_fill(c, l.no, applied, vecs);
-            Ok(l)
+            Ok(scored(l))
         };
         // one worker per core, each taking a run of clusters, so the order stays the same
         let workers = thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, picked.len().max(1));
@@ -387,23 +402,16 @@ impl Store {
         let loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
-        let mut best: IdMap<(f32, usize, Option<u32>)> = IdMap::default();
+        let mut best: IdMap<(f32, usize, Option<u32>, usize)> = IdMap::default();
         for (li, l) in loaded.iter().enumerate() {
-            for &(id, sim, home) in &l.cands {
-                let e = best.entry(id).or_insert((sim, li, home));
+            for (ci, &(id, sim, home)) in l.cands.iter().enumerate() {
+                let e = best.entry(id).or_insert((sim, li, home, ci));
                 if e.2.is_some() && home.is_none() {
-                    *e = (sim, li, home);
+                    *e = (sim, li, home, ci);
                 }
             }
         }
-        // score = similarity + strength_weight × σ(Bₑ + strength_offset) (SPEC "Recall", step 5)
-        let (decay, boost) = (self.manifest().strength.decay, self.manifest().strength.importance_boost);
-        let (sw, so) = (self.manifest().recall.strength_weight, self.manifest().recall.strength_offset);
-        let meaning_score = |e: Option<IndexEntry>, sim: f32| {
-            let b = e.filter(|_| sw != 0.0).map(|e| strength(agent, e.first_seen, e.last_access, e.access_count, decay) + boost * e.importance as f64);
-            sim as f64 + b.map_or(0.0, |b| sw / (1.0 + (-(b + so)).exp()))
-        };
-        let mut meaning: Vec<(Id, f64)> = best.iter().filter(|(_, v)| v.2.is_none()).map(|(id, &(sim, li, _))| (*id, meaning_score(loaded[li].entries.get(id).copied(), sim))).collect();
+        let mut meaning: Vec<(Id, f64)> = best.iter().filter(|(_, v)| v.2.is_none()).map(|(id, &(sim, li, _, ci))| (*id, loaded[li].scores.get(ci).copied().unwrap_or_else(|| meaning_score(loaded[li].entries.get(id).copied(), sim)))).collect();
         // A memory read only through a pointer needs its home's entry for strength. Look it up only
         // if it could still reach the top k; below that, similarity alone sets its rank.
         // shortcut: those lower ranks feed the fusion slightly low; keep strength in pointer
@@ -413,7 +421,7 @@ impl Store {
             k if k == 0 || k > homes.len() || sw == 0.0 => f64::MIN,
             k => *homes.select_nth_unstable_by(k - 1, |a, b| b.total_cmp(a)).1,
         };
-        for (id, &(sim, _, home)) in best.iter().filter(|(_, v)| v.2.is_some()) {
+        for (id, &(sim, _, home, _)) in best.iter().filter(|(_, v)| v.2.is_some()) {
             let e = (sw != 0.0 && sim as f64 + sw >= bar).then(|| home.and_then(|h| self.inner.cluster(h)).and_then(|c| c.read().unwrap().index.entries.get(id).copied())).flatten();
             meaning.push((*id, if e.is_some() { meaning_score(e, sim) } else { sim as f64 }));
         }
@@ -470,7 +478,7 @@ impl Store {
             if hits.len() == o.k {
                 break;
             }
-            let (_, li, home) = best[&id];
+            let (_, li, home, _) = best[&id];
             let found = match (texts.remove(&id), home) {
                 (Some(v), _) => Some((v, loaded[li].no)),
                 (None, None) => loaded[li].version(&id, ctx)?.map(|v| (v, loaded[li].no)),
@@ -514,7 +522,7 @@ impl Store {
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
         let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
-        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), cluster: None, files: Default::default() };
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
     }
