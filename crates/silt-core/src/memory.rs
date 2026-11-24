@@ -107,6 +107,60 @@ pub(crate) fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, 
     })
 }
 
+/// The spill rule's candidates: this many nearest clusters other than home (SPEC "Write", step 6).
+pub(crate) const SPILL_CANDIDATES: usize = 8;
+
+/// SOAR's choice (SPEC "Write", step 6): among `cands`, the cluster whose offset from `x` runs most
+/// across the home's, so it covers cues the home misses. Any vector length; scaled to 1 here.
+pub(crate) fn spill_pick<'a>(x: &[f32], home: &[f32], cands: impl IntoIterator<Item = (u32, &'a [f32])>, weight: f32) -> Option<u32> {
+    let unit = |v: &[f32]| {
+        let n = norm(v).max(1e-12);
+        v.iter().map(|a| a / n).collect::<Vec<f32>>()
+    };
+    let (x, h) = (unit(x), unit(home));
+    let r: Vec<f32> = x.iter().zip(&h).map(|(a, b)| a - b).collect();
+    let rn = norm(&r).max(1e-12);
+    cands
+        .into_iter()
+        .map(|(no, c)| {
+            let off: Vec<f32> = x.iter().zip(unit(c)).map(|(a, b)| a - b).collect();
+            let along = dot(&off, &r) / rn;
+            (no, dot(&off, &off) + weight * along * along)
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(no, _)| no)
+}
+
+/// Each row's spill cluster (an index into `cents`) for a bulk load whose homes are `homes`.
+pub(crate) fn spill_assign(data: &[f32], d: usize, cents: &[f32], homes: &[usize], weight: f32) -> Vec<Option<usize>> {
+    let threads = thread::available_parallelism().map_or(4, |n| n.get());
+    let rows = (data.len() / d).div_ceil(threads).max(1);
+    thread::scope(|s| {
+        let parts: Vec<_> = data
+            .chunks(rows * d)
+            .zip(homes.chunks(rows))
+            .map(|(part, hs)| {
+                s.spawn(move || {
+                    part.chunks(d)
+                        .zip(hs)
+                        .map(|(x, &home)| {
+                            let mut near: Vec<(usize, f32)> = cents.chunks(d).map(|c| dot(x, c)).enumerate().filter(|(i, _)| *i != home).collect();
+                            let k = SPILL_CANDIDATES.min(near.len());
+                            if k == 0 {
+                                return None;
+                            }
+                            near.select_nth_unstable_by(k - 1, |a, b| b.1.total_cmp(&a.1));
+                            let cands = near[..k].iter().map(|&(i, _)| (i as u32, &cents[i * d..(i + 1) * d]));
+                            spill_pick(x, &cents[home * d..(home + 1) * d], cands, weight).map(|i| i as usize)
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        parts.into_iter().flat_map(|h| h.join().unwrap()).collect()
+    })
+}
+
 /// Spherical k-means on unit rows, trained on a sample of 256 rows per cluster. Deterministic.
 pub(crate) fn kmeans(data: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32> {
     let n = data.len() / d;
@@ -321,7 +375,12 @@ impl Store {
         }
         self.ensure_cluster()?;
         let near = self.nearest(&e, 2);
-        Ok(self.place(m, &e, near[0], near.get(1).copied()))
+        let second = match self.manifest().clusters.spill_weight {
+            // a spill pointer always goes in; the margin test in `place` is for the old rule
+            Some(w) => self.inner.spill_for(&e, near[0].0, w as f32).map(|c| (c, f32::INFINITY)),
+            None => near.get(1).copied(),
+        };
+        Ok(self.place(m, &e, near[0], second))
     }
 
     /// Writes many memories and returns once all are durable. Into an empty store, a load of at
@@ -341,7 +400,19 @@ impl Store {
             let cents = kmeans(&data, d, ms.len().div_ceil(target), 25);
             let nos = (0..cents.len() / d).map(|_| self.create_cluster()).collect::<Result<Vec<_>>>()?;
             let near = assign(&data, d, &cents);
-            ms.iter().zip(&es).zip(near).map(|((m, e), (b, s1, c, s2))| self.place(m, e, (nos[b], s1), Some((nos[c], s2)))).collect()
+            let spills = self.manifest().clusters.spill_weight.map(|w| spill_assign(&data, d, &cents, &near.iter().map(|n| n.0).collect::<Vec<_>>(), w as f32));
+            ms.iter()
+                .zip(&es)
+                .zip(near)
+                .enumerate()
+                .map(|(i, ((m, e), (b, s1, c, s2)))| {
+                    let second = match &spills {
+                        Some(sp) => sp[i].map(|c| (nos[c], f32::INFINITY)),
+                        None => Some((nos[c], s2)),
+                    };
+                    self.place(m, e, (nos[b], s1), second)
+                })
+                .collect()
         };
         placed.into_iter().map(|(id, p)| p.wait().map(|_| id)).collect()
     }
@@ -622,6 +693,15 @@ impl crate::store::Inner {
     /// Clusters by cosine between `q` and their centroid, best first. Empty clusters rank last.
     // shortcut: scans every centroid per call, fine for thousands of clusters; keep a normalized
     // matrix in RAM once stores reach ~10k clusters.
+    /// The spill cluster for a memory at `x` whose home is `home` (SPEC "Write", step 6).
+    pub(crate) fn spill_for(&self, x: &[f32], home: u32, weight: f32) -> Option<u32> {
+        let cents: Vec<(u32, Vec<f32>)> = self.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.live > 0 || g.no == home).map(|g| (g.no, g.centroid.clone())).collect();
+        let h = cents.iter().find(|(no, _)| *no == home)?.1.clone();
+        let mut near: Vec<(&(u32, Vec<f32>), f32)> = cents.iter().filter(|(no, _)| *no != home).map(|c| (c, cosine(x, &c.1))).collect();
+        near.sort_by(|a, b| b.1.total_cmp(&a.1));
+        spill_pick(x, &h, near.iter().take(SPILL_CANDIDATES).map(|(c, _)| (c.0, &c.1[..])), weight)
+    }
+
     pub(crate) fn nearest(&self, q: &[f32], n: usize) -> Vec<(u32, f32)> {
         let mut r: Vec<(u32, f32)> = self.clusters.read().unwrap().values().map(|c| { let c = c.read().unwrap(); (c.no, cosine(q, &c.centroid)) }).collect();
         r.sort_by(|a, b| b.1.total_cmp(&a.1));

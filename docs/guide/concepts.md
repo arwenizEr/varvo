@@ -34,9 +34,9 @@ A write is refused if its trust is above what its source may claim, if a pinned 
 
 ## Clusters and recall
 
-Memories with similar meaning share a **cluster** folder. A memory's **home** is the cluster with the nearest centroid. If a second cluster is almost as near, it also gets a small **pointer** back to the home.
+Memories with similar meaning share a **cluster** folder. A memory's **home** is the cluster with the nearest centroid. Every memory also gets a **pointer** in one other cluster, chosen to cover where its home falls short: among the nearby clusters, the one lying "across" from the home rather than further along the same direction (SOAR's rule). A recall that misses the home can still find the memory through the pointer, so reading 16 clusters now finds more than 24 did before.
 
-**Recall** reads the `probe` nearest clusters (24 by default) in parallel and ranks memories two ways:
+**Recall** reads the `probe` nearest clusters (16 by default) in parallel and ranks memories two ways:
 
 - by meaning: similarity, plus a bonus for strong memories;
 - by exact words: BM25 over each cluster's keyword index.
