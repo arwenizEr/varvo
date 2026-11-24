@@ -456,15 +456,21 @@ impl Cluster {
         }
         c.segments.sort_unstable();
         let loaded = centroid.and_then(|cen| {
-            // the three sections, written together (SPEC "Cluster cache"); older separate files count as none
-            let b = read_once(&c.cache_path()).ok()?;
-            let h = CacheHeader::decode(&b, ctx.store_id).ok().filter(|h| h.cluster_no == no && h.len() == b.len() as u64)?;
-            let part = |(at, len): (u64, u64)| &b[at as usize..(at + len) as usize];
-            let idx = IndexFile::decode(part(h.index), ctx.store_id).ok()?;
+            // the three sections, written together (SPEC "Cluster cache"); older separate files count as none.
+            // Only the index section and the terms header are read: the vectors are checked when recall reads them.
+            let f = File::open(c.cache_path()).ok()?;
+            let read = |at: u64, len: usize| -> Option<Vec<u8>> {
+                let mut b = vec![0u8; len];
+                f.read_exact_at(&mut b, at).ok().map(|_| b)
+            };
+            let h = CacheHeader::decode(&read(0, CACHE_HEADER_LEN)?, ctx.store_id).ok();
+            let h = h.filter(|h| h.cluster_no == no && f.metadata().is_ok_and(|m| m.len() == h.len()))?;
+            let idx = IndexFile::decode(&read(h.index.0, h.index.1 as usize)?, ctx.store_id).ok()?;
             let (seg, _) = idx.covered_through;
             // an entry in a retired segment means a compaction finished after this index was written
             let current = idx.entries.values().all(|e| c.segments.contains(&e.segment_no));
-            let terms = TermsHeader::decode(part(h.terms), ctx.store_id).ok().is_some_and(|t| t.cluster_no == no && t.covered == idx.covered_through);
+            let terms = read(h.terms.0, TERMS_HEADER_LEN).and_then(|b| TermsHeader::decode(&b, ctx.store_id).ok());
+            let terms = terms.is_some_and(|t| t.cluster_no == no && t.covered == idx.covered_through);
             (idx.cluster_no == no && current && terms && (seg == 0 || c.segments.contains(&seg))).then_some((idx, cen))
         });
         let mut from = (0, 0);
