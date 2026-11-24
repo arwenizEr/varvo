@@ -187,7 +187,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
-| recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.7 (provisional; on LoCoMo with bge-small-en-v1.5, 0.6–0.8 found 62% of answer turns against 52% for exact words alone and 59% for meaning alone) |
+| recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.7 (confirmed for bge-small-en-v1.5: on LoCoMo 0.6–0.8 found 62% of answer turns against 52% for exact words alone and 59% for meaning alone; on LongMemEval-S 0.5–0.7 put 94.6–95.0% of answer sessions in the top 10, against 92.7% for meaning alone. Another model may need another value) |
 
 `strength.clock` is `agent` (decided): decay runs on the agent clock, defined in Strength model. `strength.idle_cap_seconds` is the most a single idle gap can add to that clock: 30 minutes *(provisional)*.
 
@@ -834,3 +834,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 92 | Step 5's abandon had no trigger after a crash | Every open, after recovery, abandons a change that did not commit |
 | 93 | The model hash comes from the model id alone, so a new model under the same id would look like the old one | A change needs a new model id |
 | 94 | A guest joining after the change's guest check, before the switch, would have its acknowledged writes dropped for carrying the old model | The change writes `embedding.next` before checking for guests; a guest creates its inbox, then refuses to join while `embedding.next` is set. A change that fails before the switch clears `embedding.next` at once |
+| 95 | meaning\_weight was provisional, measured on one data set | Confirmed at 0.7 on a second one (LongMemEval-S), for bge-small-en-v1.5 |
