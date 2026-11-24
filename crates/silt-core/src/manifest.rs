@@ -87,7 +87,7 @@ fn default_strength_offset() -> f64 {
     5.5
 }
 fn default_cache_bytes() -> u64 {
-    256 << 20
+    0 // off: the OS page cache is the working memory (SPEC #97)
 }
 fn default_exact_term_clusters() -> u32 {
     8

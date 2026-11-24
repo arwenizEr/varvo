@@ -194,10 +194,12 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 | Before | 13.6 ms | |
 | Dot product with eight running sums (SIMD) | 9.9 ms | |
 | Cheap keyed hash for id maps, one worker per core, unstable sorts | 8.0 ms (cache off) | 8.75 ms (cache off) |
-| **Vector cache** (SPEC #96), one file handle per segment per recall | **5.2 ms** with a keyword cue, **4.6 ms** without | **4.7 ms**, **4.2 ms** |
+| Vector cache (SPEC #96), one file handle per segment per recall | 5.2 ms with a keyword cue, 4.6 ms without | 4.7 ms, 4.2 ms |
+| Strength scored in the workers; the cache as one contiguous matrix per cluster | 3.7 ms, 3.0 ms (cache on) | |
+| **Default: cache off** (SPEC #97: no RAM of Silt's own) | **6.8 ms**, **6.6 ms** | |
 
 - **The results are the same.** On LongMemEval-S the share of answer sessions in the top 5 (88.0%) and top 10 (94.57%) is unchanged to every digit, for every question type. `tests/vector_cache.rs` compares warm-cache recall with a cold read bit for bit, through writes, rewrites, deletes and evictions.
-- The profile now: per-candidate strength (`pow`), the dot products themselves, and building the per-recall maps. Reading fewer candidates is the next step: a cheaper first pass that keeps exact scores for the ones that can reach the top.
+- The in-process cache is off by default: it holds a second copy in RAM of what the OS page cache already keeps, against design idea 4. With it off, reading and decoding the probed segments is half of recall. The next step is a disk-native vector file per cluster, read in one call through the page cache.
 
 ## Shard writers and group commit (2026-11-23)
 
