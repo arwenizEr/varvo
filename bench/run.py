@@ -66,10 +66,12 @@ def benchmarks():
         return {"fsync": fsync, "writes": writes, "year": year, "guests": guests}
     import answer
     import demo
+    import domains
     import lme_m
+    import scale
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale}
 
 
 def main():
