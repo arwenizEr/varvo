@@ -180,7 +180,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
-| `recall.cache_bytes` | RAM the vector cache may use; 0 turns it off | 256 MiB *(provisional)* |
+| `recall.cache_bytes` | RAM the in-process vector cache may use; 0 turns it off | 0 (off: the OS page cache is the working memory; an option for a process that chooses to spend RAM on speed) |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
@@ -499,7 +499,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 
 A memory at level 3 whose `links` field points to a merged memory is replaced by that merged memory in the results.
 
-**Vector cache.** A process MAY keep, for each cluster, the embedding (as float32) and its norm of every live index entry, filled from the cluster's segments by the first recall that reads it. It is a cache: disk stays the source of truth, nothing is written, and the results are exactly those a full read would give. Every record applied to the cluster's index updates the cache in the same step: if the record is now its memory's entry, its vector replaces the old one; if the memory's entry was removed or deleted, its vector is dropped. A fill that raced a write is thrown away: the cluster counts the records it has applied, and a fill is kept only if the count did not change while it ran. The whole cache stays under `recall.cache_bytes`; when a fill would pass it, the clusters used least recently are dropped first. Zero turns the cache off.
+**Vector cache.** A process MAY keep, for each cluster, the embedding (as float32) and its norm of every live index entry, filled from the cluster's segments by the first recall that reads it. It is a cache: disk stays the source of truth, nothing is written, and the results are exactly those a full read would give. Every record applied to the cluster's index updates the cache in the same step: if the record is now its memory's entry, its vector replaces the old one; if the memory's entry was removed or deleted, its vector is dropped. A fill that raced a write is thrown away: the cluster counts the records it has applied, and a fill is kept only if the count did not change while it ran. The whole cache stays under `recall.cache_bytes`; when a fill would pass it, the clusters used least recently are dropped first. It is off by default (zero): Silt's working memory is the OS page cache, and the cache holds a second copy of what the page cache already has.
 
 ### Recall detail, cache lookup and replay
 
@@ -839,3 +839,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 94 | A guest joining after the change's guest check, before the switch, would have its acknowledged writes dropped for carrying the old model | The change writes `embedding.next` before checking for guests; a guest creates its inbox, then refuses to join while `embedding.next` is set. A change that fails before the switch clears `embedding.next` at once |
 | 95 | meaning\_weight was provisional, measured on one data set | Confirmed at 0.7 on a second one (LongMemEval-S), for bge-small-en-v1.5 |
 | 96 | Recall read every probed segment whole on every call; about half its time went to reading, checksumming and decoding embeddings it had read the time before | A bounded, write-through vector cache per cluster; results stay exactly those of a full read |
+| 97 | The in-process vector cache was on by default (256 MiB), holding RAM of its own against design idea 4 (the OS page cache is the working memory) | Off by default; kept as an option |
