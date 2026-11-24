@@ -36,6 +36,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Silt's own RAM, 100,000 memories at rest | 82 MB |
 | kill -9 tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
+| Random-damage tests: 4,000+ corrupted, truncated or extended files | No crash; a damaged cache file changes no recall result |
 
 ## What works today
 
