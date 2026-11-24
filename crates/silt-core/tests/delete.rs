@@ -145,3 +145,25 @@ fn expired_cache_results_cost_no_purge_but_a_deleted_one_is_purged() {
     assert_eq!(files_holding(&root, SECRET.as_bytes()), Vec::<PathBuf>::new());
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn files_holding_finds_text_in_compressed_archive_blocks_and_stays_fast() {
+    let root = scratch("holding");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.sleep.fade_batch = 1;
+    let s = Store::create(&root, &m).unwrap();
+    let long = format!("the verbatim words of a long memory with the marker {SECRET} near its end, kept for a while");
+    let (_, p) = s.write(&mem(&long, dir(1))).unwrap();
+    p.wait().unwrap();
+    s.advance_agent_clock(60 * 3_600_000_000); // it fades: the verbatim version moves to the archive
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    let found = files_holding(&root, long.as_bytes());
+    assert!(found.iter().any(|p| p.starts_with(root.join("archive"))), "found only inside a compressed block: {found:?}");
+    // a large file of junk: the walk follows layouts, so this takes milliseconds, not hours
+    fs::write(root.join("tmp/junk.bin"), (0..16u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect::<Vec<u8>>()).unwrap();
+    let t = std::time::Instant::now();
+    files_holding(&root, b"nothing like this");
+    assert!(t.elapsed().as_secs_f64() < 5.0, "{:?}", t.elapsed());
+    fs::remove_dir_all(&root).unwrap();
+}

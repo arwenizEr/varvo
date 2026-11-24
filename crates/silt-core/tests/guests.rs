@@ -234,3 +234,39 @@ fn killing_the_owner_mid_drain_applies_nothing_twice() {
     }
     assert!(partial > 0, "no round killed the owner after it had drained something");
 }
+
+#[test]
+fn a_guest_reading_a_terms_file_the_owner_rewrote_ranks_as_the_owner_does() {
+    let root = scratch("newer-terms");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.durability.group_commit_ms, m.recall.strength_weight) = (20, 0.0);
+    Store::create(&root, &m).unwrap().close().unwrap();
+    let owner = Store::open(&root).unwrap();
+    // 100 of the first 200 hold "beta"; 60 of the next 200 hold "alpha". Counted once, alpha is
+    // the rarer word and its memories rank first; counted twice (120) it would be the commoner.
+    let text = |i: usize| match i {
+        0..200 if i.is_multiple_of(2) => format!("note {i} beta"),
+        200..400 if i % 10 < 3 => format!("note {i} alpha"),
+        _ => format!("note {i} plain"),
+    };
+    let batch = |from: usize| (from..from + 200).map(|i| mem(&text(i), i)).collect::<Vec<_>>();
+    owner.write_many(&batch(0)).unwrap();
+    owner.sleep(&Truncate).unwrap(); // caches saved
+    let guest = Store::join(&root).unwrap();
+    assert!(!guest.is_owner());
+    let opts = RecallOpts { k: 10, probe: None, meaning_weight: Some(0.0) };
+    let got = |s: &Store| s.recall("alpha beta", &emb(0), opts).unwrap().into_iter().map(|h| (h.text, h.score.to_bits())).collect::<Vec<_>>();
+    // the guest catches up on the second batch, holding it in its own tail...
+    owner.write_many(&batch(200)).unwrap();
+    std::thread::sleep(Duration::from_millis(50)); // past the guest's refresh interval
+    got(&guest);
+    // ...then the owner saves, and the new terms file lists that batch too
+    owner.sleep(&Truncate).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let (g, o) = (got(&guest), got(&owner));
+    assert!(o.iter().all(|(t, _)| t.ends_with("alpha")), "alpha, the rarer word, ranks first: {o:?}");
+    assert_eq!(g, o, "the guest counts each memory once");
+    drop(guest);
+    drop(owner);
+    fs::remove_dir_all(&root).unwrap();
+}

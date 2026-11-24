@@ -11,7 +11,8 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Every file under `root` where `needle` appears, raw or inside a decompressed archive block
 /// (archive files and the journal's ARCHIVE entries hold compressed blocks): a way to check that
-/// a delete's purge left the content nowhere.
+/// a delete's purge left the content nowhere. Blocks are found by walking each file's layout, so
+/// the cost grows with the store's size, not with its square.
 pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<Vec<std::path::PathBuf>> {
     let (mut out, mut stack) = (Vec::new(), vec![root.to_owned()]);
     while let Some(d) = stack.pop() {
@@ -22,7 +23,19 @@ pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<V
                 continue;
             }
             let b = fs::read(&p)?;
-            let found = b.windows(needle.len()).any(|w| w == needle) || (0..b.len().saturating_sub(12)).any(|o| read_block(&b[o..]).is_some_and(|(_, raw)| raw.windows(needle.len()).any(|w| w == needle)));
+            let holds = |raw: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
+            let found = holds(&b) || match CommonHeader::decode(&b).map(|h| h.file_type) {
+                // blocks back to back after the header (SPEC "Archive")
+                Ok(file_type::ARCHIVE) => {
+                    let (mut o, mut hit) = (COMMON_HEADER_LEN, false);
+                    while let Some((n, raw)) = b.get(o..).and_then(read_block) {
+                        (hit, o) = (hit || holds(&raw), o + n);
+                    }
+                    hit
+                }
+                Ok(file_type::JOURNAL) => read_entries(&b).iter().any(|(_, _, e)| matches!(e, Entry::Archive { block, .. } if read_block(block).is_some_and(|(_, raw)| holds(&raw)))),
+                _ => false,
+            };
             if found {
                 out.push(p);
             }

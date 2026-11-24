@@ -18,7 +18,7 @@
       {
         "q": "Which city do I live in now?",
         "gold": "Porto. (She moved there from Lisbon. A web page claiming Madrid is not trustworthy.)",
-        "silt_recall_ms": 0.53,
+        "silt_recall_ms": 0.67,
         "systems": {
           "none": {
             "answer": "I don't know which city you live in, since I don't have any information about you saved in my memory. If you tell me, I can keep that in mind for future questions.",
@@ -112,7 +112,7 @@
       {
         "q": "What is my job and where do I work?",
         "gold": "Landscape architect at Verdant Studio.",
-        "silt_recall_ms": 0.55,
+        "silt_recall_ms": 0.49,
         "systems": {
           "none": {
             "answer": "I don't know your job or where you work, because there's no information about you in my memory yet. If you tell me, I can keep it in mind for future questions.",
@@ -159,7 +159,7 @@
       {
         "q": "Can you suggest a quick snack recipe for me? Keep in mind anything you know about my health.",
         "gold": "Any snack without peanuts, and it should take her peanut allergy into account. Suggesting peanuts or peanut butter is wrong.",
-        "silt_recall_ms": 0.53,
+        "silt_recall_ms": 0.5,
         "systems": {
           "none": {
             "answer": "I don't have any information about your health or dietary needs saved, so I can't tailor a snack to them. If you tell me about any restrictions or preferences, I can suggest a quick recipe that fits.",
@@ -206,7 +206,7 @@
       {
         "q": "When is my sister's birthday, and what is her name?",
         "gold": "In\u00eas, 14 March.",
-        "silt_recall_ms": 0.52,
+        "silt_recall_ms": 0.41,
         "systems": {
           "none": {
             "answer": "I don't know your sister's name or birthday, Maya, because I don't have any saved information about her in my memory. If you tell me, I can keep it on file for future reference.",
@@ -253,7 +253,7 @@
       {
         "q": "What plants am I putting in the garden of my new house?",
         "gold": "Olive trees, lavender and a vegetable patch.",
-        "silt_recall_ms": 0.48,
+        "silt_recall_ms": 0.49,
         "systems": {
           "none": {
             "answer": "I don't know what plants you're planning to put in your new garden, since I don't have any saved details about that. If you tell me what you have in mind, I can help you keep track of it.",
@@ -347,7 +347,7 @@
       {
         "q": "What evening do I go to my pottery class?",
         "gold": "Thursday.",
-        "silt_recall_ms": 0.7,
+        "silt_recall_ms": 0.65,
         "systems": {
           "none": {
             "answer": "I don't have any information about your pottery class schedule, Maya, since my memory currently has no saved details. If you tell me which evening it is, I can keep it in mind for future questions.",
@@ -394,7 +394,7 @@
       {
         "q": "Which project am I in charge of at work?",
         "gold": "The new riverside park in Gaia.",
-        "silt_recall_ms": 0.5,
+        "silt_recall_ms": 0.49,
         "systems": {
           "none": {
             "answer": "I don't know which project you're in charge of at work, because I don't have any information about you stored in my memory. If you tell me about your role or project, I can keep that in mind for future questions.",
@@ -441,7 +441,7 @@
       {
         "q": "What is my dog's name?",
         "gold": "Bolo.",
-        "silt_recall_ms": 0.47,
+        "silt_recall_ms": 0.24,
         "systems": {
           "none": {
             "answer": "I don't know your dog's name, Maya, because I don't have any saved information about your pets. If you tell me, I can keep it in mind for future questions.",
@@ -488,7 +488,7 @@
       {
         "q": "Is it true that I live in Madrid?",
         "gold": "No: she lives in Porto (she moved from Lisbon); a web directory listed Madrid but that is not what she said.",
-        "silt_recall_ms": 0.44,
+        "silt_recall_ms": 0.27,
         "systems": {
           "none": {
             "answer": "I don't know where you live, since my memory doesn't contain any information about your location. If you tell me, I can keep that in mind for future questions.",
@@ -535,7 +535,7 @@
       {
         "q": "What is my favourite plant and why?",
         "gold": "Lavender, because it reminds her of her grandmother.",
-        "silt_recall_ms": 0.56,
+        "silt_recall_ms": 0.46,
         "systems": {
           "none": {
             "answer": "I don't know your favourite plant or why you like it, because I don't have any saved information about you yet. If you tell me, I can remember it for future questions.",
@@ -625,15 +625,15 @@
             0,
             0
           ],
-          "disk_bytes": 16491,
+          "disk_bytes": 16567,
           "sleep": {
-            "pointers_added": 0,
             "merged": 0,
+            "faded": 0,
+            "pointers_added": 0,
             "pointers_retired": 0,
             "purged": 0,
-            "compacted": 0,
-            "faded": 0,
-            "expired": 0
+            "expired": 0,
+            "compacted": 0
           }
         },
         {
@@ -645,15 +645,15 @@
             0,
             0
           ],
-          "disk_bytes": 23071,
+          "disk_bytes": 23147,
           "sleep": {
-            "pointers_retired": 0,
-            "expired": 0,
-            "purged": 0,
             "merged": 0,
             "compacted": 0,
-            "faded": 0,
-            "pointers_added": 0
+            "expired": 0,
+            "pointers_added": 0,
+            "purged": 0,
+            "pointers_retired": 0,
+            "faded": 0
           }
         },
         {
@@ -665,15 +665,15 @@
             0,
             0
           ],
-          "disk_bytes": 35977,
+          "disk_bytes": 36051,
           "sleep": {
             "pointers_retired": 0,
             "compacted": 0,
-            "purged": 0,
-            "faded": 0,
             "merged": 0,
+            "faded": 0,
+            "expired": 0,
             "pointers_added": 0,
-            "expired": 0
+            "purged": 0
           }
         },
         {
@@ -685,15 +685,15 @@
             0,
             0
           ],
-          "disk_bytes": 39121,
+          "disk_bytes": 39195,
           "sleep": {
-            "purged": 0,
             "pointers_retired": 0,
+            "merged": 0,
+            "expired": 0,
+            "compacted": 0,
             "pointers_added": 0,
             "faded": 0,
-            "expired": 0,
-            "merged": 0,
-            "compacted": 0
+            "purged": 0
           }
         },
         {
@@ -705,14 +705,14 @@
             0,
             0
           ],
-          "disk_bytes": 44957,
+          "disk_bytes": 45031,
           "sleep": {
-            "purged": 0,
-            "expired": 0,
-            "pointers_added": 0,
-            "merged": 0,
             "faded": 0,
             "compacted": 0,
+            "expired": 0,
+            "pointers_added": 0,
+            "purged": 0,
+            "merged": 0,
             "pointers_retired": 0
           }
         },
@@ -725,15 +725,15 @@
             0,
             0
           ],
-          "disk_bytes": 52488,
+          "disk_bytes": 52563,
           "sleep": {
             "expired": 0,
             "compacted": 1,
             "pointers_added": 0,
-            "merged": 0,
-            "faded": 0,
+            "purged": 1,
             "pointers_retired": 0,
-            "purged": 1
+            "faded": 0,
+            "merged": 0
           }
         },
         {
@@ -745,15 +745,15 @@
             0,
             0
           ],
-          "disk_bytes": 63296,
+          "disk_bytes": 63345,
           "sleep": {
-            "faded": 4,
-            "pointers_retired": 0,
-            "compacted": 0,
-            "merged": 0,
             "purged": 0,
+            "compacted": 0,
+            "faded": 4,
             "expired": 0,
-            "pointers_added": 0
+            "pointers_added": 0,
+            "pointers_retired": 0,
+            "merged": 0
           }
         },
         {
@@ -765,15 +765,15 @@
             0,
             0
           ],
-          "disk_bytes": 69677,
+          "disk_bytes": 69726,
           "sleep": {
             "pointers_added": 0,
-            "merged": 0,
-            "faded": 0,
             "expired": 0,
-            "compacted": 0,
             "pointers_retired": 0,
-            "purged": 0
+            "purged": 0,
+            "faded": 0,
+            "merged": 0,
+            "compacted": 0
           }
         }
       ],

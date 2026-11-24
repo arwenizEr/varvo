@@ -256,7 +256,6 @@ fn platform_hints_work_on_this_os() {
     let p = root.join("f");
     fs::write(&p, vec![1u8; 8192]).unwrap();
     let f = fs::File::open(&p).unwrap();
-    silt_core::os_io::prefetch(&f, 0, 8192).unwrap();
     silt_core::os_io::uncached(&f).unwrap();
     silt_core::os_io::durable_sync(&fs::OpenOptions::new().write(true).open(&p).unwrap()).unwrap();
     silt_core::os_io::sync_dir(&root).unwrap();

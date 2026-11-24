@@ -122,7 +122,13 @@ impl PyStore {
     fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8) -> PyResult<String> {
         let m = NewMemory { keep, importance, ..memory(text, embedding, trust, source_kind, provenance) };
         let (id, p) = self.store()?.write(&m).map_err(err)?;
-        self.pending.lock().unwrap().push(p);
+        let mut held = self.pending.lock().unwrap();
+        held.push(p);
+        // each resolves within one group commit: wait on them here, so the list stays short and a
+        // failed write is reported soon, not at the next flush
+        if held.len() >= 4096 {
+            std::mem::take(&mut *held).into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)?;
+        }
         Ok(hex(&id))
     }
 
@@ -203,7 +209,7 @@ impl PyStore {
     }
 
     fn cluster_count(&mut self) -> PyResult<usize> {
-        Ok(self.store()?.clusters().len())
+        Ok(self.store()?.cluster_count())
     }
 }
 
