@@ -9,7 +9,7 @@ use crate::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -91,6 +91,27 @@ struct OpenSegment {
     no: u32,
     len: u64,
     records: u32,
+    /// How far this process has fsynced the file: an fsync with nothing new since is skipped (SPEC #110).
+    synced: Arc<AtomicU64>,
+}
+
+/// Makes a cluster's open segment durable, unless nothing was appended since its last fsync.
+fn sync_open(c: &Shared) -> std::io::Result<()> {
+    let Some((file, synced, len)) = c.read().unwrap().open.as_ref().map(|s| (s.file.clone(), s.synced.clone(), s.len)) else { return Ok(()) };
+    if synced.load(Ordering::Acquire) >= len {
+        return Ok(());
+    }
+    durable_sync(&file)?;
+    synced.fetch_max(len, Ordering::AcqRel);
+    Ok(())
+}
+
+/// Notes that `file`, still the cluster's open segment, was just fsynced with nothing appended
+/// since: the caller is its only writer.
+fn synced_open(c: &Shared, file: &Arc<File>) {
+    if let Some(s) = c.read().unwrap().open.as_ref().filter(|s| Arc::ptr_eq(&s.file, file)) {
+        s.synced.fetch_max(s.len, Ordering::AcqRel);
+    }
 }
 
 pub struct Cluster {
@@ -432,7 +453,8 @@ impl Cluster {
                     file.set_len(scan.end)?; // torn write
                     durable_sync(&file)?;
                 }
-                c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32 });
+                // not yet fsynced by this process: after a crash its bytes may be only in the OS cache
+                c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32, synced: Default::default() });
             }
         }
         // the first sleep after an open checks every memory's pointers: what changed before is unknown
@@ -668,7 +690,7 @@ fn new_segment(dir: &Path, cluster_no: u32, no: u32, ctx: &Ctx) -> Result<OpenSe
     let path = dir.join(format!("s{no:08x}.silt"));
     atomic_replace(&ctx.tmp, &path, &h.encode())?;
     let file = OpenOptions::new().read(true).write(true).open(&path)?;
-    Ok(OpenSegment { file: Arc::new(file), no, len: SEGMENT_HEADER_LEN as u64, records: 0 })
+    Ok(OpenSegment { file: Arc::new(file), no, len: SEGMENT_HEADER_LEN as u64, records: 0, synced: Arc::new(AtomicU64::new(SEGMENT_HEADER_LEN as u64)) })
 }
 
 fn seal(s: &OpenSegment) -> Result<()> {
@@ -858,7 +880,7 @@ impl Inner {
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.ctx.max_record {
             return Err(Error::TooLarge); // before COMMIT: a decided step must not fail on its input
         }
-        durable_sync(&file)?; // earlier plain writes first, so the journaled offset follows no gap
+        sync_open(&c)?; // earlier plain writes first, so the journaled offset follows no gap
         let block = archive_block(&self.for_archive(&old_bytes)?);
         let mut j = self.journal.lock().unwrap();
         let (archive_no, aoff) = j.archive_end()?;
@@ -879,6 +901,7 @@ impl Inner {
             let at = j.archive_write(&block)?;
             self.located_archive(at, &block)?;
             durable_sync(&file)?;
+            synced_open(&c, &file);
             j.log(tx, &[Entry::Applied])?;
             Ok(pos)
         })();
@@ -1017,7 +1040,7 @@ impl Inner {
                 let s = g.open.as_ref().unwrap();
                 (s.file.clone(), s.no, s.len)
             };
-            durable_sync(&file)?;
+            sync_open(&c)?;
             targets.push((no, new, c, file, seg, start, recs));
         }
         let mut j = self.journal.lock().unwrap();
@@ -1060,6 +1083,7 @@ impl Inner {
                     self.located(no, c, r);
                 }
                 durable_sync(file)?;
+                synced_open(c, file);
             }
             if let Some(block) = &block {
                 let at = j.archive_write(block)?;
@@ -1221,7 +1245,7 @@ impl Inner {
                 let s = g.open.as_ref().unwrap();
                 (s.file.clone(), s.no, s.len)
             };
-            durable_sync(&file)?;
+            sync_open(&c)?;
             targets.push((no, c, file, seg, start, recs, encoded));
         }
         let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
@@ -1261,6 +1285,7 @@ impl Inner {
                     self.located(*no, c, r);
                 }
                 durable_sync(file)?;
+                synced_open(c, file);
             }
             if let Some(block) = &block {
                 let at = j.archive_write(block)?;
@@ -1431,7 +1456,7 @@ impl Inner {
             let s = g.open.as_ref().unwrap();
             (s.file.clone(), s.no, s.len)
         };
-        durable_sync(&file)?;
+        sync_open(&c)?;
         let mut j = self.journal.lock().unwrap();
         let tx = j.next_tx();
         let mut steps = vec![Entry::Begin(Vec::new())];
@@ -1459,6 +1484,7 @@ impl Inner {
                 self.located_archive(at, block)?;
             }
             durable_sync(&file)?;
+            synced_open(&c, &file);
             let mut g = c.write().unwrap();
             g.segments.retain(|s| *s != seg);
             g.caches_stale = true;
@@ -1636,8 +1662,7 @@ type Waiter = (Sender<Result<(u32, u64)>>, (u32, u64));
 fn commit(inner: &Inner, dirty: &mut BTreeSet<u32>, waiting: &mut Vec<Waiter>) -> Result<()> {
     let mut res = Ok(());
     for no in std::mem::take(dirty) {
-        let file = inner.cluster(no).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone()));
-        if let Some(Err(e)) = file.map(|f| durable_sync(&f)) {
+        if let Some(Err(e)) = inner.cluster(no).map(|c| sync_open(&c)) {
             res = Err(e);
         }
     }

@@ -350,6 +350,18 @@ A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree 
 
 Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log would remove that growth from the write path, but see below: with fading on, the sleep pays it back.
 
+**Fsyncs per sleep** (SPEC #110, same simulation, day 365). Counting fsyncs by the line that issued them found 60 of a day's 212 in sleep's transactions, each fsyncing open segments the pause before maintenance had just made durable. Skipping an fsync with nothing appended since:
+
+| Fading on | Before | After |
+| --- | --- | --- |
+| Fsyncs in a sleep | 150 | **90** |
+| Bytes the OS wrote in that sleep | 1.66 MB | 1.63 MB |
+| Write amplification over the year | 45.23× | 45.21× |
+
+The skipped fsyncs had nothing dirty, so the bytes barely change. Each still cost a drive cache flush, about 3 ms on this Mac, so a sleep is about 0.2 s shorter. With fading off, sleeps had no repeated fsyncs (18 before and after).
+
+Two other ideas were measured and dropped. A store-wide commit log is below. Journal entries that only point at compaction's and splits' copies, without their bytes, cut the journal's bytes from 5.4× to 3.0× the data, but the OS wrote only 3.3% less per day: the journal is one file written in order, so its bytes are cheap next to the fsyncs.
+
 **A store-wide commit log, measured before building** (same simulation). A throwaway prototype made each group commit append its records to one log file with one sync, and left the segments to be synced at a checkpoint. OS bytes written per day, averaged over the last 30 days of the year:
 
 | | Today | Log, checkpoint every sleep | Every 7 sleeps | Never (segments synced when sealed) |
