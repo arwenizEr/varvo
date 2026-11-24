@@ -82,11 +82,15 @@ impl IndexFile {
             put(&mut x, 72, &e.expires_at.to_le_bytes());
             b.extend_from_slice(&x);
         }
+        // a term lists entry numbers: positions in the sorted entries above (SPEC "Index")
+        let number: BTreeMap<&Id, u32> = self.entries.keys().enumerate().map(|(i, id)| (id, i as u32)).collect();
         for (term, ids) in &self.terms {
+            let nos: Vec<u32> = ids.iter().filter_map(|id| number.get(id).copied()).collect();
+            debug_assert_eq!(nos.len(), ids.len(), "a term names a memory with no entry");
             b.extend_from_slice(&(term.len() as u32).to_le_bytes());
             b.extend_from_slice(term.as_bytes());
-            b.extend_from_slice(&(ids.len() as u32).to_le_bytes());
-            ids.iter().for_each(|id| b.extend_from_slice(id));
+            b.extend_from_slice(&(nos.len() as u32).to_le_bytes());
+            nos.iter().for_each(|n| b.extend_from_slice(&n.to_le_bytes()));
         }
         with_crc(b)
     }
@@ -132,21 +136,23 @@ impl IndexFile {
             }
             idx.entries.insert(id, e);
         }
+        let ids: Vec<Id> = idx.entries.keys().copied().collect();
         for _ in 0..u32_at(b, 52) {
             let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
             let term = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?.to_owned();
             if idx.terms.last_key_value().is_some_and(|(k, _)| *k >= term) {
                 return invalid("terms not sorted");
             }
-            let mut ids = BTreeSet::new();
+            let (mut held, mut last) = (BTreeSet::new(), None);
             for _ in 0..u32_at(take(b, &mut o, 4)?, 0) {
-                let id = id_at(take(b, &mut o, 16)?, 0);
-                if ids.last().is_some_and(|l| *l >= id) {
-                    return invalid("term ids not sorted");
+                let no = u32_at(take(b, &mut o, 4)?, 0);
+                if last.is_some_and(|l| l >= no) {
+                    return invalid("term entry numbers not ascending");
                 }
-                ids.insert(id);
+                held.insert(*ids.get(no as usize).ok_or(FormatError::Invalid("term entry number"))?);
+                last = Some(no);
             }
-            idx.terms.insert(term, ids);
+            idx.terms.insert(term, held);
         }
         if o != b.len() {
             return invalid("trailing bytes");
