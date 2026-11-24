@@ -85,6 +85,57 @@ pub struct Cluster {
     fresh: BTreeSet<Id>,
     /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
     pub(crate) doomed: BTreeSet<Id>,
+    /// Records applied to the index so far: a vector cache fill is kept only if it did not change.
+    pub(crate) applied: u64,
+    /// The vector cache (SPEC "Recall"): every live entry's embedding and norm, and its home
+    /// cluster if it is a pointer. Kept current by `apply` once filled.
+    pub(crate) vecs: Mutex<Option<Arc<Vectors>>>,
+}
+
+/// The vector cache's clusters: (use counter, cluster -> (bytes when filled, last use)).
+type CacheLru = (u64, BTreeMap<u32, (usize, u64)>);
+
+/// memory id -> (embedding, its norm, home cluster if a pointer)
+pub(crate) type Vectors = IdMap<(Vec<f32>, f32, Option<u32>)>;
+
+/// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
+/// and a per-process key keeps an outsider from choosing colliding ids. SipHash, the default,
+/// was a fifth of recall's time.
+pub(crate) type IdMap<V> = HashMap<Id, V, IdHash>;
+
+#[derive(Clone, Copy)]
+pub(crate) struct IdHash(u64);
+
+impl Default for IdHash {
+    fn default() -> Self {
+        static KEY: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+        IdHash(*KEY.get_or_init(|| std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), 0u8) | 1))
+    }
+}
+
+impl std::hash::BuildHasher for IdHash {
+    type Hasher = IdHasher;
+    fn build_hasher(&self) -> IdHasher {
+        IdHasher(self.0)
+    }
+}
+
+pub(crate) struct IdHasher(u64);
+
+impl std::hash::Hasher for IdHasher {
+    fn write(&mut self, b: &[u8]) {
+        for c in b.chunks(8) {
+            let mut w = [0u8; 8];
+            w[..c.len()].copy_from_slice(c);
+            self.0 = (self.0 ^ u64::from_le_bytes(w)).wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(29);
+        }
+    }
+    fn write_usize(&mut self, n: usize) {
+        self.write(&n.to_le_bytes());
+    }
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 31)
+    }
 }
 
 impl Cluster {
@@ -101,6 +152,8 @@ impl Cluster {
             touched: true,
             fresh: BTreeSet::new(),
             doomed: BTreeSet::new(),
+            applied: 0,
+            vecs: Mutex::new(None),
         }
     }
 
@@ -211,6 +264,30 @@ impl Cluster {
 
     /// Updates the index, terms and centroid for one record, in segment order (SPEC "Index").
     pub(crate) fn apply(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
+        self.applied += 1;
+        let r = self.apply_index(seg, off, rec, ctx);
+        let id = rec.memory_id();
+        if let Some(vecs) = self.vecs.get_mut().unwrap().as_mut() {
+            let e = self.index.entries.get(&id).filter(|e| !e.deleted);
+            let emb = match rec {
+                Record::Version(v) => Some((&v.embedding, None)),
+                Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, embedding }, .. }) => Some((embedding, Some(*home_cluster))),
+                Record::Small(_) => None,
+            };
+            match (e, emb) {
+                // this record is now the memory's entry
+                (Some(e), Some((emb, home))) if (e.segment_no, e.offset) == (seg, off) => match vector(emb, ctx) {
+                    Some((x, n)) => drop(Arc::make_mut(vecs).insert(id, (x, n, home))),
+                    None => drop(Arc::make_mut(vecs).remove(&id)),
+                },
+                (Some(_), _) => {}
+                (None, _) => drop(Arc::make_mut(vecs).remove(&id)),
+            }
+        }
+        r
+    }
+
+    fn apply_index(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
         let id = rec.memory_id();
         let old = self.index.entries.get(&id).copied();
         let home_live = old.filter(|e| !e.pointer && !e.deleted);
@@ -335,19 +412,25 @@ impl Cluster {
 
     /// A record's checked bytes, padding included, exactly as they are in the segment.
     pub(crate) fn read_raw(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Error> {
-        let f = File::open(self.seg_path(seg))?;
-        let mut head = [0u8; 8];
-        f.read_exact_at(&mut head, off)?;
-        let len = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
-        if len > ctx.max_record {
-            return Err(FormatError::Invalid("record_len").into());
-        }
-        let mut b = vec![0u8; align8(len)];
-        f.read_exact_at(&mut b, off)?;
-        frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-        Ok(b)
+        read_raw_at(&File::open(self.seg_path(seg))?, off, ctx)
     }
+}
 
+/// The checked bytes of the record at `off` in an open segment file.
+pub(crate) fn read_raw_at(f: &File, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Error> {
+    let mut head = [0u8; 8];
+    f.read_exact_at(&mut head, off)?;
+    let len = u32::from_le_bytes(head[4..8].try_into().unwrap()) as usize;
+    if len > ctx.max_record {
+        return Err(FormatError::Invalid("record_len").into());
+    }
+    let mut b = vec![0u8; align8(len)];
+    f.read_exact_at(&mut b, off)?;
+    frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+    Ok(b)
+}
+
+impl Cluster {
     /// Appends a record to the open segment, which the caller has made sure exists, and returns
     /// its position. The caller seals a full segment afterwards, outside the lock.
     fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<(u32, u64)> {
@@ -389,6 +472,16 @@ fn seal(s: &OpenSegment) -> Result<()> {
     s.file.write_all_at(&f.encode(), s.len)?;
     durable_sync(&s.file)?;
     Ok(())
+}
+
+/// An embedding as recall compares it: float32 and its norm, exactly as computed from the segment
+/// bytes. `None` for another model's dims.
+pub(crate) fn vector(e: &Embedding, ctx: &Ctx) -> Option<(Vec<f32>, f32)> {
+    (e.spec().dims == ctx.embed.dims).then(|| {
+        let x = e.to_f32();
+        let n = crate::memory::norm(&x).max(1e-12);
+        (x, n)
+    })
 }
 
 /// A copy of one cluster's in-RAM state, for tests and benchmarks.
@@ -440,9 +533,49 @@ pub(crate) struct Inner {
     pub(crate) focus: Mutex<Vec<FocusEntry>>,
     /// Set when this program is a guest (SPEC "Several programs").
     pub(crate) guest: Option<crate::guest::Guest>,
+    cache_lru: Mutex<CacheLru>,
 }
 
 impl Inner {
+    /// Marks a cluster's vector cache as just used.
+    pub(crate) fn cache_used(&self, no: u32) {
+        let mut lru = self.cache_lru.lock().unwrap();
+        lru.0 += 1;
+        let tick = lru.0;
+        if let Some(e) = lru.1.get_mut(&no) {
+            e.1 = tick;
+        }
+    }
+
+    /// Keeps `vecs` as cluster `no`'s vector cache if the cluster applied nothing since `applied`,
+    /// dropping the least recently used clusters to stay under `recall.cache_bytes`.
+    // shortcut: a cluster's size is counted when filled, not as writes grow it; recount on use
+    // once caches live for days.
+    pub(crate) fn cache_fill(&self, c: &Shared, no: u32, applied: u64, vecs: Vectors) {
+        let bytes = vecs.len() * (self.ctx.embed.dims as usize * 4 + 64);
+        let cap = self.manifest.recall.cache_bytes as usize;
+        if bytes > cap || vecs.is_empty() {
+            return;
+        }
+        let mut lru = self.cache_lru.lock().unwrap();
+        let mut total: usize = lru.1.iter().filter(|(n, _)| **n != no).map(|(_, e)| e.0).sum();
+        while total + bytes > cap {
+            let Some((&old, &(b, _))) = lru.1.iter().filter(|(n, _)| **n != no).min_by_key(|(_, e)| e.1) else { break };
+            if let Some(oc) = self.cluster(old) {
+                *oc.read().unwrap().vecs.lock().unwrap() = None;
+            }
+            lru.1.remove(&old);
+            total -= b;
+        }
+        let g = c.read().unwrap(); // no apply can run while this is held
+        if g.applied == applied {
+            *g.vecs.lock().unwrap() = Some(Arc::new(vecs));
+            lru.0 += 1;
+            let tick = lru.0;
+            lru.1.insert(no, (bytes, tick));
+        }
+    }
+
     pub(crate) fn make_cluster(&self, next: &mut u32) -> Result<u32> {
         let no = *next;
         let dir = self.root.join("clusters").join(format!("c{no:08x}"));
@@ -1504,6 +1637,7 @@ impl Store {
                     locator: RwLock::new(locator),
                     focus: Mutex::new(focus),
                     guest: Some(guest),
+                    cache_lru: Mutex::new((0, BTreeMap::new())),
                 });
                 Ok(Store { inner, shards: Vec::new(), drain: None, _lock: None })
             }
@@ -1549,6 +1683,7 @@ impl Store {
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
             guest: None,
+            cache_lru: Mutex::new((0, BTreeMap::new())),
         });
         if dirty {
             inner.write_caches()?;
