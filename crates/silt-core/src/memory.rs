@@ -420,7 +420,7 @@ impl Store {
                     let g = c.read().unwrap();
                     let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
                     entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let terms: HashMap<String, Vec<Id>> = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
+                    let terms: HashMap<String, Vec<Id>> = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
                     // shortcut: judged per cluster, BM25 judges over all clusters read; a term
@@ -585,7 +585,7 @@ impl Store {
             c.apply(0, seg.len() as u64, &rec, ctx)?;
             seg.extend(rec.encode());
         }
-        let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
+        let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
         let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
         let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, (0, seg))]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
         l.candidates(q, qn, ctx)?;
