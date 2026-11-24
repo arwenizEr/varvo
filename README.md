@@ -137,4 +137,4 @@ Code lives in `crates/silt-core` (the format and the store), `crates/silt-py` (t
 
 ## License
 
-MIT or Apache-2.0, at your option. See [`LICENSE-MIT`](LICENSE-MIT) and [`LICENSE-APACHE`](LICENSE-APACHE).
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Contributions are accepted under the same licence, with a sign-off on each commit (see [`CONTRIBUTING.md`](CONTRIBUTING.md)). The name "Silt" is not licensed under Apache-2.0.

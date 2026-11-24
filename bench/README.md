@@ -15,4 +15,4 @@ sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache
 bench/.venv/bin/python bench/run.py locomo
 ```
 
-Corpora, the LoCoMo file, embeddings and stores are cached in `bench/data/` (not committed). Results go to `bench/results/<name>_<date>.json` with the machine they ran on.
+Corpora, the LoCoMo file, embeddings and stores are cached in `bench/data/` (not committed). The datasets carry their own licences, not Silt's, and some forbid commercial use, so never commit them. Results go to `bench/results/<name>_<date>.json` with the machine they ran on.
