@@ -327,7 +327,10 @@ The hint helps before the scan too: opening the store reads segments to catch up
 | | Resting after open | Peak over 200 recalls | Peak over a sleep |
 | --- | --- | --- | --- |
 | Word lists as tree sets | 157 MB | 260 MB | 315 MB |
-| **Word lists as sorted vectors** | **124 MB** | **188 MB** | **243 MB** |
+| Word lists as sorted vectors | 124 MB | 188 MB | 243 MB |
+| **Sleep plans from one cluster's entries at a time**, not a copy of every index | **124 MB** | **144 MB** | **190 MB** |
+
+(The first two rows' peaks include a 63 MB copy of every index the measurement itself made.)
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 

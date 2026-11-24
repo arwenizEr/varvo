@@ -1807,6 +1807,17 @@ impl Store {
         &self.inner.root
     }
 
+    /// Each cluster's live, non-pointer entries, one cluster copied at a time: sleep's planning
+    /// needs only these, not a copy of every index with its word lists.
+    pub(crate) fn live_entries(&self) -> impl Iterator<Item = (u32, Vec<(Id, IndexEntry)>)> + '_ {
+        let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        nos.into_iter().filter_map(move |no| {
+            let c = self.inner.cluster(no)?;
+            let g = c.read().unwrap();
+            Some((no, g.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(i, e)| (*i, *e)).collect()))
+        })
+    }
+
     pub fn clusters(&self) -> Vec<ClusterInfo> {
         self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap().info()).collect()
     }

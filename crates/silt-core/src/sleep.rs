@@ -76,12 +76,12 @@ impl Store {
         let s = &self.manifest().strength;
         let mut report = SleepReport::default();
         let (mut expiring, mut fades) = (Vec::new(), Vec::new());
-        for c in self.clusters() {
-            for (id, e) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
+        for (no, entries) in self.live_entries() {
+            for (id, e) in &entries {
                 if e.class == CLASS_CACHE && e.expires_at != 0 && e.expires_at <= wall {
                     // tombstones carry wall-clock time (SPEC "Small records")
                     let t = SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: wall, body: SmallBody::Tombstone { pointer_only: false } };
-                    expiring.push(self.append(c.no, Record::Small(t)));
+                    expiring.push(self.append(no, Record::Small(t)));
                     continue;
                 }
                 if e.class != CLASS_NORMAL && e.class != CLASS_EPISODE {
@@ -91,7 +91,7 @@ impl Store {
                 // level 3 is reached only by merging (step 3), so fading stops at the gist
                 let level = (s.level_thresholds.iter().filter(|t| b < **t).count() as u8).min(2);
                 if level > e.level {
-                    fades.extend(self.plan_fade(c.no, *id, e, level, b, gister)?);
+                    fades.extend(self.plan_fade(no, *id, e, level, b, gister)?);
                 }
             }
         }
@@ -110,12 +110,12 @@ impl Store {
     fn plan_merges(&self, agent: i64, gister: &dyn Gister) -> Result<Vec<MergePlan>> {
         let (s, sim) = (&self.manifest().strength, self.manifest().sleep.merge_similarity as f32);
         let mut plans = Vec::new();
-        for c in self.clusters() {
+        for (no, entries) in self.live_entries() {
             let mut cands = Vec::new();
-            for (id, e) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.level == 2 && (e.class == CLASS_NORMAL || e.class == CLASS_EPISODE)) {
+            for (id, e) in entries.iter().filter(|(_, e)| e.level == 2 && (e.class == CLASS_NORMAL || e.class == CLASS_EPISODE)) {
                 let b = strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64;
                 if b < s.level_thresholds[2] {
-                    if let Record::Version(v) = self.read_record(c.no, e.segment_no, e.offset)? {
+                    if let Record::Version(v) = self.read_record(no, e.segment_no, e.offset)? {
                         let x = v.embedding.to_f32();
                         cands.push((*id, *e, v, x));
                     }
@@ -152,7 +152,7 @@ impl Store {
                         text.push_str(k);
                     }
                 }
-                plans.push(MergePlan { cluster: c.no, members, text, keep });
+                plans.push(MergePlan { cluster: no, members, text, keep });
             }
         }
         Ok(plans)
