@@ -57,6 +57,8 @@ pub struct RecallParams {
     pub strength_offset: f64,
     #[serde(default = "default_exact_term_clusters")]
     pub exact_term_clusters: u32,
+    #[serde(default = "default_cache_bytes")]
+    pub cache_bytes: u64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SegmentParams {
@@ -83,6 +85,9 @@ fn default_strength_weight() -> f64 {
 }
 fn default_strength_offset() -> f64 {
     5.5
+}
+fn default_cache_bytes() -> u64 {
+    256 << 20
 }
 fn default_exact_term_clusters() -> u32 {
     8
@@ -139,7 +144,7 @@ impl Manifest {
             created_at,
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "float16".into(), metric: "cosine".into(), next: None },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01, next_no: 1 },
-            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters() },
+            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), cache_bytes: default_cache_bytes() },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes() },
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },

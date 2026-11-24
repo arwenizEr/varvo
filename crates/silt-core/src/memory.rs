@@ -2,7 +2,7 @@
 //! bulk load, parallel cluster reads, BM25 over the keyword index, weighted reciprocal rank fusion.
 
 use crate::format::*;
-use crate::store::{now_micros, tokens, tokens_of, Pending, Store};
+use crate::store::{now_micros, tokens, tokens_of, IdMap, Pending, Store};
 use crate::strength::strength;
 use crate::Error;
 use std::collections::{BTreeSet, HashMap};
@@ -142,38 +142,82 @@ struct Loaded {
     no: u32,
     live: u32,
     /// Live entries only.
-    entries: HashMap<Id, IndexEntry>,
+    entries: IdMap<IndexEntry>,
     /// Only the cue's terms.
     terms: HashMap<String, Vec<Id>>,
     segs: HashMap<u32, Vec<u8>>,
     /// (memory id, similarity, home cluster if this is only a pointer)
     cands: Vec<(Id, f32, Option<u32>)>,
+    /// Set when the vector cache answered and `segs` is empty: texts are read one record at a time.
+    cluster: Option<crate::store::Shared>,
+    /// The segment files those reads opened, kept for this recall only. A segment is append-only,
+    /// so the bytes at an offset never change, even after compaction retires the file.
+    files: std::cell::RefCell<HashMap<u32, fs::File>>,
 }
 
+/// More texts than this from one cluster, and reading it whole beats one read per record.
+const TEXT_READS: usize = 64;
+
 impl Loaded {
-    /// Similarity to the cue of every entry read.
-    fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<()> {
+    /// Similarity to the cue of every entry read, and the vectors that fill the cache.
+    fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<crate::store::Vectors> {
+        let mut vecs = IdMap::with_capacity_and_hasher(self.entries.len(), Default::default());
         for (id, e) in &self.entries {
             let b = &self.segs[&e.segment_no][e.offset as usize..];
             let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-            let Some(emb) = embedding_of(&b[..len], ctx.embed)?.filter(|x| x.spec().dims as usize == q.len()) else { continue };
-            let x = emb.to_f32();
-            let sim = dot(q, &x) / (qn * norm(&x).max(1e-12));
+            let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { continue };
+            let sim = dot(q, &x) / (qn * n);
             // only a pointer needs a full parse, for its home cluster
             let home = match e.pointer.then(|| parse(&b[..len], ctx.embed)).transpose()? {
                 Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
                 _ => None,
             };
             self.cands.push((*id, sim, home));
+            vecs.insert(*id, (x, n, home));
         }
-        Ok(())
+        Ok(vecs)
+    }
+
+    /// The same candidates from the vector cache, without reading the cluster.
+    fn cached(&mut self, vecs: &crate::store::Vectors, q: &[f32], qn: f32) {
+        for id in self.entries.keys() {
+            if let Some((x, n, home)) = vecs.get(id) {
+                self.cands.push((*id, dot(q, x) / (qn * n), *home));
+            }
+        }
     }
 
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
         let Some(e) = self.entries.get(id) else { return Ok(None) };
-        let b = &self.segs[&e.segment_no][e.offset as usize..];
-        let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-        Ok(match parse(&b[..len], ctx.embed)? {
+        let rec = match (self.segs.get(&e.segment_no), &self.cluster) {
+            (Some(seg), _) => {
+                let b = &seg[e.offset as usize..];
+                let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+                parse(&b[..len], ctx.embed)?
+            }
+            (None, Some(c)) => {
+                let g = c.read().unwrap();
+                let mut files = self.files.borrow_mut();
+                let opened = match files.entry(e.segment_no) {
+                    std::collections::hash_map::Entry::Occupied(f) => Ok(f.into_mut()),
+                    std::collections::hash_map::Entry::Vacant(v) => fs::File::open(g.seg_path(e.segment_no)).map(|f| v.insert(f)).map_err(Error::Io),
+                };
+                let read = opened.and_then(|f| crate::store::read_raw_at(f, e.offset, ctx)).and_then(|b| {
+                    let n = frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+                    Ok(parse(&b[..n], ctx.embed)?)
+                });
+                match read {
+                    // compaction moved it after the index was copied: read it where it is now
+                    Err(Error::Io(io)) if io.kind() == std::io::ErrorKind::NotFound => match g.index.entries.get(id).filter(|e| !e.deleted) {
+                        Some(now) => g.read_record(now.segment_no, now.offset, ctx)?,
+                        None => return Ok(None),
+                    },
+                    r => r?,
+                }
+            }
+            (None, None) => return Err(FormatError::Invalid("no segment bytes for a recall").into()),
+        };
+        Ok(match rec {
             Record::Version(v) => Some(v),
             _ => None,
         })
@@ -289,48 +333,61 @@ impl Store {
         }
         let picked: Vec<_> = nos.iter().filter_map(|no| self.inner.cluster(*no)).collect();
 
-        let loaded = thread::scope(|s| {
-            let jobs: Vec<_> = picked
-                .iter()
-                .map(|c| {
-                    let (cue, inner) = (&cue, &self.inner);
-                    s.spawn(move || -> Result<Loaded> {
-                        let mut attempt = 0;
-                        let mut l = loop {
-                            let (mut l, paths) = {
-                                let g = c.read().unwrap();
-                                let entries = g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)).collect();
-                                let terms = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
-                                let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
-                                (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new() }, paths)
-                            };
-                            let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
-                                l.segs.insert(n, fs::read(p)?);
-                                Ok(())
-                            });
-                            match read {
-                                Ok(()) => break l,
-                                // a split or merge retired the whole cluster: its memories are elsewhere now
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound && inner.cluster(l.no).is_none_or(|now| !Arc::ptr_eq(&now, c)) => {
-                                    break Loaded { segs: HashMap::new(), entries: HashMap::new(), cands: Vec::new(), ..l };
-                                }
-                                // compaction retired a segment after the copy: copy the index again
-                                Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => attempt += 1,
-                                Err(e) => return Err(e.into()),
-                            }
-                        };
-                        l.candidates(q, qn, ctx)?;
-                        Ok(l)
-                    })
-                })
-                .collect();
+        let (cue, inner) = (&cue, &self.inner);
+        let load = |c: &crate::store::Shared| -> Result<Loaded> {
+            let mut attempt = 0;
+            let (mut l, applied) = loop {
+                let (mut l, paths, applied, warm) = {
+                    let g = c.read().unwrap();
+                    let entries = g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)).collect();
+                    let terms: HashMap<String, Vec<Id>> = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
+                    let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
+                    // BM25 skips terms in over half the documents, so they need no texts
+                    // shortcut: judged per cluster, BM25 judges over all clusters read; a term
+                    // common here but rare elsewhere costs one read per record, still correct
+                    let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
+                    let warm = few.then(|| g.vecs.lock().unwrap().clone()).flatten();
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm)
+                };
+                if let Some(vecs) = warm {
+                    l.cached(&vecs, q, qn);
+                    l.cluster = Some(c.clone());
+                    inner.cache_used(l.no);
+                    return Ok(l);
+                }
+                let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
+                    l.segs.insert(n, fs::read(p)?);
+                    Ok(())
+                });
+                match read {
+                    Ok(()) => break (l, applied),
+                    // a split or merge retired the whole cluster: its memories are elsewhere now
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && inner.cluster(l.no).is_none_or(|now| !Arc::ptr_eq(&now, c)) => {
+                        return Ok(Loaded { segs: HashMap::new(), entries: IdMap::default(), cands: Vec::new(), ..l });
+                    }
+                    // compaction retired a segment after the copy: copy the index again
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => attempt += 1,
+                    Err(e) => return Err(e.into()),
+                }
+            };
+            let vecs = l.candidates(q, qn, ctx)?;
+            inner.cache_fill(c, l.no, applied, vecs);
+            Ok(l)
+        };
+        // one worker per core, each taking a run of clusters, so the order stays the same
+        let workers = thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, picked.len().max(1));
+        let loaded: Vec<Loaded> = thread::scope(|s| {
+            let jobs: Vec<_> = picked.chunks(picked.len().div_ceil(workers).max(1)).map(|cs| s.spawn(|| cs.iter().map(load).collect::<Result<Vec<_>>>())).collect();
             jobs.into_iter().map(|j| j.join().unwrap()).collect::<Result<Vec<_>>>()
-        })?;
+        })?
+        .into_iter()
+        .flatten()
+        .collect();
         // first, so a guest's own queued version wins over the older one the owner holds
-        let loaded: Vec<Loaded> = self.mine(q, qn, &cue)?.into_iter().chain(loaded).collect();
+        let loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
-        let mut best: HashMap<Id, (f32, usize, Option<u32>)> = HashMap::new();
+        let mut best: IdMap<(f32, usize, Option<u32>)> = IdMap::default();
         for (li, l) in loaded.iter().enumerate() {
             for &(id, sim, home) in &l.cands {
                 let e = best.entry(id).or_insert((sim, li, home));
@@ -360,7 +417,8 @@ impl Store {
             let e = (sw != 0.0 && sim as f64 + sw >= bar).then(|| home.and_then(|h| self.inner.cluster(h)).and_then(|c| c.read().unwrap().index.entries.get(id).copied())).flatten();
             meaning.push((*id, if e.is_some() { meaning_score(e, sim) } else { sim as f64 }));
         }
-        meaning.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        // ties are broken by id, so an unstable sort gives the same order as a stable one
+        meaning.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
         // BM25 over the keyword index of the clusters read.
         let n_docs: f64 = loaded.iter().map(|l| l.live as f64).sum();
@@ -368,7 +426,7 @@ impl Store {
         // shortcut: terms in over half the documents are skipped to bound the bodies read, and avgdl
         // is taken over the matching documents only; keep corpus-wide lengths once BM25 matters more.
         let qterms: Vec<(String, f64)> = cue.iter().map(|t| (t.clone(), df(t))).filter(|(_, d)| *d > 0.0 && *d <= n_docs / 2.0).collect();
-        let mut texts: HashMap<Id, VersionRecord> = HashMap::new();
+        let mut texts: IdMap<VersionRecord> = IdMap::default();
         let mut docs: Vec<(Id, Vec<String>)> = Vec::new();
         for l in &loaded {
             let ids: BTreeSet<&Id> = qterms.iter().filter_map(|(t, _)| l.terms.get(t)).flatten().collect();
@@ -395,9 +453,9 @@ impl Store {
                 (*id, s)
             })
             .collect();
-        keyword.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        keyword.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
 
-        let mut fused: HashMap<Id, f64> = HashMap::new();
+        let mut fused: IdMap<f64> = IdMap::default();
         for (r, (id, _)) in meaning.iter().enumerate() {
             *fused.entry(*id).or_default() += w / (RRF_K + r as f64 + 1.0);
         }
@@ -405,7 +463,7 @@ impl Store {
             *fused.entry(*id).or_default() += (1.0 - w) / (RRF_K + r as f64 + 1.0);
         }
         let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
-        order.sort_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+        order.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
 
         let (mut hits, mut seen) = (Vec::new(), BTreeSet::new());
         for (id, score, similarity) in order {
@@ -456,7 +514,7 @@ impl Store {
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
         let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
-        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new() };
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), cluster: None, files: Default::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
     }

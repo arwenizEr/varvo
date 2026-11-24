@@ -187,7 +187,17 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 - **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
 - **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
 
-**Recall after the dot-product fix** (2026-11-24): the similarity loop summed floats one after another, which the compiler cannot vectorize; eight running sums let it use SIMD. 20,000 memories, 384 dims, macOS: 13.6 → 9.9 ms per recall (27% faster). Reading the probed segments is now the largest cost.
+**Recall speed, same results** (2026-11-24). 20,000 memories, 384 dims, 24 of 40 clusters read, `k` 10, typical time per recall:
+
+| Step | macOS | Linux (VM, 4 cores) |
+| --- | --- | --- |
+| Before | 13.6 ms | |
+| Dot product with eight running sums (SIMD) | 9.9 ms | |
+| Cheap keyed hash for id maps, one worker per core, unstable sorts | 8.0 ms (cache off) | 8.75 ms (cache off) |
+| **Vector cache** (SPEC #96), one file handle per segment per recall | **5.2 ms** with a keyword cue, **4.6 ms** without | **4.7 ms**, **4.2 ms** |
+
+- **The results are the same.** On LongMemEval-S the share of answer sessions in the top 5 (88.0%) and top 10 (94.57%) is unchanged to every digit, for every question type. `tests/vector_cache.rs` compares warm-cache recall with a cold read bit for bit, through writes, rewrites, deletes and evictions.
+- The profile now: per-candidate strength (`pow`), the dot products themselves, and building the per-recall maps. Reading fewer candidates is the next step: a cheaper first pass that keeps exact scores for the ones that can reach the top.
 
 ## Shard writers and group commit (2026-11-23)
 

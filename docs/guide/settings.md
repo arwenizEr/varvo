@@ -55,6 +55,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `recall.meaning_weight` | 0.7 | Balance of meaning against exact words: 1 is meaning only, 0 is words only. Confirmed for bge-small-en-v1.5 on LoCoMo and LongMemEval; another embedding model may need another value |
 | `recall.strength_weight` | 0.3 *(provisional)* | How much a memory's strength adds to its meaning score; 0 ranks by similarity alone |
 | `recall.strength_offset` | 5.5 *(provisional)* | Shifts strength before it is squashed into 0–1 |
+| `recall.cache_bytes` | 256 MiB *(provisional)* | RAM for the vector cache: each cluster's embeddings, kept after its first recall so later recalls skip reading it. Results are the same either way; 0 turns it off. About 1.6 KB per memory at 384 dims |
 | `recall.exact_term_clusters` | 8 *(provisional)* | A cue word held by at most this many clusters (a name, a number, a code) adds those clusters to the ones read; 0 turns this off |
 
 ## Files
