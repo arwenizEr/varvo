@@ -104,6 +104,18 @@ for h in &hits {
 
 A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue) and `score` (the fused score it was ranked by). Each returned memory is recorded as used.
 
+**Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
+
+```rust
+let mut budget = 16_000; // characters of memory the prompt can hold
+let context: Vec<String> = store
+    .recall(question, &emb, RecallOpts { k: 100, probe: None, meaning_weight: None })?
+    .into_iter()
+    .map(|h| h.text)
+    .take_while(|t| budget.checked_sub(t.len()).map(|b| budget = b).is_some())
+    .collect();
+```
+
 ### `store.current(id) -> Result<Option<(cluster, IndexEntry, VersionRecord)>>`
 
 The memory's home cluster, its index entry (with merged access counts) and its current version, or `None` if it does not exist or is deleted. One lookup through the locator.

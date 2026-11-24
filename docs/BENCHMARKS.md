@@ -318,6 +318,19 @@ Silt keeps 96% of the full-context accuracy while reading about a sixteenth of t
 - Full context wins clearly, because 20 LoCoMo turns are short: about 3,500 characters, against about 30,000 for 20 LongMemEval rounds. The reader sees too little, worst on multi-hop questions. The next step is to recall by context size, not by a fixed count.
 - Cost: $1.13 for the three systems, $0.91 of it for full context.
 
+**More turns** (`bench/run.py locomo_qa silt,rag 600 100`). A free sweep first: the share of answer sessions among the recalled turns was 90% at 20, 97% at 50, 99.5% at 100 and 100% at 150. Then answer accuracy at 100 turns:
+
+| Category | Silt, 100 turns | Plain vector search, 100 turns | Full conversation |
+| --- | --- | --- | --- |
+| **All (600)** | **60.7%** | 58.0% | 67.8% |
+| Single-hop | 78.0% | 75.6% | 89.3% |
+| Temporal | 61.9% | 60.1% | 67.9% |
+| Multi-hop | 58.3% | 54.2% | 64.9% |
+| Open-domain | 32.3% | 30.2% | 35.4% |
+| Context per question | 16,829 chars | 16,202 chars | 79,294 chars |
+
+With a fifth of the full conversation's text, Silt closes about 60% of the gap; multi-hop questions gain most (33% to 58%). The guide now says to size `k` by the prompt's budget. Cost: $0.55 for both systems.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
