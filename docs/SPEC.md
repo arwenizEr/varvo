@@ -75,9 +75,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
       LOCK                  held by this cluster's writer
       s00000001.silt         sealed segment
       s00000002.silt         open segment (at most one per cluster)
-      index.silt             record offsets + header copies
-      vectors.silt           the live entries' embeddings, side by side
-      terms.silt             each keyword's memories, looked up one keyword at a time
+      cache.silt             the cluster's caches in one file: its index, vectors and terms
   archive/
     a00000001.silt           compressed old versions
   tmp/                      temp files for atomic replace
@@ -88,9 +86,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | `MANIFEST` | Yes | Store cannot be opened; keep a backup copy `MANIFEST.bak` |
 | `clusters/*/s*.silt` | Yes | Those memories are lost |
 | `archive/*.silt` | Yes, for old versions | Old versions lost; current memories intact |
-| `clusters/*/index.silt` | No | Rebuilt by scanning that cluster's segments |
-| `clusters/*/vectors.silt` | No | Recall reads the segments instead; written again with the index |
-| `clusters/*/terms.silt` | No | Recall reads the current versions instead; written again with the index |
+| `clusters/*/cache.silt` | No | Rebuilt at open by scanning that cluster's segments. A damaged vectors or terms section only makes recall read the segments or the current versions instead, and the next sleep or close writes the file again |
 | `centroids.silt` | No | Rebuilt from the embeddings in all headers |
 | `focus.silt` | No | Agent starts with empty working memory |
 | `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
@@ -139,7 +135,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words, 13 cluster cache |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -311,6 +307,22 @@ Segments and the archive hold the data; the index, centroids and focus files are
 records\_bytes is the length from offset 64 to the start of the footer, and record\_count the number of records in it. A segment is sealed when its last 32 bytes are a valid footer whose records\_bytes equals the file length − 96. Nothing is ever written after the footer.
 
 **Reading an open segment after a crash:** read records from offset 64 in order. Stop at the first record whose sync, length or checksum is wrong, or that runs past the end of the file. That record and everything after it are a torn write: the writer MUST truncate the file there before appending again. A record counts only if its zero padding is also present and zero, so the next record starts on an 8-byte boundary. A record whose checksums pass but whose content is invalid (an unknown critical tag, a value out of range) is not a torn write: the reader refuses the segment instead of truncating it, so nothing is lost silently.
+
+### Cluster cache (`cache.silt`, file\_type 13)
+
+One per cluster, holding the cluster's three caches as sections: its index (file\_type 2), its vectors (file\_type 10) and its terms (file\_type 11), each exactly as described below, with its own header and checksums. A reader opens the one file and reads the sections it needs, so a recall opens one file per cluster instead of three. The three are written together, as one atomic replace, so they always describe the same records.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 40 | Common header |
+| 40 | 4 | cluster\_no |
+| 44 | 4 | reserved, zero |
+| 48 | 8 × 6 | offset `u64` and length `u64` of the index, vectors and terms sections, from the start of the file |
+| 96 | 4 | header\_crc: CRC32C of bytes 0–95 |
+| 100 | 4 | reserved, zero |
+| 104 | … | The three sections, back to back in that order |
+
+A store that holds the older separate files (`index.silt`, `vectors.silt`, `terms.silt`) is read as having no cache: its index is rebuilt from the segments at open, and the next write of the caches replaces the three files with `cache.silt`. Below, "the index file", "the vectors file" and "the terms file" mean these sections.
 
 ### Index (`.silt`, file\_type 2)
 
@@ -939,3 +951,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 114 | A memory got a pointer only if a second centroid was within 0.01 of the nearest (34% of memories), so a recall had to read 24 clusters to find 90.4% of the true top 10 | Every memory spills to a second cluster picked by SOAR's rule. On 221k real sentences: 92.5% at 16 clusters in 4.3 ms (was 90.4% at 24 in 4.5 ms), 95.2% at 24. Costs 50% more vectors-file bytes and 37% more segment bytes. Measured first against spilling near boundaries only (same recall per vector read) and to the plain second-nearest cluster (1.5 to 2 points lower) |
 | 115 | Every cluster's index entries stayed in RAM from open to close: at 100k memories, 29 MB of Silt's 40 MB heap, growing with every memory | Readers keep the entries in the index file, read through the OS page cache, and hold in RAM only those changed since it was written: heap 40.3 → 17.9 MB at 100k memories |
 | 116 | The locator's word lists stayed in RAM: at 100k memories, 11 MB of the 18 MB heap left after #115 | `words.silt` (file\_type 12), in the terms file's hashed layout, read one word at a time; RAM holds only the words noted since it was written |
+| 117 | A recall opened three cache files in each of its 16 clusters: 0.59 ms of opens alone per recall, at 100k memories | One `cache.silt` per cluster holding the three as sections, read through one open: 1.17 against 1.79 ms to read a recall's caches |
