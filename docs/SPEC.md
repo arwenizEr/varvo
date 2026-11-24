@@ -119,7 +119,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | Time | `i64` microseconds since 1970-01-01 UTC |
 | Text | UTF-8, prefixed by its byte length as `u32` |
 | Checksums | CRC32C (Castagnoli), as `u32` |
-| Embeddings | Described by `u16` dimensions and `u8` encoding (1 = float16, 2 = int8 with a `float32` scale), kept in the enclosing header or `MANIFEST`. The embedding bytes are the values only: float16 is `dims` IEEE 754 binary16 values; int8 is the `float32` scale, then `dims` signed bytes, each value = byte × scale |
+| Embeddings | Described by `u16` dimensions and `u8` encoding (1 = float16, 2 = int8 with a `float32` scale), kept in the enclosing header or `MANIFEST`. The embedding bytes are the values only: float16 is `dims` IEEE 754 binary16 values; int8 is the `float32` scale, then `dims` signed bytes, each value = byte × scale. With a rotation in `MANIFEST` (see "Embedding rotation"), every stored embedding is in the rotated space |
 | Alignment | Every record starts on an 8-byte boundary; padding bytes are zero |
 
 **Magic bytes** (8 bytes, PNG-style):
@@ -155,7 +155,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "format": "silt", "format_major": 0, "format_minor": 1,
   "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
   "created_at": 1795420800000000,
-  "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine" },
+  "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine", "rotation": 1311768467294899695 },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5, "exact_term_clusters": 8 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25 },
@@ -423,6 +423,22 @@ Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, 
 | Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. A cluster may have lost the term since; a reader checks that cluster's index | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
 | Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order | Replaying an episode in order |
+
+## Embedding rotation
+
+int8 rounds each value to one of 255 steps of the vector's largest value, so a few large dimensions waste most of the steps of the rest. Rotating a vector first spreads every dimension's weight evenly, and cosine similarity is unchanged by a rotation. On 221k sentences with bge-small-en-v1.5, int8's top 10 agreed with exact search for 98.38% of results without rotation and 99.44% with it (float16: 99.98%), at the same size.
+
+When `MANIFEST`'s `embedding.rotation` holds a seed (`u64`), every embedding a writer stores, and every cue recall compares, is first transformed as below; readers compare everything in that space. New stores get a seed (the store id's last 8 bytes, as a little-endian `u64`); a store without one stores embeddings as given. A model change keeps the seed and transforms the new model's embeddings at their own dimensions.
+
+The transform of a vector x of n float32 values, all arithmetic in float32:
+
+1. Draw from SplitMix64 seeded with the seed: each draw adds 0x9E3779B97F4A7C15 to the state (wrapping), then z = state; z = (z ⊕ (z ≫ 30)) × 0xBF58476D1CE4E5B9; z = (z ⊕ (z ≫ 27)) × 0x94D049BB133111EB; the draw is z ⊕ (z ≫ 31).
+2. Signs: for i = 0 … n−1, sᵢ = −1 if the next draw is odd, else +1.
+3. Permutation: p = 0 … n−1; for i = n−1 down to 1, swap p[i] with p[d mod (i+1)], d the next draw.
+4. u[k] = s[p[k]] × x[p[k]].
+5. b is the largest power of two that divides n. Within each run of b values of u, in place, for h = 1, 2, 4, … < b: for each pair at j and j + h with j mod 2h < h, replace (a, c) by (a + c, a − c). Then multiply every value by 1/√b (√b as float32, then its float32 reciprocal).
+
+The result has the same norm as x, up to float32 rounding.
 
 ## Journal and crash recovery
 
@@ -908,3 +924,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 110 | Sleep fsynced each open segment twice in a row: the pause before maintenance made every unsynced append durable, then each transaction fsynced its clusters again with nothing new to write. Each fsync costs a drive cache flush; with fading on, that was 60 of a day's 212 | An open segment remembers how far it was fsynced, and an fsync with nothing new since is skipped |
 | 111 | Every sleep faded every cluster with a memory due, so with fading on each sleep synced about 60 cluster files for a few fades each | A cluster's fades wait until 8 are due, or until one has waited about as long again as it took to become due: 13% fewer bytes written per day in the simulated year, with the same disk use |
 | 112 | A store copied without its empty `tmp/` folder failed to open with "No such file", since opening may rewrite `MANIFEST` through `tmp/` | Opening recreates a missing `tmp/`; it only holds scratch files. Found by a random-damage test |
+| 113 | int8 lost 1.6% of the exact top 10 (98.38% agreement, against 99.98% for float16; 90.08% against 90.84% recall@10 end to end on 221k sentences), mostly to a few large dimensions setting each vector's scale | A rotation before int8 (random signs, a permutation and a Hadamard transform per block, from a seed in `MANIFEST`): 99.44% agreement at the same size. Measured against centring and per-vector min–max (LVQ, 99.44%) and a stored dense rotation (99.36–99.60%); this one needs no stored matrix and is exact on every machine |
