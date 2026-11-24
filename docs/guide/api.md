@@ -362,7 +362,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 | Method | What it does |
 | --- | --- |
-| `Store.create(path, model_id, dims, target_records=None, strength_weight=None)` | New store; optionally set those two settings |
+| `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None)` | New store; optionally set those two settings, and `encoding` (`"float16"`, the default, or `"int8"`) |
 | `Store.open(path)` | Opens a store as its owner |
 | `Store.join(path)` | Opens as the owner if no other program does, otherwise as a guest |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |

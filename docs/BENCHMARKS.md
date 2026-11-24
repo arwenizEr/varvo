@@ -209,6 +209,19 @@ With real-length texts the vectors file reads a fraction of the bytes, so a cold
 - **The results are the same.** On LongMemEval-S the share of answer sessions in the top 5 (88.0%) and top 10 (94.57%) is unchanged to every digit, for every question type. `tests/vectors_file.rs` checks recall through the vectors files against reading the segments whole, bit for bit, through writes, rewrites and deletes, and with files stale, missing or damaged.
 - **No RAM of Silt's own.** `vectors.silt` holds each cluster's live embeddings and norms side by side, written with the index; recall reads one file per cluster instead of every segment, and the OS decides what stays in memory. An in-process RAM cache was tried on the way (3.6 ms) and removed (SPEC #100): it kept a second copy of what the page cache holds.
 
+## float16 vs int8 (2026-11-24)
+
+Same 470 LongMemEval-S questions (those with answer sessions), bge-small-en-v1.5, `meaning_weight` 0.7, one store per question built with each encoding; and recall time on 20,000 synthetic memories (macOS, 24 clusters, warm page cache):
+
+| | float16 (default) | int8 |
+| --- | --- | --- |
+| Answer sessions in the top 5 | 88.0% | 88.35% |
+| Answer sessions in the top 10 | 94.57% | 94.36% |
+| Vectors file per memory (with pointers) | 1,445 bytes | 758 bytes |
+| Recall | 4.08 ms | 3.35 ms |
+
+The differences in recall are within noise for 470 questions; int8 halves what recall reads, which is what bounds a cold recall.
+
 ## Shard writers and group commit (2026-11-23)
 
 Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 embedding, 200-byte text) through the full write path: routing, encoding, index update, shard queue, group commit. One cluster, so one shard thread. 5 s per mode (`python3 bench/run.py writes 5`, raw numbers in `bench/results/writes_2026-11-23.json`).
@@ -373,7 +386,7 @@ With a fifth of the full conversation's text, Silt closes about 60% of the gap; 
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
 8. ~~**Guests:**~~ the owner's recall with 4 guests writing: +5.5% on Linux, within noise on macOS (`bench/run.py guests`).
 9. **Crash tests on APFS**, including during journal transactions and sleep.
-10. **float16 vs int8** embeddings: recall loss vs space saved.
+10. ~~**float16 vs int8**~~: no measurable recall loss on LongMemEval-S, half the bytes, 18% faster recall; see "float16 vs int8".
 
 ## Sources
 
