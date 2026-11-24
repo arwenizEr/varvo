@@ -139,7 +139,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -423,9 +423,17 @@ Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, 
 | Section | Entry | Used for |
 | --- | --- | --- |
 | Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64` | Delete, `links`, `sources`, pointers, recall detail |
-| Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. A cluster may have lost the term since; a reader checks that cluster's index | Exact-word search across the store |
+| Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. Written empty: the words are in `words.silt` (see "Words"). A reader still accepts a locator that holds them, from a store written before `words.silt`, and then has every word | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
 | Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order | Replaying an episode in order |
+
+### Words (`words.silt`, file\_type 12)
+
+One per store: each word of the store and the clusters holding it, for the exact-word step of recall. It is built to be read one word at a time, so a reader holds none of it, and only the words noted since it was written. It is written with the locator, before it, so it is never older than the locator. It is a cache: if it is missing or fails its checks when the store opens, the locator is rebuilt from the records.
+
+Common header, then block\_count `u32` (at least 1), word\_count `u32`, a CRC32C `u32` of bytes 0–47 and 4 zero bytes (56 bytes); then the slot blocks and the word lists. The blocks, the hash and the slot rule are the terms file's (see "Terms"). A word list is: word length `u32`, the UTF-8 word, count `u32`, the cluster numbers `u32` holding it, ascending, then a CRC32C `u32` of the list's bytes before it.
+
+A save writes every word: the file's and those noted since. After a delete's purge, which rebuilds the locator from the records alone, it writes only what the records hold, so a deleted memory's words go with it. A cluster may have lost a word since; recall reads that cluster's own terms file.
 
 ## Embedding rotation
 
@@ -930,3 +938,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 113 | int8 lost 1.6% of the exact top 10 (98.38% agreement, against 99.98% for float16; 90.08% against 90.84% recall@10 end to end on 221k sentences), mostly to a few large dimensions setting each vector's scale | A rotation before int8 (random signs, a permutation and a Hadamard transform per block, from a seed in `MANIFEST`): 99.44% agreement at the same size. Measured against centring and per-vector min–max (LVQ, 99.44%) and a stored dense rotation (99.36–99.60%); this one needs no stored matrix and is exact on every machine |
 | 114 | A memory got a pointer only if a second centroid was within 0.01 of the nearest (34% of memories), so a recall had to read 24 clusters to find 90.4% of the true top 10 | Every memory spills to a second cluster picked by SOAR's rule. On 221k real sentences: 92.5% at 16 clusters in 4.3 ms (was 90.4% at 24 in 4.5 ms), 95.2% at 24. Costs 50% more vectors-file bytes and 37% more segment bytes. Measured first against spilling near boundaries only (same recall per vector read) and to the plain second-nearest cluster (1.5 to 2 points lower) |
 | 115 | Every cluster's index entries stayed in RAM from open to close: at 100k memories, 29 MB of Silt's 40 MB heap, growing with every memory | Readers keep the entries in the index file, read through the OS page cache, and hold in RAM only those changed since it was written: heap 40.3 → 17.9 MB at 100k memories |
+| 116 | The locator's word lists stayed in RAM: at 100k memories, 11 MB of the 18 MB heap left after #115 | `words.silt` (file\_type 12), in the terms file's hashed layout, read one word at a time; RAM holds only the words noted since it was written |

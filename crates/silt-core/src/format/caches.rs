@@ -371,6 +371,129 @@ impl TermsFile {
     }
 }
 
+pub const WORDS_HEADER_LEN: usize = 56;
+
+/// `words.silt` (file_type 12, SPEC "Words"): each word of the store and the clusters holding it,
+/// in the terms file's hashed slot blocks, so a reader looks up one word without holding the rest.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WordsFile {
+    /// Each word's cluster numbers, ascending.
+    pub words: BTreeMap<String, Vec<u32>>,
+}
+
+/// The header's block and word counts, after its checks.
+pub fn decode_words_header(b: &[u8], store_id: Id) -> Result<(u32, u32)> {
+    let b = b.get(..WORDS_HEADER_LEN).ok_or(FormatError::Truncated)?;
+    let h = CommonHeader::decode(b)?;
+    if h.file_type != file_type::WORDS || h.store_id != store_id {
+        return invalid("not this store's words file");
+    }
+    if crc(&[&b[..48]]) != u32_at(b, 48) {
+        return Err(FormatError::BadChecksum);
+    }
+    let (blocks, count) = (u32_at(b, 40), u32_at(b, 44));
+    if blocks == 0 || count as u64 * 2 > blocks as u64 * TERMS_SLOTS as u64 || u32_at(b, 52) != 0 {
+        return invalid("words header");
+    }
+    Ok((blocks, count))
+}
+
+/// A word list: the word and its cluster numbers, after its checks.
+pub fn decode_words_list(b: &[u8]) -> Result<(&str, Vec<u32>)> {
+    let b = checked(b)?;
+    let mut o = 0;
+    let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
+    let word = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
+    let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
+    if b.len() != o + 4 * count {
+        return invalid("words list length");
+    }
+    let cs: Vec<u32> = b[o..].as_chunks::<4>().0.iter().map(|x| u32_at(x, 0)).collect();
+    if cs.windows(2).any(|w| w[0] >= w[1]) {
+        return invalid("words list clusters");
+    }
+    Ok((word, cs))
+}
+
+impl WordsFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let blocks = (2 * self.words.len()).div_ceil(TERMS_SLOTS).max(1);
+        let lists_at = WORDS_HEADER_LEN + blocks * TERMS_BLOCK_LEN;
+        let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
+        for (w, cs) in &self.words {
+            let start = lists.len();
+            lists.extend_from_slice(&(w.len() as u32).to_le_bytes());
+            lists.extend_from_slice(w.as_bytes());
+            lists.extend_from_slice(&(cs.len() as u32).to_le_bytes());
+            cs.iter().for_each(|c| lists.extend_from_slice(&c.to_le_bytes()));
+            let c = crc(&[&lists[start..]]);
+            lists.extend_from_slice(&c.to_le_bytes());
+            let h = term_hash(w.as_bytes());
+            let mut i = (h % slots.len() as u64) as usize;
+            while slots[i].1 != 0 {
+                i = (i + 1) % slots.len();
+            }
+            slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
+        }
+        let mut b = vec![0u8; WORDS_HEADER_LEN];
+        put(&mut b, 0, &CommonHeader::new(file_type::WORDS, store_id).encode());
+        put(&mut b, 40, &(blocks as u32).to_le_bytes());
+        put(&mut b, 44, &(self.words.len() as u32).to_le_bytes());
+        let c = crc(&[&b[..48]]);
+        put(&mut b, 48, &c.to_le_bytes());
+        for block in slots.chunks(TERMS_SLOTS) {
+            let at = b.len();
+            block.iter().for_each(|(h, o, l)| {
+                b.extend_from_slice(&h.to_le_bytes());
+                b.extend_from_slice(&o.to_le_bytes());
+                b.extend_from_slice(&l.to_le_bytes());
+            });
+            let c = crc(&[&b[at..]]);
+            b.extend_from_slice(&c.to_le_bytes());
+            b.extend_from_slice(&[0; 12]);
+        }
+        b.extend_from_slice(&lists);
+        b
+    }
+
+    /// The whole file, every check included: each list must sit in the slot a reader finds it in.
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let (blocks, count) = decode_words_header(b, store_id)?;
+        let mut slots = Vec::new();
+        for i in 0..blocks as usize {
+            let o = WORDS_HEADER_LEN + i * TERMS_BLOCK_LEN;
+            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?)?);
+        }
+        let (mut f, mut o, mut used) = (WordsFile::default(), WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize);
+        while o < b.len() {
+            let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
+            let k = u32_at(b.get(o + 4 + n..o + 8 + n).ok_or(FormatError::Truncated)?, 0) as usize;
+            let len = 12 + n + 4 * k;
+            let (word, cs) = decode_words_list(b.get(o..o + len).ok_or(FormatError::Truncated)?)?;
+            if f.words.last_key_value().is_some_and(|(w, _)| w.as_str() >= word) {
+                return invalid("words not sorted");
+            }
+            let hash = term_hash(word.as_bytes());
+            let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
+            while slots[i] != (hash, o as u32, len as u32) {
+                probed += 1;
+                if slots[i].1 == 0 || probed == slots.len() {
+                    return invalid("word list not in its slot");
+                }
+                i = (i + 1) % slots.len();
+            }
+            used += 1;
+            f.words.insert(word.to_owned(), cs);
+            o += len;
+        }
+        let full = slots.iter().filter(|s| s.1 != 0).count();
+        if full != used || full != count as usize || slots.iter().any(|s| s.1 == 0 && *s != (0, 0, 0)) {
+            return invalid("words slots");
+        }
+        Ok(f)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CentroidEntry {
     pub cluster_no: u32,
@@ -477,8 +600,12 @@ pub struct LocatorFile {
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
     pub memories: super::IdTable<LocatorMemory>,
-    /// Each term's cluster numbers, sorted.
+    /// Each term's cluster numbers, sorted: in RAM, only the terms noted since `words.silt` was
+    /// written (SPEC "Words"), unless `words_all`. Written to this file empty.
     pub terms: BTreeMap<String, Vec<u32>>,
+    /// Not stored: `terms` holds every word (after a rebuild, or a store from before `words.silt`),
+    /// so the next save replaces `words.silt` instead of adding to it.
+    pub words_all: bool,
     pub cache_keys: BTreeMap<[u8; 32], Id>,
     /// Memory ids in write order (UUIDv7 order is creation order).
     pub sessions: BTreeMap<u64, BTreeSet<Id>>,

@@ -474,8 +474,15 @@ impl Store {
         let limit = self.manifest().recall.exact_term_clusters as usize;
         {
             let loc = self.inner.locator.read().unwrap();
-            for cs in cue.iter().filter_map(|t| loc.terms.get(t)).filter(|cs| cs.len() <= limit) {
-                nos.extend(cs.iter().filter(|c| !nos.contains(c)).copied().collect::<Vec<_>>());
+            // words.silt, opened once for the whole cue, then the words noted since (SPEC "Words")
+            let from_file = if loc.words_all { vec![Vec::new(); sorted.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, sorted) };
+            for (t, mut cs) in sorted.iter().zip(from_file) {
+                for c in loc.terms.get(t).into_iter().flatten() {
+                    crate::store::insert_sorted(&mut cs, *c);
+                }
+                if !cs.is_empty() && cs.len() <= limit {
+                    nos.extend(cs.iter().filter(|c| !nos.contains(c)).copied().collect::<Vec<_>>());
+                }
             }
         }
         let picked: Vec<_> = nos.iter().filter_map(|no| self.inner.cluster(*no)).collect();
