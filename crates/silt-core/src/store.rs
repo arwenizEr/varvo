@@ -336,15 +336,8 @@ impl Cluster {
                 self.centroid_add(&v.embedding, ctx, 1.0);
             }
             Record::Small(s) => match &s.body {
-                SmallBody::Access => {
-                    if home_live.is_some() {
-                        let e = self.index.entries.get_mut(&id).unwrap();
-                        e.access_count += 1;
-                        let mut t = [e.last_access[0], e.last_access[1], e.last_access[2], s.time];
-                        t.sort_unstable_by(|a, b| b.cmp(a));
-                        e.last_access = [t[0], t[1], t[2]];
-                    }
-                }
+                SmallBody::Access => self.add_uses(id, s.time, 1),
+                SmallBody::Uses { earlier } => self.add_uses(id, s.time, 1 + earlier),
                 SmallBody::Note { .. } => {}
                 SmallBody::Tombstone { pointer_only: true } => {
                     if old.is_some_and(|e| e.pointer) {
@@ -379,6 +372,15 @@ impl Cluster {
             },
         }
         Ok(())
+    }
+
+    /// Counts `n` uses of a live memory whose newest is at `time` (SPEC "Index": access records).
+    pub(crate) fn add_uses(&mut self, id: Id, time: i64, n: u32) {
+        let Some(e) = self.index.entries.get_mut(&id).filter(|e| !e.pointer && !e.deleted) else { return };
+        e.access_count += n;
+        let mut t = [e.last_access[0], e.last_access[1], e.last_access[2], time];
+        t.sort_unstable_by(|a, b| b.cmp(a));
+        e.last_access = [t[0], t[1], t[2]];
     }
 
     /// Drops the terms and centroid weight of a memory's current version.
@@ -446,6 +448,22 @@ pub(crate) fn read_raw_at(f: &File, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Erro
 impl Cluster {
     /// Appends a record to the open segment, which the caller has made sure exists, and returns
     /// its position. The caller seals a full segment afterwards, outside the lock.
+    /// Appends a record whose effect the index already has (batched uses, SPEC #106).
+    fn append_counted(&mut self, rec: &Record, ctx: &Ctx) -> Result<()> {
+        let bytes = rec.encode();
+        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
+            return Err(Error::TooLarge);
+        }
+        let s = self.open.as_mut().expect("open segment");
+        let off = s.len;
+        s.file.write_all_at(&bytes, off)?;
+        s.len += bytes.len() as u64;
+        s.records += 1;
+        self.index.covered_through = (s.no, s.len);
+        (self.index_dirty, self.touched) = (true, true);
+        Ok(())
+    }
+
     fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<(u32, u64)> {
         let bytes = rec.encode();
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
@@ -575,6 +593,28 @@ impl Inner {
         self.located(no, &c, rec);
         self.seal_open(&c, true);
         Ok(pos)
+    }
+
+    /// Writes a shard's buffered uses: per memory its three newest as access records, the oldest
+    /// of them carrying the rest as a count. Their effect is already in the index.
+    fn write_uses(&self, uses: &mut BTreeMap<u32, IdMap<(u32, [i64; 3])>>, lazy: &mut BTreeSet<u32>) {
+        for (no, mems) in std::mem::take(uses) {
+            // shortcut: a cluster retired since (split, merge) loses these uses, which a crash may too
+            let Ok(c) = self.open_cluster(no) else { continue };
+            for (id, (n, newest)) in mems {
+                let k = newest.iter().filter(|t| **t != 0).count().max(1);
+                for i in (0..k).rev() {
+                    let earlier = if i == k - 1 { n - k as u32 } else { 0 };
+                    let body = if earlier == 0 { SmallBody::Access } else { SmallBody::Uses { earlier } };
+                    let rec = Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: newest[i], body });
+                    if c.write().unwrap().append_counted(&rec, &self.ctx).is_ok() {
+                        self.located(no, &c, &rec);
+                    }
+                }
+            }
+            self.seal_open(&c, true);
+            lazy.insert(no);
+        }
     }
 
     /// Tells the locator about a record cluster `no` just appended.
@@ -1170,7 +1210,7 @@ impl Inner {
                 }
                 Record::Version(_) => {}
                 Record::Small(s) => match &s.body {
-                    SmallBody::Access => {
+                    SmallBody::Access | SmallBody::Uses { .. } => {
                         if alive && !here && e.is_some_and(|e| !e.pointer) {
                             accessed.insert(id);
                         }
@@ -1396,6 +1436,8 @@ pub(crate) enum Job {
     /// cluster, new version, position of the version it replaces
     Rewrite(u32, Record, (u32, u64), Sender<Result<(u32, u64)>>),
     Flush(Sender<Result<()>>),
+    /// One use of a memory (recall returned it): counted at once, written later in a batch.
+    Use(u32, Id, i64),
     /// Commit, report parked, then wait until the resume side is dropped.
     Pause(Sender<()>, Receiver<()>),
 }
@@ -1438,6 +1480,9 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     // Clusters with only unacknowledged appends (access records). They may be lost in a crash, so
     // they wait for the next commit of their cluster or a flush rather than costing an fsync each.
     let mut lazy = BTreeSet::new();
+    // uses counted in the index but not yet written (SPEC #106)
+    let mut uses: BTreeMap<u32, IdMap<(u32, [i64; 3])>> = BTreeMap::new();
+    let mut held = 0usize;
     loop {
         let job = match deadline {
             None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -1468,15 +1513,41 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                     deadline = None;
                 }
             }
+            Ok(Job::Use(no, id, time)) => {
+                if let Some(c) = inner.cluster(no) {
+                    c.write().unwrap().add_uses(id, time, 1);
+                }
+                let m = uses.entry(no).or_default();
+                let u = m.entry(id).or_insert_with(|| {
+                    held += 1;
+                    (0, [0; 3])
+                });
+                u.0 += 1;
+                let mut t = [u.1[0], u.1[1], u.1[2], time];
+                t.sort_unstable_by(|a, b| b.cmp(a));
+                u.1 = [t[0], t[1], t[2]];
+                if held > 4096 {
+                    inner.write_uses(&mut uses, &mut lazy);
+                    held = 0;
+                }
+            }
             Ok(Job::Rewrite(no, rec, old, done)) => {
+                // a rewrite copies the access state into its record: write the uses first, or a
+                // catch-up after a crash would count them twice
+                inner.write_uses(&mut uses, &mut lazy);
+                held = 0;
                 let _ = done.send(inner.rewrite(no, &rec, old));
             }
             Ok(Job::Flush(done)) => {
+                inner.write_uses(&mut uses, &mut lazy);
+                held = 0;
                 dirty.append(&mut lazy);
                 let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
                 deadline = None;
             }
             Ok(Job::Pause(parked, resume)) => {
+                inner.write_uses(&mut uses, &mut lazy);
+                held = 0;
                 dirty.append(&mut lazy);
                 let _ = commit(&inner, &mut dirty, &mut waiting);
                 deadline = None;
@@ -1488,6 +1559,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 deadline = None;
             }
             Err(RecvTimeoutError::Disconnected) => {
+                inner.write_uses(&mut uses, &mut lazy);
                 dirty.append(&mut lazy);
                 let _ = commit(&inner, &mut dirty, &mut waiting);
                 return;
@@ -1760,6 +1832,11 @@ impl Store {
     }
 
     /// Queues a record nobody waits for (access records); it may be lost in a crash.
+    /// One use of a memory: its cluster's writer counts it now and writes it in a batch.
+    pub(crate) fn record_use(&self, cluster_no: u32, id: Id, time: i64) {
+        self.send(cluster_no, Job::Use(cluster_no, id, time));
+    }
+
     pub(crate) fn append_unacknowledged(&self, cluster_no: u32, rec: Record) {
         self.send(cluster_no, Job::Append(cluster_no, rec, None));
     }

@@ -48,7 +48,7 @@ impl Store {
         let note = |conflict| Record::Small(SmallRecord { source_kind: c.source_kind, trust: c.trust, memory_id, time: agent, body: SmallBody::Note { text: c.text.clone(), conflict } });
         Ok(match outcome {
             Outcome::Consistent => {
-                self.append_unacknowledged(home, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id, time: agent, body: SmallBody::Access }));
+                self.record_use(home, memory_id, agent);
                 Action::Accessed
             }
             Outcome::Adds => {

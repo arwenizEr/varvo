@@ -87,7 +87,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 - **Thread per shard.** Cluster `n` belongs to shard `n % cores`. Only that thread appends to the cluster: the spec's "one writer per cluster".
 - `Store::append` and `Store::write` queue a record and return a `Pending`. The shard appends at once, so readers can see the record, and resolves the `Pending` after the next group commit (every `group_commit_ms`, 100 ms by default): one `durable_sync` per dirty segment.
 - New segments and seal footers are made durable outside the cluster's lock, so a reader never waits for a writer's fsync.
-- **Access records** from recall are queued and never waited on. Losing them in a crash is allowed, so they don't start a group commit of their own. They become durable with the next acknowledged write to their cluster, or at a flush.
+- **Uses** from recall are sent to the cluster's writer, which counts each one in the index at once (so strength sees it) and holds it in a per-cluster buffer. The buffer is written as access records in a batch, per memory its three newest uses with the oldest carrying the rest as a count, without applying them again: at flush and close, before a maintenance pause or a rewrite, and once it holds more than 4,096 memories. Losing them in a crash is allowed, so they never start a group commit of their own; they become durable with the next commit of their cluster, or at a flush.
 - If a committed transaction fails to apply, the store refuses every further write until it is reopened and recovery has finished it.
 
 ### 6. Recall engine

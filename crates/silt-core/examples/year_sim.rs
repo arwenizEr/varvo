@@ -82,7 +82,8 @@ fn run(dir: &str, days: u64, decay: bool) -> String {
             p.wait().unwrap();
         }
         let writes_written = disk_io().1 - day_start;
-        for q in 0..20 {
+        let recalls: u64 = std::env::var("RECALLS").map_or(20, |v| v.parse().unwrap());
+        for q in 0..recalls {
             let target = 1 + (n * 7919 + q * 104_729) % n;
             s.recall("", &vector(target), RecallOpts { k: 10, probe: None, meaning_weight: Some(1.0) }).unwrap();
         }
