@@ -65,7 +65,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `segments.max_record_bytes` | 1 MiB | The largest record; bigger writes fail with `TooLarge` |
 | `segments.compact_below` | 0.5 *(provisional)* | Sleep compacts a closed segment when less than this share of it is current |
 | `segments.compact_open_bytes` | 1 MiB *(provisional)* | The open segment is also compacted, sealed first, once it is at least this big. Small clusters rarely fill a segment, so without this their old versions would stay forever |
-| `segments.cache_rewrite_share` | 0.25 *(provisional)* | A cluster's index and vectors file are rewritten (at sleep or close) only once the data written to it since they were saved reaches this share of its segments. Lower means fresher caches and more disk writes; higher means fewer writes and a little more reading on open and recall |
+| `segments.cache_rewrite_share` | 0.25 *(provisional)* | A cluster's index, vectors file and terms file are rewritten (at sleep or close) only once the data written to it since they were saved reaches this share of its segments. Lower means fresher caches and more disk writes; higher means fewer writes and a little more reading on open and recall |
 
 ## Strength and fading
 

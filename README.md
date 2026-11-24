@@ -9,7 +9,7 @@
 1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads them, so no separate vector index is kept in memory.
 2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, then merged with similar ones. Every replaced version goes to a compressed archive, so nothing is lost silently.
 3. **Recall rewrites only on surprise.** New information that contradicts a memory replaces it only if its source is at least as trusted (user > agent > tool > web). Otherwise it is kept as a note.
-4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.silt` file. Recall reads those, the operating system decides what stays in RAM, and maintenance reads bypass the cache so they don't push the hot files out.
+4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.silt` file and its keyword lists in `terms.silt`. Recall reads those, the operating system decides what stays in RAM, and maintenance reads bypass the cache so they don't push the hot files out.
 
 ## Results
 
@@ -34,7 +34,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | Recall@10 against exact search, 221k real sentences, 24 of 432 clusters (float16) | 91% |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
-| Silt's own RAM, 100,000 memories at rest | 124 MB |
+| Silt's own RAM, 100,000 memories at rest | 82 MB |
 | kill -9 tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
 
 ## What works today

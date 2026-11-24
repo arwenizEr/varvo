@@ -111,6 +111,55 @@ fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn the_terms_file_changes_nothing_stale_missing_or_damaged() {
+    let root = scratch("terms");
+    run(&root); // leaves the store closed, with a terms file in every cluster
+    let files = || -> Vec<PathBuf> {
+        let mut f: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("terms.silt")).filter(|p| p.exists()).collect();
+        f.sort();
+        f
+    };
+    assert!(files().len() > 8, "every cluster has its terms file");
+    let s = Store::open(&root).unwrap();
+    // memories the files hold, changed after they were read: their listed versions no longer count
+    let held: Vec<_> = s.clusters().iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).take(6).collect::<Vec<_>>()).collect();
+    for &id in held.iter().step_by(2) {
+        s.rewrite_on_surprise(id, &NewMemory { text: "changed topic5 code9".into(), ..mem(9) }, &Says(Outcome::Contradicts)).unwrap();
+    }
+    for &id in held.iter().skip(1).step_by(2) {
+        s.delete(id).unwrap();
+    }
+    for i in 3000..3060 {
+        s.write(&mem(i)).unwrap().1.wait().unwrap();
+    }
+    s.flush().unwrap();
+    let (got, info) = (recall_all(&s), s.clusters()); // through the terms files
+    let f = files();
+    fs::remove_file(&f[0]).unwrap();
+    let mut b = fs::read(&f[1]).unwrap();
+    let at = b.len() - 9;
+    b[at] ^= 0xff; // inside the last term list
+    fs::write(&f[1], b).unwrap();
+    assert_eq!(recall_all(&s), got, "a missing and a damaged terms file change nothing");
+    files().into_iter().for_each(|p| fs::remove_file(p).unwrap());
+    assert_eq!(recall_all(&s), got, "no terms files: the current versions are read");
+    s.close().unwrap();
+
+    // rebuilt from the segments alone, every term in RAM: the same lists and the same recall
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        for f in ["index.silt", "terms.silt"] {
+            let _ = fs::remove_file(c.as_ref().unwrap().path().join(f));
+        }
+    }
+    let s = Store::open(&root).unwrap();
+    let terms = |cs: &[silt_core::ClusterInfo]| cs.iter().map(|c| (c.no, c.index.terms.clone())).collect::<Vec<_>>();
+    assert_eq!(terms(&s.clusters()), terms(&info), "every cluster's term lists");
+    assert_eq!(recall_all(&s), got);
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// Each cluster's (index, vectors file) bytes.
 fn caches(root: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path()).collect();

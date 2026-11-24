@@ -77,6 +77,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
       s00000002.silt         open segment (at most one per cluster)
       index.silt             record offsets + header copies
       vectors.silt           the live entries' embeddings, side by side
+      terms.silt             each keyword's memories, looked up one keyword at a time
   archive/
     a00000001.silt           compressed old versions
   tmp/                      temp files for atomic replace
@@ -89,6 +90,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | `archive/*.silt` | Yes, for old versions | Old versions lost; current memories intact |
 | `clusters/*/index.silt` | No | Rebuilt by scanning that cluster's segments |
 | `clusters/*/vectors.silt` | No | Recall reads the segments instead; written again with the index |
+| `clusters/*/terms.silt` | No | Recall reads the current versions instead; written again with the index |
 | `centroids.silt` | No | Rebuilt from the embeddings in all headers |
 | `focus.silt` | No | Agent starts with empty working memory |
 | `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
@@ -137,7 +139,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -311,7 +313,7 @@ records\_bytes is the length from offset 64 to the start of the footer, and reco
 
 One per cluster. A reader catches up by scanning only the segment bytes after `covered_through`.
 
-**When the caches are written.** A cluster's index, its vectors file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
+**When the caches are written.** A cluster's index, its vectors file, its terms file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -319,10 +321,9 @@ One per cluster. A reader catches up by scanning only the segment bytes after `c
 | 40 | 4 | cluster\_no |
 | 44 | 4 | entry\_count |
 | 48 | 4 | covered\_through segment\_no (zero if the cluster has no segment) |
-| 52 | 4 | term\_count |
+| 52 | 4 | reserved, zero |
 | 56 | 8 | covered\_through offset: the end of the last record read in that segment |
 | 64 | 80 × entry\_count | Entries |
-| … | … | Keyword section |
 | end | 4 | file\_crc: CRC32C of every byte before it |
 
 Entries are sorted by memory\_id, 80 bytes each:
@@ -342,11 +343,9 @@ Entries are sorted by memory\_id, 80 bytes each:
 | 71 | 1 | flags: bit 0 deleted, bit 1 pointer (the memory's home is another cluster), bits 2–3 importance |
 | 72 | 8 | expires\_at |
 
-A keyword section MUST follow: for each term, sorted by its bytes: term length `u32`, the UTF-8 term, count `u32`, then the entry numbers `u32` of the memories holding it, ascending. An entry number is the entry's position in the sorted entries above (the first is 0), so each memory costs 4 bytes per term instead of 16. Only live memories whose home is this cluster have terms.
-
 How records build the entries, in segment order: a version sets the entry from its header, but keeps the entry's access state (count and times) if that count is higher than the header's; an access adds one to the count and its time to last\_access; a tombstone sets the deleted flag; a pointer makes a pointer entry whose segment and offset are the pointer record's; notes change nothing.
 
-Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters.
+Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters. A memory holds a term while it is not deleted, its home is this cluster and its current version has the term. The terms are kept in the terms file, not in the index, so a reader never has to hold them all.
 
 ### Vectors (`.silt`, file\_type 10)
 
@@ -368,6 +367,33 @@ One per cluster, written with its index (by atomic replace, during sleep and on 
 A row is: memory\_id (16), segment\_no `u32` of the record its embedding came from (the entry's current version, or its pointer record), home cluster `u32` (zero when the memory's home is this cluster), offset `u64` of that record, the embedding's norm as `f32` (computed from the decoded float32 values, at least 1e-12), the embedding bytes in the store's encoding, then zero padding to a multiple of 8. The stride is 36 plus the embedding length, rounded up to 8.
 
 Recall uses a row only if the memory's index entry is live and points at that row's segment and offset. Entries no row matches are read from the segments: the bytes after the covered point (one read per segment), then any entry still missing one record at a time. If the file is missing, fails its checks, or names another cluster, dims or encoding, recall reads the cluster's segments whole. Because a row holds the record's own embedding bytes, the results are exactly those of a full read.
+
+### Terms (`.silt`, file\_type 11)
+
+One per cluster, rebuilt from the records whenever the index is, and written before the index, so a terms file is never older than the index beside it. It lists, for each term, the memories that held it when it was written, and is built to be read one term at a time: a reader holds none of it.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 40 | Common header |
+| 40 | 4 | cluster\_no |
+| 44 | 4 | entry\_count |
+| 48 | 4 | covered segment\_no: the index's covered\_through when written (zero if none) |
+| 52 | 4 | block\_count, at least 1 |
+| 56 | 8 | covered offset |
+| 64 | 4 | term\_count |
+| 68 | 4 | header\_crc: CRC32C of bytes 0–67 |
+| 72 | 32 × entry\_count | Entries, sorted by memory\_id |
+| … | 8 | entries\_crc: CRC32C of the entries `u32`, then 4 zero bytes |
+| … | 4096 × block\_count | Slot blocks |
+| … | … | Term lists, sorted by term bytes |
+
+An entry is: memory\_id (16), segment\_no `u32` and, after 4 zero bytes, offset `u64` of the version its terms came from. There is one for each memory holding at least one term, and an entry number is its position (the first is 0).
+
+A slot block is 255 slots of 16 bytes, then a CRC32C `u32` of those 4080 bytes and 12 zero bytes. A slot is the term's hash `u64` (FNV-1a, 64-bit, over the term's UTF-8 bytes), then the offset `u32` of its list from the start of the file and the list's length `u32`; an empty slot is all zeros. Slots are numbered across blocks (slot *i* is slot *i* mod 255 of block *i* div 255). A term goes in slot hash mod (255 × block\_count), or the next empty slot after it, wrapping around. block\_count is the smallest that keeps at least half the slots empty.
+
+A term list is: term length `u32`, the UTF-8 term, count `u32`, the entry numbers `u32` of the memories holding it, ascending, then a CRC32C `u32` of the list's bytes before it. Lists follow the blocks back to back, with nothing after the last.
+
+**Reading a term.** Hash it, read the block holding its slot, and scan forward from the slot until an empty one: a slot with the same hash names a list, which counts only if its term is the same bytes. A memory holds the term if an entry of the list points at the version its index entry points at now (and that entry is not deleted or a pointer), or if a version indexed since the reader's index was loaded holds it. A reader keeps the terms of only those versions. A version recorded in the file and still current is found there, and a newer one is in what the reader keeps, so the answer is exact even when the file was written by another process after the reader's index. If the file is missing or fails a check, a reader reads the current version of every live memory whose home is this cluster instead.
 
 ### Centroids (`.silt`, file\_type 3)
 
@@ -874,3 +900,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 104 | Sleep's scans and the rebuilds on open read every segment through the page cache, pushing out the vectors files recall needs | They read with the don't-cache hint. With 100k memories in a 420 MB container: recall 5.7 ms before a full scan and 6.9 ms after, against 7.1 and 7.7 ms without the hint |
 | 105 | The index's keyword section repeated each memory's 16-byte id under every term | Terms list entry numbers (4 bytes) into the sorted entries; an index written the old way fails its checks and is rebuilt from the segments |
 | 106 | Every recall wrote one access record per hit: at 1,000 recalls a day, write amplification was 80.9x against 6.6x at 20, and segments almost doubled | Uses are counted in the index at once and written in batches, at most three records per memory with a count; access records gain an earlier-uses field at offset 44 |
+| 107 | Every cluster's term lists stayed in RAM from open to close: at 100k memories, 45 of Silt's 124 MB, growing with every memory | A per-cluster terms file (file\_type 11) read one term at a time through the OS page cache; the index keeps only its entries, and RAM holds the terms of versions indexed since the file was read |

@@ -419,7 +419,7 @@ impl Store {
                     let g = c.read().unwrap();
                     let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
                     entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let terms: HashMap<String, Vec<Id>> = cue.iter().filter_map(|t| g.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
+                    let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(g.cue_terms(sorted, ctx)?).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
                     // shortcut: judged per cluster, BM25 judges over all clusters read; a term
