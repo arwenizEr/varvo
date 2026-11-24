@@ -189,6 +189,7 @@ fn pointers_are_added_retired_and_added_back() {
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
     m.clusters.target_records = 16;
     m.clusters.boundary_margin = 0.0;
+    m.clusters.spill_weight = None; // the margin rule of stores made before spill pointers
     m.clusters.merge_below = 1; // small clusters on purpose: this test is about pointers
     let s = Store::create(&root, &m).unwrap();
     let n = 64;
@@ -215,6 +216,37 @@ fn pointers_are_added_retired_and_added_back() {
     assert_eq!(s.sleep(&Truncate).unwrap().pointers_added, n, "a retired pointer can be added again");
     let hits = s.recall("", &dir(3), RecallOpts { k: 10, probe: Some(1), meaning_weight: Some(1.0) }).unwrap();
     assert_eq!(hits.iter().map(|h| h.memory_id).collect::<BTreeSet<_>>().len(), 10, "no duplicates through pointers");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn every_memory_spills_to_one_other_cluster_and_sleep_keeps_it() {
+    let root = scratch("spill");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.merge_below) = (16, 1);
+    assert_eq!(m.clusters.spill_weight, Some(1.0), "new stores spill");
+    let s = Store::create(&root, &m).unwrap();
+    let n = 64;
+    let ids = s.write_many(&(0..n).map(|i| mem(&format!("m{i}"), dir(i), 0, 3)).collect::<Vec<_>>()).unwrap();
+    // (memory, cluster) of every live pointer, and each memory's home
+    let spills = |s: &Store| {
+        let cs = s.clusters();
+        let home: BTreeMap<Id, u32> = cs.iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| !e.pointer && !e.deleted).map(move |(id, _)| (*id, c.no))).collect();
+        let ptrs: Vec<(Id, u32)> = cs.iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| e.pointer && !e.deleted).map(move |(id, _)| (*id, c.no))).collect();
+        (home, ptrs)
+    };
+    let (home, ptrs) = spills(&s);
+    assert_eq!(ptrs.len(), n, "one pointer per memory");
+    assert!(ptrs.iter().all(|(id, c)| home[id] != *c), "never in the home cluster");
+    assert_eq!(ptrs.iter().map(|(id, _)| *id).collect::<BTreeSet<_>>().len(), n);
+    let r = s.sleep(&Truncate).unwrap();
+    assert_eq!(spills(&s).1.len(), n, "sleep keeps one per memory: {r:?}");
+    for i in [0, 9, 40] {
+        let hits = s.recall("", &dir(i), RecallOpts { k: 10, probe: Some(3), meaning_weight: Some(1.0) }).unwrap();
+        assert_eq!(hits.iter().map(|h| h.memory_id).collect::<BTreeSet<_>>().len(), hits.len(), "no duplicates through pointers");
+        assert_eq!(hits[0].memory_id, ids[i]);
+    }
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }

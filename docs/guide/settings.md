@@ -45,8 +45,9 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `clusters.target_records` | 512 *(provisional)* | Cluster size that bulk loads and splits aim for |
 | `clusters.split_at` | 1024 *(provisional)* | Sleep splits a cluster with more live memories than this |
 | `clusters.merge_below` | 64 *(provisional)* | Sleep merges a cluster with fewer into its nearest neighbour |
-| `clusters.probe` | 24 *(provisional)* | Clusters read per recall. More finds more and takes longer: 12 found 84% of the true top 10 on real sentences, 24 found 91%, 32 found 94% |
-| `clusters.boundary_margin` | 0.01 *(provisional)* | A memory also gets a pointer in its second-nearest cluster if that cluster's similarity is within this of the nearest |
+| `clusters.probe` | 16 *(provisional)* | Clusters read per recall. More finds more and takes longer: on 221k real sentences, 12 found 90.7% of the true top 10, 16 found 93.0% (4.8 ms), 24 found 95.5% (6.5 ms). Stores made before spill pointers keep 24 |
+| `clusters.spill_weight` | 1.0 *(provisional)* | Every memory gets a pointer in a second cluster, picked among the 8 nearest by SOAR's rule; this weighs how strongly the rule prefers a cluster lying across from the home. 0.5 to 4 measured alike. Absent in stores made before spill pointers, which keep the margin rule below |
+| `clusters.boundary_margin` | 0.01 *(provisional)* | Only for stores without `spill_weight`: a memory gets a pointer in its second-nearest cluster if that cluster's similarity is within this of the nearest |
 | `clusters.next_no` | 1 | The lowest cluster number never used; written by the store, not by you |
 
 ## Recall

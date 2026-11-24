@@ -76,9 +76,9 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 ### 4. Router
 
 - Each cluster keeps its centroid in RAM as a running mean of its live memories.
-- **Write routing:** the nearest centroid is the memory's home. If the second nearest is within `boundary_margin`, a small pointer record goes there too.
+- **Write routing:** the nearest centroid is the memory's home. A pointer record goes to one more cluster, picked among the 8 nearest by SOAR's rule (`memory::spill_pick`): the one whose offset from the memory runs most across the home's. The bulk load picks it for every row in parallel (`spill_assign`), and pointer repair at sleep uses the same function, so the two agree. Stores without `spill_weight` keep the `boundary_margin` rule.
 - **Bulk load:** `write_many` into an empty store first splits the memories into clusters of about `target_records` by spherical k-means.
-- **Recall routing:** the `probe` nearest centroids (24 by default).
+- **Recall routing:** the `probe` nearest centroids (16 by default).
 - The next cluster number never goes below `MANIFEST`'s `clusters.next_no`, so a retired number is never handed out again.
 
 ### 5. Writers and group commit
@@ -202,7 +202,7 @@ Input: memory M and new information C.
 ## Data flow examples
 
 **Write "User prefers tea" (trust 3):**
-checks (sizes, trust, provenance) → router: home c00000412, a second cluster within margin → the shard thread appends the version record to c00000412 and a pointer to c00000077 → the next group commit fsyncs them → the `Pending` resolves.
+checks (sizes, trust, provenance) → router: home c00000412, spill cluster c00000077 → the shard thread appends the version record to c00000412 and a pointer to c00000077 → the next group commit fsyncs them → the `Pending` resolves.
 
 **Recall "what does the user drink?":**
 24 nearest clusters → parallel reads → meaning (with strength) and BM25 rankings → fused → top 10 with trust → access records queued.
@@ -215,7 +215,7 @@ the judge says contradicts → C.trust 3 ≥ M.trust 3 → journal transaction o
 | Choice | Reason |
 | --- | --- |
 | Balanced k-means clusters, not LSH | LSH split 84% of same-topic pairs at 12 bits. On real sentences, clusters found 91% of the true top 10 against LSH's 26–30% |
-| Probe 24 clusters | With bge-small on 221k sentences, 12 found 84% and 24 found 91% of the true top 10 (word vectors had reached 91% at 12) |
+| Probe 16 clusters, every memory spilled | With bge-small on 221k sentences, spill pointers find 93.0% of the true top 10 at 16 clusters and 95.5% at 24, against 90.4% at 24 before; the vectors files grow by half |
 | Pack files per cluster, not one file per memory | Small blobs are faster and smaller in one file (SQLite measurements); one recall becomes one sequential read |
 | Keyword index required | On LoCoMo, fusing BM25 with meaning beats either alone |
 | Split at 1,024 | Cut the slowest 1% of recalls at 1M memories from 50 to 35 ms |

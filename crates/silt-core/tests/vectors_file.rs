@@ -66,14 +66,17 @@ fn run(root: &Path) {
         s.delete(id).unwrap();
     }
     s.flush().unwrap();
-    let no_files = !root.join("clusters").read_dir().unwrap().any(|c| c.unwrap().path().join("vectors.silt").exists());
-    assert!(no_files, "this recall must go through the segments");
-    let segments = recall_all(&s);
     s.close().unwrap(); // writes the vectors files
 
+    // the same store, the same centroids: through the vectors files, then through the segments
+    // (a reopen loads centroids at the stored precision, so both sides must come after it)
     let s = Store::open(root).unwrap();
-    assert_eq!(recall_all(&s), segments, "through the vectors files: exactly what the segments give");
-    drop(s);
+    let files = recall_all(&s);
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        fs::remove_file(c.unwrap().path().join("vectors.silt")).unwrap();
+    }
+    assert_eq!(files, recall_all(&s), "through the vectors files: exactly what the segments give");
+    s.close().unwrap(); // writes the vectors files again
 }
 
 #[test]
