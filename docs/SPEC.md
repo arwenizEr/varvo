@@ -363,7 +363,7 @@ One per cluster, written with its index (by atomic replace, during sleep and on 
 | 64 | stride × row\_count | Rows, sorted by memory\_id |
 | end | 4 | file\_crc: CRC32C of every byte before it |
 
-A row is: memory\_id (16), segment\_no `u32` and offset `u64` of the record its embedding came from (the entry's current version, or its pointer record), home cluster `u32` (zero when the memory's home is this cluster), the embedding bytes in the store's encoding, then zero padding to a multiple of 8. The stride is 32 plus the embedding length, rounded up to 8.
+A row is: memory\_id (16), segment\_no `u32` of the record its embedding came from (the entry's current version, or its pointer record), home cluster `u32` (zero when the memory's home is this cluster), offset `u64` of that record, the embedding's norm as `f32` (computed from the decoded float32 values, at least 1e-12), the embedding bytes in the store's encoding, then zero padding to a multiple of 8. The stride is 36 plus the embedding length, rounded up to 8.
 
 Recall uses a row only if the memory's index entry is live and points at that row's segment and offset. Entries no row matches are read from the segments: the bytes after the covered point (one read per segment), then any entry still missing one record at a time. If the file is missing, fails its checks, or names another cluster, dims or encoding, recall reads the cluster's segments whole. Because a row holds the record's own embedding bytes, the results are exactly those of a full read.
 
@@ -864,3 +864,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 96 | Recall read every probed segment whole on every call; about half its time went to reading, checksumming and decoding embeddings it had read the time before | A bounded, write-through vector cache per cluster; results stay exactly those of a full read |
 | 97 | The in-process vector cache was on by default (256 MiB), holding RAM of its own against design idea 4 (the OS page cache is the working memory) | Off by default; kept as an option |
 | 98 | With the in-process cache off, half of recall went to reading and decoding whole segments, text included, to reach the embeddings | A per-cluster vectors file (file\_type 10) beside the index, read through the OS page cache; a row counts only while the index still points at its record |
+| 99 | Recall recomputed every row's norm, a second dot product per row | The row stores the norm |
