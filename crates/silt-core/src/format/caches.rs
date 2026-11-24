@@ -29,7 +29,7 @@ pub struct IndexFile {
     pub cluster_no: u32,
     /// (segment_no, end of the last record read in it).
     pub covered_through: (u32, u64),
-    pub entries: BTreeMap<Id, IndexEntry>,
+    pub entries: super::IdTable<IndexEntry>,
     /// Each term's memory ids, sorted, for the versions indexed since the terms file was read (all
     /// of them when there is none). Not written to the index: the terms file holds the rest.
     pub terms: BTreeMap<String, Vec<Id>>,
@@ -471,7 +471,7 @@ pub struct LocatorFile {
     pub covered: BTreeMap<u32, (u32, u64)>,
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
-    pub memories: BTreeMap<Id, LocatorMemory>,
+    pub memories: super::IdTable<LocatorMemory>,
     /// Each term's cluster numbers, sorted.
     pub terms: BTreeMap<String, Vec<u32>>,
     pub cache_keys: BTreeMap<[u8; 32], Id>,
