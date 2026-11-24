@@ -97,7 +97,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
    - **vectors file**: one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. The worker then reads every text keyword search may need from the cluster (the memories holding a cue term that is not in over half of them), so on a cold disk these small reads run in parallel across clusters. The hits' texts are read one record at a time, and a record that compaction moved is read where it is now;
    - **whole segments**, read without the lock, when the file is missing, damaged, or for another cluster or model, or when a cue term would need more than 64 texts from the cluster.
 
-   Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file.
+   Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file. Sleep's scans and the rebuilds on open read segments with the don't-cache hint (`os_io::read_once`), so they don't push the vectors files out.
 3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
 4. **Keyword ranking:** BM25 over the clusters' keyword indexes.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.

@@ -96,7 +96,7 @@ pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared
 fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, max_record: usize, spec: EmbedSpec) -> Result<bool> {
     let (from, mut changed) = (l.covered.get(&no).copied().unwrap_or((0, 0)), false);
     for &seg in c.segments().iter().filter(|s| **s >= from.0) {
-        let bytes = fs::read(c.seg_path(seg))?;
+        let bytes = crate::os_io::read_once(&c.seg_path(seg))?;
         let scan = scan_segment(&bytes, spec, max_record)?;
         for (off, rec) in scan.records.iter().filter(|(off, _)| (seg, *off) >= from) {
             let end = off + align8(u32_at(&bytes, *off as usize + 4) as usize) as u64;
@@ -122,10 +122,14 @@ pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, max_record: usi
     files.sort();
     let start = l.archive_covered;
     for (no, p) in files.into_iter().filter(|(no, _)| *no >= start.0) {
-        let b = fs::read(p)?;
-        let mut o = if no == start.0 { (start.1 as usize).max(40) } else { 40 };
+        // only the blocks after the covered point: a guest calls this on every refresh
+        let from = if no == start.0 { start.1.max(40) } else { 40 };
+        let f = fs::File::open(&p)?;
+        let mut b = vec![0u8; f.metadata()?.len().saturating_sub(from) as usize];
+        std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, from)?;
+        let mut o = 0;
         while let Some((n, raw)) = b.get(o..).and_then(read_block) {
-            l.note_archive(no, o as u64, (o + n) as u64, &block_records(&raw, max_record, spec)?);
+            l.note_archive(no, from + o as u64, from + (o + n) as u64, &block_records(&raw, max_record, spec)?);
             o += n;
             changed = true;
         }

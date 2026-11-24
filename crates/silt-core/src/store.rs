@@ -4,7 +4,7 @@
 use crate::format::*;
 use crate::journal::{self, Journal};
 use crate::manifest::Manifest;
-use crate::os_io::{atomic_replace, durable_sync, sync_dir, try_lock};
+use crate::os_io::{atomic_replace, durable_sync, read_once, sync_dir, try_lock};
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -187,7 +187,7 @@ impl Cluster {
         }
         let mut rows = Vec::new();
         for (seg, es) in by_seg {
-            let b = fs::read(self.seg_path(seg))?;
+            let b = read_once(&self.seg_path(seg))?;
             for (id, e) in es {
                 let r = b.get(e.offset as usize..).ok_or(FormatError::Truncated)?;
                 let len = frame(r, ctx.max_record).ok_or(FormatError::BadChecksum)?;
@@ -236,7 +236,7 @@ impl Cluster {
         }
         let last = c.segments.last().copied();
         for seg in c.segments.clone().into_iter().filter(|s| *s >= from.0) {
-            let bytes = fs::read(c.seg_path(seg))?;
+            let bytes = read_once(&c.seg_path(seg))?;
             let scan = scan_segment(&bytes, ctx.embed, ctx.max_record)?;
             let h = scan.header;
             if h.common.store_id != ctx.store_id || h.cluster_no != no || h.segment_no != seg {
@@ -684,7 +684,7 @@ impl Inner {
         let (mut memories, mut notes): (BTreeMap<Id, VersionRecord>, BTreeMap<Id, Vec<Record>>) = (BTreeMap::new(), BTreeMap::new());
         let (mut replaced, mut archived) = (Vec::new(), Vec::new());
         for &seg in &g.segments {
-            let bytes = fs::read(g.seg_path(seg))?;
+            let bytes = read_once(&g.seg_path(seg))?;
             for (off, rec) in scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?.records {
                 let id = rec.memory_id();
                 let Some(e) = entries.get(&id).filter(|e| !e.deleted && !e.pointer) else { continue };
@@ -1142,7 +1142,7 @@ impl Inner {
     /// `force` compacts whatever the live share, as delete needs.
     pub(crate) fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool, force: bool) -> Result<bool> {
         let path = dir.join(format!("s{seg:08x}.silt"));
-        let bytes = fs::read(&path)?;
+        let bytes = read_once(&path)?;
         let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
         let entries = c.read().unwrap().index.entries.clone();
         let (mut keep, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());

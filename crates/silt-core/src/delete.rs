@@ -117,7 +117,7 @@ impl Inner {
         for (no, c) in clusters {
             let g = c.read().unwrap();
             for &seg in g.segments() {
-                let bytes = fs::read(g.seg_path(seg))?;
+                let bytes = crate::os_io::read_once(&g.seg_path(seg))?;
                 for (off, rec) in scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?.records {
                     let id = rec.memory_id();
                     if gone.contains(&id) {
