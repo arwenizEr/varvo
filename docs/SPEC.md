@@ -465,7 +465,7 @@ Everything a step needs is checked before COMMIT (for example, that a new record
 1. Read the journal files in name order, keeping only entries whose CRC is valid.
 2. For each transaction with COMMIT but no APPLIED: redo every step. Each step MUST be safe to repeat. An APPEND writes the record bytes from the journal at its offset, unless they are already there with the same CRC. A REPLACE\_FILE is skipped if the final file already has the target CRC. An ARCHIVE writes the block bytes from the journal at its offset unless they are already there, so redoing never depends on the compressor giving the same bytes twice.
 3. For each transaction with BEGIN but no COMMIT: nothing was applied. Delete the paths listed in its BEGIN.
-4. Delete whatever is left in `tmp/`.
+4. Delete whatever is left in `tmp/`. If `tmp/` is missing (a copy that dropped empty folders), create it: it only ever holds scratch files.
 5. For each open segment, apply the torn-write rule.
 6. Rebuild any index whose `covered_through` is behind its segments, then catch up the locator.
 7. When every transaction in a journal file is APPLIED, that journal file MAY be deleted. Archive files then get the torn-write rule: blocks are read from offset 40, and the file is cut at the first block whose crc fails.
@@ -907,3 +907,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 109 | A terms file that failed its checks was written again only once a quarter of the cluster was new, so every recall of the cluster read all its versions until then (30x slower) | A reader that finds the file unreadable marks the cluster, and the next sleep or close writes its caches |
 | 110 | Sleep fsynced each open segment twice in a row: the pause before maintenance made every unsynced append durable, then each transaction fsynced its clusters again with nothing new to write. Each fsync costs a drive cache flush; with fading on, that was 60 of a day's 212 | An open segment remembers how far it was fsynced, and an fsync with nothing new since is skipped |
 | 111 | Every sleep faded every cluster with a memory due, so with fading on each sleep synced about 60 cluster files for a few fades each | A cluster's fades wait until 8 are due, or until one has waited about as long again as it took to become due: 13% fewer bytes written per day in the simulated year, with the same disk use |
+| 112 | A store copied without its empty `tmp/` folder failed to open with "No such file", since opening may rewrite `MANIFEST` through `tmp/` | Opening recreates a missing `tmp/`; it only holds scratch files. Found by a random-damage test |

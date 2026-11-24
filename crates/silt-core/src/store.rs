@@ -1951,6 +1951,10 @@ impl Store {
     }
 
     fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
+        // tmp/ holds only scratch files: a copy that dropped the empty folder is still the store
+        if !root.join("tmp").is_dir() && (root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists()) {
+            fs::create_dir(root.join("tmp"))?;
+        }
         journal::recover(root, load_manifest(root)?.1.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         crate::model::abandon(root)?; // a model change that did not commit
         let (manifest, ctx) = load_manifest(root)?; // recovery may have replaced it

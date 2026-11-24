@@ -1,0 +1,208 @@
+//! Random damage never panics: every decoder returns an error or a value on corrupted, truncated
+//! or extended bytes, and a store whose cache files are damaged opens and recalls exactly as an
+//! undamaged copy does (caches are rebuilt from the segments).
+
+use silt_core::format::*;
+use silt_core::{Manifest, NewMemory, RecallOpts, Store, Truncate};
+use std::fs;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+
+const D: usize = 16;
+
+fn scratch(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("silt-corrupt-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    p
+}
+
+/// xorshift64: deterministic, so a failure names a reproducible case.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n.max(1) as u64) as usize
+    }
+}
+
+fn v(i: usize) -> Vec<f32> {
+    (0..D).map(|j| ((i * 37 + j * 11) as f32 * 0.013).sin()).collect()
+}
+
+/// A store with every kind of file: versions, fades, merges, deletes, pointers, the archive.
+fn build(root: &Path) -> Id {
+    let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
+    (m.clusters.target_records, m.recall.strength_weight, m.sleep.fade_batch) = (64, 0.0, 1);
+    let s = Store::create(root, &m).unwrap();
+    let store_id = s.manifest().store_id();
+    let mems: Vec<NewMemory> = (0..400)
+        .map(|i| NewMemory { text: format!("note {i} about topic{} and code{} with some longer words to fade", i % 13, i % 101), embedding: v(i), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() })
+        .collect();
+    let ids = s.write_many(&mems).unwrap();
+    for &id in &ids[..20] {
+        s.delete(id).unwrap();
+    }
+    s.advance_agent_clock(60 * 3_600_000_000);
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    store_id
+}
+
+fn files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(d).unwrap().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// One random corruption: overwrite a run of bytes, truncate, or append junk.
+fn damage(b: &[u8], r: &mut Rng) -> Vec<u8> {
+    let mut d = b.to_vec();
+    match r.below(3) {
+        0 if !d.is_empty() => {
+            let at = r.below(d.len());
+            for x in d.iter_mut().skip(at).take(1 + r.below(16)) {
+                *x = r.next() as u8;
+            }
+        }
+        1 => d.truncate(r.below(d.len())),
+        _ => d.extend((0..1 + r.below(64)).map(|_| r.next() as u8)),
+    }
+    d
+}
+
+/// Runs the decoder that reads this kind of file.
+fn decode(name: &str, b: &[u8], store_id: Id) {
+    let spec = EmbedSpec { dims: D as u16, encoding: ENC_I8 };
+    match name {
+        n if n.starts_with('s') && n.ends_with(".silt") && n.len() == 14 => drop(scan_segment(b, spec, 1 << 20)),
+        "index.silt" => drop(IndexFile::decode(b, store_id)),
+        "terms.silt" => drop(TermsFile::decode(b, store_id)),
+        "vectors.silt" => {
+            drop(VectorsFile::decode(b, store_id));
+            drop(VectorsView::new(b, store_id));
+        }
+        "centroids.silt" => drop(CentroidsFile::decode(b, store_id)),
+        "locator.silt" => drop(LocatorFile::decode(b, store_id)),
+        "focus.silt" => drop(decode_focus(b, store_id)),
+        "clock.silt" => drop(ClockFile::decode(b, store_id)),
+        n if n.ends_with(".silt") => {
+            drop(read_entries(b));
+            drop(CommonHeader::decode(b));
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn no_decoder_panics_on_random_damage() {
+    let root = scratch("decoders");
+    let store_id = build(&root);
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let mut tried = 0;
+    for p in files(&root) {
+        let name = p.file_name().unwrap().to_str().unwrap().to_owned();
+        let b = fs::read(&p).unwrap();
+        for _ in 0..400 {
+            let d = damage(&b, &mut r);
+            let ok = catch_unwind(AssertUnwindSafe(|| decode(&name, &d, store_id)));
+            assert!(ok.is_ok(), "{} panicked on a damaged copy ({} bytes)", p.display(), d.len());
+            tried += 1;
+        }
+    }
+    assert!(tried > 4000, "covered {tried} damaged files");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+fn recall_all(s: &Store) -> Vec<Vec<(String, u64)>> {
+    (0..30)
+        .map(|i| {
+            let cue = format!("topic{} code{}", i % 13, i % 101);
+            s.recall(&cue, &v(i * 7 + 3), RecallOpts { k: 10, probe: Some(4), meaning_weight: None }).unwrap().into_iter().map(|h| (h.text, h.score.to_bits())).collect()
+        })
+        .collect()
+}
+
+/// Copies the files only, dropping empty folders as some copy tools do: the store must still open.
+fn copy(from: &Path, to: &Path) {
+    let _ = fs::remove_dir_all(to);
+    for p in files(from) {
+        let q = to.join(p.strip_prefix(from).unwrap());
+        fs::create_dir_all(q.parent().unwrap()).unwrap();
+        fs::copy(&p, q).unwrap();
+    }
+}
+
+#[test]
+fn damaged_cache_files_change_no_result() {
+    let root = scratch("caches");
+    build(&root);
+    let reference = scratch("caches-ref");
+    copy(&root, &reference);
+    let want = recall_all(&Store::open(&reference).unwrap());
+    let caches: Vec<PathBuf> = files(&root)
+        .into_iter()
+        .filter(|p| ["index.silt", "terms.silt", "vectors.silt", "centroids.silt", "locator.silt", "focus.silt", "clock.silt"].contains(&p.file_name().unwrap().to_str().unwrap()))
+        .collect();
+    assert!(caches.len() > 10);
+    let mut r = Rng(0x2545_F491_4F6C_DD1D);
+    let work = scratch("caches-work");
+    for round in 0..40 {
+        copy(&root, &work);
+        let victim = &caches[r.below(caches.len())];
+        let at = work.join(victim.strip_prefix(&root).unwrap());
+        let d = damage(&fs::read(&at).unwrap(), &mut r);
+        fs::write(&at, d).unwrap();
+        let got = catch_unwind(AssertUnwindSafe(|| recall_all(&Store::open(&work).unwrap())));
+        let got = got.unwrap_or_else(|_| panic!("round {round}: a damaged {} panicked", victim.display()));
+        // the clock only moves strength, which these recalls don't weigh
+        assert_eq!(got, want, "round {round}: a damaged {} changed recall", victim.display());
+    }
+    for d in [&root, &reference, &work] {
+        fs::remove_dir_all(d).unwrap();
+    }
+}
+
+#[test]
+fn damaged_data_files_never_panic() {
+    let root = scratch("data");
+    build(&root);
+    let data: Vec<PathBuf> = files(&root).into_iter().filter(|p| p.components().any(|c| ["journal", "archive"].contains(&c.as_os_str().to_str().unwrap())) || p.file_name().unwrap().to_str().unwrap().starts_with('s')).collect();
+    assert!(!data.is_empty());
+    let mut r = Rng(0x1234_5678_9ABC_DEF1);
+    let work = scratch("data-work");
+    for round in 0..40 {
+        copy(&root, &work);
+        let victim = &data[r.below(data.len())];
+        let at = work.join(victim.strip_prefix(&root).unwrap());
+        let d = damage(&fs::read(&at).unwrap(), &mut r);
+        fs::write(&at, d).unwrap();
+        // losing data is allowed here (it was damaged); panicking is not
+        let ok = catch_unwind(AssertUnwindSafe(|| {
+            if let Ok(s) = Store::open(&work) {
+                for i in 0..30 {
+                    let _ = s.recall(&format!("topic{} code{}", i % 13, i % 101), &v(i * 7 + 3), RecallOpts { k: 10, probe: Some(4), meaning_weight: None });
+                }
+            }
+        }));
+        assert!(ok.is_ok(), "round {round}: a damaged {} panicked", victim.display());
+    }
+    for d in [&root, &work] {
+        fs::remove_dir_all(d).unwrap();
+    }
+}
