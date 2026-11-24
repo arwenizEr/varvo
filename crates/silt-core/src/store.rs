@@ -25,6 +25,34 @@ fn current(entries: &IdTable<IndexEntry>, t: &TermsEntry) -> bool {
     entries.get(&t.memory_id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (t.segment_no, t.offset))
 }
 
+/// Finds a word's list in a hashed file (`terms.silt`, `words.silt`; SPEC "Reading a term"):
+/// `read(at, len)` reads bytes, `block_at(i)` is where slot block i starts, and there are `slots`
+/// slots. Returns the list's raw bytes, whose word was checked here; its decoder checks the rest.
+pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, block_at: &dyn Fn(u64) -> u64, slots: u64, word: &str) -> Result<Option<Vec<u8>>, Error> {
+    let hash = term_hash(word.as_bytes());
+    type Block = Option<(u64, Vec<(u64, u32, u32)>)>; // the slot block last read
+    let (mut i, mut block): (u64, Block) = (hash % slots, None);
+    for _ in 0..slots {
+        let no = i / TERMS_SLOTS as u64;
+        if block.as_ref().is_none_or(|b| b.0 != no) {
+            block = Some((no, decode_terms_block(&read(block_at(no), TERMS_BLOCK_LEN)?)?));
+        }
+        let (sh, off, len) = block.as_ref().unwrap().1[(i % TERMS_SLOTS as u64) as usize];
+        if off == 0 {
+            return Ok(None);
+        }
+        if sh == hash {
+            let b = read(off as u64, len as usize)?;
+            // every list starts with its word: length, then bytes
+            if b.len() >= 4 + word.len() && u32_at(&b, 0) as usize == word.len() && &b[4..4 + word.len()] == word.as_bytes() {
+                return Ok(Some(b));
+            }
+        }
+        i = (i + 1) % slots;
+    }
+    Ok(None)
+}
+
 /// BM25's counts for a memory: its token count and each cue term's occurrences.
 pub(crate) type Counts = IdMap<(usize, Vec<u32>)>;
 
@@ -303,31 +331,12 @@ impl Cluster {
         }
         let (at, len) = h.entries_at();
         let entries = decode_terms_entries(&read(at, len)?, &h)?;
-        type Block = Option<(u64, Vec<(u64, u32, u32)>)>; // the slot block last read
-        let mut block: Block = None;
         let (mut out, mut counts) = (Vec::with_capacity(cue.len()), Counts::default());
         for (k, t) in cue.iter().enumerate() {
-            let hash = term_hash(t.as_bytes());
-            let (mut i, mut nos) = (hash % h.slots(), Vec::new());
-            for _ in 0..h.slots() {
-                let no = i / TERMS_SLOTS as u64;
-                if block.as_ref().is_none_or(|b| b.0 != no) {
-                    block = Some((no, decode_terms_block(&read(h.block_at(no), TERMS_BLOCK_LEN)?)?));
-                }
-                let (sh, off, len) = block.as_ref().unwrap().1[(i % TERMS_SLOTS as u64) as usize];
-                if off == 0 {
-                    break;
-                }
-                if sh == hash {
-                    let b = read(off as u64, len as usize)?;
-                    let (term, n) = decode_terms_list(&b, h.entry_count)?;
-                    if term == t {
-                        nos = n;
-                        break;
-                    }
-                }
-                i = (i + 1) % h.slots();
-            }
+            let nos = match hashed_list(&read, &|i| h.block_at(i), h.slots(), t)? {
+                Some(b) => decode_terms_list(&b, h.entry_count)?.1,
+                None => Vec::new(),
+            };
             let mut l = Vec::with_capacity(nos.len());
             for (n, times) in nos {
                 let e = &entries[n as usize];
@@ -1650,8 +1659,16 @@ impl Inner {
             *saved_nos = Some(nos);
         }
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
-            let l = self.locator.read().unwrap();
-            atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id))?;
+            let mut l = self.locator.write().unwrap();
+            // words.silt first, so it is never older than the locator beside it (SPEC "Words")
+            let words = WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, &l)? };
+            atomic_replace(&self.ctx.tmp, &self.root.join("words.silt"), &words.encode(self.ctx.store_id))?;
+            let noted = std::mem::take(&mut l.terms);
+            if let Err(e) = atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id)) {
+                l.terms = noted; // still in RAM; the words file holds them too, which is harmless
+                return Err(e.into());
+            }
+            l.words_all = false;
             *self.locator_saved.lock().unwrap() = Some(l.covered.clone());
         }
         let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
@@ -2002,7 +2019,8 @@ impl Store {
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
-            locator_saved: Mutex::new((!located).then(|| locator.covered.clone())),
+            // a locator holding every word in RAM is written at the next chance, moving them to words.silt
+            locator_saved: Mutex::new((!located && !locator.words_all).then(|| locator.covered.clone())),
             centroids_saved: Mutex::new(None),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),

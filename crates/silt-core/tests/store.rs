@@ -237,6 +237,15 @@ fn cache_files_detect_every_flip() {
         d[i] ^= 0x10;
         assert!(CentroidsFile::decode(&d, store_id).is_err(), "centroids byte {i}");
     }
+    let words = fs::read(root.join("words.silt")).unwrap();
+    let decoded = WordsFile::decode(&words, store_id).unwrap();
+    assert!(!decoded.words.is_empty());
+    assert_eq!(decoded.encode(store_id), words, "round trip");
+    for i in 0..words.len() {
+        let mut d = words.clone();
+        d[i] ^= 0x10;
+        assert!(WordsFile::decode(&d, store_id).is_err(), "words byte {i}");
+    }
     let terms = fs::read(root.join("clusters/c00000001/terms.silt")).unwrap();
     let decoded = TermsFile::decode(&terms, store_id).unwrap();
     assert!(!decoded.terms.is_empty());

@@ -99,6 +99,7 @@ fn decode(name: &str, b: &[u8], store_id: Id) {
         }
         "centroids.silt" => drop(CentroidsFile::decode(b, store_id)),
         "locator.silt" => drop(LocatorFile::decode(b, store_id)),
+        "words.silt" => drop(WordsFile::decode(b, store_id)),
         "focus.silt" => drop(decode_focus(b, store_id)),
         "clock.silt" => drop(ClockFile::decode(b, store_id)),
         n if n.ends_with(".silt") => {
@@ -157,7 +158,7 @@ fn damaged_cache_files_change_no_result() {
     let want = recall_all(&Store::open(&reference).unwrap());
     let caches: Vec<PathBuf> = files(&root)
         .into_iter()
-        .filter(|p| ["index.silt", "terms.silt", "vectors.silt", "centroids.silt", "locator.silt", "focus.silt", "clock.silt"].contains(&p.file_name().unwrap().to_str().unwrap()))
+        .filter(|p| ["index.silt", "terms.silt", "vectors.silt", "centroids.silt", "locator.silt", "words.silt", "focus.silt", "clock.silt"].contains(&p.file_name().unwrap().to_str().unwrap()))
         .collect();
     assert!(caches.len() > 10);
     let mut r = Rng(0x2545_F491_4F6C_DD1D);
