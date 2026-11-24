@@ -29,7 +29,9 @@ pub struct IndexFile {
     /// (segment_no, end of the last record read in it).
     pub covered_through: (u32, u64),
     pub entries: BTreeMap<Id, IndexEntry>,
-    pub terms: BTreeMap<String, BTreeSet<Id>>,
+    /// Each term's memory ids, sorted: a vector, not a set, since most terms are rare and a set
+    /// costs a whole tree node even for one id.
+    pub terms: BTreeMap<String, Vec<Id>>,
 }
 
 fn take<'a>(b: &'a [u8], o: &mut usize, n: usize) -> Result<&'a [u8]> {
@@ -143,13 +145,14 @@ impl IndexFile {
             if idx.terms.last_key_value().is_some_and(|(k, _)| *k >= term) {
                 return invalid("terms not sorted");
             }
-            let (mut held, mut last) = (BTreeSet::new(), None);
-            for _ in 0..u32_at(take(b, &mut o, 4)?, 0) {
+            let count = u32_at(take(b, &mut o, 4)?, 0);
+            let (mut held, mut last) = (Vec::with_capacity(count.min(1 << 20) as usize), None);
+            for _ in 0..count {
                 let no = u32_at(take(b, &mut o, 4)?, 0);
                 if last.is_some_and(|l| l >= no) {
                     return invalid("term entry numbers not ascending");
                 }
-                held.insert(*ids.get(no as usize).ok_or(FormatError::Invalid("term entry number"))?);
+                held.push(*ids.get(no as usize).ok_or(FormatError::Invalid("term entry number"))?);
                 last = Some(no);
             }
             idx.terms.insert(term, held);
@@ -267,7 +270,8 @@ pub struct LocatorFile {
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
     pub memories: BTreeMap<Id, LocatorMemory>,
-    pub terms: BTreeMap<String, BTreeSet<u32>>,
+    /// Each term's cluster numbers, sorted.
+    pub terms: BTreeMap<String, Vec<u32>>,
     pub cache_keys: BTreeMap<[u8; 32], Id>,
     /// Memory ids in write order (UUIDv7 order is creation order).
     pub sessions: BTreeMap<u64, BTreeSet<Id>>,
@@ -357,7 +361,10 @@ impl LocatorFile {
         for _ in 0..take_u32(b, &mut o)? {
             let n = take_u32(b, &mut o)? as usize;
             let t = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?.to_owned();
-            let cs = (0..take_u32(b, &mut o)?).map(|_| take_u32(b, &mut o)).collect::<Result<_>>()?;
+            let cs: Vec<u32> = (0..take_u32(b, &mut o)?).map(|_| take_u32(b, &mut o)).collect::<Result<_>>()?;
+            if cs.windows(2).any(|w| w[0] >= w[1]) {
+                return invalid("term clusters not ascending");
+            }
             l.terms.insert(t, cs);
         }
         for _ in 0..take_u32(b, &mut o)? {

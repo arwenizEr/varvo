@@ -19,6 +19,13 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Adds `x` to a sorted vector once.
+pub(crate) fn insert_sorted<T: Ord>(v: &mut Vec<T>, x: T) {
+    if let Err(i) = v.binary_search(&x) {
+        v.insert(i, x);
+    }
+}
+
 pub(crate) fn hex16(id: &Id) -> String {
     id.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -331,7 +338,7 @@ impl Cluster {
                 self.index.entries.insert(id, e);
                 self.fresh.insert(id);
                 for t in terms_of(&v.body) {
-                    self.index.terms.entry(t).or_default().insert(id);
+                    insert_sorted(self.index.terms.entry(t).or_default(), id);
                 }
                 self.centroid_add(&v.embedding, ctx, 1.0);
             }
@@ -390,7 +397,9 @@ impl Cluster {
         };
         for t in terms_of(&v.body) {
             if let Some(ids) = self.index.terms.get_mut(&t) {
-                ids.remove(&id);
+                if let Ok(i) = ids.binary_search(&id) {
+                    ids.remove(i);
+                }
                 if ids.is_empty() {
                     self.index.terms.remove(&t);
                 }
@@ -1796,6 +1805,17 @@ impl Store {
 
     pub fn root(&self) -> &Path {
         &self.inner.root
+    }
+
+    /// Each cluster's live, non-pointer entries, one cluster copied at a time: sleep's planning
+    /// needs only these, not a copy of every index with its word lists.
+    pub(crate) fn live_entries(&self) -> impl Iterator<Item = (u32, Vec<(Id, IndexEntry)>)> + '_ {
+        let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        nos.into_iter().filter_map(move |no| {
+            let c = self.inner.cluster(no)?;
+            let g = c.read().unwrap();
+            Some((no, g.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(i, e)| (*i, *e)).collect()))
+        })
     }
 
     pub fn clusters(&self) -> Vec<ClusterInfo> {

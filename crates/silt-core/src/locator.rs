@@ -23,7 +23,7 @@ impl LocatorFile {
                 }
                 // a cluster may lose a term later; recall checks that cluster's own index
                 for t in terms_of(&v.body) {
-                    self.terms.entry(t).or_default().insert(no);
+                    crate::store::insert_sorted(self.terms.entry(t).or_default(), no);
                 }
                 if let Some(k) = v.body.cache_key {
                     self.cache_keys.insert(k, v.memory_id);
