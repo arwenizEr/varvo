@@ -267,16 +267,67 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 | --- | --- | --- | --- | --- |
 | macOS, APFS | 1,162 | 27 of 30 | 18,572 (17,835) | 0 |
 
+## LongMemEval-S answer accuracy (2026-11-24)
+
+`bench/.venv/bin/python bench/run.py longmemeval silt,rag 500 20`. All 500 questions; each has its own chat history of about 50 sessions (about 115K tokens). Each round of the chat (a user turn and the reply) becomes one memory, dated, embedded with bge-small-en-v1.5. For each question the system recalls 20 rounds (at most 32,000 characters, about 8K tokens). Claude Haiku 5.5 answers from them, and Claude Haiku 5.5 judges the answer with LongMemEval's own judging prompts (`get_anscheck_prompt`, loaded from their script). Requests go through the Message Batches API.
+
+- **silt**: the rounds written to a Silt store; recall fuses meaning and keywords (`meaning_weight` 0.7).
+- **rag**: plain vector search over the same embeddings (exact cosine, top 20).
+
+| Question type (count) | Silt | Plain vector search |
+| --- | --- | --- |
+| **All (500)** | **72.4%** | 69.0% |
+| Temporal reasoning (133) | 72.2% | 63.2% |
+| Multi-session (133) | 57.1% | 54.1% |
+| Knowledge update (78) | 87.2% | 87.2% |
+| Single-session user (70) | 82.9% | 85.7% |
+| Single-session assistant (56) | 87.5% | 89.3% |
+| Single-session preference (30) | 50.0% | 36.7% |
+| Answer sessions recalled | 97.5% | 96.1% |
+
+- Silt alone was right on 44 questions, vector search alone on 27; both missed 111, mostly multi-session (49) and temporal (36) questions that need facts from several chats. A few disagreements are the judge's mistakes, in both directions.
+- The gain comes from keywords: dates, names and numbers in a question find their rounds even when the meaning is far.
+- Haiku is a small reader: published results with GPT-4o or larger models answering are higher for every system. Compare the two columns, not these numbers with other papers.
+- Cost: $0.65 for both systems (5.3M input tokens each, at batch prices).
+
+**Against the whole history in the prompt**: `bench/run.py longmemeval full 150 20`, 150 of the 500 questions spread evenly across the types; Silt and vector search scored on the same 150 from their saved answers.
+
+| 150 questions | Accuracy | Input tokens | Cost |
+| --- | --- | --- | --- |
+| Full context (about 167K tokens each) | **75.3%** | 25.1M | $6.36 |
+| Silt, 20 rounds | 72.7% | about 1.6M | about $0.10 |
+| Plain vector search, 20 rounds | 70.7% | about 1.6M | about $0.10 |
+
+Silt keeps 96% of the full-context accuracy while reading about a sixteenth of the tokens, at about 1/60 of the cost.
+
+## LoCoMo answer accuracy (2026-11-24)
+
+`bench/.venv/bin/python bench/run.py locomo_qa silt,rag,full 600 20`. 600 of LoCoMo's 1,540 questions (categories 1–4), sampled evenly across the categories. Each turn is one dated memory. The reader, judge and batch setup are the same as for LongMemEval-S. Temporal questions use LongMemEval's temporal judge prompt; the rest use its default prompt.
+
+| Category (count) | Silt, 20 turns | Plain vector search, 20 turns | Full conversation |
+| --- | --- | --- | --- |
+| **All (600)** | **50.3%** | 47.7% | **67.8%** |
+| Single-hop (168) | 69.6% | 68.5% | 89.3% |
+| Temporal (168) | 62.5% | 56.6% | 67.9% |
+| Multi-hop (168) | 32.7% | 32.7% | 64.9% |
+| Open-domain (96) | 26.0% | 21.9% | 35.4% |
+| Answer sessions recalled | 90.4% | 88.3% | 100% |
+| Context per question | 3,455 chars | 3,313 chars | 79,294 chars |
+
+- Silt beats plain vector search here too, by 2.6 points.
+- Full context wins clearly, because 20 LoCoMo turns are short: about 3,500 characters, against about 30,000 for 20 LongMemEval rounds. The reader sees too little, worst on multi-hop questions. The next step is to recall by context size, not by a fixed count.
+- Cost: $1.13 for the three systems, $0.91 of it for full context.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
 2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "A modern embedding model, compiled recall".
 3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
-4. **LongMemEval** S and M, and **LoCoMo answer accuracy**, with an LLM answering.
+4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". Still to do: LongMemEval-M.
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. **Split on arrival** vs k-means up front.
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
-8. **Guests:** inbox draining under load; the owner's recall latency with 4 guests writing.
+8. ~~**Guests:**~~ the owner's recall with 4 guests writing: +5.5% on Linux, within noise on macOS (`bench/run.py guests`).
 9. **Crash tests on APFS**, including during journal transactions and sleep.
 10. **float16 vs int8** embeddings: recall loss vs space saved.
 
@@ -285,4 +336,5 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 - NLTK corpora: https://github.com/nltk/nltk_data
 - spaCy vectors (`en_core_web_md`, `en_core_web_lg`): https://github.com/explosion/spacy-models
 - LoCoMo (Maharana et al., ACL 2024): https://github.com/snap-research/locomo
+- LongMemEval (Wu et al., ICLR 2025), MIT: https://github.com/xiaowu0162/LongMemEval
 - WordLlama: https://github.com/dleemiller/WordLlama

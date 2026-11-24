@@ -99,6 +99,22 @@ python3 bench/run.py guests 20000
 
 Loads 20,000 memories, then has 4 guests write as fast as they can, pausing every 50 ms, and compares the owner's recall time while they write and while they pause. A control repeats this with the 4 guests writing to a second store instead.
 
+### `longmemeval` and `locomo_qa`: answer accuracy with an LLM
+
+```bash
+bench/.venv/bin/python bench/run.py longmemeval silt,rag 500 20
+bench/.venv/bin/python bench/run.py locomo_qa silt,rag,full 600 20
+```
+
+The arguments are the systems to compare, how many questions to use, and how many memories to recall:
+- `silt`: a Silt store;
+- `rag`: plain vector search;
+- `full`: the whole chat history in the prompt.
+
+Claude Haiku 5.5 answers from what was recalled, and judges the answers with LongMemEval's own prompts. Questions are sampled evenly across question types.
+
+It needs an Anthropic API key, in `ANTHROPIC_API_KEY` or in `.env` at the repository root (ignored by git). Every batch's real cost is added to `bench/results/llm_spend.jsonl`. A batch that would take the total past `SILT_SPEND_CAP` (default $10) is refused before it is sent. Each question's answer and verdict is saved in `bench/data/longmemeval/details_*.json`.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash
