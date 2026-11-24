@@ -156,7 +156,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine" },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5, "exact_term_clusters": 8 },
-  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576 },
+  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
   "cache": { "default_ttl_seconds": 604800 },
@@ -185,6 +185,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
+| `segments.cache_rewrite_share` | A cluster's caches (index, vectors file, centroid) are rewritten once the bytes written since they were saved reach this share of its segment bytes | 0.25 *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
@@ -310,6 +311,8 @@ records\_bytes is the length from offset 64 to the start of the footer, and reco
 
 One per cluster. A reader catches up by scanning only the segment bytes after `covered_through`.
 
+**When the caches are written.** A cluster's index, its vectors file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
+
 | Offset | Size | Field |
 | --- | --- | --- |
 | 0 | 40 | Common header |
@@ -382,7 +385,7 @@ Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, cr
 
 ### Locator (`.silt`, file\_type 8)
 
-One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
+One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close, when the rule above calls for it. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
 
 Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, segment\_no `u32`, offset `u64`; the archive's covered point: archive file number `u32`, offset `u64`; then four sections, each a count `u32` followed by sorted entries; and last a file\_crc `u32` of every byte before it.
 
@@ -864,3 +867,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 99 | Recall recomputed every row's norm, a second dot product per row | The row stores the norm |
 | 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Silt holds no vectors in RAM of its own |
 | 101 | float16 was the default embedding encoding; int8 was never measured | Measured: same recall on LongMemEval-S, half the bytes recall reads and stores. New stores default to int8; existing stores keep their encoding |
+| 102 | Every sleep and close rewrote every changed cluster's index and vectors file and the whole locator: bytes written grew with the store, not with the new data (19-22x write amplification after 30 simulated days, rising) | Caches are rewritten only once the new data reaches a share of the cluster (0.25), or after a compaction; centroids are saved with their index |
