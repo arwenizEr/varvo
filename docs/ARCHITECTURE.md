@@ -141,15 +141,15 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 
 1. Flush queued access records.
 2. **Expire:** a `cache` memory past `expires_at` gets a tombstone; all of them share one group commit.
-3. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2). The helper writes them first; then, writers paused, each cluster's fades go into one journal transaction with the old versions archived. `keep` strings always survive.
+3. **Fade:** a `normal` or `episode` memory whose strength crossed a threshold gets a shorter version (level 1 or 2). The helper writes them first; then, writers paused, every cluster's fades go into one journal transaction with the old versions archived (one commit and one sync per file, however many clusters). `keep` strings always survive.
 4. **Plan merges** (writers still running): gists below the third threshold are grouped by trust and `merge_similarity`, and the helper writes each group's text.
 5. **Pause the writers** (appends queue; recall keeps running; one pause at a time), then:
    - purge what was deleted since the last sleep (see Delete below);
-   - apply each merge plan that is still current: one merged memory, a final empty version per member, members' gists archived;
+   - apply every merge plan that is still current, all in one transaction: one merged memory, a final empty version per member, members' gists archived;
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
    - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
    - repair pointers: memories indexed since the last sleep (or, after an open, all of them) get pointers computed; every existing pointer is checked against its home;
-   - write the indexes and vectors files, centroids, locator and focus.
+   - write the caches that are worth writing: a cluster's index, vectors file and centroid together, once the bytes written to it since they were saved reach `segments.cache_rewrite_share` (0.25) of its segments, or after a compaction retired one of its segments; the locator by the same rule over the whole store. Each rewrite is paid for by that much new data, so cache writes stay a fixed multiple of the data rather than growing with the store. In between, an index catches up on open from the records after its covered point, and recall reads the records newer than a vectors file from the tail of their segments. Focus and the clock, which are tiny, are always written.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
 

@@ -66,6 +66,8 @@ pub struct SegmentParams {
     pub compact_below: f64,
     #[serde(default = "default_compact_open_bytes")]
     pub compact_open_bytes: u64,
+    #[serde(default = "default_cache_rewrite_share")]
+    pub cache_rewrite_share: f64,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrengthParams {
@@ -89,6 +91,9 @@ fn default_exact_term_clusters() -> u32 {
 }
 fn default_compact_below() -> f64 {
     0.5
+}
+fn default_cache_rewrite_share() -> f64 {
+    0.25
 }
 fn default_compact_open_bytes() -> u64 {
     1 << 20
@@ -140,7 +145,7 @@ impl Manifest {
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "int8".into(), metric: "cosine".into(), next: None },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01, next_no: 1 },
             recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters() },
-            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes() },
+            segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share() },
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
             cache: CacheParams { default_ttl_seconds: 604_800 },

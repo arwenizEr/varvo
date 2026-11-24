@@ -296,6 +296,21 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 - The archive was most of what decay added: every fade and merge archived the whole old record, 768-byte embedding included, although archived versions are only fetched by id. Without the embedding it is six times smaller, and decay costs 16% more disk per memory than no decay. With decay on, disk per memory falls over the year (3,966, 3,404 and 2,713 bytes at days 90, 180 and 365), so total disk grows more slowly than the number of memories.
 - Cluster files stay slightly larger than with decay off: compaction waits until half of a segment is dead, and merges add the merged memories' own records.
 
+**Writes to disk over the year** (2026-11-24, macOS, APFS; int8 embeddings by then). The simulation also reads the OS's own count of bytes this process wrote to disk (`proc_pid_rusage` on macOS, `/proc/self/io` on Linux) and divides it by the bytes of memory written (text plus embedding): the write amplification, which is what wears an SSD.
+
+| Decay on, day | 30 | 90 | 180 | 365 |
+| --- | --- | --- | --- | --- |
+| Every sleep rewrote every changed cluster's caches | 21.8× | 31.9× | 51.2× | 79.6× |
+| **Caches rewritten only once worth it (SPEC #102), one transaction per sleep's fades and merges (#103)** | **10.8×** | **22.4×** | **32.2×** | **45.2×** |
+| Bytes written per sleep, after | 248 KB | 1,436 KB | 1,192 KB | 1,468 KB |
+| Durable syncs per sleep, after | 15 | 62 | 108 | 150 |
+
+With decay off it is 7.6× at day 30 and 17.4× at day 365.
+
+- **Before**, every sleep rewrote the index and vectors file of every cluster it touched, and the whole locator: work that grows with the store, while the day's new data does not. Now a cluster's caches are rewritten once the data written since they were saved reaches a quarter of its segments, so each rewrite is paid for by that much new data. And a sleep's fades, and its merges, each became one transaction instead of one per cluster.
+- **Now** the bytes written per sleep stay flat after day 90. The rest is mostly syncs: a group commit syncs every cluster a batch of writes went to, a transaction syncs each segment it touches, and on APFS every sync also writes filesystem metadata. Syncs per sleep still grow with the number of clusters.
+- The archive is 141 B per memory, against 327 B before: one block per sleep compresses better than one per cluster.
+
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
 
 | Platform | Acknowledged memories | Kills inside a sleep | Checks (on faded or merged memories) | Lost |

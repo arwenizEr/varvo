@@ -103,7 +103,8 @@ impl Inner {
         for c in self.clusters.read().unwrap().values() {
             c.write().unwrap().doomed.clear();
         }
-        let _ = fs::remove_file(self.root.join("locator.silt")); // written again with the caches
+        let _ = fs::remove_file(self.root.join("locator.silt"));
+        *self.locator_saved.lock().unwrap() = None; // written again with the caches, whatever their age
         Ok((gone.len(), compacted))
     }
 

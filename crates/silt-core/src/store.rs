@@ -85,6 +85,11 @@ pub struct Cluster {
     fresh: BTreeSet<Id>,
     /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
     pub(crate) doomed: BTreeSet<Id>,
+    /// What the cluster's saved caches hold: covered point, live count and centroid (SPEC "When
+    /// the caches are written"). None until they are written for the first time.
+    saved: Option<((u32, u64), u32, Vec<f32>)>,
+    /// A compaction retired a segment the saved index may name: write the caches at the next chance.
+    caches_stale: bool,
 }
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
@@ -141,6 +146,8 @@ impl Cluster {
             touched: true,
             fresh: BTreeSet::new(),
             doomed: BTreeSet::new(),
+            saved: None,
+            caches_stale: false,
         }
     }
 
@@ -154,6 +161,17 @@ impl Cluster {
 
     pub(crate) fn segments(&self) -> &[u32] {
         &self.segments
+    }
+
+    /// Bytes in the cluster's segments after `from`, and in all of them.
+    fn bytes_after(&self, from: (u32, u64)) -> (u64, u64) {
+        let (mut after, mut total) = (0, 0);
+        for &seg in &self.segments {
+            let len = fs::metadata(self.seg_path(seg)).map_or(0, |m| m.len());
+            total += len;
+            after += if seg > from.0 { len } else if seg == from.0 { len.saturating_sub(from.1) } else { 0 };
+        }
+        (after, total)
     }
 
     pub(crate) fn vectors_path(&self) -> PathBuf {
@@ -213,6 +231,7 @@ impl Cluster {
         let mut from = (0, 0);
         if let Some((idx, (live, cen))) = loaded {
             from = idx.covered_through;
+            c.saved = Some((from, live, cen.clone()));
             (c.index, c.live, c.centroid, c.index_dirty) = (idx, live, cen, false);
         }
         let last = c.segments.last().copied();
@@ -524,6 +543,10 @@ pub(crate) struct Inner {
     /// Held while the writers are paused for maintenance.
     maintaining: Mutex<()>,
     pub(crate) locator: RwLock<LocatorFile>,
+    /// Each cluster's covered point in the saved `locator.silt`; None when it must be written.
+    pub(crate) locator_saved: Mutex<Option<BTreeMap<u32, (u32, u64)>>>,
+    /// The clusters the saved `centroids.silt` lists; None when it must be written.
+    centroids_saved: Mutex<Option<BTreeSet<u32>>>,
     pub(crate) focus: Mutex<Vec<FocusEntry>>,
     /// Set when this program is a guest (SPEC "Several programs").
     pub(crate) guest: Option<crate::guest::Guest>,
@@ -855,8 +878,8 @@ impl Inner {
 
     /// Writes a cluster's planned fades (step 2) in one transaction, archiving each old version.
     /// A memory whose current version moved since it was planned keeps it. Runs with every shard paused.
-    fn apply_fades(&self, no: u32, plans: &[&crate::sleep::FadePlan]) -> Result<usize> {
-        let Some(c) = self.cluster(no) else { return Ok(0) };
+    fn fade_parts(&self, no: u32, plans: &[&crate::sleep::FadePlan]) -> Result<Parts> {
+        let Some(c) = self.cluster(no) else { return Ok(Default::default()) };
         let (mut recs, mut raw, mut archived) = (Vec::new(), Vec::new(), Vec::new());
         {
             let g = c.read().unwrap();
@@ -869,25 +892,22 @@ impl Inner {
                 }
             }
         }
-        if !recs.is_empty() {
-            self.journaled(no, &recs, raw, archived)?;
-        }
-        Ok(recs.len())
+        Ok((recs, raw, archived))
     }
 
     /// Writes a planned level-3 merge (step 3): the merged memory and each member's final version
     /// (empty text, links = the merged memory), with the members' gists archived, in one
     /// transaction. Skipped if a member changed since it was planned. Runs with every shard paused.
-    fn apply_merge(&self, plan: &crate::sleep::MergePlan) -> Result<bool> {
+    fn merge_parts(&self, plan: &crate::sleep::MergePlan) -> Result<Option<Parts>> {
         let no = plan.cluster;
-        let Some(c) = self.cluster(no) else { return Ok(false) };
+        let Some(c) = self.cluster(no) else { return Ok(None) };
         let (mut raw, mut archived, mut entries) = (Vec::new(), Vec::new(), Vec::new());
         {
             let g = c.read().unwrap();
             for (id, planned, _) in &plan.members {
                 match g.index.entries.get(id) {
                     Some(e) if !e.deleted && (e.segment_no, e.offset) == (planned.segment_no, planned.offset) => entries.push(*e),
-                    _ => return Ok(false),
+                    _ => return Ok(None),
                 }
                 raw.extend(g.read_raw(planned.segment_no, planned.offset, &self.ctx)?);
             }
@@ -949,13 +969,22 @@ impl Inner {
                 ..v.clone()
             }));
         }
-        self.journaled(no, &recs, raw, archived)?;
-        Ok(true)
+        Ok(Some((recs, raw, archived)))
     }
 
-    /// Appends `recs` to cluster `no` and copies `replaced` into the archive in one journal transaction.
-    fn journaled(&self, no: u32, recs: &[Record], replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
-        self.journaled_many(vec![(no, recs.to_vec())], replaced, archived, Vec::new(), Vec::new())
+    /// Applies many clusters' parts in one transaction: a sleep's fades, or its merges, cost one
+    /// journal commit and one sync per file touched, however many clusters they reach.
+    fn journaled_parts(&self, parts: Vec<(u32, Parts)>) -> Result<()> {
+        let (mut groups, mut raw, mut archived): (BTreeMap<u32, Vec<Record>>, Vec<u8>, Vec<ArchivedVersion>) = Default::default();
+        for (no, (recs, r, a)) in parts {
+            groups.entry(no).or_default().extend(recs);
+            raw.extend(r);
+            archived.extend(a);
+        }
+        if groups.values().all(Vec::is_empty) {
+            return Ok(());
+        }
+        self.journaled_many(groups.into_iter().collect(), raw, archived, Vec::new(), Vec::new())
     }
 
     /// Appends each group's records to its cluster, archives `replaced`, and replaces each file in
@@ -1217,7 +1246,10 @@ impl Inner {
                 self.located_archive(at, block)?;
             }
             durable_sync(&file)?;
-            c.write().unwrap().segments.retain(|s| *s != seg);
+            let mut g = c.write().unwrap();
+            g.segments.retain(|s| *s != seg);
+            g.caches_stale = true;
+            drop(g);
             fs::remove_file(&path)?; // readers that copied the old index read the cluster again
             sync_dir(dir)?;
             j.log(tx, &[Entry::Applied])
@@ -1313,24 +1345,45 @@ impl Inner {
         if self.needs_recovery.load(Ordering::SeqCst) {
             return Ok(());
         }
+        // SPEC "When the caches are written": only once the new data is worth a rewrite
+        let share = self.manifest.segments.cache_rewrite_share;
         let clusters = self.clusters.read().unwrap();
-        let mut entries = Vec::new();
+        let loc_saved = self.locator_saved.lock().unwrap().clone();
+        let (mut entries, mut any, mut loc_after, mut loc_total) = (Vec::new(), false, 0u64, 0u64);
         for c in clusters.values() {
             let mut c = c.write().unwrap();
-            if c.index_dirty || !c.vectors_path().exists() {
+            let rewrite = match c.saved {
+                None => true,
+                Some((cov, ..)) => c.caches_stale || !c.vectors_path().exists() || {
+                    let (after, total) = c.bytes_after(cov);
+                    after as f64 >= share * total as f64
+                },
+            };
+            if rewrite {
                 atomic_replace(&self.ctx.tmp, &c.vectors_path(), &c.vectors_file(&self.ctx)?.encode(self.ctx.store_id))?;
-            }
-            if c.index_dirty {
                 atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &c.index.encode(self.ctx.store_id))?;
-                c.index_dirty = false;
+                (c.saved, c.caches_stale, c.index_dirty) = (Some((c.index.covered_through, c.live, c.centroid.clone())), false, false);
+                any = true;
             }
-            let centroid = if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(&c.centroid) } else { Embedding::from_f32_f16(&c.centroid) };
-            entries.push(CentroidEntry { cluster_no: c.no, live_records: c.live, centroid });
+            // the centroid as saved with the index, so catching up on open adds the rest once
+            let (_, live, cen) = c.saved.as_ref().unwrap();
+            let centroid = if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(cen) } else { Embedding::from_f32_f16(cen) };
+            entries.push(CentroidEntry { cluster_no: c.no, live_records: *live, centroid });
+            let (after, total) = c.bytes_after(loc_saved.as_ref().and_then(|m| m.get(&c.no)).copied().unwrap_or((0, 0)));
+            (loc_after, loc_total) = (loc_after + after, loc_total + total);
         }
-        let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
-        atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
-        let locator = self.locator.read().unwrap().encode(self.ctx.store_id);
-        atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &locator)?;
+        let nos: BTreeSet<u32> = clusters.keys().copied().collect();
+        let mut saved_nos = self.centroids_saved.lock().unwrap();
+        if any || saved_nos.as_ref() != Some(&nos) {
+            let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
+            atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
+            *saved_nos = Some(nos);
+        }
+        if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
+            let l = self.locator.read().unwrap();
+            atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id))?;
+            *self.locator_saved.lock().unwrap() = Some(l.covered.clone());
+        }
         let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
         atomic_replace(&self.ctx.tmp, &self.root.join("focus.silt"), &focus)?;
         Ok(())
@@ -1497,7 +1550,11 @@ fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
     Ok((manifest, ctx))
 }
 
-type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool);
+/// Records to append to one cluster, the raw versions they replace, and where those were.
+type Parts = (Vec<Record>, Vec<u8>, Vec<ArchivedVersion>);
+
+/// (clusters, locator, focus, clock, a cache needs writing, the locator had to catch up)
+type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool, bool);
 
 /// Every cluster, the locator, focus and the clock, from the files; `writable` is false for a
 /// guest, which changes nothing on disk. The flag returned says whether a cache needs writing.
@@ -1540,7 +1597,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
     };
     clock.tick(now);
-    Ok((clusters, locator, focus, clock, dirty || located))
+    Ok((clusters, locator, focus, clock, dirty || located, located))
 }
 
 impl Store {
@@ -1580,7 +1637,7 @@ impl Store {
                     guest.remove(root);
                     return Err(Error::Locked);
                 }
-                let (clusters, locator, focus, clock, _) = load(root, &manifest, &ctx, false)?;
+                let (clusters, locator, focus, clock, ..) = load(root, &manifest, &ctx, false)?;
                 let inner = Arc::new(Inner {
                     root: root.to_owned(),
                     next_cluster_no: Mutex::new(0),
@@ -1591,6 +1648,8 @@ impl Store {
                     clock: Mutex::new(clock),
                     needs_recovery: AtomicBool::new(false),
                     maintaining: Mutex::new(()),
+                    locator_saved: Mutex::new(None),
+                    centroids_saved: Mutex::new(None),
                     locator: RwLock::new(locator),
                     focus: Mutex::new(focus),
                     guest: Some(guest),
@@ -1624,7 +1683,7 @@ impl Store {
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
-        let (clusters, locator, focus, clock, dirty) = load(root, &manifest, &ctx, true)?;
+        let (clusters, locator, focus, clock, dirty, located) = load(root, &manifest, &ctx, true)?;
         let (store_id, seal_bytes) = (ctx.store_id, ctx.seal_bytes);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
@@ -1636,6 +1695,8 @@ impl Store {
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
+            locator_saved: Mutex::new((!located).then(|| locator.covered.clone())),
+            centroids_saved: Mutex::new(None),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
             guest: None,
@@ -1730,10 +1791,12 @@ impl Store {
         for f in fades {
             by_cluster.entry(f.cluster).or_default().push(f);
         }
-        let mut faded = 0;
+        let mut parts = Vec::new();
         for (no, fs) in by_cluster {
-            faded += self.inner.apply_fades(no, &fs)?;
+            parts.push((no, self.inner.fade_parts(no, &fs)?));
         }
+        let faded = parts.iter().map(|(_, p)| p.0.len()).sum();
+        self.inner.journaled_parts(parts)?;
         Ok(faded)
     }
 
@@ -1741,10 +1804,14 @@ impl Store {
         let _paused = self.pause();
         // first: a compaction that drops a deleted version would hide that it still needs purging
         let (purged, mut compacted) = self.inner.purge()?;
-        let mut merged = 0;
+        let mut parts = Vec::new();
         for p in plans {
-            merged += self.inner.apply_merge(p)? as usize;
+            if let Some(m) = self.inner.merge_parts(p)? {
+                parts.push((p.cluster, m));
+            }
         }
+        let merged = parts.len();
+        self.inner.journaled_parts(parts)?;
         let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
         for &no in &nos {
             if !self.inner.split(no)? {

@@ -5,7 +5,7 @@ use crate::format::*;
 use crate::store::{now_micros, tokens, tokens_of, IdMap, Pending, Store};
 use crate::strength::strength;
 use crate::Error;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::sync::Arc;
 use std::thread;
@@ -145,7 +145,8 @@ struct Loaded {
     entries: IdMap<IndexEntry>,
     /// Only the cue's terms.
     terms: HashMap<String, Vec<Id>>,
-    segs: HashMap<u32, Vec<u8>>,
+    /// Segment bytes read, by segment: the offset they start at, and the bytes.
+    segs: HashMap<u32, (u64, Vec<u8>)>,
     /// (memory id, similarity, home cluster if this is only a pointer)
     cands: Vec<(Id, f32, Option<u32>)>,
     /// Set when the vector cache answered and `segs` is empty: texts are read one record at a time.
@@ -160,8 +161,9 @@ struct Loaded {
 }
 
 /// One entry's similarity and home cluster (if a pointer), from the segment bytes read.
-fn candidate(segs: &HashMap<u32, Vec<u8>>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<(f32, Option<u32>)>> {
-    let b = &segs[&e.segment_no][e.offset as usize..];
+fn candidate(segs: &HashMap<u32, (u64, Vec<u8>)>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<(f32, Option<u32>)>> {
+    let (base, seg) = &segs[&e.segment_no];
+    let b = &seg[(e.offset - base) as usize..];
     let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
     let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
     // only a pointer needs a full parse, for its home cluster
@@ -210,10 +212,20 @@ impl Loaded {
         }
         // written since the file was: read only the segments that hold them
         let missing: Vec<(Id, IndexEntry)> = self.entries.iter().filter(|(id, _)| !held.contains_key(*id)).map(|(id, e)| (*id, *e)).collect();
-        let need: BTreeSet<u32> = missing.iter().map(|(_, e)| e.segment_no).collect();
-        for (n, p) in segs.into_iter().filter(|(n, _)| need.contains(n)) {
-            match fs::read(p) {
-                Ok(b) => drop(self.segs.insert(n, b)),
+        // each from its first missing record on: the tail written since the file, not the segment
+        let mut need: BTreeMap<u32, u64> = BTreeMap::new();
+        for (_, e) in &missing {
+            need.entry(e.segment_no).and_modify(|o| *o = (*o).min(e.offset)).or_insert(e.offset);
+        }
+        for (n, p) in segs.into_iter().filter(|(n, _)| need.contains_key(n)) {
+            let from = need[&n];
+            let read = fs::File::open(p).and_then(|f| {
+                let mut b = vec![0u8; f.metadata()?.len().saturating_sub(from) as usize];
+                std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, from)?;
+                Ok(b)
+            });
+            match read {
+                Ok(b) => drop(self.segs.insert(n, (from, b))),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false), // compaction moved them
                 Err(e) => return Err(e.into()),
             }
@@ -244,9 +256,9 @@ impl Loaded {
             return Ok(Some(v.clone()));
         }
         let Some(e) = self.entries.get(id) else { return Ok(None) };
-        let rec = match (self.segs.get(&e.segment_no), &self.cluster) {
-            (Some(seg), _) => {
-                let b = &seg[e.offset as usize..];
+        let rec = match (self.segs.get(&e.segment_no).filter(|(base, _)| e.offset >= *base), &self.cluster) {
+            (Some((base, seg)), _) => {
+                let b = &seg[(e.offset - base) as usize..];
                 let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
                 parse(&b[..len], ctx.embed)?
             }
@@ -426,7 +438,7 @@ impl Store {
                     (l.cands, l.segs) = (Vec::new(), HashMap::new());
                 }
                 let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
-                    l.segs.insert(n, fs::read(p)?);
+                    l.segs.insert(n, (0, fs::read(p)?));
                     Ok(())
                 });
                 match read {
@@ -576,7 +588,7 @@ impl Store {
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
         let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
-        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, (0, seg))]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
     }

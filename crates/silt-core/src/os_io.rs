@@ -14,7 +14,11 @@ fn check(r: libc::c_int) -> io::Result<()> {
 }
 
 /// Forces a file's data to stable storage. On macOS plain fsync leaves it in the drive's cache.
+/// Durable syncs so far in this process, for benchmarks that count them.
+pub static SYNCS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 pub fn durable_sync(f: &File) -> io::Result<()> {
+    SYNCS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     #[cfg(target_vendor = "apple")]
     return check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_FULLFSYNC) });
     #[cfg(not(target_vendor = "apple"))]
