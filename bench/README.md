@@ -5,7 +5,7 @@
 ```bash
 brew install uv
 uv venv --python 3.12 bench/.venv
-VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk
+VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk ijson
 (cd crates/silt-py && VIRTUAL_ENV=../../bench/.venv ../../bench/.venv/bin/maturin develop --release)
 
 python3 bench/run.py fsync 5
@@ -13,6 +13,7 @@ python3 bench/run.py writes 5
 bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
 bench/.venv/bin/python bench/run.py locomo
+bench/.venv/bin/python bench/run.py lme_m      # LongMemEval-M retrieval, all 500 questions: a 2.7 GB download and ~13 h of embedding on an M1, resumable
 ```
 
 Corpora, the LoCoMo file, embeddings and stores are cached in `bench/data/` (not committed). The datasets carry their own licences, not Silt's, and some forbid commercial use, so never commit them. Results go to `bench/results/<name>_<date>.json` with the machine they ran on.
