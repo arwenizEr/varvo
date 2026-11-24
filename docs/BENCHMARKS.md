@@ -241,7 +241,17 @@ The block Hadamard rotation needs only a seed and is computed the same on every 
 | 24 | 90.84% | 90.08% | **90.64%** |
 | 32 | 93.30% | 92.38% | **93.08%** |
 
-Rotation recovers about three quarters of what int8 lost, at the same size. (Recall times in this run were inflated for every encoding by a long embedding job on the same machine: 6.35 ms for rotated int8 against 8.10 ms for float16.)
+Rotation recovers about three quarters of what int8 lost, at the same size.
+
+**LVQ on top of rotation, measured and dropped.** Over five seeds each, the full scan gave 99.32% for a dense rotation, 99.36% for the block Hadamard rotation, 99.50% for LVQ with a mean from the first 1% of the data, and 99.60% for Hadamard plus LVQ. (The single-seed figures above vary by about 0.2 point; with 500 queries, 0.1 point is 5 results.) End to end, a prototype of Hadamard plus LVQ, with the mean from the first 1%, against the shipped rotation:
+
+| Clusters read | float16 | rotated int8 | rotated int8 + LVQ |
+| --- | --- | --- | --- |
+| 12 | 83.38% | 83.24% | 83.30% |
+| 24 | 90.84% | 90.58% | 90.68% |
+| 32 | 93.30% | 92.98% | 93.10% |
+
+About 0.1 point, within run-to-run noise (rotated int8 measured 90.64% and 90.58% at 24 clusters on two runs). Once rotation has removed most of int8's error, cluster selection, not quantization, is what loses recall. LVQ's extra 4 bytes per vector and a mean fixed at creation were not worth it. (Recall times in this run were inflated for every encoding by a long embedding job on the same machine: 6.35 ms for rotated int8 against 8.10 ms for float16.)
 
 **On a finer test, int8 does cost something** (2026-11-24, 221k sentences, 500 queries, recall@10 against the exact float32 top 10, warm page cache):
 
