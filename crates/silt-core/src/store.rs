@@ -84,6 +84,8 @@ pub(crate) struct Ctx {
     pub(crate) max_record: usize,
     pub(crate) seal_bytes: u64,
     pub(crate) tmp: PathBuf,
+    /// Applied to every embedding entering the store (SPEC "Embedding rotation").
+    pub(crate) rotation: Option<Rotation>,
 }
 
 struct OpenSegment {
@@ -1820,6 +1822,7 @@ fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
         max_record: manifest.segments.max_record_bytes as usize,
         seal_bytes: manifest.segments.seal_bytes,
         tmp: root.join("tmp"),
+        rotation: manifest.embedding.rotation.map(|seed| Rotation::new(seed, manifest.embedding.dims as usize)),
     };
     Ok((manifest, ctx))
 }

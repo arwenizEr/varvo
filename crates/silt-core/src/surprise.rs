@@ -39,6 +39,7 @@ impl Store {
     /// Checks new information `c` about the memory `memory_id` against it and acts on the outcome.
     pub fn rewrite_on_surprise(&self, memory_id: Id, c: &NewMemory, judge: &dyn Judge) -> std::result::Result<Action, Error> {
         self.check(c)?;
+        let c = &self.in_stored_space(c);
         let (home, e, m) = self.current(memory_id)?.ok_or(Error::NotFound)?;
         let m_text = m.body.text.clone().unwrap_or_default();
         // Only near-copies skip the judge: a changed city or number barely moves an embedding.

@@ -62,7 +62,8 @@ fn crowded(root: &Path) -> (Store, Vec<Id>) {
         for t in 0..i % 4 {
             s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
         }
-        assert_eq!(s.rewrite_on_surprise(*id, &mem(&format!("note on {i}"), dir(i + 50)), &Adds).unwrap(), Action::Noted);
+        // the note's embedding only feeds the near-copy check: point it the other way, so it is never one
+        assert_eq!(s.rewrite_on_surprise(*id, &mem(&format!("note on {i}"), dir(i).map(|x| -x)), &Adds).unwrap(), Action::Noted);
     }
     (s, ids)
 }

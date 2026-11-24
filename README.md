@@ -31,7 +31,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | --- | --- |
 | Recall, 24 clusters of 20,000 memories, warm page cache | 4.1 ms |
 | Recall, page cache emptied first (Linux VM, real-length texts) | 12.5 ms |
-| Recall@10 against exact search, 221k real sentences, 24 of 432 clusters | 90.1% (int8, default) / 90.8% (float16) |
+| Recall@10 against exact search, 221k real sentences, 24 of 432 clusters | 90.6% (rotated int8, default) / 90.8% (float16) |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Silt's own RAM, 100,000 memories at rest | 82 MB |
@@ -51,7 +51,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 
 ## What works today
 
-- **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 or float16 embeddings.
+- **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 embeddings (rotated first, so they lose less) or float16.
 - **Write and recall:** placement by meaning, recall that fuses meaning and exact words (BM25), parallel per-cluster reads, a group-committed write path.
 - **Lookups:** by id, an older version from the archive, a cached tool result by its exact call, a session replayed in order, and a working-memory list (focus).
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.

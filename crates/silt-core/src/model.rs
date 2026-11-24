@@ -71,12 +71,15 @@ impl Store {
             self.inner.purge()?; // a deleted memory must not reach the new clusters
             let (memories, replaced, archived) = self.inner.everything()?;
             let d = dims as usize;
+            // the new model's embeddings, in the store's rotated space at their own dims
+            let rotation = next.rotation.map(|seed| Rotation::new(seed, d));
             let mut data = Vec::with_capacity(memories.len() * d);
             for (v, _) in &memories {
                 let x = match vectors.remove(&v.version_id) {
                     Some(x) => x,
                     None => checked(embed(v.body.text.as_deref().unwrap_or("")), dims)?,
                 };
+                let x = match &rotation { Some(r) => r.apply(&x), None => x };
                 let n = norm(&x).max(1e-12);
                 data.extend(x.iter().map(|a| a / n));
             }
