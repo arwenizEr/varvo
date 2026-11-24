@@ -222,6 +222,17 @@ Same 470 LongMemEval-S questions (those with answer sessions), bge-small-en-v1.5
 
 The differences in recall are within noise for 470 questions; int8 halves what recall reads, which is what bounds a cold recall.
 
+**On a finer test, int8 does cost something** (2026-11-24, 221k sentences, 500 queries, recall@10 against the exact float32 top 10, warm page cache):
+
+| Clusters read | float16 | int8 |
+| --- | --- | --- |
+| 12 | 83.38%, 3.18 ms | 82.84%, 2.84 ms |
+| 24 | **90.84%**, 5.51 ms | 90.08%, **4.83 ms** |
+| 32 | 93.30%, 6.96 ms | 92.38%, 6.09 ms |
+| Cluster files | 666 MB | 422 MB |
+
+int8 loses 0.5 to 0.9 points here: near-tied memories can swap in and out of the top 10, which LongMemEval's coarser "answer session found" measure does not see. (A first run of this comparison showed no difference: the Python binding's `encoding="float16"` silently made int8 stores once int8 became the default. Fixed; the LongMemEval table above was measured before the switch.)
+
 ## Shard writers and group commit (2026-11-23)
 
 Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 embedding, 200-byte text) through the full write path: routing, encoding, index update, shard queue, group commit. One cluster, so one shard thread. 5 s per mode (`python3 bench/run.py writes 5`, raw numbers in `bench/results/writes_2026-11-23.json`).

@@ -46,8 +46,8 @@ impl PyStore {
     fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>) -> PyResult<Self> {
         let mut m = Manifest::new(model_id, dims, new_id(), silt_core::store::now_micros());
         match encoding {
-            None | Some("float16") => {}
-            Some("int8") => m.embedding.encoding = "int8".into(),
+            None => {}
+            Some(e @ ("float16" | "int8")) => m.embedding.encoding = e.into(),
             Some(_) => return Err(PyRuntimeError::new_err("encoding is float16 or int8")),
         }
         if let Some(t) = target_records {

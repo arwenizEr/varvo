@@ -31,7 +31,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | --- | --- |
 | Recall, 24 clusters of 20,000 memories, warm page cache | 4.1 ms |
 | Recall, page cache emptied first (Linux VM, real-length texts) | 12.5 ms |
-| Recall@10 against exact search, 221k real sentences, 24 of 432 clusters (float16) | 91% |
+| Recall@10 against exact search, 221k real sentences, 24 of 432 clusters | 90.1% (int8, default) / 90.8% (float16) |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Silt's own RAM, 100,000 memories at rest | 82 MB |

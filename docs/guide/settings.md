@@ -33,7 +33,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `embedding.model_id` | The model whose vectors place memories |
 | `embedding.dims` | Embedding dimensions; every write must match |
 | `embedding.next` | Present only while `change_model` runs: the model it moves to. A store opened with it set, after a crash, drops the unfinished change |
-| `embedding.encoding` | `int8` (default for new stores: a per-vector scale and one byte per dimension) or `float16`. int8 measured the same recall on LongMemEval-S with half the bytes. Fixed when the store is created |
+| `embedding.encoding` | `int8` (default for new stores: a per-vector scale and one byte per dimension) or `float16`. int8 measured the same answer recall on LongMemEval-S with half the bytes, but 0.76 points lower recall@10 against exact search on 221k sentences (90.08% against 90.84%): near-ties in the top 10 can swap. Choose `float16` if that matters more than disk and speed. Fixed when the store is created |
 | `embedding.metric` | `cosine` |
 | `checksum` | CRC32C of everything before its line; written by `save` |
 
