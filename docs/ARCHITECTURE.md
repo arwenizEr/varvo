@@ -19,7 +19,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  │      │                                                                   │
  │  Shard writers (one thread per shard of clusters)                        │
  │      │   append records, group commit, access records                    │
- │  Recall engine ── vector cache or sequential reads, strength, BM25, fusion│
+ │  Recall engine ── vectors files or segment reads, strength, BM25, fusion │
  │  Journal + archive ── rewrites, fades, merges, compaction, split, merge  │
  │  Sleep ── fade, merge, expire, split, merge clusters, compact, pointers  │
  │  Platform layer ── F_FULLFSYNC / fdatasync, F_RDADVISE / fadvise, flock  │
@@ -94,11 +94,10 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 1. The router picks the `probe` nearest clusters.
 2. The clusters are shared among one worker thread per core, in order. For each, its index is copied under a short read lock, then the first of these that applies:
-   - **vectors file** (the default): one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. A missing or damaged file, or one for another cluster or model, falls through to the next case;
-   - **in-process cache** (only when `recall.cache_bytes` > 0, off by default): the same rows from Silt's own RAM, kept current by every write;
-   - **whole segments**, read without the lock, as before (and they fill the in-process cache when it is on). A cluster whose cue terms would need more than 64 texts is always read this way.
+   - **vectors file**: one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. The texts recall needs (BM25 matches, the hits returned) are then read one record at a time, and a record that compaction moved is read where it is now;
+   - **whole segments**, read without the lock, when the file is missing, damaged, or for another cluster or model, or when a cue term would need more than 64 texts from the cluster.
 
-   With the first two, the texts recall needs (BM25 matches, the hits returned) are read one record at a time, and a record that compaction moved is read where it is now.
+   Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file.
 3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
 4. **Keyword ranking:** BM25 over the clusters' keyword indexes.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
@@ -108,8 +107,6 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 If compaction or a split retired a segment or cluster after the copy, the reader copies the index again, or skips a cluster that no longer exists.
 
 A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. Returned memories go into focus.
-
-**Vector cache.** Each cluster holds an optional map from memory id to its embedding (float32), norm, and home cluster if it is a pointer. `Cluster::apply` keeps it current: when the record just applied is now its memory's entry, its vector goes in; when the entry is gone or deleted, it comes out. The whole cache stays under `recall.cache_bytes`; a fill that would pass it drops the clusters used least recently. It is off by default (0): the OS page cache is Silt's working memory, and this would be a second copy. Scores are computed from the same float32 values a cold read decodes, so results are identical (`tests/vector_cache.rs` compares them bit for bit).
 
 Maps keyed by memory id use a cheap hash with a per-process key (ids are UUIDv7, so their last 8 bytes are random). SipHash, the default, was a fifth of recall's time.
 

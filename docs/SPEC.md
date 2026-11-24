@@ -182,7 +182,6 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
-| `recall.cache_bytes` | RAM the in-process vector cache may use; 0 turns it off | 0 (off: the OS page cache is the working memory; an option for a process that chooses to spend RAM on speed) |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0.3 / 5.5 *(provisional)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
@@ -513,7 +512,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 
 1. Embed the cue.
 2. Pick the `probe` clusters with the nearest centroids. A cue term held by at most `recall.exact_term_clusters` clusters is rare (a name, a number, a code): add the clusters the locator lists for it.
-3. Read those clusters, one sequential read each, in parallel. Skip deleted, expired and replaced versions. A cluster whose live embeddings are in the vector cache (below) needs no read for meaning search: only the records whose text is needed (BM25 matches and the hits returned) are read, one each. If a cue term would need more than 64 texts from one cluster, that cluster is read whole as before.
+3. Read those clusters in parallel. Skip deleted, expired and replaced versions. For meaning search a cluster is read through its vectors file (see "Vectors"): one read, plus the records written since the file was saved. Only the records whose text is needed (BM25 matches and the hits returned) are then read, one each. If the vectors file can't be used, or a cue term would need more than 64 texts from one cluster, that cluster's segments are read whole, one sequential read each.
 4. For each pointer record that matches, read the memory once from its home cluster.
 5. Score each memory: score = similarity + `strength_weight` × σ(Bₑ + `strength_offset`), by default 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
 6. Return the top K, each with its trust level.
@@ -521,8 +520,6 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 8. Optional speed-up: advise the OS to pre-load the next-nearest clusters.
 
 A memory at level 3 whose `links` field points to a merged memory is replaced by that merged memory in the results.
-
-**Vector cache.** A process MAY keep, for each cluster, the embedding (as float32) and its norm of every live index entry, filled from the cluster's segments by the first recall that reads it. It is a cache: disk stays the source of truth, nothing is written, and the results are exactly those a full read would give. Every record applied to the cluster's index updates the cache in the same step: if the record is now its memory's entry, its vector replaces the old one; if the memory's entry was removed or deleted, its vector is dropped. A fill that raced a write is thrown away: the cluster counts the records it has applied, and a fill is kept only if the count did not change while it ran. The whole cache stays under `recall.cache_bytes`; when a fill would pass it, the clusters used least recently are dropped first. It is off by default (zero): Silt's working memory is the OS page cache, and the cache holds a second copy of what the page cache already has.
 
 ### Recall detail, cache lookup and replay
 
@@ -865,3 +862,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 97 | The in-process vector cache was on by default (256 MiB), holding RAM of its own against design idea 4 (the OS page cache is the working memory) | Off by default; kept as an option |
 | 98 | With the in-process cache off, half of recall went to reading and decoding whole segments, text included, to reach the embeddings | A per-cluster vectors file (file\_type 10) beside the index, read through the OS page cache; a row counts only while the index still points at its record |
 | 99 | Recall recomputed every row's norm, a second dot product per row | The row stores the norm |
+| 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Silt holds no vectors in RAM of its own |

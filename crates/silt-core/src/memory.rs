@@ -157,11 +157,8 @@ struct Loaded {
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
 }
 
-/// (similarity, vector, norm, home cluster if a pointer)
-type Candidate = (f32, Vec<f32>, f32, Option<u32>);
-
-/// One entry's candidate, from the segment bytes read.
-fn candidate(segs: &HashMap<u32, Vec<u8>>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<Candidate>> {
+/// One entry's similarity and home cluster (if a pointer), from the segment bytes read.
+fn candidate(segs: &HashMap<u32, Vec<u8>>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<(f32, Option<u32>)>> {
     let b = &segs[&e.segment_no][e.offset as usize..];
     let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
     let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
@@ -170,23 +167,21 @@ fn candidate(segs: &HashMap<u32, Vec<u8>>, e: &IndexEntry, q: &[f32], qn: f32, c
         Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
         _ => None,
     };
-    Ok(Some((dot(q, &x) / (qn * n), x, n, home)))
+    Ok(Some((dot(q, &x) / (qn * n), home)))
 }
 
 /// More texts than this from one cluster, and reading it whole beats one read per record.
 const TEXT_READS: usize = 64;
 
 impl Loaded {
-    /// Similarity to the cue of every entry read, and the vectors that fill the cache.
-    fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<crate::store::Vectors> {
-        let mut vecs = crate::store::Vectors::default();
+    /// Similarity to the cue of every entry read.
+    fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<()> {
         for (id, e) in &self.entries {
-            if let Some((sim, x, n, home)) = candidate(&self.segs, e, q, qn, ctx)? {
+            if let Some((sim, home)) = candidate(&self.segs, e, q, qn, ctx)? {
                 self.cands.push((*id, sim, home));
-                vecs.insert(*id, x, n, home);
             }
         }
-        Ok(vecs)
+        Ok(())
     }
 
     /// Candidates from the cluster's vectors file (SPEC "Vectors"), plus the entries it does not
@@ -222,20 +217,11 @@ impl Loaded {
             }
         }
         for (id, e) in missing {
-            if let Some((sim, _, _, home)) = candidate(&self.segs, &e, q, qn, ctx)? {
+            if let Some((sim, home)) = candidate(&self.segs, &e, q, qn, ctx)? {
                 self.cands.push((id, sim, home));
             }
         }
         Ok(true)
-    }
-
-    /// The same candidates from the vector cache, without reading the cluster.
-    fn cached(&mut self, vecs: &crate::store::Vectors, q: &[f32], qn: f32) {
-        for r in 0..vecs.len() {
-            if self.entries.contains_key(&vecs.ids[r]) {
-                self.cands.push((vecs.ids[r], dot(q, vecs.row(r)) / (qn * vecs.norms[r]), vecs.homes[r]));
-            }
-        }
     }
 
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
@@ -399,8 +385,8 @@ impl Store {
         let (cue, inner) = (&cue, &self.inner);
         let load = |c: &crate::store::Shared| -> Result<Loaded> {
             let mut attempt = 0;
-            let (mut l, applied) = loop {
-                let (mut l, paths, applied, warm, few) = {
+            let mut l = loop {
+                let (mut l, paths, few) = {
                     let g = c.read().unwrap();
                     let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
                     entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
@@ -410,17 +396,10 @@ impl Store {
                     // shortcut: judged per cluster, BM25 judges over all clusters read; a term
                     // common here but rare elsewhere costs one read per record, still correct
                     let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
-                    let warm = few.then(|| g.vecs.lock().unwrap().clone()).flatten();
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm, few)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, few)
                 };
-                if let Some(vecs) = warm {
-                    l.cached(&vecs, q, qn);
-                    l.cluster = Some(c.clone());
-                    inner.cache_used(l.no);
-                    return Ok(scored(l));
-                }
-                // without Silt's own cache, the vectors file read through the page cache
-                if inner.manifest.recall.cache_bytes == 0 && few {
+                // the vectors file, read through the OS page cache (SPEC "Vectors")
+                if few {
                     if l.read_vectors(c, q, qn, ctx)? {
                         l.cluster = Some(c.clone());
                         return Ok(scored(l));
@@ -432,7 +411,7 @@ impl Store {
                     Ok(())
                 });
                 match read {
-                    Ok(()) => break (l, applied),
+                    Ok(()) => break l,
                     // a split or merge retired the whole cluster: its memories are elsewhere now
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && inner.cluster(l.no).is_none_or(|now| !Arc::ptr_eq(&now, c)) => {
                         return Ok(Loaded { segs: HashMap::new(), entries: IdMap::default(), cands: Vec::new(), ..l });
@@ -442,8 +421,7 @@ impl Store {
                     Err(e) => return Err(e.into()),
                 }
             };
-            let vecs = l.candidates(q, qn, ctx)?;
-            inner.cache_fill(c, l.no, applied, vecs);
+            l.candidates(q, qn, ctx)?;
             Ok(scored(l))
         };
         // one worker per core, each taking a run of clusters, so the order stays the same
