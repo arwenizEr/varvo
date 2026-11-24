@@ -76,6 +76,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
       s00000001.silt         sealed segment
       s00000002.silt         open segment (at most one per cluster)
       index.silt             record offsets + header copies
+      vectors.silt           the live entries' embeddings, side by side
   archive/
     a00000001.silt           compressed old versions
   tmp/                      temp files for atomic replace
@@ -87,6 +88,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | `clusters/*/s*.silt` | Yes | Those memories are lost |
 | `archive/*.silt` | Yes, for old versions | Old versions lost; current memories intact |
 | `clusters/*/index.silt` | No | Rebuilt by scanning that cluster's segments |
+| `clusters/*/vectors.silt` | No | Recall reads the segments instead; written again with the index |
 | `centroids.silt` | No | Rebuilt from the embeddings in all headers |
 | `focus.silt` | No | Agent starts with empty working memory |
 | `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
@@ -135,7 +137,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -343,6 +345,27 @@ A keyword section MUST follow: for each term, sorted by its bytes: term length `
 How records build the entries, in segment order: a version sets the entry from its header, but keeps the entry's access state (count and times) if that count is higher than the header's; an access adds one to the count and its time to last\_access; a tombstone sets the deleted flag; a pointer makes a pointer entry whose segment and offset are the pointer record's; notes change nothing.
 
 Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters.
+
+### Vectors (`.silt`, file\_type 10)
+
+One per cluster, written with its index (by atomic replace, during sleep and on close). It holds the embedding of every live entry, side by side, so recall reads one file instead of every segment. It is a cache: losing it, or finding it stale, changes no result.
+
+| Offset | Size | Field |
+| --- | --- | --- |
+| 0 | 40 | Common header |
+| 40 | 4 | cluster\_no |
+| 44 | 4 | row\_count |
+| 48 | 4 | covered segment\_no: the index's covered\_through when written (zero if none) |
+| 52 | 2 | dims |
+| 54 | 1 | encoding |
+| 55 | 1 | reserved, zero |
+| 56 | 8 | covered offset |
+| 64 | stride × row\_count | Rows, sorted by memory\_id |
+| end | 4 | file\_crc: CRC32C of every byte before it |
+
+A row is: memory\_id (16), segment\_no `u32` and offset `u64` of the record its embedding came from (the entry's current version, or its pointer record), home cluster `u32` (zero when the memory's home is this cluster), the embedding bytes in the store's encoding, then zero padding to a multiple of 8. The stride is 32 plus the embedding length, rounded up to 8.
+
+Recall uses a row only if the memory's index entry is live and points at that row's segment and offset. Entries no row matches are read from the segments: the bytes after the covered point (one read per segment), then any entry still missing one record at a time. If the file is missing, fails its checks, or names another cluster, dims or encoding, recall reads the cluster's segments whole. Because a row holds the record's own embedding bytes, the results are exactly those of a full read.
 
 ### Centroids (`.silt`, file\_type 3)
 
@@ -840,3 +863,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 95 | meaning\_weight was provisional, measured on one data set | Confirmed at 0.7 on a second one (LongMemEval-S), for bge-small-en-v1.5 |
 | 96 | Recall read every probed segment whole on every call; about half its time went to reading, checksumming and decoding embeddings it had read the time before | A bounded, write-through vector cache per cluster; results stay exactly those of a full read |
 | 97 | The in-process vector cache was on by default (256 MiB), holding RAM of its own against design idea 4 (the OS page cache is the working memory) | Off by default; kept as an option |
+| 98 | With the in-process cache off, half of recall went to reading and decoding whole segments, text included, to reach the embeddings | A per-cluster vectors file (file\_type 10) beside the index, read through the OS page cache; a row counts only while the index still points at its record |
