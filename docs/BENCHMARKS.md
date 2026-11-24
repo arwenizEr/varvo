@@ -348,7 +348,16 @@ A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree 
 | Cluster splits moving memories to the new folder | 1.0× |
 | Everything else (archive, centroids, focus, pointers, uses) | under 0.6× |
 
-Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log, with one sync per group commit whatever the clusters, removes that growth.
+Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log would remove that growth from the write path, but see below: with fading on, the sleep pays it back.
+
+**A store-wide commit log, measured before building** (same simulation). A throwaway prototype made each group commit append its records to one log file with one sync, and left the segments to be synced at a checkpoint. OS bytes written per day, averaged over the last 30 days of the year:
+
+| | Today | Log, checkpoint every sleep | Every 7 sleeps | Never (segments synced when sealed) |
+| --- | --- | --- | --- | --- |
+| Fading on (default) | 3.26 MB | 3.26 MB | 3.24 MB | 3.23 MB |
+| Fading off | 1.21 MB | 1.28 MB | 0.86 MB | 0.70 MB |
+
+The day's 50 writes drop from 43 syncs and 729 KB to 8 syncs and 180 KB. But with fading on, each sleep's maintenance must sync the open segments of every cluster it changes before it writes, and fading changes nearly all of them. The syncs saved at write time come back in the sleep, which grows from 1.65 to 2.19 MB. A commit log pays only with fading off and rare checkpoints, so it was not built.
 
 The 25% rule writes each cluster's caches about (1 + 0.25) / 0.25 = 5 times their final size over its life, and fading adds to the new data it counts.
 

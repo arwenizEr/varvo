@@ -47,7 +47,7 @@ A small model answers here, so compare the columns with each other, not with pub
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
 
-**Not built yet:** a store-wide commit log (fewer disk syncs), prefetch hints, encryption at rest, Windows. Still to benchmark: LongMemEval-M, MemoryAgentBench, MemCut, MemPoison.
+**Not built yet:** prefetch hints, encryption at rest, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: LongMemEval-M, MemoryAgentBench, MemCut, MemPoison.
 
 ## Quick start (Rust)
 
