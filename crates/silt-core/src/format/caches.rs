@@ -371,6 +371,68 @@ impl TermsFile {
     }
 }
 
+pub const CACHE_HEADER_LEN: usize = 104;
+
+/// `cache.silt` (file_type 13, SPEC "Cluster cache"): where the cluster's index, vectors and
+/// terms sections are, as (offset, length) from the start of the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CacheHeader {
+    pub cluster_no: u32,
+    pub index: (u64, u64),
+    pub vectors: (u64, u64),
+    pub terms: (u64, u64),
+}
+
+impl CacheHeader {
+    /// The three encoded sections joined into one file.
+    pub fn join(cluster_no: u32, index: &[u8], vectors: &[u8], terms: &[u8], store_id: Id) -> Vec<u8> {
+        let mut b = vec![0u8; CACHE_HEADER_LEN];
+        put(&mut b, 0, &CommonHeader::new(file_type::CACHE, store_id).encode());
+        put(&mut b, 40, &cluster_no.to_le_bytes());
+        let mut at = CACHE_HEADER_LEN as u64;
+        for (i, s) in [index, vectors, terms].iter().enumerate() {
+            put(&mut b, 48 + 16 * i, &at.to_le_bytes());
+            put(&mut b, 56 + 16 * i, &(s.len() as u64).to_le_bytes());
+            at += s.len() as u64;
+        }
+        let c = crc(&[&b[..96]]);
+        put(&mut b, 96, &c.to_le_bytes());
+        [index, vectors, terms].iter().for_each(|s| b.extend_from_slice(s));
+        b
+    }
+
+    /// The header alone (its first 104 bytes); each section checks itself when read.
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let b = b.get(..CACHE_HEADER_LEN).ok_or(FormatError::Truncated)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::CACHE || h.store_id != store_id {
+            return invalid("not this store's cluster cache");
+        }
+        if crc(&[&b[..96]]) != u32_at(b, 96) {
+            return Err(FormatError::BadChecksum);
+        }
+        if u32_at(b, 44) != 0 || u32_at(b, 100) != 0 {
+            return invalid("cluster cache reserved field");
+        }
+        let s = |i: usize| (u64_at(b, 48 + 16 * i), u64_at(b, 56 + 16 * i));
+        let h = CacheHeader { cluster_no: u32_at(b, 40), index: s(0), vectors: s(1), terms: s(2) };
+        // back to back after the header, in order
+        if h.index.0 != CACHE_HEADER_LEN as u64 || h.vectors.0 != h.index.0 + h.index.1 || h.terms.0 != h.vectors.0 + h.vectors.1 {
+            return invalid("cluster cache sections");
+        }
+        Ok(h)
+    }
+
+    /// The file's length the sections imply.
+    pub fn len(&self) -> u64 {
+        self.terms.0 + self.terms.1
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == CACHE_HEADER_LEN as u64
+    }
+}
+
 pub const WORDS_HEADER_LEN: usize = 56;
 
 /// `words.silt` (file_type 12, SPEC "Words"): each word of the store and the clusters holding it,

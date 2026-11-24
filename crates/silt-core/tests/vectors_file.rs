@@ -73,7 +73,9 @@ fn run(root: &Path) {
     let s = Store::open(root).unwrap();
     let files = recall_all(&s);
     for c in fs::read_dir(root.join("clusters")).unwrap() {
-        fs::remove_file(c.unwrap().path().join("vectors.silt")).unwrap();
+        let p = c.unwrap().path().join("cache.silt");
+        let r = section(&p, s.manifest().store_id(), 1);
+        flip(&p, (r.start + r.end) / 2); // vectors section unreadable: recall reads the segments
     }
     assert_eq!(files, recall_all(&s), "through the vectors files: exactly what the segments give");
     s.close().unwrap(); // writes the vectors files again
@@ -89,9 +91,11 @@ fn the_vectors_file_returns_exactly_what_the_segments_return() {
 #[test]
 fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
     let root = scratch("file");
-    run(&root); // leaves the store closed, with a vectors file in every cluster
+    run(&root); // leaves the store closed, with a cache file in every cluster
     let files = || -> Vec<PathBuf> {
-        fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("vectors.silt")).filter(|p| p.exists()).collect()
+        let mut f: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("cache.silt")).filter(|p| p.exists()).collect();
+        f.sort();
+        f
     };
     assert!(files().len() > 8, "every cluster has its vectors file");
     let s = Store::open(&root).unwrap();
@@ -101,15 +105,17 @@ fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
     s.flush().unwrap();
     let stale = recall_all(&s);
     let f = files();
-    fs::remove_file(&f[0]).unwrap();
-    let mut b = fs::read(&f[1]).unwrap();
-    b[100] ^= 0xff;
-    fs::write(&f[1], b).unwrap();
-    assert_eq!(recall_all(&s), stale, "a missing and a damaged file change nothing");
+    let id = s.manifest().store_id();
+    let r = section(&f[1], id, 1);
+    flip(&f[1], r.start + 100);
+    flip(&f[2], 30); // the cache header: no section is read through it
+    assert_eq!(recall_all(&s), stale, "a damaged section or header changes nothing");
+    flip(&f[2], 30); // the header back, to find its vectors section below
     for p in files() {
-        fs::remove_file(p).unwrap();
+        let r = section(&p, id, 1);
+        flip(&p, r.start + 50);
     }
-    assert_eq!(recall_all(&s), stale, "no files at all: the segments are read");
+    assert_eq!(recall_all(&s), stale, "no vectors section readable: the segments are read");
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
@@ -119,11 +125,11 @@ fn the_terms_file_changes_nothing_stale_missing_or_damaged() {
     let root = scratch("terms");
     run(&root); // leaves the store closed, with a terms file in every cluster
     let files = || -> Vec<PathBuf> {
-        let mut f: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("terms.silt")).filter(|p| p.exists()).collect();
+        let mut f: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("cache.silt")).filter(|p| p.exists()).collect();
         f.sort();
         f
     };
-    assert!(files().len() > 8, "every cluster has its terms file");
+    assert!(files().len() > 8, "every cluster has its cache file");
     let s = Store::open(&root).unwrap();
     // memories the files hold, changed after they were read: their listed versions no longer count
     let held: Vec<_> = s.clusters().iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).take(6).collect::<Vec<_>>()).collect();
@@ -138,22 +144,20 @@ fn the_terms_file_changes_nothing_stale_missing_or_damaged() {
     }
     s.flush().unwrap();
     let (got, info) = (recall_all(&s), s.clusters()); // through the terms files
-    let f = files();
-    fs::remove_file(&f[0]).unwrap();
-    let mut b = fs::read(&f[1]).unwrap();
-    let at = b.len() - 9;
-    b[at] ^= 0xff; // inside the last term list
-    fs::write(&f[1], b).unwrap();
-    assert_eq!(recall_all(&s), got, "a missing and a damaged terms file change nothing");
-    files().into_iter().for_each(|p| fs::remove_file(p).unwrap());
-    assert_eq!(recall_all(&s), got, "no terms files: the current versions are read");
+    let (f, id) = (files(), s.manifest().store_id());
+    flip(&f[0], 30); // the cache header
+    flip(&f[1], section(&f[1], id, 2).end - 9); // inside the last term list
+    assert_eq!(recall_all(&s), got, "a damaged header and a damaged terms section change nothing");
+    for p in &f[1..] {
+        let at = section(p, id, 2).start + 60;
+        flip(p, at);
+    }
+    assert_eq!(recall_all(&s), got, "no terms section readable: the current versions are read");
     s.close().unwrap();
 
     // rebuilt from the segments alone, every term in RAM: the same lists and the same recall
     for c in fs::read_dir(root.join("clusters")).unwrap() {
-        for f in ["index.silt", "terms.silt"] {
-            let _ = fs::remove_file(c.as_ref().unwrap().path().join(f));
-        }
+        let _ = fs::remove_file(c.unwrap().path().join("cache.silt"));
     }
     let s = Store::open(&root).unwrap();
     let terms = |cs: &[silt_core::ClusterInfo]| cs.iter().map(|c| (c.no, c.index.terms.clone())).collect::<Vec<_>>();
@@ -172,25 +176,36 @@ fn a_damaged_terms_file_is_written_again_at_the_next_close() {
     // the home cluster of the first cue's best hit: a cluster recall surely reads
     let hit = s.recall("topic0 code0", &v(3), RecallOpts { k: 1, probe: Some(4), meaning_weight: None }).unwrap()[0].memory_id;
     let home = s.clusters().into_iter().find(|c| c.index.entries.get(&hit).is_some_and(|e| !e.pointer)).unwrap().no;
-    let f = root.join(format!("clusters/c{home:08x}/terms.silt"));
-    let mut b = fs::read(&f).unwrap();
-    let at = b.len() - 9;
-    b[at] ^= 0xff; // a list, past the header that open checks
-    fs::write(&f, &b).unwrap();
+    let f = root.join(format!("clusters/c{home:08x}/cache.silt"));
+    flip(&f, section(&f, store_id, 2).end - 9); // a list, past the header that open checks
     let got = recall_all(&s); // falls back to the current versions, and notes the file is bad
     s.close().unwrap(); // no new data: only the failure makes it rewrite
-    assert!(TermsFile::decode(&fs::read(&f).unwrap(), store_id).is_ok(), "written again");
+    let terms = section(&f, store_id, 2);
+    assert!(TermsFile::decode(&fs::read(&f).unwrap()[terms], store_id).is_ok(), "written again");
     let s = Store::open(&root).unwrap();
     assert_eq!(recall_all(&s), got);
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// Each cluster's (index, vectors file) bytes.
-fn caches(root: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
+/// Each cluster's cache file bytes.
+fn caches(root: &Path) -> Vec<Vec<u8>> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path()).collect();
     dirs.sort();
-    dirs.iter().map(|d| (fs::read(d.join("index.silt")).unwrap(), fs::read(d.join("vectors.silt")).unwrap())).collect()
+    dirs.iter().map(|d| fs::read(d.join("cache.silt")).unwrap()).collect()
+}
+
+/// Section `i` (0 index, 1 vectors, 2 terms) of a cluster's `cache.silt`, as a byte range.
+fn section(path: &Path, store_id: Id, i: usize) -> std::ops::Range<usize> {
+    let h = CacheHeader::decode(&fs::read(path).unwrap(), store_id).unwrap();
+    let (at, len) = [h.index, h.vectors, h.terms][i];
+    at as usize..(at + len) as usize
+}
+
+fn flip(path: &Path, at: usize) {
+    let mut b = fs::read(path).unwrap();
+    b[at] ^= 0xff;
+    fs::write(path, b).unwrap();
 }
 
 #[test]
@@ -218,8 +233,7 @@ fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
     drop(s);
     for c in fs::read_dir(root.join("clusters")).unwrap() {
         let d = c.unwrap().path();
-        let _ = fs::remove_file(d.join("index.silt"));
-        let _ = fs::remove_file(d.join("vectors.silt"));
+        let _ = fs::remove_file(d.join("cache.silt"));
     }
     let s = Store::open(&root).unwrap();
     assert_eq!(recall_all(&s), stale, "stale caches give what the segments alone give");

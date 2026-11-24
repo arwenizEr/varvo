@@ -102,7 +102,7 @@ fn assert_same(a: &Snapshot, b: &Snapshot) {
 fn remove_caches(root: &Path) {
     fs::remove_file(root.join("centroids.silt")).unwrap();
     for c in fs::read_dir(root.join("clusters")).unwrap() {
-        fs::remove_file(c.unwrap().path().join("index.silt")).unwrap();
+        fs::remove_file(c.unwrap().path().join("cache.silt")).unwrap();
     }
 }
 
@@ -224,7 +224,16 @@ fn cache_files_detect_every_flip() {
     fill(&s);
     let store_id = s.manifest().store_id();
     s.close().unwrap();
-    let idx = fs::read(root.join("clusters/c00000001/index.silt")).unwrap();
+    let cache = fs::read(root.join("clusters/c00000001/cache.silt")).unwrap();
+    let h = CacheHeader::decode(&cache, store_id).unwrap();
+    let part = |(at, len): (u64, u64)| cache[at as usize..(at + len) as usize].to_vec();
+    let (idx, vec, terms) = (part(h.index), part(h.vectors), part(h.terms));
+    assert_eq!(CacheHeader::join(h.cluster_no, &idx, &vec, &terms, store_id), cache, "cache round trip");
+    for i in 0..CACHE_HEADER_LEN {
+        let mut d = cache.clone();
+        d[i] ^= 0x10;
+        assert!(CacheHeader::decode(&d, store_id).is_err(), "cache header byte {i}");
+    }
     let cen = fs::read(root.join("centroids.silt")).unwrap();
     assert!(IndexFile::decode(&idx, store_id).is_ok() && CentroidsFile::decode(&cen, store_id).is_ok());
     for i in 0..idx.len() {
@@ -246,7 +255,6 @@ fn cache_files_detect_every_flip() {
         d[i] ^= 0x10;
         assert!(WordsFile::decode(&d, store_id).is_err(), "words byte {i}");
     }
-    let terms = fs::read(root.join("clusters/c00000001/terms.silt")).unwrap();
     let decoded = TermsFile::decode(&terms, store_id).unwrap();
     assert!(!decoded.terms.is_empty());
     assert_eq!(decoded.encode(store_id), terms, "round trip");

@@ -1,5 +1,5 @@
-//! A cluster's index entries (SPEC "Index"): the saved index file on disk, read through the OS
-//! page cache, and in RAM only the entries changed since that file was written. A reader looks
+//! A cluster's index entries (SPEC "Index"): the index section of the cluster's `cache.silt` on
+//! disk, read through the OS page cache, and in RAM only the entries changed since it was written. A reader looks
 //! in RAM first, then in the file, so RAM stays bounded by the cache rewrite rule, not by the
 //! number of memories.
 
@@ -11,11 +11,23 @@ use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// Where the index section starts in `cache.silt`: right after its header, always.
+const AT: u64 = CACHE_HEADER_LEN as u64;
+
+/// The index section's entry count, from its own header (the owner may have rewritten the file
+/// since a guest opened it).
+fn section_count(f: &File) -> Result<u32> {
+    let mut h = [0u8; INDEX_HEADER_LEN];
+    f.read_exact_at(&mut h, AT)?;
+    Ok(u32::from_le_bytes(h[44..48].try_into().unwrap()))
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Entries {
     /// Changed since the file was written: the entry now, or `None` for one removed.
     changed: IdTable<Option<IndexEntry>>,
-    /// The saved index file; `None` while there is none, when every entry is in `changed`.
+    /// The cluster's `cache.silt`, whose index section comes first, right after its header (SPEC
+    /// "Cluster cache"); `None` while there is none, when every entry is in `changed`.
     file: Option<PathBuf>,
     store_id: Id,
 }
@@ -44,13 +56,11 @@ impl Entries {
     fn in_file(&self, id: &Id) -> Result<Option<IndexEntry>> {
         let Some(path) = &self.file else { return Ok(None) };
         let f = File::open(path)?;
-        let mut h = [0u8; INDEX_HEADER_LEN];
-        f.read_exact_at(&mut h, 0)?;
-        let count = u32::from_le_bytes(h[44..48].try_into().unwrap());
+        let count = section_count(&f)?;
         let (mut lo, mut hi, mut x) = (0u64, count as u64, [0u8; INDEX_ENTRY_LEN]);
         while lo < hi {
             let mid = (lo + hi) / 2;
-            f.read_exact_at(&mut x, INDEX_HEADER_LEN as u64 + mid * INDEX_ENTRY_LEN as u64)?;
+            f.read_exact_at(&mut x, AT + INDEX_HEADER_LEN as u64 + mid * INDEX_ENTRY_LEN as u64)?;
             let (k, e) = decode_index_entry(&x)?;
             match k.cmp(id) {
                 std::cmp::Ordering::Equal => return Ok(Some(e)),
@@ -63,9 +73,22 @@ impl Entries {
 
     /// Every entry, the file's with the changes applied: for scans of a whole cluster.
     pub(crate) fn all(&self) -> Result<IdTable<IndexEntry>> {
-        let mut out = match &self.file {
-            Some(path) => IndexFile::decode(&std::fs::read(path)?, self.store_id)?.entries,
-            None => IdTable::new(),
+        self.all_from(None)
+    }
+
+    /// `all`, from the `cache.silt` the caller already opened if it gives one (recall opens it
+    /// once per cluster), else opening it here.
+    pub(crate) fn all_from(&self, f: Option<&File>) -> Result<IdTable<IndexEntry>> {
+        let read = |f: &File| -> Result<IdTable<IndexEntry>> {
+            let len = INDEX_HEADER_LEN + section_count(f)? as usize * INDEX_ENTRY_LEN + 4;
+            let mut b = vec![0u8; len];
+            f.read_exact_at(&mut b, AT)?;
+            Ok(IndexFile::decode(&b, self.store_id)?.entries)
+        };
+        let mut out = match (f, &self.file) {
+            (_, None) => IdTable::new(),
+            (Some(f), Some(_)) => read(f)?,
+            (None, Some(path)) => read(&File::open(path)?)?,
         };
         for (id, e) in &self.changed {
             match e {
