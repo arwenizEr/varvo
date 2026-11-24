@@ -277,7 +277,8 @@ The store checks the output: an empty result, or one that isn't shorter, falls b
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.root() -> &Path` | The store's folder |
-| `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index`, `centroid`, `live` (live memories), `segments` |
+| `store.cluster_count() -> usize` | How many clusters the store has; cheap |
+| `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index` (with every term list, read from the terms files), `centroid`, `live` (live memories), `segments`. For tests and benchmarks: it reads every cluster's files, and panics if a record can't be read |
 | `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |
 | `store.create_cluster() -> Result<u32>` | Makes an empty cluster and returns its number |
 | `store.append(cluster, record) -> Pending` | Appends a raw record to a cluster. Most programs use `write` instead |
@@ -317,7 +318,6 @@ The store checks the output: an empty result, or one that isn't shorter, falls b
 | `durable_sync(file)` | Forces data to stable storage (`F_FULLFSYNC` on macOS, `fdatasync` on Linux) |
 | `plain_fsync(file)` | Plain `fsync`, for benchmarks; not durable on macOS |
 | `sync_dir(path)` | Makes a folder's entries durable |
-| `prefetch(file, offset, len)` | Hints that bytes will be read soon |
 | `uncached(file)` | Hints not to keep a file in the page cache |
 | `try_lock(file)` | Exclusive advisory lock; `false` if someone else holds it |
 | `atomic_replace(tmp_dir, path, bytes)` | Writes a file so readers see the old or the new content, never a mix |
@@ -377,7 +377,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Store.open(path)` | Opens a store as its owner |
 | `Store.join(path)` | Opens as the owner if no other program does, otherwise as a guest |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
-| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2 |
+| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2 |
 | `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
 | `store.current(id)` | The memory's current `(text, level, trust)`, or `None` if it is gone |
 | `silt_memory.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |

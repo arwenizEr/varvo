@@ -39,11 +39,11 @@ impl Store {
     /// Checks new information `c` about the memory `memory_id` against it and acts on the outcome.
     pub fn rewrite_on_surprise(&self, memory_id: Id, c: &NewMemory, judge: &dyn Judge) -> std::result::Result<Action, Error> {
         self.check(c)?;
-        let c = &self.in_stored_space(c);
+        let ce = self.stored_space(&c.embedding);
         let (home, e, m) = self.current(memory_id)?.ok_or(Error::NotFound)?;
         let m_text = m.body.text.clone().unwrap_or_default();
         // Only near-copies skip the judge: a changed city or number barely moves an embedding.
-        let near_copy = normalized(&c.text) == normalized(&m_text) || 1.0 - cosine(&c.embedding, &m.embedding.to_f32()) < self.manifest().surprise.fast_threshold as f32;
+        let near_copy = normalized(&c.text) == normalized(&m_text) || 1.0 - cosine(&ce, &m.embedding.to_f32()) < self.manifest().surprise.fast_threshold as f32;
         let outcome = if near_copy { Outcome::Consistent } else { judge.judge(&m_text, &c.text) };
         let agent = self.agent_time();
         let note = |conflict| Record::Small(SmallRecord { source_kind: c.source_kind, trust: c.trust, memory_id, time: agent, body: SmallBody::Note { text: c.text.clone(), conflict } });
@@ -77,7 +77,7 @@ impl Store {
                     cluster_no: home,
                     importance: m.importance,
                     session_no: m.session_no,
-                    embedding: self.encode(&c.embedding),
+                    embedding: self.encode(&ce),
                     body: Body { text: Some(c.text.clone()), provenance: Some(c.provenance.clone()), keep: (!c.keep.is_empty()).then(|| c.keep.clone()), ..Default::default() },
                 };
                 match self.rewrite(home, Record::Version(v), (e.segment_no, e.offset)).wait() {

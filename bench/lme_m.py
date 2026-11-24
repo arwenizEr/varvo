@@ -22,7 +22,8 @@ def index():
         urllib.request.urlretrieve(M_URL, SRC)
     OUT.mkdir(parents=True, exist_ok=True)
     seen, n = {}, 0
-    with open(SRC, "rb") as f, open(OUT / "texts.jsonl", "w") as texts, open(OUT / "questions.jsonl", "w") as qs:
+    # written under .tmp names and renamed when complete: an interrupted pass is redone, never used
+    with open(SRC, "rb") as f, open(OUT / "texts.jsonl.tmp", "w") as texts, open(OUT / "questions.jsonl.tmp", "w") as qs:
         for x in ijson.items(f, "item"):
             rs = rounds(x)
             refs = []
@@ -35,6 +36,8 @@ def index():
             qs.write(json.dumps({k: x[k] for k in ("question_id", "question_type", "question", "answer_session_ids")} | {"rounds": refs}) + "\n")
             n += 1
             print(f"indexed {n} questions, {len(seen)} unique rounds", flush=True)
+    (OUT / "texts.jsonl.tmp").rename(OUT / "texts.jsonl")
+    (OUT / "questions.jsonl.tmp").rename(OUT / "questions.jsonl")  # last: its presence means done
 
 
 def embedded():

@@ -39,16 +39,6 @@ pub fn sync_dir(path: &Path) -> io::Result<()> {
     return check(unsafe { libc::fsync(d.as_raw_fd()) });
 }
 
-/// Hint: these bytes will be read soon.
-pub fn prefetch(f: &File, offset: u64, len: u32) -> io::Result<()> {
-    #[cfg(target_vendor = "apple")]
-    {
-        let ra = libc::radvisory { ra_offset: offset as libc::off_t, ra_count: len.min(i32::MAX as u32) as libc::c_int };
-        check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_RDADVISE, &ra) })
-    }
-    #[cfg(not(target_vendor = "apple"))]
-    fadvise(f, offset, len as u64, libc::POSIX_FADV_WILLNEED)
-}
 
 /// Hint: don't keep this file in the page cache.
 /// Reads a whole file for a one-time scan (sleep's maintenance, rebuilds) without leaving it in

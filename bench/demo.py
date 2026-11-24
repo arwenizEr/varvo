@@ -177,8 +177,13 @@ def demo(mode="replay"):
 
 def at_scale():
     """The recorded benchmark runs: the same comparison over hundreds of real conversations."""
-    get = lambda f: json.loads((RESULTS / f).read_text())["result"]
-    lme, full, loco = get("longmemeval_2026-11-24.json"), get("longmemeval_full150_2026-11-24.json"), get("locomo_qa_k100_2026-11-24.json")
+    def newest(prefix, system):
+        """The latest recorded run of `prefix` that compared `system`, with the most questions."""
+        runs = [json.loads(p.read_text())["result"] | {"_date": p.stem.rsplit("_", 1)[-1]} for p in RESULTS.glob(prefix + "*.json")]
+        runs = [r for r in runs if system in r.get("systems", {})]
+        return max(runs, key=lambda r: (r["questions"], r["_date"]))
+
+    lme, full, loco = newest("longmemeval_", "silt"), newest("longmemeval_", "full"), newest("locomo_qa", "silt")
     row = lambda r, s: {"accuracy": r["systems"][s]["accuracy"], "context_chars": r["systems"][s]["context_chars_mean"], "by_type": r["systems"][s]["by_type"]}
     return {
         "longmemeval_s": {"questions": lme["questions"], "silt": row(lme, "silt"), "rag": row(lme, "rag"), "full_on_150": row(full, "full") | {"questions": full["questions"]}},

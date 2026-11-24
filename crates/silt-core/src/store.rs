@@ -2018,6 +2018,11 @@ impl Store {
         })
     }
 
+    /// How many clusters the store has.
+    pub fn cluster_count(&self) -> usize {
+        self.inner.clusters.read().unwrap().len()
+    }
+
     /// Every cluster's state, for tests and benchmarks. Panics if a record can't be read.
     pub fn clusters(&self) -> Vec<ClusterInfo> {
         self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap().info(&self.inner.ctx).unwrap()).collect()

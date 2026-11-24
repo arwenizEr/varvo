@@ -309,23 +309,19 @@ impl Store {
     /// Writes one memory to its nearest cluster, plus a pointer if a second is within the margin.
     /// The memory is durable when the returned [`Pending`] resolves.
     /// An embedding as the store keeps it: rotated, if the store rotates (SPEC "Embedding rotation").
-    pub(crate) fn stored_space(&self, v: &[f32]) -> Vec<f32> {
-        self.inner.ctx.rotation.as_ref().map_or_else(|| v.to_vec(), |r| r.apply(v))
-    }
-
-    pub(crate) fn in_stored_space(&self, m: &NewMemory) -> NewMemory {
-        NewMemory { embedding: self.stored_space(&m.embedding), ..m.clone() }
+    pub(crate) fn stored_space<'a>(&self, v: &'a [f32]) -> std::borrow::Cow<'a, [f32]> {
+        self.inner.ctx.rotation.as_ref().map_or(std::borrow::Cow::Borrowed(v), |r| std::borrow::Cow::Owned(r.apply(v)))
     }
 
     pub fn write(&self, m: &NewMemory) -> Result<(Id, Pending)> {
         self.check(m)?;
-        let m = &self.in_stored_space(m);
+        let e = self.stored_space(&m.embedding);
         if !self.is_owner() {
-            return Ok(self.place(m, (0, 0.0), None)); // queued; the owner picks its cluster
+            return Ok(self.place(m, &e, (0, 0.0), None)); // queued; the owner picks its cluster
         }
         self.ensure_cluster()?;
-        let near = self.nearest(&m.embedding, 2);
-        Ok(self.place(m, near[0], near.get(1).copied()))
+        let near = self.nearest(&e, 2);
+        Ok(self.place(m, &e, near[0], near.get(1).copied()))
     }
 
     /// Writes many memories and returns once all are durable. Into an empty store, a load of at
@@ -339,20 +335,21 @@ impl Store {
             ms.iter().map(|m| self.write(m)).collect::<Result<_>>()?
         } else {
             ms.iter().try_for_each(|m| self.check(m))?;
-            let ms: Vec<NewMemory> = ms.iter().map(|m| self.in_stored_space(m)).collect(); // `write` rotates the one-by-one path
+            let es: Vec<_> = ms.iter().map(|m| self.stored_space(&m.embedding)).collect(); // `write` rotates the one-by-one path
             let d = self.inner.ctx.embed.dims as usize;
-            let data: Vec<f32> = ms.iter().flat_map(|m| { let n = norm(&m.embedding).max(1e-12); m.embedding.iter().map(move |x| x / n) }).collect();
+            let data: Vec<f32> = es.iter().flat_map(|e| { let n = norm(e).max(1e-12); e.iter().map(move |x| x / n) }).collect();
             let cents = kmeans(&data, d, ms.len().div_ceil(target), 25);
             let nos = (0..cents.len() / d).map(|_| self.create_cluster()).collect::<Result<Vec<_>>>()?;
             let near = assign(&data, d, &cents);
-            ms.iter().zip(near).map(|(m, (b, s1, c, s2))| self.place(m, (nos[b], s1), Some((nos[c], s2)))).collect()
+            ms.iter().zip(&es).zip(near).map(|((m, e), (b, s1, c, s2))| self.place(m, e, (nos[b], s1), Some((nos[c], s2)))).collect()
         };
         placed.into_iter().map(|(id, p)| p.wait().map(|_| id)).collect()
     }
 
-    fn place(&self, m: &NewMemory, home: (u32, f32), second: Option<(u32, f32)>) -> (Id, Pending) {
+    /// `e` is `m`'s embedding in the store's space.
+    fn place(&self, m: &NewMemory, e: &[f32], home: (u32, f32), second: Option<(u32, f32)>) -> (Id, Pending) {
         let id = new_id();
-        let embedding = self.encode(&m.embedding);
+        let embedding = self.encode(e);
         let now = now_micros();
         let manifest = self.manifest();
         let rec = Record::Version(VersionRecord {
@@ -394,7 +391,7 @@ impl Store {
             return Err(Error::BadInput("cue embedding dims"));
         }
         let rotated = self.stored_space(q);
-        let q = &rotated[..];
+        let q = &*rotated;
         self.inner.refresh()?;
         let probe = o.probe.unwrap_or(self.manifest().clusters.probe as usize);
         let w = o.meaning_weight.unwrap_or(self.manifest().recall.meaning_weight);

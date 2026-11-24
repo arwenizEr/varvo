@@ -11,7 +11,7 @@ Four ideas make it different:
 1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest centroids and reads those folders sequentially.
 2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, and the old version goes to the archive.
 3. **Recall rewrites only on surprise.** A recall that brings a contradiction writes a new version, if trust allows. Otherwise it records an access or a note.
-4. **The OS page cache is working memory.** Hot folders stay in RAM through the OS, steered with hints.
+4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.silt` and its keyword lists in `terms.silt`; recall reads those through the page cache, and maintenance reads bypass it so they don't push the hot files out.
 
 ## Read these first
 

@@ -53,7 +53,6 @@ The only code that makes system calls that differ between macOS and Linux.
 | --- | --- | --- |
 | `durable_sync(file)` | `fcntl(F_FULLFSYNC)` | `fdatasync` |
 | `sync_dir(path)` | open dir + `F_FULLFSYNC` | open dir + `fsync` |
-| `prefetch(file, off, len)` | `F_RDADVISE` | `posix_fadvise(WILLNEED)` |
 | `uncached(file)` | `F_NOCACHE` | `posix_fadvise(DONTNEED)` |
 | `try_lock(file)` | `flock` | `flock` |
 | `atomic_replace(tmp_dir, final, bytes)` | write, sync, `rename`, sync both dirs | same |
