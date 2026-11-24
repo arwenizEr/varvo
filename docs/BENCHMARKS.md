@@ -468,7 +468,18 @@ Identical results: on a store built with strength off, 20 first recalls give the
 | **Total heap** | **51.4 MB** | **40.3 MB** |
 | Physical footprint | 82.2 MB | **68.7 MB** |
 
-A `BTreeMap` entry cost about 150 bytes for 80 bytes of data. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
+A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
+
+**Index entries on disk** (SPEC #115, same store). Readers now keep the entries in each cluster's `index.silt` and hold in RAM only those changed since it was written. Reading and decoding a recall's 16 index files from the page cache had measured 0.67 ms before the change.
+
+| 100k memories at rest | Entries in RAM | Entries on disk |
+| --- | --- | --- |
+| Heap | 40.3 MB | **17.9 MB** |
+| Physical footprint | 48.7 MB | **28.1 MB** |
+| Heap after 500 recalls | 40.4 MB | 18.0 MB |
+| Recall (machine busy with a GPU job) | 4.70 ms | 4.81 ms |
+
+What is left is mostly the locator: its word lists and its per-memory map. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
 
 **Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
 

@@ -19,6 +19,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// A terms-file entry still holds its terms: the memory lives in this cluster and its index entry
+/// (from `entries`, the cluster's) points at that version (SPEC "Reading a term").
+fn current(entries: &IdTable<IndexEntry>, t: &TermsEntry) -> bool {
+    entries.get(&t.memory_id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (t.segment_no, t.offset))
+}
+
 /// BM25's counts for a memory: its token count and each cue term's occurrences.
 pub(crate) type Counts = IdMap<(usize, Vec<u32>)>;
 
@@ -119,7 +125,11 @@ fn synced_open(c: &Shared, file: &Arc<File>) {
 pub struct Cluster {
     pub no: u32,
     dir: PathBuf,
+    /// Covered point and the words of versions indexed since the terms file; its `entries` stay
+    /// empty: they are in `entries` (SPEC "Index").
     pub index: IndexFile,
+    /// The index entries: on disk in the saved index file, in RAM only what changed since.
+    pub(crate) entries: crate::entries::Entries,
     /// Mean embedding of the live memories whose home is here.
     pub centroid: Vec<f32>,
     /// Live memories whose home is here (the centroid's weight).
@@ -133,6 +143,9 @@ pub struct Cluster {
     /// Memories whose version was indexed here since the last sleep (written, rewritten, moved in):
     /// the ones pointer repair checks for new pointers.
     fresh: BTreeSet<Id>,
+    /// Every memory counts as fresh (after an open, when what changed before is unknown), without
+    /// listing them all in RAM.
+    fresh_all: bool,
     /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
     pub(crate) doomed: BTreeSet<Id>,
     /// What the cluster's saved caches hold: covered point, live count and centroid (SPEC "When
@@ -198,6 +211,8 @@ impl Cluster {
             index_dirty: true,
             touched: true,
             fresh: BTreeSet::new(),
+            fresh_all: false,
+            entries: Default::default(),
             doomed: BTreeSet::new(),
             saved: None,
             caches_stale: false,
@@ -208,13 +223,14 @@ impl Cluster {
     /// The cluster's state with every term list, the terms file's included.
     fn info(&self, ctx: &Ctx) -> Result<ClusterInfo, Error> {
         let mut index = self.index.clone();
+        index.entries = self.entries.all()?;
         let file = self.saved.is_some().then(|| fs::read(self.terms_path()).ok().and_then(|b| TermsFile::decode(&b, ctx.store_id).ok()));
         match file {
             None => {}
             Some(Some(all)) => {
                 for (t, nos) in all.terms {
                     let l = index.terms.entry(t).or_default();
-                    l.extend(nos.into_iter().map(|(n, _)| all.entries[n as usize]).filter(|x| self.current(x)).map(|x| x.memory_id));
+                    l.extend(nos.into_iter().map(|(n, _)| all.entries[n as usize]).filter(|x| current(&index.entries, x)).map(|x| x.memory_id));
                     l.sort_unstable();
                     l.dedup();
                 }
@@ -222,7 +238,7 @@ impl Cluster {
             // unreadable: from the current versions, as recall would
             Some(None) => {
                 index.terms.clear();
-                for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
+                for (id, e) in index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                     if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
                         terms_of(&v.body).into_iter().for_each(|t| index.terms.entry(t).or_default().push(*id));
                     }
@@ -237,24 +253,20 @@ impl Cluster {
         self.dir.join("terms.silt")
     }
 
-    /// A terms-file entry still holds its terms: the memory lives here and its index entry points
-    /// at that version (SPEC "Reading a term").
-    fn current(&self, t: &TermsEntry) -> bool {
-        self.index.entries.get(&t.memory_id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (t.segment_no, t.offset))
-    }
 
     /// Each cue term's memories here, sorted: the terms file's entries still current plus the
     /// versions indexed since it was read, or every current version when the file can't be read.
     /// Also, for the memories the file lists, BM25's counts: token count and each cue term's
     /// occurrences, so their texts need not be read.
-    pub(crate) fn cue_terms(&self, cue: &[String], ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
+    /// `entries` is this cluster's, as `Entries::all` gives them, read once by the caller.
+    pub(crate) fn cue_terms(&self, cue: &[String], entries: &IdTable<IndexEntry>, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
         if self.saved.is_none() {
             return Ok((cue.iter().map(|t| self.index.terms.get(t).cloned().unwrap_or_default()).collect(), Counts::default()));
         }
-        let Ok((lists, counts)) = self.file_terms(cue, ctx) else {
+        let Ok((lists, counts)) = self.file_terms(cue, entries, ctx) else {
             self.terms_failed.store(true, Ordering::Relaxed);
             let mut out = vec![Vec::new(); cue.len()];
-            for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
+            for (id, e) in entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
                     let held = terms_of(&v.body);
                     cue.iter().zip(&mut out).filter(|(t, _)| held.contains(*t)).for_each(|(_, l)| l.push(*id));
@@ -278,7 +290,7 @@ impl Cluster {
     }
 
     /// The cue terms' lists in the terms file, one block and one list read per term.
-    fn file_terms(&self, cue: &[String], ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
+    fn file_terms(&self, cue: &[String], index: &IdTable<IndexEntry>, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
         let f = File::open(self.terms_path())?;
         let read = |at: u64, len: usize| -> Result<Vec<u8>, Error> {
             let mut b = vec![0u8; len];
@@ -319,7 +331,7 @@ impl Cluster {
             let mut l = Vec::with_capacity(nos.len());
             for (n, times) in nos {
                 let e = &entries[n as usize];
-                if self.current(e) {
+                if current(index, e) {
                     l.push(e.memory_id);
                     counts.entry(e.memory_id).or_insert_with(|| (e.tokens as usize, vec![0; cue.len()])).1[k] = times;
                 }
@@ -356,7 +368,7 @@ impl Cluster {
     /// once (SPEC "Vectors", "Terms").
     pub(crate) fn cache_files(&self, ctx: &Ctx) -> Result<(VectorsFile, TermsFile), Error> {
         let mut by_seg: BTreeMap<u32, Vec<(Id, IndexEntry)>> = BTreeMap::new();
-        for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted) {
+        for (id, e) in self.entries.all()?.iter().filter(|(_, e)| !e.deleted) {
             by_seg.entry(e.segment_no).or_default().push((*id, *e));
         }
         let (mut rows, mut held) = (Vec::new(), Vec::new());
@@ -426,6 +438,10 @@ impl Cluster {
         if let Some((idx, (live, cen))) = loaded {
             from = idx.covered_through;
             c.saved = Some((from, live, cen.clone()));
+            // checked whole above; from here on its entries are read from the file, not held
+            let mut idx = idx;
+            idx.entries = IdTable::new();
+            c.entries = crate::entries::Entries::on_file(c.dir.join("index.silt"), ctx.store_id);
             (c.index, c.live, c.centroid, c.index_dirty) = (idx, live, cen, false);
         }
         let last = c.segments.last().copied();
@@ -460,10 +476,10 @@ impl Cluster {
             }
         }
         // the first sleep after an open checks every memory's pointers: what changed before is unknown
-        c.fresh = c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, _)| *id).collect();
+        (c.fresh, c.fresh_all) = (BTreeSet::new(), true);
         // A deleted memory still awaits its purge while its entry points at a version: the purge's
         // compaction moves the entry to the tombstone's copy.
-        let doomed: Vec<Id> = c.index.entries.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
+        let doomed: Vec<Id> = c.entries.all()?.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
         c.doomed = doomed.into_iter().collect();
         Ok(c)
     }
@@ -497,7 +513,7 @@ impl Cluster {
     /// Updates the index, terms and centroid for one record, in segment order (SPEC "Index").
     pub(crate) fn apply(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
         let id = rec.memory_id();
-        let old = self.index.entries.get(&id).copied();
+        let old = self.entries.get(&id)?;
         let home_live = old.filter(|e| !e.pointer && !e.deleted);
         match rec {
             Record::Version(v) => {
@@ -523,7 +539,7 @@ impl Cluster {
                 if let Some(o) = home_live.filter(|o| o.access_count > v.access_count) {
                     (e.access_count, e.last_access) = (o.access_count, o.last_access);
                 }
-                self.index.entries.insert(id, e);
+                self.entries.set(id, e);
                 self.fresh.insert(id);
                 for t in terms_of(&v.body) {
                     insert_sorted(self.index.terms.entry(t).or_default(), id);
@@ -531,37 +547,34 @@ impl Cluster {
                 self.centroid_add(&v.embedding, ctx, 1.0);
             }
             Record::Small(s) => match &s.body {
-                SmallBody::Access => self.add_uses(id, s.time, 1),
-                SmallBody::Uses { earlier } => self.add_uses(id, s.time, 1 + earlier),
+                SmallBody::Access => self.add_uses(id, s.time, 1)?,
+                SmallBody::Uses { earlier } => self.add_uses(id, s.time, 1 + earlier)?,
                 SmallBody::Note { .. } => {}
                 SmallBody::Tombstone { pointer_only: true } => {
                     if old.is_some_and(|e| e.pointer) {
-                        self.index.entries.remove(&id); // the pointer can be added again later
+                        self.entries.remove(id); // the pointer can be added again later
                     }
                 }
                 SmallBody::Tombstone { pointer_only: false } => match old {
                     None => {
-                        self.index.entries.insert(id, IndexEntry { segment_no: seg, offset: off, deleted: true, ..Default::default() });
+                        self.entries.set(id, IndexEntry { segment_no: seg, offset: off, deleted: true, ..Default::default() });
                         self.doomed.insert(id);
                     }
                     Some(o) if !o.deleted => {
                         if home_live.is_some() {
                             self.unindex(id, o, ctx)?;
                         }
-                        self.index.entries.get_mut(&id).unwrap().deleted = true;
+                        self.entries.set(id, IndexEntry { deleted: true, ..o });
                         if o.class != CLASS_CACHE {
                             self.doomed.insert(id); // an expired cache result needs no purge
                         }
                     }
                     // a later copy of the tombstone (compaction) is where it now lives
-                    Some(_) => {
-                        let e = self.index.entries.get_mut(&id).unwrap();
-                        (e.segment_no, e.offset) = (seg, off);
-                    }
+                    Some(o) => self.entries.set(id, IndexEntry { segment_no: seg, offset: off, ..o }),
                 },
                 SmallBody::Pointer { .. } => {
                     if old.is_none_or(|e| e.pointer && !e.deleted) {
-                        self.index.entries.insert(id, IndexEntry { segment_no: seg, offset: off, pointer: true, ..Default::default() });
+                        self.entries.set(id, IndexEntry { segment_no: seg, offset: off, pointer: true, ..Default::default() });
                     }
                 }
             },
@@ -570,12 +583,14 @@ impl Cluster {
     }
 
     /// Counts `n` uses of a live memory whose newest is at `time` (SPEC "Index": access records).
-    pub(crate) fn add_uses(&mut self, id: Id, time: i64, n: u32) {
-        let Some(e) = self.index.entries.get_mut(&id).filter(|e| !e.pointer && !e.deleted) else { return };
+    pub(crate) fn add_uses(&mut self, id: Id, time: i64, n: u32) -> Result<(), Error> {
+        let Some(mut e) = self.entries.get(&id)?.filter(|e| !e.pointer && !e.deleted) else { return Ok(()) };
         e.access_count += n;
         let mut t = [e.last_access[0], e.last_access[1], e.last_access[2], time];
         t.sort_unstable_by(|a, b| b.cmp(a));
         e.last_access = [t[0], t[1], t[2]];
+        self.entries.set(id, e);
+        Ok(())
     }
 
     /// Drops the terms and centroid weight of a memory's current version.
@@ -869,7 +884,7 @@ impl Inner {
         let c = self.open_cluster(no)?;
         let (file, seg, off, old_bytes) = {
             let g = c.read().unwrap();
-            if g.index.entries.get(&v.memory_id).filter(|e| !e.deleted).map(|e| (e.segment_no, e.offset)) != Some(old) {
+            if g.entries.get(&v.memory_id)?.filter(|e| !e.deleted).map(|e| (e.segment_no, e.offset)) != Some(old) {
                 return Err(Error::Stale);
             }
             let s = g.open.as_ref().unwrap();
@@ -918,7 +933,7 @@ impl Inner {
     #[allow(clippy::type_complexity)]
     pub(crate) fn gather(&self, c: &Shared) -> Result<(Vec<(VersionRecord, Vec<Record>)>, Vec<u8>, Vec<ArchivedVersion>)> {
         let g = c.read().unwrap();
-        let entries = &g.index.entries;
+        let entries = g.entries.all()?;
         let (mut memories, mut notes): (BTreeMap<Id, VersionRecord>, BTreeMap<Id, Vec<Record>>) = (BTreeMap::new(), BTreeMap::new());
         let (mut replaced, mut archived) = (Vec::new(), Vec::new());
         for &seg in &g.segments {
@@ -1124,7 +1139,7 @@ impl Inner {
             let g = c.read().unwrap();
             for p in plans {
                 let (id, at) = (p.version.memory_id, (p.planned.segment_no, p.planned.offset));
-                if g.index.entries.get(&id).is_some_and(|e| !e.deleted && (e.segment_no, e.offset) == at) {
+                if g.entries.get(&id)?.is_some_and(|e| !e.deleted && (e.segment_no, e.offset) == at) {
                     raw.extend(g.read_raw(at.0, at.1, &self.ctx)?);
                     archived.push(ArchivedVersion { version_id: p.version.prev_version_id, cluster_no: no, segment_no: at.0, offset: at.1 });
                     recs.push(Record::Version(p.version.clone()));
@@ -1144,8 +1159,8 @@ impl Inner {
         {
             let g = c.read().unwrap();
             for (id, planned, _) in &plan.members {
-                match g.index.entries.get(id) {
-                    Some(e) if !e.deleted && (e.segment_no, e.offset) == (planned.segment_no, planned.offset) => entries.push(*e),
+                match g.entries.get(id)? {
+                    Some(e) if !e.deleted && (e.segment_no, e.offset) == (planned.segment_no, planned.offset) => entries.push(e),
                     _ => return Ok(None),
                 }
                 raw.extend(g.read_raw(planned.segment_no, planned.offset, &self.ctx)?);
@@ -1384,7 +1399,7 @@ impl Inner {
         let path = dir.join(format!("s{seg:08x}.silt"));
         let bytes = read_once(&path)?;
         let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
-        let entries = c.read().unwrap().index.entries.clone();
+        let entries = c.read().unwrap().entries.all()?;
         let (mut keep, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());
         let mut accessed = BTreeSet::new(); // memories whose dropped access records live elsewhere
         for (off, rec) in &scan.records {
@@ -1516,7 +1531,7 @@ impl Inner {
         let mut have: HashMap<(Id, u32), u32> = HashMap::new(); // (memory, pointer cluster) -> home it names
         for c in &clusters {
             let g = c.read().unwrap();
-            for (id, e) in g.index.entries.iter().filter(|(id, e)| !e.deleted && (e.pointer || g.fresh.contains(*id))) {
+            for (id, e) in g.entries.all()?.iter().filter(|(id, e)| !e.deleted && (e.pointer || g.fresh_all || g.fresh.contains(*id))) {
                 match g.read_record(e.segment_no, e.offset, &self.ctx)? {
                     Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) if e.pointer => {
                         have.insert((*id, g.no), home_cluster);
@@ -1546,7 +1561,7 @@ impl Inner {
         for (&(id, pc), &home) in &have {
             let (home_live, checked) = self.cluster(home).map_or((false, false), |h| {
                 let g = h.read().unwrap();
-                (g.index.entries.get(&id).is_some_and(|e| !e.deleted && !e.pointer), g.fresh.contains(&id))
+                (g.entries.get(&id).ok().flatten().is_some_and(|e| !e.deleted && !e.pointer), g.fresh_all || g.fresh.contains(&id))
             });
             let unwanted = want.get(&(id, pc)).is_none_or(|w| w.0 != home);
             if !home_live || (checked && unwanted) {
@@ -1611,7 +1626,11 @@ impl Inner {
                 // terms before the index, so a terms file is never older than its index
                 atomic_replace(&self.ctx.tmp, &c.terms_path(), &terms.encode(self.ctx.store_id))?;
                 atomic_replace(&self.ctx.tmp, &c.vectors_path(), &vectors.encode(self.ctx.store_id))?;
-                atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &c.index.encode(self.ctx.store_id))?;
+                let all = c.entries.all()?;
+                let file = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
+                atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &file.encode(self.ctx.store_id))?;
+                let path = c.dir.join("index.silt");
+                c.entries.saved(path, self.ctx.store_id); // RAM keeps none of them now
                 c.index.terms.clear(); // in the terms file now
                 (c.saved, c.caches_stale, c.index_dirty) = (Some((c.index.covered_through, c.live, c.centroid.clone())), false, false);
                 any = true;
@@ -1725,7 +1744,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
             }
             Ok(Job::Use(no, id, time)) => {
                 if let Some(c) = inner.cluster(no) {
-                    c.write().unwrap().add_uses(id, time, 1);
+                    let _ = c.write().unwrap().add_uses(id, time, 1); // uses MAY be lost (SPEC "Recall", step 7)
                 }
                 let m = uses.entry(no).or_default();
                 let u = m.entry(id).or_insert_with(|| {
@@ -1863,15 +1882,16 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
     // losing the focus file never loses pinned memories (SPEC "Focus")
     let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
-    for c in clusters.values() {
-        for (id, _) in c.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
+    let all: Vec<IdTable<IndexEntry>> = clusters.values().map(|c| c.entries.all()).collect::<Result<_, _>>()?;
+    for entries in &all {
+        for (id, _) in entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
             if !focus.iter().any(|f| f.memory_id == *id) {
                 focus.push(FocusEntry { memory_id: *id, added_at: 0, pinned_until: i64::MAX });
             }
         }
     }
     // The clock file is written only on close; after a crash, no record may be newer than the clock.
-    let newest = clusters.values().flat_map(|c| c.index.entries.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
+    let newest = all.iter().flat_map(|e| e.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
     let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
     let now = now_micros();
     let mut clock = Clock {
@@ -2020,7 +2040,8 @@ impl Store {
         nos.into_iter().filter_map(move |no| {
             let c = self.inner.cluster(no)?;
             let g = c.read().unwrap();
-            Some((no, g.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(i, e)| (*i, *e)).collect()))
+            // shortcut: a cluster whose index file can't be read is skipped this sleep and tried at the next
+            Some((no, g.entries.all().ok()?.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(i, e)| (*i, *e)).collect()))
         })
     }
 
@@ -2135,7 +2156,7 @@ impl Store {
         for c in self.inner.clusters.read().unwrap().values() {
             let mut g = c.write().unwrap();
             g.touched = false;
-            g.fresh.clear();
+            (g.fresh, g.fresh_all) = (BTreeSet::new(), false);
         }
         self.inner.write_caches()?;
         Ok((merged, compacted, added, retired, purged))
@@ -2154,7 +2175,7 @@ impl Store {
         let home = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.home);
         let Some(c) = home.and_then(|h| self.inner.cluster(h)) else { return Ok(None) };
         let g = c.read().unwrap();
-        let Some(e) = g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer).copied() else { return Ok(None) };
+        let Some(e) = g.entries.get(&id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) };
         Ok(match g.read_record(e.segment_no, e.offset, &self.inner.ctx)? {
             Record::Version(v) => Some((g.no, e, v)),
             _ => None,

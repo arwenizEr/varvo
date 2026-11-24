@@ -109,7 +109,7 @@ impl Inner {
         let mut groups: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
         for (no, c) in self.clusters.read().unwrap().iter() {
             let g = c.read().unwrap();
-            for id in gone.iter().filter(|id| g.index.entries.get(id).is_some_and(|e| e.pointer && !e.deleted)) {
+            for id in gone.iter().filter(|id| g.entries.get(id).ok().flatten().is_some_and(|e| e.pointer && !e.deleted)) {
                 groups.entry(*no).or_default().push(tombstone(*id, agent));
             }
         }
@@ -161,7 +161,7 @@ impl Inner {
                         continue;
                     }
                     let Record::Version(v) = rec else { continue };
-                    let current = g.index.entries.get(&id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (seg, off));
+                    let current = g.entries.get(&id)?.is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (seg, off));
                     if current && v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| gone.contains(m))) {
                         derived.insert(id, no);
                     }

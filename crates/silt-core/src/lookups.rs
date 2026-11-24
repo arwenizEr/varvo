@@ -120,6 +120,7 @@ impl Store {
         let home = self.inner.locator.read().unwrap().memories.get(&id)?.home;
         let c = self.inner.cluster(home)?;
         let g = c.read().unwrap();
-        g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer).copied()
+        // focus ranking only: an entry that can't be read ranks weakest
+        g.entries.get(&id).ok().flatten().filter(|e| !e.deleted && !e.pointer)
     }
 }
