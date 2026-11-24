@@ -194,7 +194,17 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 | Before | 13.6 ms | |
 | Dot product with eight running sums (SIMD) | 9.9 ms | |
 | Cheap keyed hash for id maps, one worker per core, unstable sorts; segments read whole | 6.8 ms with a keyword cue, 6.6 ms without | 8.75 ms |
-| **Per-cluster vectors file** (SPEC #98, #99), read through the OS page cache; strength scored in the workers | **4.4 ms**, **3.7 ms** | **5.1 ms**, 4.6 ms |
+| Per-cluster vectors file (SPEC #98, #99), read through the OS page cache; strength scored in the workers | 4.4 ms, 3.7 ms | 5.1 ms, 4.6 ms |
+| **Keyword texts read by the workers, in parallel** | **4.05 ms**, **3.76 ms** | |
+
+**Cold recall** (Linux VM, page cache emptied with `drop_caches` before each of 30 recalls, keyword cue, typical / slowest):
+
+| Memory text length | Vectors files | Segments read whole |
+| --- | --- | --- |
+| About 40 characters (synthetic) | 10.3 / 17.1 ms | 9.9 / 10.5 ms |
+| **About 1,400 characters** (a real chat round is about 1,700) | **12.5 / 20.8 ms** | 15.8 / 17.2 ms |
+
+With real-length texts the vectors file reads a fraction of the bytes, so a cold recall is about 20% faster. Before the keyword texts were read in parallel, the cold vectors-file recall took 14.2 ms even with short texts: about 120 small reads one after another.
 
 - **The results are the same.** On LongMemEval-S the share of answer sessions in the top 5 (88.0%) and top 10 (94.57%) is unchanged to every digit, for every question type. `tests/vectors_file.rs` checks recall through the vectors files against reading the segments whole, bit for bit, through writes, rewrites and deletes, and with files stale, missing or damaged.
 - **No RAM of Silt's own.** `vectors.silt` holds each cluster's live embeddings and norms side by side, written with the index; recall reads one file per cluster instead of every segment, and the OS decides what stays in memory. An in-process RAM cache was tried on the way (3.6 ms) and removed (SPEC #100): it kept a second copy of what the page cache holds.
