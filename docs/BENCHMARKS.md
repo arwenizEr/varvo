@@ -187,6 +187,8 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 - **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
 - **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
 
+**Recall after the dot-product fix** (2026-11-24): the similarity loop summed floats one after another, which the compiler cannot vectorize; eight running sums let it use SIMD. 20,000 memories, 384 dims, macOS: 13.6 → 9.9 ms per recall (27% faster). Reading the probed segments is now the largest cost.
+
 ## Shard writers and group commit (2026-11-23)
 
 Apple M1, 16 GB, APFS, macOS 26.6.2. About 1 KiB per memory (384-dim float16 embedding, 200-byte text) through the full write path: routing, encoding, index update, shard queue, group commit. One cluster, so one shard thread. 5 s per mode (`python3 bench/run.py writes 5`, raw numbers in `bench/results/writes_2026-11-23.json`).
@@ -299,6 +301,15 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 | Plain vector search, 20 rounds | 70.7% | about 1.6M | about $0.10 |
 
 Silt keeps 96% of the full-context accuracy while reading about a sixteenth of the tokens, at about 1/60 of the cost.
+
+**`meaning_weight` on LongMemEval-S** (free: no LLM). For the 470 questions with answer sessions, the share of them among the top hits:
+
+| meaning\_weight | 0.3 | 0.5 | 0.6 | **0.7** | 0.8 | 0.9 | 1 (meaning only) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Top 10 | 93.4% | 94.7% | 95.0% | **94.6%** | 94.2% | 93.8% | 92.7% |
+| Top 5 | 88.9% | 88.5% | 88.5% | **88.0%** | 87.8% | 86.5% | 85.1% |
+
+Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points worse. With LoCoMo's 0.6–0.8 plateau, the default 0.7 is confirmed (SPEC #95).
 
 ## LoCoMo answer accuracy (2026-11-24)
 
