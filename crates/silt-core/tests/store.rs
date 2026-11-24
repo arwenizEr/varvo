@@ -18,6 +18,7 @@ fn scratch(name: &str) -> PathBuf {
 fn manifest(seal_bytes: u64) -> Manifest {
     let mut m = Manifest::new("test-embed", DIMS, new_id(), 1);
     m.segments.seal_bytes = seal_bytes;
+    m.embedding.encoding = "float16".into(); // these tests write float16 records by hand
     m
 }
 

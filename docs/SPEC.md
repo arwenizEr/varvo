@@ -153,7 +153,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "format": "silt", "format_major": 0, "format_minor": 1,
   "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
   "created_at": 1795420800000000,
-  "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "float16", "metric": "cosine" },
+  "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine" },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 24, "boundary_margin": 0.01, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.3, "strength_offset": 5.5, "exact_term_clusters": 8 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576 },
@@ -706,7 +706,7 @@ Every v0.1 decision is made. The last column says what the benchmarks must check
 | Decay clock | Agent clock; an idle gap counts as at most 30 minutes | Is 30 minutes right? Does decay per active hour match real agent use? |
 | Importance | Header byte: 0 normal, 1 important, 2 critical; adds 0.5 per level to strength | Do important memories last long enough without crowding recall? Tune the 0.5 |
 | Durability | Writes grouped, fsync at most every 100 ms | Data lost in crash tests; write speed with and without grouping |
-| Embedding storage | float16 | Recall loss and space saved with int8 |
+| Embedding storage | int8 with a per-vector scale for new stores; float16 on request | Confirmed on LongMemEval-S with bge-small-en-v1.5: answer sessions in the top 10, 94.36% vs 94.57% for float16 (noise); half the bytes. Check again with other embedding models |
 | Helper model | Small local model by default; the agent's main model optional | Gist quality and surprise-check accuracy, local vs main model; cost per 1,000 memories |
 | Sharing | One store per agent | Whether shared stores are needed; trust rules for them in a later version |
 | Delete deadline | 24 hours | How long compaction really takes at 1M memories |
@@ -863,3 +863,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 98 | With the in-process cache off, half of recall went to reading and decoding whole segments, text included, to reach the embeddings | A per-cluster vectors file (file\_type 10) beside the index, read through the OS page cache; a row counts only while the index still points at its record |
 | 99 | Recall recomputed every row's norm, a second dot product per row | The row stores the norm |
 | 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Silt holds no vectors in RAM of its own |
+| 101 | float16 was the default embedding encoding; int8 was never measured | Measured: same recall on LongMemEval-S, half the bytes recall reads and stores. New stores default to int8; existing stores keep their encoding |

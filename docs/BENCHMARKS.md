@@ -213,7 +213,7 @@ With real-length texts the vectors file reads a fraction of the bytes, so a cold
 
 Same 470 LongMemEval-S questions (those with answer sessions), bge-small-en-v1.5, `meaning_weight` 0.7, one store per question built with each encoding; and recall time on 20,000 synthetic memories (macOS, 24 clusters, warm page cache):
 
-| | float16 (default) | int8 |
+| | float16 | int8 (default since SPEC #101) |
 | --- | --- | --- |
 | Answer sessions in the top 5 | 88.0% | 88.35% |
 | Answer sessions in the top 10 | 94.57% | 94.36% |
