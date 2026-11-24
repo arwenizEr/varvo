@@ -259,7 +259,7 @@ The embedding follows the header, then the body, then zero padding to an 8-byte 
 | 28 | 8 | time |
 | 36 | 4 | text\_len (note only; else zero) |
 | 40 | 4 | crc (of bytes 0–39, bytes 44–47 and everything after byte 47) |
-| 44 | 4 | reserved |
+| 44 | 4 | in access records, earlier uses: how many uses before this one the record also stands for (zero = this use only); in pointers, the home cluster; reserved (zero) in the others |
 
 Byte 8 tells the two layouts apart: in a version record it is the low byte of header\_len, a multiple of 8; in a small record it is the kind, 2–5. A record's length is 48 for access and tombstone records, 48 + text\_len for a note (the text follows byte 47, with no other prefix) and 48 + the embedding for a pointer.
 
@@ -519,7 +519,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 4. For each pointer record that matches, read the memory once from its home cluster.
 5. Score each memory: score = similarity + `strength_weight` × σ(Bₑ + `strength_offset`), by default 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
 6. Return the top K, each with its trust level.
-7. Queue one access record per returned memory for its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. Queued access records that were not yet written MAY be lost in a crash.
+7. Hand one use per returned memory to its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. The writer counts the use in its index at once, so strength sees it, and writes it to disk later in a batch: per memory, its three newest uses as access records, the oldest of them carrying the earlier uses as a count. Applying those records gives the same count and the same three newest times as one record per use. Batches are written at flush and close, before every maintenance pause and every rewrite of that cluster, and when the writer holds uses for more than 4,096 memories. Uses not yet written MAY be lost in a crash.
 8. Optional speed-up: advise the OS to pre-load the next-nearest clusters.
 
 A memory at level 3 whose `links` field points to a merged memory is replaced by that merged memory in the results.
@@ -873,3 +873,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 103 | Each cluster's fades, and each merge, were a transaction of their own, so a sleep's syncs grew with the cluster count; every sync writes filesystem metadata too | One transaction for all of a sleep's fades and one for all its merges: 138 syncs fell to 77 at 60 simulated days, and a sleep without a cache rewrite wrote 0.60 MB instead of 1.41 MB |
 | 104 | Sleep's scans and the rebuilds on open read every segment through the page cache, pushing out the vectors files recall needs | They read with the don't-cache hint. With 100k memories in a 420 MB container: recall 5.7 ms before a full scan and 6.9 ms after, against 7.1 and 7.7 ms without the hint |
 | 105 | The index's keyword section repeated each memory's 16-byte id under every term | Terms list entry numbers (4 bytes) into the sorted entries; an index written the old way fails its checks and is rebuilt from the segments |
+| 106 | Every recall wrote one access record per hit: at 1,000 recalls a day, write amplification was 80.9x against 6.6x at 20, and segments almost doubled | Uses are counted in the index at once and written in batches, at most three records per memory with a count; access records gain an earlier-uses field at offset 44 |
