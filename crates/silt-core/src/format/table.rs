@@ -155,7 +155,7 @@ mod tests {
             x ^= x << 17;
             let mut id = [0u8; 16];
             // mostly increasing ids, as UUIDv7 gives, some older ones, some repeats
-            let key = if x % 5 == 0 { x % 300 } else { 300 + step as u64 };
+            let key = if x.is_multiple_of(5) { x % 300 } else { 300 + step as u64 };
             id[..8].copy_from_slice(&key.to_be_bytes());
             match x % 7 {
                 0 => assert_eq!(t.remove(&id), m.remove(&id)),
