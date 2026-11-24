@@ -6,6 +6,7 @@ mod journal;
 mod record;
 mod rotation;
 mod segment;
+mod table;
 
 pub use body::*;
 pub use caches::*;
@@ -13,6 +14,7 @@ pub use journal::*;
 pub use record::*;
 pub use rotation::Rotation;
 pub use segment::*;
+pub use table::IdTable;
 
 use std::fmt;
 

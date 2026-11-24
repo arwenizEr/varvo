@@ -1397,7 +1397,7 @@ impl Inner {
                 // a replaced version goes to the archive unless the version that replaced it says an
                 // older one is already there (rewrites and fades always archive)
                 Record::Version(v) if alive && !e.unwrap().pointer => {
-                    let cur = entries[&id];
+                    let cur = *entries.get(&id).unwrap();
                     let in_archive = match c.read().unwrap().read_record(cur.segment_no, cur.offset, &self.ctx)? {
                         Record::Version(cv) => cv.older_in_archive || cv.version_id == v.version_id, // an earlier copy
                         _ => false,
@@ -1439,7 +1439,7 @@ impl Inner {
         // Dropped access records must reach a header, or the counts would live only in the index:
         // copy a memory's current version too, unless its header already holds the merged state.
         for id in accessed {
-            let e = entries[&id];
+            let e = *entries.get(&id).unwrap();
             if let Record::Version(v) = c.read().unwrap().read_record(e.segment_no, e.offset, &self.ctx)? {
                 if (v.access_count, v.last_access) != (e.access_count, e.last_access) {
                     keep.push(Record::Version(VersionRecord { access_count: e.access_count, last_access: e.last_access, ..v }));

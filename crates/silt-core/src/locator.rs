@@ -16,7 +16,7 @@ impl LocatorFile {
         self.covered.insert(no, covered);
         match rec {
             Record::Version(v) => {
-                let m = self.memories.entry(v.memory_id).or_default();
+                let m = self.memories.get_or_default(v.memory_id);
                 m.home = no;
                 if m.pointer == no {
                     m.pointer = 0; // it moved in
@@ -32,7 +32,7 @@ impl LocatorFile {
                     self.sessions.entry(v.session_no).or_default().insert(v.memory_id);
                 }
             }
-            Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { .. }, .. }) => self.memories.entry(*memory_id).or_default().pointer = no,
+            Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { .. }, .. }) => self.memories.get_or_default(*memory_id).pointer = no,
             Record::Small(SmallRecord { memory_id, body: SmallBody::Tombstone { pointer_only: true }, .. }) => {
                 if let Some(m) = self.memories.get_mut(memory_id).filter(|m| m.pointer == no) {
                     m.pointer = 0;
@@ -46,7 +46,7 @@ impl LocatorFile {
     pub(crate) fn note_archive(&mut self, archive_no: u32, offset: u64, end: u64, records: &[Record]) {
         for r in records {
             if let Record::Version(v) = r {
-                let m = self.memories.entry(v.memory_id).or_default();
+                let m = self.memories.get_or_default(v.memory_id);
                 if !m.archived.iter().any(|a| a.version_id == v.version_id) {
                     m.archived.push(ArchivedAt { version_id: v.version_id, level: v.level, archive_no, offset });
                 }

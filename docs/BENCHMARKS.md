@@ -437,6 +437,19 @@ The 25% rule writes each cluster's caches about (1 + 0.25) / 0.25 = 5 times thei
 
 Identical results: on a store built with strength off, 20 first recalls give the same hits, scores to 12 decimals and texts as before. With strength on, results move with the agent clock, which advances in real time while a store is open: a 300 ms pause before a recall changes the old code's own results, so only the strength-off comparison can be exact. Strength off is slower in both columns because a different store was built for it.
 
+**What Silt's RAM at rest holds** (2026-11-24, macOS, the same 100,000-memory store), measured with a counting allocator. Dropping parts and reading the process footprint does not work: the allocator hands memory back in large chunks, not part by part.
+
+| Part | Heap before | Heap after: a sorted array per map |
+| --- | --- | --- |
+| Index entries (200,000, pointers included) | 28.9 MB | |
+| Locator word lists | 11.0 MB | |
+| Locator per-memory map | 8.9 MB | |
+| Everything else | 2.7 MB | |
+| **Total heap** | **51.4 MB** | **40.3 MB** |
+| Physical footprint | 82.2 MB | **68.7 MB** |
+
+A `BTreeMap` entry cost about 150 bytes for 80 bytes of data. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
+
 **Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
 
 | Store | Resting RAM, before → after | Peak over 200 recalls | Recall |
