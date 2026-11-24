@@ -334,6 +334,24 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 
+**Where a year's disk writes go** (2026-11-24, macOS, the year simulation: 50 writes a day, 20 recalls, a sleep). Bytes Silt asked to write over 365 days, by cause, as a multiple of the memories' own bytes (text plus int8 embedding). Fading on, from temporary counters:
+
+| Cause | × the data |
+| --- | --- |
+| The memories' first versions | 1.0× |
+| Cache files rewritten by the 25% rule (vectors, terms, index) | 5.7× |
+| The journal: maintenance records are written there in full before being applied | 5.4× |
+| Fades and merges: the shorter versions (the feature itself) | 2.2× |
+| The locator | 1.7× |
+| Compaction copying live records | 1.5× |
+| Cache rewrites forced right after a compaction | 1.2× |
+| Cluster splits moving memories to the new folder | 1.0× |
+| Everything else (archive, centroids, focus, pointers, uses) | under 0.6× |
+
+Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log, with one sync per group commit whatever the clusters, removes that growth.
+
+The 25% rule writes each cluster's caches about (1 + 0.25) / 0.25 = 5 times their final size over its life, and fading adds to the new data it counts.
+
 **Word counts in the terms file** (SPEC #108, 2026-11-24, macOS). With each version's token count and each word's occurrences on disk, keyword ranking reads no texts for the memories the file lists. Same 30,000 memories of 220 words, five cue words common in every cluster:
 
 | | Recall | Peak RSS |
