@@ -94,7 +94,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 1. The router picks the `probe` nearest clusters.
 2. The clusters are shared among one worker thread per core, in order. For each, its index is copied under a short read lock, then the first of these that applies:
-   - **vectors file**: one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. The texts recall needs (BM25 matches, the hits returned) are then read one record at a time, and a record that compaction moved is read where it is now;
+   - **vectors file**: one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. The worker then reads every text keyword search may need from the cluster (the memories holding a cue term that is not in over half of them), so on a cold disk these small reads run in parallel across clusters. The hits' texts are read one record at a time, and a record that compaction moved is read where it is now;
    - **whole segments**, read without the lock, when the file is missing, damaged, or for another cluster or model, or when a cue term would need more than 64 texts from the cluster.
 
    Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file.

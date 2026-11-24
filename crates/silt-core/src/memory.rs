@@ -155,6 +155,8 @@ struct Loaded {
     /// The segment files those reads opened, kept for this recall only. A segment is append-only,
     /// so the bytes at an offset never change, even after compaction retires the file.
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
+    /// Texts the worker already read, for keyword search (with the vectors file only).
+    pre: IdMap<VersionRecord>,
 }
 
 /// One entry's similarity and home cluster (if a pointer), from the segment bytes read.
@@ -224,7 +226,23 @@ impl Loaded {
         Ok(true)
     }
 
+    /// Reads, in the worker, every text keyword search may need from this cluster: the memories
+    /// holding a cue term that is not in over half of them. On a cold disk these reads then run
+    /// in parallel across clusters, not one after another.
+    fn prefetch(&mut self, ctx: &crate::store::Ctx) -> Result<()> {
+        let ids: BTreeSet<Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().copied().collect();
+        for id in ids {
+            if let Some(v) = self.version(&id, ctx)? {
+                self.pre.insert(id, v);
+            }
+        }
+        Ok(())
+    }
+
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
+        if let Some(v) = self.pre.get(id) {
+            return Ok(Some(v.clone()));
+        }
         let Some(e) = self.entries.get(id) else { return Ok(None) };
         let rec = match (self.segs.get(&e.segment_no), &self.cluster) {
             (Some(seg), _) => {
@@ -396,12 +414,13 @@ impl Store {
                     // shortcut: judged per cluster, BM25 judges over all clusters read; a term
                     // common here but rare elsewhere costs one read per record, still correct
                     let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, few)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() }, paths, few)
                 };
                 // the vectors file, read through the OS page cache (SPEC "Vectors")
                 if few {
                     if l.read_vectors(c, q, qn, ctx)? {
                         l.cluster = Some(c.clone());
+                        l.prefetch(ctx)?;
                         return Ok(scored(l));
                     }
                     (l.cands, l.segs) = (Vec::new(), HashMap::new());
@@ -557,7 +576,7 @@ impl Store {
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.iter().copied().collect()))).collect();
         let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
-        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() };
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, seg)]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
     }
