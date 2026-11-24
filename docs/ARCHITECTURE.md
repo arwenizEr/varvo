@@ -27,7 +27,7 @@ Parts marked **(not built yet)** are designed but not in the code.
                  │
                  ▼
    <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  OWNER  inbox/
-             clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt
+             clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt + vectors.silt
              journal/  archive/  tmp/
 ```
 
@@ -93,9 +93,12 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 ### 6. Recall engine
 
 1. The router picks the `probe` nearest clusters.
-2. The clusters are shared among one worker thread per core, in order. For each, its index is copied under a short read lock. Then either:
-   - **warm:** its vector cache gives every live entry's embedding and norm, so no segment is read for meaning search. The texts it needs (BM25 matches, the hits returned) are read one record at a time, and a record that compaction moved is read where it is now;
-   - **cold:** its segments are read without the lock, as before, and the vectors read fill the cache. The fill is kept only if the cluster applied no record meanwhile (its `applied` counter). A cluster whose cue terms would need more than 64 texts is always read this way.
+2. The clusters are shared among one worker thread per core, in order. For each, its index is copied under a short read lock, then the first of these that applies:
+   - **vectors file** (the default): one read of `vectors.silt`, which holds every live entry's embedding and norm as of the last sleep or close. A row counts only if the index entry still points at its record; entries written since are taken from their segments, each read once. A missing or damaged file, or one for another cluster or model, falls through to the next case;
+   - **in-process cache** (only when `recall.cache_bytes` > 0, off by default): the same rows from Silt's own RAM, kept current by every write;
+   - **whole segments**, read without the lock, as before (and they fill the in-process cache when it is on). A cluster whose cue terms would need more than 64 texts is always read this way.
+
+   With the first two, the texts recall needs (BM25 matches, the hits returned) are read one record at a time, and a record that compaction moved is read where it is now.
 3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
 4. **Keyword ranking:** BM25 over the clusters' keyword indexes.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
@@ -149,7 +152,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
    - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
    - repair pointers: memories indexed since the last sleep (or, after an open, all of them) get pointers computed; every existing pointer is checked against its home;
-   - write the indexes, centroids, locator and focus.
+   - write the indexes and vectors files, centroids, locator and focus.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
 

@@ -219,6 +219,37 @@ impl Cluster {
         &self.segments
     }
 
+    pub(crate) fn vectors_path(&self) -> PathBuf {
+        self.dir.join("vectors.silt")
+    }
+
+    /// The vectors file for the current index: every live entry's embedding bytes, read from its
+    /// record, each segment read once (SPEC "Vectors").
+    pub(crate) fn vectors_file(&self, ctx: &Ctx) -> Result<VectorsFile, Error> {
+        let mut by_seg: BTreeMap<u32, Vec<(Id, IndexEntry)>> = BTreeMap::new();
+        for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted) {
+            by_seg.entry(e.segment_no).or_default().push((*id, *e));
+        }
+        let mut rows = Vec::new();
+        for (seg, es) in by_seg {
+            let b = fs::read(self.seg_path(seg))?;
+            for (id, e) in es {
+                let r = b.get(e.offset as usize..).ok_or(FormatError::Truncated)?;
+                let len = frame(r, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+                let Some(emb) = embedding_of(&r[..len], ctx.embed)?.filter(|x| x.spec() == ctx.embed) else { continue };
+                let home = match e.pointer.then(|| parse(&r[..len], ctx.embed)).transpose()? {
+                    Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => home_cluster,
+                    _ => 0,
+                };
+                let Some((_, norm)) = vector(&emb, ctx) else { continue };
+                let mut embedding = Vec::new();
+                emb.encode(&mut embedding);
+                rows.push(VectorRow { memory_id: id, segment_no: seg, offset: e.offset, home, norm, embedding });
+            }
+        }
+        Ok(VectorsFile { cluster_no: self.no, covered: self.index.covered_through, spec: ctx.embed, rows })
+    }
+
     pub(crate) fn seg_path(&self, seg: u32) -> PathBuf {
         self.dir.join(format!("s{seg:08x}.silt"))
     }
@@ -1413,6 +1444,9 @@ impl Inner {
         let mut entries = Vec::new();
         for c in clusters.values() {
             let mut c = c.write().unwrap();
+            if c.index_dirty || !c.vectors_path().exists() {
+                atomic_replace(&self.ctx.tmp, &c.vectors_path(), &c.vectors_file(&self.ctx)?.encode(self.ctx.store_id))?;
+            }
             if c.index_dirty {
                 atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &c.index.encode(self.ctx.store_id))?;
                 c.index_dirty = false;

@@ -93,3 +93,31 @@ fn no_cache_returns_the_same() {
     run(&root, 0);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
+    let root = scratch("file");
+    run(&root, 0); // leaves the store closed, with a vectors file in every cluster
+    let files = || -> Vec<PathBuf> {
+        fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("vectors.silt")).filter(|p| p.exists()).collect()
+    };
+    assert!(files().len() > 8, "every cluster has its vectors file");
+    let s = Store::open(&root).unwrap();
+    for i in 3000..3060 {
+        s.write(&mem(i)).unwrap().1.wait().unwrap(); // the files are now stale
+    }
+    s.flush().unwrap();
+    let stale = recall_all(&s);
+    let f = files();
+    fs::remove_file(&f[0]).unwrap();
+    let mut b = fs::read(&f[1]).unwrap();
+    b[100] ^= 0xff;
+    fs::write(&f[1], b).unwrap();
+    assert_eq!(recall_all(&s), stale, "a missing and a damaged file change nothing");
+    for p in files() {
+        fs::remove_file(p).unwrap();
+    }
+    assert_eq!(recall_all(&s), stale, "no files at all: the segments are read");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

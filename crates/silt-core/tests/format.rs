@@ -200,3 +200,44 @@ fn ids_are_uuidv7_and_sort_by_time() {
     assert!(ids.iter().all(|id| id[6] >> 4 == 7 && id[8] >> 6 == 0b10));
     assert!(ids.windows(2).all(|w| w[0] < w[1]));
 }
+
+#[test]
+fn vectors_file_round_trips_and_every_flipped_byte_is_caught() {
+    let store = new_id();
+    for spec in [EmbedSpec { dims: 5, encoding: ENC_F16 }, EmbedSpec { dims: 5, encoding: ENC_I8 }] {
+        let rows: Vec<VectorRow> = (0..4u8)
+            .map(|i| {
+                let x: Vec<f32> = (0..5).map(|j| (i as f32 - j as f32) * 0.3).collect();
+                let e = if spec.encoding == ENC_F16 { Embedding::from_f32_f16(&x) } else { Embedding::from_f32_i8(&x) };
+                let mut embedding = Vec::new();
+                e.encode(&mut embedding);
+                VectorRow { memory_id: new_id(), segment_no: i as u32 + 1, offset: 64 + i as u64 * 200, home: (i % 2) as u32 * 7, norm: 1.5 + i as f32, embedding }
+            })
+            .collect();
+        let f = VectorsFile { cluster_no: 9, covered: (3, 4096), spec, rows };
+        let b = f.encode(store);
+        let back = VectorsFile::decode(&b, store).unwrap();
+        let mut want = f.rows.clone();
+        want.sort_by_key(|r| r.memory_id);
+        assert_eq!((back.cluster_no, back.covered, back.spec, back.rows), (9, (3, 4096), spec, want));
+        assert_eq!(back_len(&b, spec), b.len(), "layout as in SPEC");
+        for i in 0..b.len() {
+            let mut d = b.clone();
+            d[i] ^= 0x01;
+            assert!(VectorsFile::decode(&d, store).is_err(), "byte {i} of {:?}", spec);
+        }
+        assert!(VectorsFile::decode(&b, new_id()).is_err(), "another store's file");
+        // decode_f32 gives exactly what decode + to_f32 gives
+        for r in &f.rows {
+            let mut out = vec![0f32; 5];
+            Embedding::decode_f32(&r.embedding, spec, &mut out).unwrap();
+            assert_eq!(out, Embedding::decode(&r.embedding, spec).unwrap().to_f32());
+        }
+    }
+}
+
+/// 64-byte header, rows of 36 + embedding bytes rounded up to 8, a 4-byte crc.
+fn back_len(b: &[u8], spec: EmbedSpec) -> usize {
+    let stride = (36 + Embedding::byte_len(spec).unwrap()).div_ceil(8) * 8;
+    64 + stride * u32::from_le_bytes(b[44..48].try_into().unwrap()) as usize + 4
+}

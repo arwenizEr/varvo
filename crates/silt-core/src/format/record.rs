@@ -84,6 +84,30 @@ impl Embedding {
         }
     }
 
+    /// Encoded bytes straight to the floats `decode(..).to_f32()` gives, into a buffer `dims` long.
+    pub fn decode_f32(b: &[u8], spec: EmbedSpec, out: &mut [f32]) -> Result<()> {
+        if Self::byte_len(spec) != Some(b.len()) || out.len() != spec.dims as usize {
+            return invalid("embedding length or encoding");
+        }
+        match spec.encoding {
+            ENC_F16 => {
+                // through a u16 buffer, so the slice conversion can use SIMD; the values are exact
+                use half::slice::{HalfBitsSliceExt, HalfFloatSliceExt};
+                let mut bits = [0u16; 64];
+                for (cb, co) in b.chunks(128).zip(out.chunks_mut(64)) {
+                    let n = co.len();
+                    bits[..n].iter_mut().zip(cb.as_chunks::<2>().0).for_each(|(w, c)| *w = u16::from_le_bytes(*c));
+                    bits[..n].reinterpret_cast::<half::f16>().convert_to_f32_slice(co);
+                }
+            }
+            _ => {
+                let scale = f32_at(b, 0);
+                b[4..].iter().zip(out).for_each(|(x, o)| *o = *x as i8 as f32 * scale);
+            }
+        }
+        Ok(())
+    }
+
     pub fn decode(b: &[u8], spec: EmbedSpec) -> Result<Self> {
         if Self::byte_len(spec) != Some(b.len()) {
             return invalid("embedding length or encoding");
