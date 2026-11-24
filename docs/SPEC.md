@@ -450,7 +450,7 @@ Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the 
 
 1. Prepare everything first: helper-model output, the bytes of every new record, and the temp files for any REPLACE\_FILE steps, written into `tmp/` and fsynced. No lock is held during model calls.
 2. Take the locks of every cluster involved and hold them until step 7.
-3. Fsync the open segments involved. Every earlier plain write is then on disk, so the offsets about to be journaled can never land after a gap.
+3. Fsync the open segments involved. Every earlier plain write is then on disk, so the offsets about to be journaled can never land after a gap. A segment that has had nothing appended since its last fsync in this process needs none: that fsync already covered every byte. A segment opened after a restart has not been fsynced in this process yet, because its bytes may still be only in the OS cache.
 4. Append BEGIN, then one entry per step, then COMMIT. APPEND entries carry the full bytes of their record. Fsync the journal file. The change is now decided; nothing in the store has changed yet.
 5. Do the steps in order: appends, seals, archive copies, file replaces.
 6. Fsync every file and folder touched. Only then do the RETIRE steps.
@@ -903,3 +903,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 107 | Every cluster's term lists stayed in RAM from open to close: at 100k memories, 45 of Silt's 124 MB, growing with every memory | A per-cluster terms file (file\_type 11) read one term at a time through the OS page cache; the index keeps only its entries, and RAM holds the terms of versions indexed since the file was read |
 | 108 | Keyword ranking read and split the text of every memory holding a cue term, most of a recall's time when cue terms are common | The terms file keeps each version's token count and each term's occurrences, so a memory it lists is ranked without reading its text |
 | 109 | A terms file that failed its checks was written again only once a quarter of the cluster was new, so every recall of the cluster read all its versions until then (30x slower) | A reader that finds the file unreadable marks the cluster, and the next sleep or close writes its caches |
+| 110 | Sleep fsynced each open segment twice in a row: the pause before maintenance made every unsynced append durable, then each transaction fsynced its clusters again with nothing new to write. Each fsync costs a drive cache flush; with fading on, that was 60 of a day's 212 | An open segment remembers how far it was fsynced, and an fsync with nothing new since is skipped |
