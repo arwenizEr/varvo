@@ -134,6 +134,27 @@ bench/.venv/bin/python bench/run.py lme_m
 
 The same check as LongMemEval-S retrieval: are a question's answer sessions in Silt's top 5 / 10, and plain vector search's? It runs over the M set's much longer histories. It streams the 2.7 GB file once and embeds its 1.23 million unique rounds once. That takes about 13 hours on an M1, and an interrupted run resumes where it stopped. No LLM is asked.
 
+### `domains`: four embedding models across four industries
+
+```bash
+bench/.venv/bin/python bench/run.py domains download   # the datasets and models only, no GPU work
+bench/.venv/bin/python bench/run.py domains            # all 16 runs; or name datasets: domains fiqa scifact
+```
+
+It runs four embedding models on four BEIR datasets, each with relevance judgements:
+- **Models:** bge-small-en-v1.5 (384 dims), e5-base-v2 (768), all-mpnet-base-v2 (768), bge-large-en-v1.5 (1024).
+- **Datasets:** FiQA (finance), NFCorpus (medicine), SciFact (science), TREC-COVID (health research).
+
+For each it reports nDCG@10 and recall@100 for three systems: exact vector search, Silt by meaning only, and Silt as it ships, with meaning fused with keywords. Embeddings run locally and are cached, so a run resumes where it stopped. No API is called.
+
+### `scale`: recall as the store grows
+
+```bash
+bench/.venv/bin/python bench/run.py scale 220910 1000000 3000000
+```
+
+Recall@10 against exact search, and recall time, at each store size and 1, 12, 24 and 48 clusters read. The 221k real sentence embeddings are grown by blending each with one of its 50 nearest real neighbours plus slight noise, with a sleep after every 50,000 writes, as a growing store would have. No GPU: the embeddings are already cached.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash
