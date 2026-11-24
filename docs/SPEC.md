@@ -553,7 +553,7 @@ A version written by a rewrite keeps the memory's class, importance, session and
 
 ### Sleep
 
-Runs when the agent is idle, one cluster at a time, by that cluster's writer. Each step that touches more than one file uses the journal.
+Runs when the agent is idle, one cluster at a time, by that cluster's writer. Each step that touches more than one file uses the journal. All of one sleep's fades are applied in a single transaction across every cluster they reach, and so are all of its merges: one journal commit, one archive block and one sync per file touched, however many clusters there are.
 
 1. Write any queued access records, then compute Bₑ for every live memory from the index.
 2. **Fade:** for each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
@@ -868,3 +868,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Silt holds no vectors in RAM of its own |
 | 101 | float16 was the default embedding encoding; int8 was never measured | Measured: same recall on LongMemEval-S, half the bytes recall reads and stores. New stores default to int8; existing stores keep their encoding |
 | 102 | Every sleep and close rewrote every changed cluster's index and vectors file and the whole locator: bytes written grew with the store, not with the new data (19-22x write amplification after 30 simulated days, rising) | Caches are rewritten only once the new data reaches a share of the cluster (0.25), or after a compaction; centroids are saved with their index |
+| 103 | Each cluster's fades, and each merge, were a transaction of their own, so a sleep's syncs grew with the cluster count; every sync writes filesystem metadata too | One transaction for all of a sleep's fades and one for all its merges: 138 syncs fell to 77 at 60 simulated days, and a sleep without a cache rewrite wrote 0.60 MB instead of 1.41 MB |
