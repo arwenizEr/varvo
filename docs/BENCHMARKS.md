@@ -222,6 +222,26 @@ Same 470 LongMemEval-S questions (those with answer sessions), bge-small-en-v1.5
 
 The differences in recall are within noise for 470 questions; int8 halves what recall reads, which is what bounds a cold recall.
 
+**Spill pointers** (SPEC #114, 2026-11-24, 221k sentences, bge-small-en-v1.5, rotated int8, 500 queries, recall@10 against exact search). Measured first in numpy on k-means clusters, counting vectors scanned per query as the cost:
+
+| How each vector is assigned | Spilled | ~14k vectors scanned | ~18k scanned |
+| --- | --- | --- | --- |
+| Home cluster only | 0% | 88.2% | 91.1% |
+| Silt before: pointer if a 2nd centroid is within 0.01 | 34% | 83.2% (12 clusters) | 90.8% (24) |
+| Every vector, 2nd-nearest cluster | 100% | 88.7% | 91.5% |
+| **Every vector, SOAR's rule** | 100% | **90.7%** (12) | **93.2%** (16) |
+
+SOAR's weight from 0.5 to 4 measured alike. Spilling only near boundaries lands on the same recall-per-vector curve, at lower points. Then end to end in Silt, with its own split-built clusters:
+
+| Clusters read | Before (margin rule) | **Spill pointers** |
+| --- | --- | --- |
+| 8 | 77.8%, 1.80 ms | **85.6%**, 2.82 ms |
+| 12 | 83.1%, 2.77 ms | **90.7%**, 3.44 ms |
+| 16 | 86.6%, 3.06 ms | **93.0%**, 4.84 ms |
+| 24 | 90.4%, 4.53 ms | **95.5%**, 6.48 ms |
+
+New stores read 16 clusters: more found than 24 before, in about the same time. That needs half again the vectors-file bytes (125 → 187 MB) and 37% more segment bytes (200 → 274 MB): every memory now has a pointer record, which carries its embedding. (Times here were inflated by a long GPU job running on the same machine; they will be measured again once it is quiet.)
+
 **Rotated int8** (SPEC #113, 2026-11-24). Full scan of the 221k sentences, top 10 against the exact float32 top 10, for each way to store a vector in about a byte per dimension:
 
 | Encoding | Agreement with exact | Bytes per vector (384 dims) |

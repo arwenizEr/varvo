@@ -1526,10 +1526,16 @@ impl Inner {
                         let mut near: Vec<(u32, f32)> = cents.iter().map(|(n, cen)| (*n, crate::memory::cosine(&x, cen))).collect();
                         near.sort_by(|a, b| b.1.total_cmp(&a.1));
                         let best = near.iter().find(|n| n.0 == g.no).map_or(near[0].1, |n| n.1.max(near[0].1));
-                        if let Some(&(second, s2)) = near.iter().find(|n| n.0 != g.no) {
-                            if s2 >= best - margin {
-                                want.insert((*id, second), (g.no, v.embedding));
+                        let second = match self.manifest.clusters.spill_weight {
+                            Some(w) => {
+                                let cand = |no: u32| cents.iter().find(|(n, _)| *n == no).map(|(_, c)| &c[..]);
+                                let others = near.iter().filter(|n| n.0 != g.no).take(crate::memory::SPILL_CANDIDATES).filter_map(|n| cand(n.0).map(|c| (n.0, c)));
+                                cand(g.no).and_then(|h| crate::memory::spill_pick(&x, h, others, w as f32))
                             }
+                            None => near.iter().find(|n| n.0 != g.no).filter(|n| n.1 >= best - margin).map(|n| n.0),
+                        };
+                        if let Some(second) = second {
+                            want.insert((*id, second), (g.no, v.embedding));
                         }
                     }
                     _ => {}
