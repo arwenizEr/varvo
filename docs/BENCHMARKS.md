@@ -488,6 +488,15 @@ A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
 
 Over the day, Silt's heap at rest went from 51.4 MB to 6.9 MB at 100k memories, with the same results. What is left is mostly the locator's per-memory map. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
 
+**One cache file per cluster** (SPEC #117, 2026-11-25, macOS, same 100k store, machine busy with an embedding run). A recall read three cache files in each of its 16 clusters; opening and closing those 48 files alone took 0.59 ms. They are now sections of one `cache.silt`, opened once:
+
+| Recall, 3,000 cues, after warm-up | Three files (`main`) | One file |
+| --- | --- | --- |
+| Median, three rounds alternating | 4.07, 4.20, 4.30 ms | **3.79, 3.86, 4.07 ms** |
+| 90th percentile | 5.26, 5.34, 5.63 ms | **4.86, 5.02, 5.32 ms** |
+
+About 0.3 ms (7%) per recall. The results are the same: 3,000 hits, ids and scores, compared with `main` on the same store rebuilt from its segments. A store with the older files rebuilds its index from the segments at open and writes `cache.silt` at its next close.
+
 **Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
 
 | Store | Resting RAM, before → after | Peak over 200 recalls | Recall |

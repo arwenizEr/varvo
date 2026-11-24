@@ -246,13 +246,16 @@ impl Loaded {
     /// Candidates from the cluster's vectors file (SPEC "Vectors"), plus the entries it does not
     /// hold, read from their segments. False if the file can't be used: then the caller reads the
     /// segments whole.
-    fn read_vectors(&mut self, c: &crate::store::Shared, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<bool> {
-        let (path, segs): (std::path::PathBuf, Vec<(u32, std::path::PathBuf)>) = {
+    fn read_vectors(&mut self, c: &crate::store::Shared, cache: Option<&crate::store::ClusterCache>, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<bool> {
+        let segs: Vec<(u32, std::path::PathBuf)> = {
             let g = c.read().unwrap();
-            (g.vectors_path(), g.segments().iter().map(|&n| (n, g.seg_path(n))).collect())
+            g.segments().iter().map(|&n| (n, g.seg_path(n))).collect()
         };
-        let Ok(b) = fs::read(path) else { return Ok(false) };
-        let Ok(v) = VectorsView::new(&b, ctx.store_id) else { return Ok(false) };
+        let Some(Ok(b)) = cache.map(|c| c.section(c.h.vectors)) else { return Ok(false) };
+        let Ok(v) = VectorsView::new(&b, ctx.store_id) else {
+            c.read().unwrap().terms_failed.store(true, std::sync::atomic::Ordering::Relaxed); // rewritten at the next save
+            return Ok(false);
+        };
         if v.cluster_no != self.no || v.spec != ctx.embed {
             return Ok(false);
         }
@@ -503,13 +506,14 @@ impl Store {
         let load = |c: &crate::store::Shared| -> Result<Loaded> {
             let mut attempt = 0;
             let mut l = loop {
-                let (mut l, paths, few) = {
+                let (mut l, paths, few, cache) = {
                     let g = c.read().unwrap();
-                    // the index file through the page cache, with what changed since (SPEC "Index")
-                    let all = g.entries.all()?;
+                    // one open of the cluster's cache.silt for every section (SPEC "Cluster cache")
+                    let cache = g.open_cache(ctx);
+                    let all = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
                     let mut entries = IdMap::with_capacity_and_hasher(all.len(), Default::default());
                     entries.extend(all.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let (lists, pre) = g.cue_terms(sorted, &all, ctx)?;
+                    let (lists, pre) = g.cue_terms(sorted, &all, cache.as_ref(), ctx)?;
                     let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(lists).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
@@ -517,11 +521,11 @@ impl Store {
                     // common here but rare elsewhere costs one read per record, still correct
                     // texts the terms file's counts don't stand in for
                     let reads = terms.values().filter(|l| l.len() * 2 <= g.live as usize).map(|l| l.iter().filter(|id| !pre.contains_key(*id)).count()).sum::<usize>();
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS, cache)
                 };
                 // the vectors file, read through the OS page cache (SPEC "Vectors")
                 if few {
-                    if l.read_vectors(c, q, qn, ctx)? {
+                    if l.read_vectors(c, cache.as_ref(), q, qn, ctx)? {
                         l.cluster = Some(c.clone());
                         l.prefetch(sorted, ctx)?;
                         return Ok(scored(l));

@@ -182,7 +182,7 @@ fn old_similar_gists_of_the_same_trust_merge_and_recall_returns_the_merged_memor
     drop(s);
 
     fs::remove_file(root.join("centroids.silt")).unwrap();
-    fs::remove_file(root.join("clusters/c00000001/index.silt")).unwrap();
+    fs::remove_file(root.join("clusters/c00000001/cache.silt")).unwrap();
     let s = Store::open(&root).unwrap();
     assert_eq!(current(&s, merged_id).body.text.unwrap(), text, "rebuilt from segments alone");
     assert_eq!(current(&s, members[2]).body.links.unwrap(), vec![merged_id]);

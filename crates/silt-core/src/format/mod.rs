@@ -37,6 +37,7 @@ pub mod file_type {
     pub const VECTORS: u8 = 10;
     pub const TERMS: u8 = 11;
     pub const WORDS: u8 = 12;
+    pub const CACHE: u8 = 13;
 }
 
 /// A UUIDv7 in RFC 9562 byte order, so byte order is time order.
@@ -146,7 +147,7 @@ impl CommonHeader {
         if b[14..16] != [0; 2] || b[36..40] != [0; 4] {
             return invalid("reserved bytes not zero");
         }
-        if !(file_type::SEGMENT..=file_type::WORDS).contains(&b[12]) {
+        if !(file_type::SEGMENT..=file_type::CACHE).contains(&b[12]) {
             return invalid("file_type");
         }
         // No file type defines flags in v0.1, so every bit is unknown.

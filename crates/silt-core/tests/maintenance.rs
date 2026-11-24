@@ -102,7 +102,7 @@ fn compaction_keeps_texts_access_counts_notes_and_deletions() {
     }
     drop(s);
     fs::remove_file(root.join("centroids.silt")).unwrap();
-    fs::remove_file(root.join("clusters/c00000001/index.silt")).unwrap();
+    fs::remove_file(root.join("clusters/c00000001/cache.silt")).unwrap();
     let s = Store::open(&root).unwrap();
     assert_eq!(state(&s, &ids), before, "rebuilt from segments alone");
     drop(s);
@@ -290,7 +290,7 @@ fn a_big_open_segment_is_compacted_too() {
     let size: u64 = s.clusters()[0].segments.iter().map(|seg| fs::metadata(root.join(format!("clusters/c00000001/s{seg:08x}.silt"))).unwrap().len()).sum();
     assert!(size < 20 * 30 * 48 / 2, "the access records are gone: {size} bytes left");
     drop(s);
-    fs::remove_file(root.join("clusters/c00000001/index.silt")).unwrap();
+    fs::remove_file(root.join("clusters/c00000001/cache.silt")).unwrap();
     let s = Store::open(&root).unwrap();
     assert_eq!(state(&s, &ids), before, "rebuilt from segments alone");
     drop(s);

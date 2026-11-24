@@ -82,7 +82,7 @@ fn a_crowded_cluster_splits_and_everything_moves_along() {
     drop(s);
     fs::remove_file(root.join("centroids.silt")).unwrap();
     for c in fs::read_dir(root.join("clusters")).unwrap() {
-        fs::remove_file(c.unwrap().path().join("index.silt")).unwrap();
+        fs::remove_file(c.unwrap().path().join("cache.silt")).unwrap();
     }
     let s = Store::open(&root).unwrap();
     assert_eq!(state(&s, &ids), before, "rebuilt from segments alone");

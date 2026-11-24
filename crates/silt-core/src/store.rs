@@ -53,6 +53,21 @@ pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, b
     Ok(None)
 }
 
+/// An open `cache.silt` and its header: one open per cluster for every section a reader needs.
+pub(crate) struct ClusterCache {
+    pub(crate) file: File,
+    pub(crate) h: CacheHeader,
+}
+
+impl ClusterCache {
+    /// One section's bytes.
+    pub(crate) fn section(&self, (at, len): (u64, u64)) -> std::io::Result<Vec<u8>> {
+        let mut b = vec![0u8; len as usize];
+        self.file.read_exact_at(&mut b, at)?;
+        Ok(b)
+    }
+}
+
 /// BM25's counts for a memory: its token count and each cue term's occurrences.
 pub(crate) type Counts = IdMap<(usize, Vec<u32>)>;
 
@@ -183,7 +198,7 @@ pub struct Cluster {
     caches_stale: bool,
     /// A reader found the terms file unreadable: write it again at the next chance, or every
     /// recall keeps reading the current versions instead.
-    terms_failed: AtomicBool,
+    pub(crate) terms_failed: AtomicBool,
 }
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
@@ -252,7 +267,7 @@ impl Cluster {
     fn info(&self, ctx: &Ctx) -> Result<ClusterInfo, Error> {
         let mut index = self.index.clone();
         index.entries = self.entries.all()?;
-        let file = self.saved.is_some().then(|| fs::read(self.terms_path()).ok().and_then(|b| TermsFile::decode(&b, ctx.store_id).ok()));
+        let file = self.saved.is_some().then(|| self.open_cache(ctx).and_then(|c| c.section(c.h.terms).ok()).and_then(|b| TermsFile::decode(&b, ctx.store_id).ok()));
         match file {
             None => {}
             Some(Some(all)) => {
@@ -277,9 +292,20 @@ impl Cluster {
         Ok(ClusterInfo { no: self.no, index, centroid: self.centroid.clone(), live: self.live, segments: self.segments.clone() })
     }
 
-    pub(crate) fn terms_path(&self) -> PathBuf {
-        self.dir.join("terms.silt")
+    pub(crate) fn cache_path(&self) -> PathBuf {
+        self.dir.join("cache.silt")
     }
+
+    /// The cluster's `cache.silt`, opened once for a reader to take every section from; `None`
+    /// if there is none or its header fails its checks.
+    pub(crate) fn open_cache(&self, ctx: &Ctx) -> Option<ClusterCache> {
+        let file = File::open(self.cache_path()).ok()?;
+        let mut h = [0u8; CACHE_HEADER_LEN];
+        file.read_exact_at(&mut h, 0).ok()?;
+        let h = CacheHeader::decode(&h, ctx.store_id).ok().filter(|h| h.cluster_no == self.no)?;
+        Some(ClusterCache { file, h })
+    }
+
 
 
     /// Each cue term's memories here, sorted: the terms file's entries still current plus the
@@ -287,11 +313,11 @@ impl Cluster {
     /// Also, for the memories the file lists, BM25's counts: token count and each cue term's
     /// occurrences, so their texts need not be read.
     /// `entries` is this cluster's, as `Entries::all` gives them, read once by the caller.
-    pub(crate) fn cue_terms(&self, cue: &[String], entries: &IdTable<IndexEntry>, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
+    pub(crate) fn cue_terms(&self, cue: &[String], entries: &IdTable<IndexEntry>, cache: Option<&ClusterCache>, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
         if self.saved.is_none() {
             return Ok((cue.iter().map(|t| self.index.terms.get(t).cloned().unwrap_or_default()).collect(), Counts::default()));
         }
-        let Ok((lists, counts)) = self.file_terms(cue, entries, ctx) else {
+        let Ok((lists, counts)) = cache.ok_or(Error::NotFound).and_then(|c| self.file_terms(cue, entries, c, ctx)) else {
             self.terms_failed.store(true, Ordering::Relaxed);
             let mut out = vec![Vec::new(); cue.len()];
             for (id, e) in entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
@@ -318,11 +344,12 @@ impl Cluster {
     }
 
     /// The cue terms' lists in the terms file, one block and one list read per term.
-    fn file_terms(&self, cue: &[String], index: &IdTable<IndexEntry>, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
-        let f = File::open(self.terms_path())?;
+    fn file_terms(&self, cue: &[String], index: &IdTable<IndexEntry>, cache: &ClusterCache, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
+        // offsets in the terms section are from its start (SPEC "Terms")
+        let base = cache.h.terms.0;
         let read = |at: u64, len: usize| -> Result<Vec<u8>, Error> {
             let mut b = vec![0u8; len];
-            f.read_exact_at(&mut b, at)?;
+            cache.file.read_exact_at(&mut b, base + at)?;
             Ok(b)
         };
         let h = TermsHeader::decode(&read(0, TERMS_HEADER_LEN)?, ctx.store_id)?;
@@ -369,9 +396,6 @@ impl Cluster {
         (after, total)
     }
 
-    pub(crate) fn vectors_path(&self) -> PathBuf {
-        self.dir.join("vectors.silt")
-    }
 
     /// The vectors and terms files for the current index, from the records, each segment read
     /// once (SPEC "Vectors", "Terms").
@@ -432,15 +456,15 @@ impl Cluster {
         }
         c.segments.sort_unstable();
         let loaded = centroid.and_then(|cen| {
-            let b = fs::read(c.dir.join("index.silt")).ok()?;
-            let idx = IndexFile::decode(&b, ctx.store_id).ok()?;
+            // the three sections, written together (SPEC "Cluster cache"); older separate files count as none
+            let b = read_once(&c.cache_path()).ok()?;
+            let h = CacheHeader::decode(&b, ctx.store_id).ok().filter(|h| h.cluster_no == no && h.len() == b.len() as u64)?;
+            let part = |(at, len): (u64, u64)| &b[at as usize..(at + len) as usize];
+            let idx = IndexFile::decode(part(h.index), ctx.store_id).ok()?;
             let (seg, _) = idx.covered_through;
             // an entry in a retired segment means a compaction finished after this index was written
             let current = idx.entries.values().all(|e| c.segments.contains(&e.segment_no));
-            // the terms file is written first, so it is never older than its index (SPEC "Terms")
-            let mut h = [0u8; TERMS_HEADER_LEN];
-            let terms = File::open(c.terms_path()).and_then(|f| f.read_exact_at(&mut h, 0)).ok().and_then(|_| TermsHeader::decode(&h, ctx.store_id).ok());
-            let terms = terms.is_some_and(|t| t.cluster_no == no && t.covered >= idx.covered_through);
+            let terms = TermsHeader::decode(part(h.terms), ctx.store_id).ok().is_some_and(|t| t.cluster_no == no && t.covered == idx.covered_through);
             (idx.cluster_no == no && current && terms && (seg == 0 || c.segments.contains(&seg))).then_some((idx, cen))
         });
         let mut from = (0, 0);
@@ -450,7 +474,7 @@ impl Cluster {
             // checked whole above; from here on its entries are read from the file, not held
             let mut idx = idx;
             idx.entries = IdTable::new();
-            c.entries = crate::entries::Entries::on_file(c.dir.join("index.silt"), ctx.store_id);
+            c.entries = crate::entries::Entries::on_file(c.cache_path(), ctx.store_id);
             (c.index, c.live, c.centroid, c.index_dirty) = (idx, live, cen, false);
         }
         let last = c.segments.last().copied();
@@ -1625,21 +1649,24 @@ impl Inner {
             let mut c = c.write().unwrap();
             let rewrite = match c.saved {
                 None => true,
-                Some((cov, ..)) => c.caches_stale || c.terms_failed.swap(false, Ordering::Relaxed) || !c.vectors_path().exists() || !c.terms_path().exists() || {
+                Some((cov, ..)) => c.caches_stale || c.terms_failed.swap(false, Ordering::Relaxed) || !c.cache_path().exists() || {
                     let (after, total) = c.bytes_after(cov);
                     after as f64 >= share * total as f64
                 },
             };
             if rewrite {
                 let (vectors, terms) = c.cache_files(&self.ctx)?;
-                // terms before the index, so a terms file is never older than its index
-                atomic_replace(&self.ctx.tmp, &c.terms_path(), &terms.encode(self.ctx.store_id))?;
-                atomic_replace(&self.ctx.tmp, &c.vectors_path(), &vectors.encode(self.ctx.store_id))?;
                 let all = c.entries.all()?;
-                let file = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
-                atomic_replace(&self.ctx.tmp, &c.dir.join("index.silt"), &file.encode(self.ctx.store_id))?;
-                let path = c.dir.join("index.silt");
-                c.entries.saved(path, self.ctx.store_id); // RAM keeps none of them now
+                let index = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
+                let id = self.ctx.store_id;
+                // the three sections in one atomic replace (SPEC "Cluster cache")
+                let joined = CacheHeader::join(c.no, &index.encode(id), &vectors.encode(id), &terms.encode(id), id);
+                atomic_replace(&self.ctx.tmp, &c.cache_path(), &joined)?;
+                for old in ["index.silt", "vectors.silt", "terms.silt"] {
+                    let _ = fs::remove_file(c.dir.join(old)); // a store from before cache.silt
+                }
+                let path = c.cache_path();
+                c.entries.saved(path, id); // RAM keeps none of them now
                 c.index.terms.clear(); // in the terms file now
                 (c.saved, c.caches_stale, c.index_dirty) = (Some((c.index.covered_through, c.live, c.centroid.clone())), false, false);
                 any = true;

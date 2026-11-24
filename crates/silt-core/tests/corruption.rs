@@ -91,11 +91,14 @@ fn decode(name: &str, b: &[u8], store_id: Id) {
     let spec = EmbedSpec { dims: D as u16, encoding: ENC_I8 };
     match name {
         n if n.starts_with('s') && n.ends_with(".silt") && n.len() == 14 => drop(scan_segment(b, spec, 1 << 20)),
-        "index.silt" => drop(IndexFile::decode(b, store_id)),
-        "terms.silt" => drop(TermsFile::decode(b, store_id)),
-        "vectors.silt" => {
-            drop(VectorsFile::decode(b, store_id));
-            drop(VectorsView::new(b, store_id));
+        "cache.silt" => {
+            // the header, then each section it points at, whatever the lengths claim
+            let Ok(h) = CacheHeader::decode(b, store_id) else { return };
+            let part = |(at, len): (u64, u64)| b.get(at as usize..(at as usize).saturating_add(len as usize)).unwrap_or(&[]);
+            drop(IndexFile::decode(part(h.index), store_id));
+            drop(TermsFile::decode(part(h.terms), store_id));
+            drop(VectorsFile::decode(part(h.vectors), store_id));
+            drop(VectorsView::new(part(h.vectors), store_id));
         }
         "centroids.silt" => drop(CentroidsFile::decode(b, store_id)),
         "locator.silt" => drop(LocatorFile::decode(b, store_id)),
@@ -158,9 +161,9 @@ fn damaged_cache_files_change_no_result() {
     let want = recall_all(&Store::open(&reference).unwrap());
     let caches: Vec<PathBuf> = files(&root)
         .into_iter()
-        .filter(|p| ["index.silt", "terms.silt", "vectors.silt", "centroids.silt", "locator.silt", "words.silt", "focus.silt", "clock.silt"].contains(&p.file_name().unwrap().to_str().unwrap()))
+        .filter(|p| ["cache.silt", "centroids.silt", "locator.silt", "words.silt", "focus.silt", "clock.silt"].contains(&p.file_name().unwrap().to_str().unwrap()))
         .collect();
-    assert!(caches.len() > 10);
+    assert!(caches.iter().filter(|p| p.ends_with("cache.silt")).count() >= 3);
     let mut r = Rng(0x2545_F491_4F6C_DD1D);
     let work = scratch("caches-work");
     for round in 0..40 {
