@@ -290,6 +290,16 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 - Haiku is a small reader: published results with GPT-4o or larger models answering are higher for every system. Compare the two columns, not these numbers with other papers.
 - Cost: $0.65 for both systems (5.3M input tokens each, at batch prices).
 
+**Against the whole history in the prompt**: `bench/run.py longmemeval full 150 20`, 150 of the 500 questions spread evenly across the types; Silt and vector search scored on the same 150 from their saved answers.
+
+| 150 questions | Accuracy | Input tokens | Cost |
+| --- | --- | --- | --- |
+| Full context (about 167K tokens each) | **75.3%** | 25.1M | $6.36 |
+| Silt, 20 rounds | 72.7% | about 1.6M | about $0.10 |
+| Plain vector search, 20 rounds | 70.7% | about 1.6M | about $0.10 |
+
+Silt keeps 96% of the full-context accuracy while reading about a sixteenth of the tokens, at about 1/60 of the cost.
+
 ## LoCoMo answer accuracy (2026-11-24)
 
 `bench/.venv/bin/python bench/run.py locomo_qa silt,rag,full 600 20`. 600 of LoCoMo's 1,540 questions (categories 1–4), sampled evenly across the categories. Each turn is one dated memory. The reader, judge and batch setup are the same as for LongMemEval-S. Temporal questions use LongMemEval's temporal judge prompt; the rest use its default prompt.

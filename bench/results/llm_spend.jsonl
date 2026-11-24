@@ -6,3 +6,11 @@
 {"label": "silt-judge-500", "batch": "msgbatch_012muMBP2rpwnmdDfpYJFZkF", "requests": 500, "input_tokens": 168439, "output_tokens": 12995, "cost": 0.01167}
 {"label": "rag-answer-500", "batch": "msgbatch_01PzxAQpMy3enFHz7o4RzMoJ", "requests": 500, "input_tokens": 5288273, "output_tokens": 186927, "cost": 0.31115}
 {"label": "rag-judge-500", "batch": "msgbatch_018haYYh3mj9QzELg27LpRC7", "requests": 500, "input_tokens": 168873, "output_tokens": 14072, "cost": 0.01196}
+{"label": "locomo-silt-answer-600", "batch": "msgbatch_012ozhzcw6NPiC1mbqbCbJW8", "requests": 600, "input_tokens": 866169, "output_tokens": 233999, "cost": 0.10181}
+{"label": "locomo-silt-judge-600", "batch": "msgbatch_01AQ5TztsgmUa3XGv1ni6rkN", "requests": 600, "input_tokens": 216734, "output_tokens": 8688, "cost": 0.01301}
+{"label": "locomo-rag-answer-600", "batch": "msgbatch_01T8BB1rJSqabgU1LFCNYkTa", "requests": 600, "input_tokens": 838926, "output_tokens": 234436, "cost": 0.10056}
+{"label": "locomo-rag-judge-600", "batch": "msgbatch_01SxPy8S6rea2S48MgP7jRV6", "requests": 600, "input_tokens": 217486, "output_tokens": 8549, "cost": 0.01301}
+{"label": "locomo-full-answer-600", "batch": "msgbatch_01PYdjJdorsTdpyrNhnp1aXw", "requests": 600, "input_tokens": 16923360, "output_tokens": 238452, "cost": 0.90578}
+{"label": "locomo-full-judge-600", "batch": "msgbatch_01Egk6AF4dh3pWjpQhF44E9T", "requests": 600, "input_tokens": 212032, "output_tokens": 10655, "cost": 0.01327}
+{"label": "lme-full-answer-150", "batch": "msgbatch_01E2tuUrNjtZYzzcbeMZL2ME", "requests": 150, "input_tokens": 25131054, "output_tokens": 64702, "cost": 6.36364}
+{"label": "lme-full-judge-150", "batch": "msgbatch_01NQqtoCGqJmypTy2xNxpvdD", "requests": 150, "input_tokens": 52948, "output_tokens": 4914, "cost": 0.00388}
