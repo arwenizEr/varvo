@@ -109,7 +109,7 @@ impl Inner {
         let mut groups: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
         for (no, c) in self.clusters.read().unwrap().iter() {
             let g = c.read().unwrap();
-            for id in gone.iter().filter(|id| g.index.entries.get(*id).is_some_and(|e| e.pointer && !e.deleted)) {
+            for id in gone.iter().filter(|id| g.index.entries.get(id).is_some_and(|e| e.pointer && !e.deleted)) {
                 groups.entry(*no).or_default().push(tombstone(*id, agent));
             }
         }
