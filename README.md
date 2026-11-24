@@ -1,93 +1,137 @@
 # Silt
 
-**Disk-native memory for AI agents.** One store on an ordinary filesystem takes the place of the vector database, cache, summarizer and state store an agent usually needs. It runs as a library inside the agent's process, with no server.
-
-Four ideas make it different:
-
-1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads those folders sequentially.
-2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, and the full version goes to the archive.
-3. **Recall rewrites only on surprise.** New information that contradicts a memory writes a new version only if its source is at least as trusted. Otherwise it is kept as a note.
-4. **The OS page cache is working memory.** Hot folders stay in RAM through the operating system, steered with hints.
+**Disk-native memory for AI agents.** One folder on an ordinary filesystem takes the place of the vector database, cache, summarizer and state store an agent usually needs. Silt is a library that runs inside the agent's process: no server, no daemon, and no RAM of its own for vectors.
 
 > **Status: early development.** The on-disk format is a draft (v0.1) and will change. Not ready for production use.
 
-## What works today
+## How it works
 
-| Area | State |
-| --- | --- |
-| Format: checksummed records, segments, torn-write recovery | Done |
-| Files, clusters, index rebuild, crash recovery on open | Done |
-| Write and recall: k-means placement, parallel reads, BM25 + meaning fusion | Done |
-| Shard writers, group commit, agent clock | Done |
-| Journal, archive, rewrite on surprise, trust rules | Done |
-| Sleep: strength, fading, merging old gists, cache expiry, compaction, pointer repair, cluster split and merge | Done |
-| Sleep at scale: growing a store by splitting alone (within 0.5 recall points of k-means) | Done |
-| Disk per memory over a simulated year: 2.7 KB with decay on, 2.3 KB with it off | Done |
-| Locator: recall detail, cache lookup, session replay, exact words in recall; focus | Done |
-| Several programs on one store: one owner, guests queue writes, takeover when the owner dies | Done |
-| Delete: hidden at once, removed from every file at the next sleep | Done |
-| Embedding model change: re-embed beside the old clusters, switch in one step | Done |
+1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads them, so no separate vector index is kept in memory.
+2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, then merged with similar ones. Every replaced version goes to a compressed archive, so nothing is lost silently.
+3. **Recall rewrites only on surprise.** New information that contradicts a memory replaces it only if its source is at least as trusted (user > agent > tool > web). Otherwise it is kept as a note.
+4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.silt` file. Recall reads those, the operating system decides what stays in RAM, and maintenance reads bypass the cache so they don't push the hot files out.
 
-How to use it: the [user guide](docs/guide/README.md).
+## Results
 
-## Numbers so far
+All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-Apple M1, APFS, macOS. Details and method in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+**Answer accuracy.** Claude Haiku 5.5 answers from what was recalled and judges the answers with LongMemEval's own prompts. Embeddings are bge-small-en-v1.5.
+
+| Benchmark | Silt | Plain vector search | Whole history in the prompt |
+| --- | --- | --- | --- |
+| LongMemEval-S, 500 questions | **72.4%** | 69.0% | — |
+| LongMemEval-S, 150 of them | 72.7% | 70.7% | 75.3%, reading 16× the tokens |
+| LoCoMo, 600 questions, 100 turns recalled | **60.7%** | 58.0% | 67.8% |
+
+A small model answers here, so compare the columns with each other, not with published scores.
+
+**Speed and resources**
 
 | Measure | Result |
 | --- | --- |
-| Recall@10 against exact search, 221k real sentences (bge-small-en-v1.5), 24 of 432 folders | 91% |
-| Recall time at 24 folders, warm / cold page cache | 10–12 ms / 29 ms |
-| LoCoMo: answer turns found in the top 10, fused / BM25 only / meaning only | 62% / 52% / 59% |
-| Durable writes: waiting on each / grouped every 100 ms | 294 / about 97,000 per second |
-| kill -9 tests on APFS and ext4 | No acknowledged write lost, no transaction half applied |
+| Recall, 24 clusters of 20,000 memories, warm page cache | 4.1 ms |
+| Recall, page cache emptied first (Linux VM, real-length texts) | 12.5 ms |
+| Recall@10 against exact search, 221k real sentences, 24 of 432 clusters (float16) | 91% |
+| Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
+| Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
+| Silt's own RAM, 100,000 memories at rest | 124 MB |
+| kill -9 tests on APFS and ext4 | No acknowledged write lost, no change half applied |
 
-## Build and test
+## What works today
 
-Recent stable Rust. It is developed on 1.100; 1.89 is the oldest that can work (it uses `File::try_lock`), but it has not been tested there.
+- **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 or float16 embeddings.
+- **Write and recall:** placement by meaning, recall that fuses meaning and exact words (BM25), parallel per-cluster reads, a group-committed write path.
+- **Lookups:** by id, an older version from the archive, a cached tool result by its exact call, a session replayed in order, and a working-memory list (focus).
+- **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
+- **Several programs on one store:** one owner writes, guests queue their writes, and a guest takes over if the owner dies.
+- **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
+- **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
 
-```bash
-cargo build --release
-cargo test                                      # unit, format and store tests
-cargo test --release --test crash -- --ignored  # kill -9 crash tests (about 30 s)
-```
+**Not built yet:** a store-wide commit log (fewer disk syncs), prefetch hints, encryption at rest, Windows. Still to benchmark: LongMemEval-M, MemoryAgentBench, MemCut, MemPoison.
 
-On Linux the same commands work. From a Mac, the tests can run on Linux through Docker; see the commands in [`CLAUDE.md`](CLAUDE.md).
+## Quick start (Rust)
 
-The Python binding (`crates/silt-py`, module `silt_memory`) is used for the benchmarks. Its setup is in [`bench/README.md`](bench/README.md); every command is in [`docs/guide/cli.md`](docs/guide/cli.md).
-
-## Use from Rust
+Add `silt-core` as a path dependency, then:
 
 ```rust
 use silt_core::{Manifest, NewMemory, RecallOpts, Store};
 
-let store = Store::create(path, &Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0))?;
-let memory = NewMemory {
-    text: "The user prefers tea".into(),
-    embedding,                                   // from your embedding model
-    trust: 3,                                    // the user's own words
-    provenance: r#"{"origin":"chat"}"#.into(),
-    ..Default::default()
-};
-let (id, durable) = store.write(&memory)?;
-durable.wait()?;                                 // returns after the group commit
+fn main() -> Result<(), silt_core::Error> {
+    let dir = std::env::temp_dir().join("silt-quickstart");
+    let _ = std::fs::remove_dir_all(&dir);
 
-let hits = store.recall("what does the user drink?", &cue_embedding, RecallOpts { k: 10, probe: None, meaning_weight: None })?;
+    // A store is a folder. The manifest records which embedding model places the memories.
+    let manifest = Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0);
+    let store = Store::create(&dir, &manifest)?;
+
+    // Embeddings come from your model; here a stand-in vector.
+    let embedding = vec![0.1f32; 384];
+    let memory = NewMemory {
+        text: "The user prefers tea".into(),
+        embedding: embedding.clone(),
+        trust: 3,                                   // the user's own words
+        provenance: r#"{"origin":"chat"}"#.into(), // where it came from (required)
+        ..Default::default()
+    };
+    let (id, durable) = store.write(&memory)?;
+    durable.wait()?;                                // returns once it is safely on disk
+
+    let hits = store.recall("what does the user drink?", &embedding, RecallOpts { k: 5, probe: None, meaning_weight: None })?;
+    assert_eq!(hits[0].memory_id, id);
+    println!("{} (trust {})", hits[0].text, hits[0].trust);
+
+    store.close()?;
+    Ok(())
+}
 ```
 
-Embeddings and summaries come from models you choose; Silt records which one placed each memory.
+## Quick start (Python)
 
-## Layout
+The `silt_memory` module is built from `crates/silt-py` (setup: [`bench/README.md`](bench/README.md)).
 
-| Path | What it holds |
+```python
+import silt_memory, tempfile
+
+store = silt_memory.Store.create(tempfile.mkdtemp() + "/store", "bge-small-en-v1.5", 4)
+store.write("The user prefers tea", [1.0, 0.0, 0.0, 0.0], provenance='{"origin": "chat"}')
+store.flush()                                       # waits until every write is on disk
+memory_id, text, score, similarity, trust = store.recall("what does the user drink?", [1.0, 0.1, 0.0, 0.0], k=1)[0]
+print(text, trust)                                  # The user prefers tea 3
+store.close()
+```
+
+Silt doesn't make embeddings or summaries itself: they come from models you choose, and the store records which embedding model placed each memory.
+
+## Build and test
+
+Recent stable Rust (developed on 1.100).
+
+```bash
+cargo build --release
+cargo test                                      # unit, format and store tests
+cargo test --release --test crash -- --ignored  # kill -9 crash tests
+```
+
+On Linux the same commands work. To run them on Linux from a Mac, use Docker (start Colima first). The test files go on an ext4 volume:
+
+```bash
+docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
+  -e CARGO_TARGET_DIR=/target -e TMPDIR=/work -w /src rust:1 \
+  sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
+```
+
+Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
+
+## Documentation
+
+| Where | What |
 | --- | --- |
-| `crates/silt-core` | The format and the store |
-| `crates/silt-py` | Python binding, for benchmarks |
-| `bench/` | Benchmark scripts and results |
-| `docs/SPEC.md` | The format specification: byte layouts, operations, trust rules. The source of truth |
-| `docs/ARCHITECTURE.md` | How the implementation is put together |
-| `docs/guide/` | The user guide: quickstart, concepts, API, command line, settings |
-| `docs/BENCHMARKS.md` | Measured results |
+| [`docs/guide/`](docs/guide/README.md) | The user guide: quickstart, concepts, API, commands, settings |
+| [`docs/SPEC.md`](docs/SPEC.md) | The format specification: byte layouts, operations, trust rules. The source of truth |
+| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the implementation is put together |
+| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Every measurement, with its method |
+
+Code lives in `crates/silt-core` (the format and the store), `crates/silt-py` (the Python binding) and `bench/` (benchmark scripts and results).
 
 ## License
 
