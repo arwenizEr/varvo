@@ -329,6 +329,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `SegmentHeader::{encode, decode}`, `SealFooter::{encode, decode}` | A segment's header and seal footer |
 | `scan_segment(bytes, spec, max) -> Scan` | Every valid record in a segment file, with the torn-write rule |
 | `IndexFile::{encode, decode}`, `IndexEntry` | A cluster's index cache |
+| `VectorsFile::{encode, decode}`, `VectorRow`, `VectorsView` | A cluster's vectors file: live embeddings and norms side by side, read by recall |
+| `Embedding::decode_f32` | Encoded embedding bytes straight into a float32 buffer |
 | `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: where each memory, term, cache key and session lives |
 | `encode_focus`, `decode_focus`, `FocusEntry` | The focus file |
 | `CentroidsFile::{encode, decode}`, `CentroidEntry` | The centroids cache |

@@ -1,6 +1,6 @@
 //! Cache files rebuilt from segments: the cluster index (file_type 2) and centroids (file_type 3).
 
-use super::{crc, file_type, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, CommonHeader, EmbedSpec, Embedding, FormatError, Id, Result};
+use super::{align8, crc, file_type, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, CommonHeader, EmbedSpec, Embedding, FormatError, Id, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const INDEX_ENTRY_LEN: usize = 80;
@@ -410,4 +410,126 @@ pub fn decode_focus(b: &[u8], store_id: Id) -> Result<Vec<FocusEntry>> {
         return invalid("trailing bytes");
     }
     Ok(entries)
+}
+
+/// One row of a vectors file: whose embedding, from which record, and its bytes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorRow {
+    pub memory_id: Id,
+    pub segment_no: u32,
+    pub offset: u64,
+    /// Zero when the memory's home is this cluster.
+    pub home: u32,
+    /// Of the decoded float32 values, at least 1e-12.
+    pub norm: f32,
+    /// In the store's encoding.
+    pub embedding: Vec<u8>,
+}
+
+/// `vectors.silt` (file_type 10): a cluster's live embeddings side by side (SPEC "Vectors").
+#[derive(Debug, Clone, PartialEq)]
+pub struct VectorsFile {
+    pub cluster_no: u32,
+    pub covered: (u32, u64),
+    pub spec: EmbedSpec,
+    pub rows: Vec<VectorRow>,
+}
+
+fn vector_stride(spec: EmbedSpec) -> Option<usize> {
+    Embedding::byte_len(spec).map(|n| align8(36 + n))
+}
+
+impl VectorsFile {
+    /// Rows are written sorted by memory id.
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let stride = vector_stride(self.spec).expect("a known encoding");
+        let mut b = CommonHeader::new(file_type::VECTORS, store_id).encode().to_vec();
+        b.extend_from_slice(&self.cluster_no.to_le_bytes());
+        b.extend_from_slice(&(self.rows.len() as u32).to_le_bytes());
+        b.extend_from_slice(&self.covered.0.to_le_bytes());
+        b.extend_from_slice(&self.spec.dims.to_le_bytes());
+        b.extend_from_slice(&[self.spec.encoding, 0]);
+        b.extend_from_slice(&self.covered.1.to_le_bytes());
+        let mut rows: Vec<&VectorRow> = self.rows.iter().collect();
+        rows.sort_by_key(|r| r.memory_id);
+        for r in rows {
+            let start = b.len();
+            b.extend_from_slice(&r.memory_id);
+            b.extend_from_slice(&r.segment_no.to_le_bytes());
+            b.extend_from_slice(&r.home.to_le_bytes());
+            b.extend_from_slice(&r.offset.to_le_bytes());
+            b.extend_from_slice(&r.norm.to_le_bytes());
+            b.extend_from_slice(&r.embedding);
+            b.resize(start + stride, 0);
+        }
+        with_crc(b)
+    }
+
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let v = VectorsView::new(b, store_id)?;
+        Ok(VectorsFile {
+            cluster_no: v.cluster_no,
+            covered: v.covered,
+            spec: v.spec,
+            rows: (0..v.len()).map(|i| {
+                let (memory_id, segment_no, offset, home, norm, e) = v.row(i);
+                VectorRow { memory_id, segment_no, offset, home, norm, embedding: e.to_vec() }
+            }).collect(),
+        })
+    }
+}
+
+/// A checked vectors file read in place, so recall copies no embedding bytes.
+pub struct VectorsView<'a> {
+    pub cluster_no: u32,
+    pub covered: (u32, u64),
+    pub spec: EmbedSpec,
+    rows: &'a [u8],
+    stride: usize,
+    emb: usize,
+}
+
+impl<'a> VectorsView<'a> {
+    pub fn new(b: &'a [u8], store_id: Id) -> Result<Self> {
+        let b = checked(b)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::VECTORS || h.store_id != store_id {
+            return invalid("not this store's vectors file");
+        }
+        if b.len() < 64 || b[55] != 0 {
+            return invalid("vectors header");
+        }
+        let spec = EmbedSpec { dims: u16_at(b, 52), encoding: b[54] };
+        let (emb, stride) = match (Embedding::byte_len(spec), vector_stride(spec)) {
+            (Some(e), Some(s)) => (e, s),
+            _ => return invalid("vectors encoding"),
+        };
+        let n = u32_at(b, 44) as usize;
+        let rows = &b[64..];
+        if rows.len() != n.checked_mul(stride).ok_or(FormatError::Truncated)? {
+            return invalid("vectors row count");
+        }
+        let v = VectorsView { cluster_no: u32_at(b, 40), covered: (u32_at(b, 48), u64_at(b, 56)), spec, rows, stride, emb };
+        for i in 0..n {
+            let r = &rows[i * stride..(i + 1) * stride];
+            if r[36 + emb..].iter().any(|x| *x != 0) || (i > 0 && rows[(i - 1) * stride..(i - 1) * stride + 16] >= r[..16]) {
+                return invalid("vectors padding or order");
+            }
+        }
+        Ok(v)
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len() / self.stride
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    /// (memory_id, segment_no, offset, home, norm, embedding bytes)
+    pub fn row(&self, i: usize) -> (Id, u32, u64, u32, f32, &'a [u8]) {
+        let r = &self.rows[i * self.stride..(i + 1) * self.stride];
+        (id_at(r, 0), u32_at(r, 16), u64_at(r, 24), u32_at(r, 20), f32::from_bits(u32_at(r, 32)), &r[36..36 + self.emb])
+    }
 }

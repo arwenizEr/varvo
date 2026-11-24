@@ -157,6 +157,22 @@ struct Loaded {
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
 }
 
+/// (similarity, vector, norm, home cluster if a pointer)
+type Candidate = (f32, Vec<f32>, f32, Option<u32>);
+
+/// One entry's candidate, from the segment bytes read.
+fn candidate(segs: &HashMap<u32, Vec<u8>>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<Candidate>> {
+    let b = &segs[&e.segment_no][e.offset as usize..];
+    let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+    let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
+    // only a pointer needs a full parse, for its home cluster
+    let home = match e.pointer.then(|| parse(&b[..len], ctx.embed)).transpose()? {
+        Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
+        _ => None,
+    };
+    Ok(Some((dot(q, &x) / (qn * n), x, n, home)))
+}
+
 /// More texts than this from one cluster, and reading it whole beats one read per record.
 const TEXT_READS: usize = 64;
 
@@ -165,19 +181,52 @@ impl Loaded {
     fn candidates(&mut self, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<crate::store::Vectors> {
         let mut vecs = crate::store::Vectors::default();
         for (id, e) in &self.entries {
-            let b = &self.segs[&e.segment_no][e.offset as usize..];
-            let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-            let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { continue };
-            let sim = dot(q, &x) / (qn * n);
-            // only a pointer needs a full parse, for its home cluster
-            let home = match e.pointer.then(|| parse(&b[..len], ctx.embed)).transpose()? {
-                Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
-                _ => None,
-            };
-            self.cands.push((*id, sim, home));
-            vecs.insert(*id, x, n, home);
+            if let Some((sim, x, n, home)) = candidate(&self.segs, e, q, qn, ctx)? {
+                self.cands.push((*id, sim, home));
+                vecs.insert(*id, x, n, home);
+            }
         }
         Ok(vecs)
+    }
+
+    /// Candidates from the cluster's vectors file (SPEC "Vectors"), plus the entries it does not
+    /// hold, read from their segments. False if the file can't be used: then the caller reads the
+    /// segments whole.
+    fn read_vectors(&mut self, c: &crate::store::Shared, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<bool> {
+        let (path, segs): (std::path::PathBuf, Vec<(u32, std::path::PathBuf)>) = {
+            let g = c.read().unwrap();
+            (g.vectors_path(), g.segments().iter().map(|&n| (n, g.seg_path(n))).collect())
+        };
+        let Ok(b) = fs::read(path) else { return Ok(false) };
+        let Ok(v) = VectorsView::new(&b, ctx.store_id) else { return Ok(false) };
+        if v.cluster_no != self.no || v.spec != ctx.embed {
+            return Ok(false);
+        }
+        let (mut x, mut held) = (vec![0f32; q.len()], IdMap::<()>::default());
+        for i in 0..v.len() {
+            let (id, seg, off, home, n, emb) = v.row(i);
+            if self.entries.get(&id).is_some_and(|e| (e.segment_no, e.offset) == (seg, off)) {
+                Embedding::decode_f32(emb, v.spec, &mut x)?;
+                self.cands.push((id, dot(q, &x) / (qn * n), (home != 0).then_some(home)));
+                held.insert(id, ());
+            }
+        }
+        // written since the file was: read only the segments that hold them
+        let missing: Vec<(Id, IndexEntry)> = self.entries.iter().filter(|(id, _)| !held.contains_key(*id)).map(|(id, e)| (*id, *e)).collect();
+        let need: BTreeSet<u32> = missing.iter().map(|(_, e)| e.segment_no).collect();
+        for (n, p) in segs.into_iter().filter(|(n, _)| need.contains(n)) {
+            match fs::read(p) {
+                Ok(b) => drop(self.segs.insert(n, b)),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false), // compaction moved them
+                Err(e) => return Err(e.into()),
+            }
+        }
+        for (id, e) in missing {
+            if let Some((sim, _, _, home)) = candidate(&self.segs, &e, q, qn, ctx)? {
+                self.cands.push((id, sim, home));
+            }
+        }
+        Ok(true)
     }
 
     /// The same candidates from the vector cache, without reading the cluster.
@@ -351,7 +400,7 @@ impl Store {
         let load = |c: &crate::store::Shared| -> Result<Loaded> {
             let mut attempt = 0;
             let (mut l, applied) = loop {
-                let (mut l, paths, applied, warm) = {
+                let (mut l, paths, applied, warm, few) = {
                     let g = c.read().unwrap();
                     let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
                     entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
@@ -362,13 +411,21 @@ impl Store {
                     // common here but rare elsewhere costs one read per record, still correct
                     let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
                     let warm = few.then(|| g.vecs.lock().unwrap().clone()).flatten();
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default() }, paths, g.applied, warm, few)
                 };
                 if let Some(vecs) = warm {
                     l.cached(&vecs, q, qn);
                     l.cluster = Some(c.clone());
                     inner.cache_used(l.no);
                     return Ok(scored(l));
+                }
+                // without Silt's own cache, the vectors file read through the page cache
+                if inner.manifest.recall.cache_bytes == 0 && few {
+                    if l.read_vectors(c, q, qn, ctx)? {
+                        l.cluster = Some(c.clone());
+                        return Ok(scored(l));
+                    }
+                    (l.cands, l.segs) = (Vec::new(), HashMap::new());
                 }
                 let read: std::io::Result<()> = paths.into_iter().try_for_each(|(n, p)| {
                     l.segs.insert(n, fs::read(p)?);
