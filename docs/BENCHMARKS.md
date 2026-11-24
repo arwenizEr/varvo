@@ -311,6 +311,15 @@ With decay off it is 7.6× at day 30 and 17.4× at day 365.
 - **Now** the bytes written per sleep stay flat after day 90. The rest is mostly syncs: a group commit syncs every cluster a batch of writes went to, a transaction syncs each segment it touches, and on APFS every sync also writes filesystem metadata. Syncs per sleep still grow with the number of clusters.
 - The archive is 141 B per memory, against 327 B before: one block per sleep compresses better than one per cluster.
 
+**Page cache under memory pressure** (2026-11-24, Linux VM, container limited to 420 MB: room for the process, 260 MB at peak, and the 82 MB of vectors files, not for the 349 MB of segments). 100,000 memories of real length. Recall typical time, before and right after a sleep whose purge reads every segment, two runs each:
+
+| | Before the scan | Right after |
+| --- | --- | --- |
+| **Scans read with the don't-cache hint** (SPEC #104) | **5.7 ms** | **6.9 ms** |
+| Scans through the page cache | 7.1 ms | 7.6 ms |
+
+The hint helps before the scan too: opening the store reads segments to catch up, and without it they push vectors files out. Silt's own RAM, 2.6 KB per memory at peak here, is the next thing to look at.
+
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
 
 | Platform | Acknowledged memories | Kills inside a sleep | Checks (on faded or merged memories) | Lost |

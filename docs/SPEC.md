@@ -662,6 +662,8 @@ The file format is identical on both. Only these system calls differ:
 
 On macOS, every place this spec says fsync means `F_FULLFSYNC`. Windows support is planned for a later version.
 
+One-time scans read without caching: sleep's maintenance (compaction, vectors files built from segments, splits and merges, delete's purge) and the rebuilds on open read whole segments once, so they read with "don't cache" (on Linux the file's pages are dropped after the read). The page cache then keeps what recall uses: the vectors files and the few records whose text it needs.
+
 ### Locks
 
 | Lock | Held by | Protects |
@@ -869,3 +871,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 101 | float16 was the default embedding encoding; int8 was never measured | Measured: same recall on LongMemEval-S, half the bytes recall reads and stores. New stores default to int8; existing stores keep their encoding |
 | 102 | Every sleep and close rewrote every changed cluster's index and vectors file and the whole locator: bytes written grew with the store, not with the new data (19-22x write amplification after 30 simulated days, rising) | Caches are rewritten only once the new data reaches a share of the cluster (0.25), or after a compaction; centroids are saved with their index |
 | 103 | Each cluster's fades, and each merge, were a transaction of their own, so a sleep's syncs grew with the cluster count; every sync writes filesystem metadata too | One transaction for all of a sleep's fades and one for all its merges: 138 syncs fell to 77 at 60 simulated days, and a sleep without a cache rewrite wrote 0.60 MB instead of 1.41 MB |
+| 104 | Sleep's scans and the rebuilds on open read every segment through the page cache, pushing out the vectors files recall needs | They read with the don't-cache hint. With 100k memories in a 420 MB container: recall 5.7 ms before a full scan and 6.9 ms after, against 7.1 and 7.7 ms without the hint |

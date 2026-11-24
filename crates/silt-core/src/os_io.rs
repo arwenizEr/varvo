@@ -51,6 +51,20 @@ pub fn prefetch(f: &File, offset: u64, len: u32) -> io::Result<()> {
 }
 
 /// Hint: don't keep this file in the page cache.
+/// Reads a whole file for a one-time scan (sleep's maintenance, rebuilds) without leaving it in
+/// the page cache, so the scan does not push out what recall keeps hot. On macOS the reads skip
+/// the cache; on Linux the file's pages are dropped afterwards.
+pub fn read_once(path: &Path) -> io::Result<Vec<u8>> {
+    let f = File::open(path)?;
+    #[cfg(target_vendor = "apple")]
+    let _ = uncached(&f);
+    let mut b = vec![0u8; f.metadata()?.len() as usize];
+    std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, 0)?;
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = uncached(&f);
+    Ok(b)
+}
+
 pub fn uncached(f: &File) -> io::Result<()> {
     #[cfg(target_vendor = "apple")]
     return check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) });
