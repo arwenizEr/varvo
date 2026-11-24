@@ -18,3 +18,6 @@
 {"label": "locomo-silt-judge-600", "batch": "msgbatch_01JuKCZgWfEsAecJ8aKMGT9i", "requests": 600, "input_tokens": 215589, "output_tokens": 10676, "cost": 0.01345}
 {"label": "locomo-rag-answer-600", "batch": "msgbatch_01B96ZFQW4XYWVznRTCNw2Un", "requests": 600, "input_tokens": 3856553, "output_tokens": 270147, "cost": 0.26036}
 {"label": "locomo-rag-judge-600", "batch": "msgbatch_016NKjEyzX7JQZQy33oaZjFg", "requests": 600, "input_tokens": 214425, "output_tokens": 11396, "cost": 0.01357}
+{"label": "demo-live", "batch": null, "requests": 96, "input_tokens": 27520, "output_tokens": 5178, "cost": 0.00601}
+{"label": "demo-live", "batch": null, "requests": 100, "input_tokens": 29441, "output_tokens": 5525, "cost": 0.00659}
+{"label": "demo-live", "batch": null, "requests": 100, "input_tokens": 29441, "output_tokens": 4905, "cost": 0.00676}

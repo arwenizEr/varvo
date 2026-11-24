@@ -15,6 +15,7 @@ pub mod store;
 pub mod strength;
 pub mod surprise;
 
+pub use delete::files_holding;
 pub use manifest::Manifest;
 pub use memory::{Hit, NewMemory, RecallOpts};
 pub use store::{ClusterInfo, Pending, Store};

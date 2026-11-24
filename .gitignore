@@ -8,3 +8,4 @@ DECISIONS.md
 .DS_Store
 .env
 .env.*
+bench/demo/dashboard_artifact.html

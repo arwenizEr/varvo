@@ -9,6 +9,29 @@ use std::fs;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Every file under `root` where `needle` appears, raw or inside a decompressed archive block
+/// (archive files and the journal's ARCHIVE entries hold compressed blocks): a way to check that
+/// a delete's purge left the content nowhere.
+pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<Vec<std::path::PathBuf>> {
+    let (mut out, mut stack) = (Vec::new(), vec![root.to_owned()]);
+    while let Some(d) = stack.pop() {
+        for e in fs::read_dir(&d)? {
+            let p = e?.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let b = fs::read(&p)?;
+            let found = b.windows(needle.len()).any(|w| w == needle) || (0..b.len().saturating_sub(12)).any(|o| read_block(&b[o..]).is_some_and(|(_, raw)| raw.windows(needle.len()).any(|w| w == needle)));
+            if found {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
 fn tombstone(id: Id, time: i64) -> Record {
     Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time, body: SmallBody::Tombstone { pointer_only: false } })
 }

@@ -38,6 +38,17 @@ A small model answers here, so compare the columns with each other, not with pub
 | kill -9 tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
 | Random-damage tests: 4,000+ corrupted, truncated or extended files | No crash; a damaged cache file changes no recall result |
 
+## See it working
+
+`bench/demo/dashboard.html` opens in any browser. It shows one fictional user's eight sessions with an assistant, answered four ways: with no memory, with the whole history in the prompt (standard chat), with plain vector search, and with Silt. For each it shows correctness, tokens, cost and answer time. It also shows what Silt did with the memories (fading, an update, an untrusted web claim kept as a note, a deleted phone number gone from every file), and the same comparison at benchmark scale.
+
+```bash
+bench/.venv/bin/python bench/run.py demo        # rebuilds the dashboard from the recorded run: free
+bench/.venv/bin/python bench/run.py demo live   # asks Claude again (a few cents, under the spend cap)
+```
+
+On a conversation this short, every way with memory answers all 12 questions. The differences are in what each sends and keeps. The whole history sends three times Silt's tokens, a gap that grows with every session (16× on LongMemEval). It also put the number the user asked to forget in front of the model in all 12 prompts; Silt in none.
+
 ## What works today
 
 - **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 or float16 embeddings.

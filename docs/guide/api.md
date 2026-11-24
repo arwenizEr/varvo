@@ -55,7 +55,7 @@ Waits for every write, stops the writer threads, and saves the caches and the ag
 
 ### `store.write(&memory) -> Result<(Id, Pending)>`
 
-Writes one memory to its nearest cluster. It returns the new id and a `Pending` that resolves once the memory is on disk. It fails with `Error::BadInput` (wrong dimensions, a value out of range) or `Error::Trust` (a trust rule).
+Writes one memory to its nearest cluster. It returns the new id and a `Pending` that resolves once the memory is on disk. Recall and the lookups (`current`, `rewrite_on_surprise`) see the memory once its cluster's writer has appended it, usually within microseconds of the call; wait on the `Pending` to be sure. It fails with `Error::BadInput` (wrong dimensions, a value out of range) or `Error::Trust` (a trust rule).
 
 ```rust
 let (id, durable) = store.write(&NewMemory {
@@ -240,6 +240,16 @@ let report = store.sleep(&silt_core::Truncate)?;
 assert!(report.purged >= 1);
 ```
 
+### `silt_core::files_holding(root, needle) -> io::Result<Vec<PathBuf>>`
+
+Every file under the store folder `root` that holds `needle`, either as raw bytes or inside a compressed archive block (archive files, and the journal's archive entries). Use it to check that a delete's purge left the content nowhere.
+
+```rust
+store.delete(id)?;
+store.sleep(&silt_core::Truncate)?;
+assert!(silt_core::files_holding(&path, b"912 555 0147")?.is_empty());
+```
+
 ### `store.sleep(&gister) -> Result<SleepReport>`
 
 Runs housekeeping (see [Concepts](concepts.md#sleep)). `SleepReport` counts `faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired` and `purged` (deleted memories, and memories made from them, removed from every file).
@@ -367,10 +377,14 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Store.open(path)` | Opens a store as its owner |
 | `Store.join(path)` | Opens as the owner if no other program does, otherwise as a guest |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
-| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}')` | Writes one memory; returns its id (hex). Durable after `flush()` |
+| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2 |
+| `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
+| `store.current(id)` | The memory's current `(text, level, trust)`, or `None` if it is gone |
+| `silt_memory.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
+| `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust)` tuples, best first |
-| `store.sleep()` | One housekeeping pass with the built-in `Truncate` helper; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
+| `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it, `Truncate` does it all; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
