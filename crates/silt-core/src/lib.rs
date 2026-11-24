@@ -2,6 +2,7 @@
 
 pub mod format;
 mod delete;
+mod entries;
 mod guest;
 mod journal;
 mod locator;

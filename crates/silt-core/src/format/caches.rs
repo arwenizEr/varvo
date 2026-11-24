@@ -5,7 +5,31 @@ use super::{align8, crc, file_type, i64_at, id_at, invalid, put, u16_at, u32_at,
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const INDEX_ENTRY_LEN: usize = 80;
-const INDEX_HEADER_LEN: usize = 64;
+pub const INDEX_HEADER_LEN: usize = 64;
+
+/// One 80-byte entry of an index file (SPEC "Index"), after its reserved-bit checks.
+pub fn decode_index_entry(x: &[u8]) -> Result<(Id, IndexEntry)> {
+    let x = x.get(..INDEX_ENTRY_LEN).ok_or(FormatError::Truncated)?;
+    let flags = x[71];
+    if u32_at(x, 20) != 0 || flags >> 4 != 0 || flags >> 2 > 2 {
+        return invalid("index entry reserved bits");
+    }
+    let e = IndexEntry {
+        segment_no: u32_at(x, 16),
+        offset: u64_at(x, 24),
+        first_seen: i64_at(x, 32),
+        last_access: [i64_at(x, 40), i64_at(x, 48), i64_at(x, 56)],
+        access_count: u32_at(x, 64),
+        class: x[68],
+        level: x[69],
+        trust: x[70],
+        deleted: flags & 1 != 0,
+        pointer: flags & 2 != 0,
+        importance: flags >> 2,
+        expires_at: i64_at(x, 72),
+    };
+    Ok((id_at(x, 0), e))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct IndexEntry {
@@ -106,26 +130,7 @@ impl IndexFile {
             ..Default::default()
         };
         for _ in 0..u32_at(b, 44) {
-            let x = take(b, &mut o, INDEX_ENTRY_LEN)?;
-            let flags = x[71];
-            if u32_at(x, 20) != 0 || flags >> 4 != 0 || flags >> 2 > 2 {
-                return invalid("index entry reserved bits");
-            }
-            let e = IndexEntry {
-                segment_no: u32_at(x, 16),
-                offset: u64_at(x, 24),
-                first_seen: i64_at(x, 32),
-                last_access: [i64_at(x, 40), i64_at(x, 48), i64_at(x, 56)],
-                access_count: u32_at(x, 64),
-                class: x[68],
-                level: x[69],
-                trust: x[70],
-                deleted: flags & 1 != 0,
-                pointer: flags & 2 != 0,
-                importance: flags >> 2,
-                expires_at: i64_at(x, 72),
-            };
-            let id = id_at(x, 0);
+            let (id, e) = decode_index_entry(take(b, &mut o, INDEX_ENTRY_LEN)?)?;
             if idx.entries.last_key_value().is_some_and(|(k, _)| *k >= id) {
                 return invalid("index entries not sorted");
             }

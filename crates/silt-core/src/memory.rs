@@ -327,7 +327,7 @@ impl Loaded {
                 });
                 match read {
                     // compaction moved it after the index was copied: read it where it is now
-                    Err(Error::Io(io)) if io.kind() == std::io::ErrorKind::NotFound => match g.index.entries.get(id).filter(|e| !e.deleted) {
+                    Err(Error::Io(io)) if io.kind() == std::io::ErrorKind::NotFound => match g.entries.get(id)?.filter(|e| !e.deleted) {
                         Some(now) => g.read_record(now.segment_no, now.offset, ctx)?,
                         None => return Ok(None),
                     },
@@ -498,9 +498,11 @@ impl Store {
             let mut l = loop {
                 let (mut l, paths, few) = {
                     let g = c.read().unwrap();
-                    let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
-                    entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let (lists, pre) = g.cue_terms(sorted, ctx)?;
+                    // the index file through the page cache, with what changed since (SPEC "Index")
+                    let all = g.entries.all()?;
+                    let mut entries = IdMap::with_capacity_and_hasher(all.len(), Default::default());
+                    entries.extend(all.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
+                    let (lists, pre) = g.cue_terms(sorted, &all, ctx)?;
                     let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(lists).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
@@ -570,7 +572,7 @@ impl Store {
             k => *homes.select_nth_unstable_by(k - 1, |a, b| b.total_cmp(a)).1,
         };
         for (id, &(sim, _, home, _)) in best.iter().filter(|(_, v)| v.2.is_some()) {
-            let e = (sw != 0.0 && sim as f64 + sw >= bar).then(|| home.and_then(|h| self.inner.cluster(h)).and_then(|c| c.read().unwrap().index.entries.get(id).copied())).flatten();
+            let e = (sw != 0.0 && sim as f64 + sw >= bar).then(|| home.and_then(|h| self.inner.cluster(h)).and_then(|c| c.read().unwrap().entries.get(id).ok().flatten())).flatten();
             meaning.push((*id, if e.is_some() { meaning_score(e, sim) } else { sim as f64 }));
         }
         // ties are broken by id, so an unstable sort gives the same order as a stable one
@@ -668,7 +670,7 @@ impl Store {
             seg.extend(rec.encode());
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
-        let entries = c.index.entries.iter().map(|(i, e)| (*i, *e)).collect();
+        let entries = c.entries.all()?.iter().map(|(i, e)| (*i, *e)).collect();
         let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, (0, seg))]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
@@ -678,7 +680,7 @@ impl Store {
     fn home_version(&self, home: u32, id: &Id) -> Result<Option<VersionRecord>> {
         let Some(c) = self.inner.cluster(home) else { return Ok(None) };
         let g = c.read().unwrap();
-        let Some(e) = g.index.entries.get(id).filter(|e| !e.deleted && !e.pointer) else { return Ok(None) }; // moved or deleted; sleep repairs the pointer
+        let Some(e) = g.entries.get(id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) }; // moved or deleted; sleep repairs the pointer
         Ok(match g.read_record(e.segment_no, e.offset, &self.inner.ctx)? {
             Record::Version(v) => Some(v),
             _ => None,

@@ -177,7 +177,7 @@ impl Inner {
         let Some(home) = self.locator.read().unwrap().memories.get(&id).map(|m| m.home) else { return Ok(None) };
         let Some(c) = self.cluster(home) else { return Ok(None) };
         let g = c.read().unwrap();
-        let Some(e) = g.index.entries.get(&id).filter(|e| !e.deleted && !e.pointer).copied() else { return Ok(None) };
+        let Some(e) = g.entries.get(&id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) };
         let raw = g.read_raw(e.segment_no, e.offset, &self.ctx)?;
         Ok(Some((home, id_at(&raw, 32), raw, Some((e.segment_no, e.offset)))))
     }
