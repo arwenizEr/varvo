@@ -3,7 +3,7 @@
 //! or damaged.
 
 use silt_core::format::*;
-use silt_core::{Judge, Manifest, NewMemory, Outcome, RecallOpts, Store};
+use silt_core::{Judge, Manifest, NewMemory, Outcome, RecallOpts, Store, Truncate};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -108,5 +108,53 @@ fn a_stale_missing_or_damaged_vectors_file_changes_nothing() {
     }
     assert_eq!(recall_all(&s), stale, "no files at all: the segments are read");
     drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// Each cluster's (index, vectors file) bytes.
+fn caches(root: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path()).collect();
+    dirs.sort();
+    dirs.iter().map(|d| (fs::read(d.join("index.silt")).unwrap(), fs::read(d.join("vectors.silt")).unwrap())).collect()
+}
+
+#[test]
+fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
+    let root = scratch("amortized");
+    let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
+    (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
+    let s = Store::create(&root, &m).unwrap();
+    s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    let before = caches(&root);
+
+    // a few writes: far below a quarter of any cluster, so no cache file changes
+    let s = Store::open(&root).unwrap();
+    for i in 2000..2010 {
+        s.write(&mem(i)).unwrap().1.wait().unwrap();
+    }
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    assert_eq!(caches(&root), before, "a small tail rewrites nothing, at sleep or at close");
+
+    // reopened on stale caches: the index catches up, recall reads the tail from the segments
+    let s = Store::open(&root).unwrap();
+    let stale = recall_all(&s);
+    drop(s);
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        let d = c.unwrap().path();
+        let _ = fs::remove_file(d.join("index.silt"));
+        let _ = fs::remove_file(d.join("vectors.silt"));
+    }
+    let s = Store::open(&root).unwrap();
+    assert_eq!(recall_all(&s), stale, "stale caches give what the segments alone give");
+
+    // a lot of new data: the clusters it went to are rewritten
+    s.write_many(&(3000..4000).map(mem).collect::<Vec<_>>()).unwrap();
+    let before = caches(&root);
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    let after = caches(&root);
+    assert!(before.iter().zip(&after).any(|(b, a)| b != a), "a large tail rewrites the caches");
     fs::remove_dir_all(&root).unwrap();
 }
