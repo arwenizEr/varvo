@@ -165,7 +165,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "durability": { "group_commit_ms": 100 },
   "helper_model": { "default": "local" },
   "focus": { "max_entries": 64 },
-  "sleep": { "merge_similarity": 0.85 },
+  "sleep": { "merge_similarity": 0.85, "fade_batch": 8, "fade_slack": 0.35 },
   "checksum": "crc32c:5a1f09c3"
 }
 ```
@@ -189,6 +189,8 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
 | `segments.cache_rewrite_share` | A cluster's caches (index, vectors file, centroid) are rewritten once the bytes written since they were saved reach this share of its segment bytes | 0.25 *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
+| `sleep.fade_batch` | A cluster's due fades wait until this many are due | 8 *(provisional)* |
+| `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
@@ -582,7 +584,7 @@ A version written by a rewrite keeps the memory's class, importance, session and
 Runs when the agent is idle, one cluster at a time, by that cluster's writer. Each step that touches more than one file uses the journal. All of one sleep's fades are applied in a single transaction across every cluster they reach, and so are all of its merges: one journal commit, one archive block and one sync per file touched, however many clusters there are.
 
 1. Write any queued access records, then compute Bₑ for every live memory from the index.
-2. **Fade:** for each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
+2. **Fade:** for each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. A cluster's due fades wait until at least `sleep.fade_batch` of them are due, or until one memory's Bₑ is `sleep.fade_slack` below the first threshold past its level (at the default decay, about when its age has doubled since it became due). Each cluster changed costs a sync, so this changes fewer clusters per sleep; a memory is only ever more detailed than it would be otherwise, and one that waits past a second threshold fades straight to that level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
 3. **Merge:** level-3 candidates are `normal` and `episode` memories at level 2 whose Bₑ is below the third threshold. Group them in the cluster greedily: a candidate and every not yet grouped candidate of the same trust whose cosine to it is at least `merge_similarity`. Only groups of two or more are merged. Write one merged memory per group, with `sources` listing every member. Each member gets a final version with empty text and `links` = the merged memory.
 4. **Expire:** write a tombstone for each `cache` memory past `expires_at`.
 5. **Split:** if a cluster holds more than `split_at` live memories, divide it by k-means on the embeddings into as many clusters as it takes to bring each near target\_records. Archive older versions that are not yet archived. Copy each current version into its new cluster, with the merged access state from the index written into its header. Then retire the old cluster.
@@ -904,3 +906,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 108 | Keyword ranking read and split the text of every memory holding a cue term, most of a recall's time when cue terms are common | The terms file keeps each version's token count and each term's occurrences, so a memory it lists is ranked without reading its text |
 | 109 | A terms file that failed its checks was written again only once a quarter of the cluster was new, so every recall of the cluster read all its versions until then (30x slower) | A reader that finds the file unreadable marks the cluster, and the next sleep or close writes its caches |
 | 110 | Sleep fsynced each open segment twice in a row: the pause before maintenance made every unsynced append durable, then each transaction fsynced its clusters again with nothing new to write. Each fsync costs a drive cache flush; with fading on, that was 60 of a day's 212 | An open segment remembers how far it was fsynced, and an fsync with nothing new since is skipped |
+| 111 | Every sleep faded every cluster with a memory due, so with fading on each sleep synced about 60 cluster files for a few fades each | A cluster's fades wait until 8 are due, or until one has waited about as long again as it took to become due: 13% fewer bytes written per day in the simulated year, with the same disk use |
