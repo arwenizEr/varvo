@@ -350,6 +350,17 @@ A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree 
 
 Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log would remove that growth from the write path, but see below: with fading on, the sleep pays it back.
 
+**Fading in batches per cluster** (SPEC #111, same simulation). A cluster's due fades wait until 8 are due, or until one is 0.35 below the first threshold past its level (its age about doubled since it became due). Day 365, fading on:
+
+| | Before | After |
+| --- | --- | --- |
+| Write amplification over the year | 45.21× | **41.41×** |
+| Fsyncs in a sleep | 90 | **59** |
+| Bytes the OS wrote in that sleep | 1.63 MB | **1.09 MB** |
+| Disk per memory | 2,478 B | 2,481 B |
+
+Over the last 30 days of the year the OS wrote 3.25 MB a day before and 2.83 MB after (−13%). Waiting for 16 due fades saved only about 2% more. With fading off nothing changes. A memory is never less detailed than before, only sometimes later to fade.
+
 **Fsyncs per sleep** (SPEC #110, same simulation, day 365). Counting fsyncs by the line that issued them found 60 of a day's 212 in sleep's transactions, each fsyncing open segments the pause before maintenance had just made durable. Skipping an fsync with nothing appended since:
 
 | Fading on | Before | After |

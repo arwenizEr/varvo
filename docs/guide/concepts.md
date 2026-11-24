@@ -64,7 +64,7 @@ Every memory has a **strength** computed from how often and how recently it was 
 
 `sleep()` is housekeeping you run when the agent is idle. It:
 
-1. **fades** weak memories: level 1 keeps about half the text, level 2 a short gist; `keep` strings always stay;
+1. **fades** weak memories: level 1 keeps about half the text, level 2 a short gist; `keep` strings always stay. A cluster's due fades wait until 8 are due, or until one has waited about as long again as it took to become due, so a memory may stay detailed a little longer than its strength alone says;
 2. **expires** cache memories past their time;
 3. **merges** very old gists that are similar and equally trusted into one memory. Each member keeps an empty version that links to it, and recall returns the merged memory instead;
 4. **splits** clusters that grew too big, and **merges** clusters that became too small;
