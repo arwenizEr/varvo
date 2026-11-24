@@ -112,7 +112,7 @@ impl<V> FromIterator<(Id, V)> for IdTable<V> {
     fn from_iter<I: IntoIterator<Item = (Id, V)>>(it: I) -> Self {
         let mut rows: Vec<(Id, V)> = it.into_iter().collect();
         rows.reverse(); // so the stable sort keeps the last value first among equal ids
-        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows.sort_by_key(|r| r.0);
         rows.dedup_by(|b, a| a.0 == b.0);
         IdTable { rows }
     }
