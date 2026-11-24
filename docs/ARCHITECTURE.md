@@ -27,7 +27,7 @@ Parts marked **(not built yet)** are designed but not in the code.
                  │
                  ▼
    <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  OWNER  inbox/
-             clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt + vectors.silt
+             clusters/cNNNNNNNN/sNNNNNNNN.silt + index.silt + vectors.silt + terms.silt
              journal/  archive/  tmp/
 ```
 
@@ -99,7 +99,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
    Silt keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file. Sleep's scans and the rebuilds on open read segments with the don't-cache hint (`os_io::read_once`), so they don't push the vectors files out.
 3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`). A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
-4. **Keyword ranking:** BM25 over the clusters' keyword indexes. Each worker reads the texts that hold a cue word and keeps only their length and cue-word counts; the main thread does the arithmetic, and only the hits returned read their text again.
+4. **Keyword ranking:** BM25 over the clusters' keyword lists. Each cue word's list is looked up in the cluster's `terms.silt` (one 4 KB slot block and one list read, through the page cache) and joined with the words of versions indexed since; a listed memory counts only while its index entry still points at the listed version, so the answer is exact even for a guest reading a file the owner rewrote. If the file is missing or damaged, the cluster's current versions are read instead. No cluster's word lists stay in RAM. Each worker reads the texts that hold a cue word and keeps only their length and cue-word counts; the main thread does the arithmetic, and only the hits returned read their text again.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
 6. A memory merged into another (level 3, empty text, a link) is replaced by the merged memory; each memory appears once.
 7. One access record is queued per returned memory.
@@ -149,7 +149,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
    - split clusters above `split_at` by k-means, and merge clusters below `merge_below` into their nearest neighbour;
    - compact segments under `compact_below`, in clusters written to since the last sleep (elsewhere nothing changed): sealed segments, and the open one once it is at least `compact_open_bytes` (sealed first);
    - repair pointers: memories indexed since the last sleep (or, after an open, all of them) get pointers computed; every existing pointer is checked against its home;
-   - write the caches that are worth writing: a cluster's index, vectors file and centroid together, once the bytes written to it since they were saved reach `segments.cache_rewrite_share` (0.25) of its segments, or after a compaction retired one of its segments; the locator by the same rule over the whole store. Each rewrite is paid for by that much new data, so cache writes stay a fixed multiple of the data rather than growing with the store. In between, an index catches up on open from the records after its covered point, and recall reads the records newer than a vectors file from the tail of their segments. Focus and the clock, which are tiny, are always written.
+   - write the caches that are worth writing: a cluster's terms file, vectors file, index and centroid together (terms first, so a terms file is never older than its index; once written, the words held in RAM since are dropped), once the bytes written to it since they were saved reach `segments.cache_rewrite_share` (0.25) of its segments, or after a compaction retired one of its segments; the locator by the same rule over the whole store. Each rewrite is paid for by that much new data, so cache writes stay a fixed multiple of the data rather than growing with the store. In between, an index catches up on open from the records after its covered point, and recall reads the records newer than a vectors file from the tail of their segments. Focus and the clock, which are tiny, are always written.
 
 Helper models never run while the writers are paused. Their output is checked: an empty or longer result falls back to plain truncation, or for merges to joining the gists.
 

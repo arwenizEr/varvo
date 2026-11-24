@@ -334,6 +334,15 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 
+**Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
+
+| Store | Resting RAM, before → after | Peak over 200 recalls | Recall |
+| --- | --- | --- | --- |
+| 100,000 memories, real length, 227 clusters | 124 → **82 MB** | 140 → **96 MB** | 4.08 → 4.07 ms |
+| 30,000 memories of 220 words, 54 clusters | 142 → **18 MB** | 192 → **74 MB** | 94 → 95 ms |
+
+The rest of the 82 MB is mostly the index entries (about 17 MB) and the store-wide locator's word lists. Results are unchanged: `tests/vectors_file.rs` checks recall and every term list through the files against a store rebuilt from the segments, after rewrites and deletes of memories the files hold, and with files missing or damaged; LongMemEval-S stays at 88.35% / 94.36%.
+
 **Recall when cue words are common** (2026-11-24, macOS): 30,000 memories of 220 words each, 54 clusters, five cue words each in hundreds of memories per cluster. Before, the main thread split every matching text into owned strings, one memory after another, and kept every record until the end:
 
 | | Recall | Peak RSS over 300 recalls |

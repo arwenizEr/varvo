@@ -1,4 +1,5 @@
-//! Cache files rebuilt from segments: the cluster index (file_type 2) and centroids (file_type 3).
+//! Cache files rebuilt from segments: the cluster index (file_type 2), centroids (file_type 3),
+//! vectors (file_type 10) and terms (file_type 11).
 
 use super::{align8, crc, file_type, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, CommonHeader, EmbedSpec, Embedding, FormatError, Id, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,8 +30,8 @@ pub struct IndexFile {
     /// (segment_no, end of the last record read in it).
     pub covered_through: (u32, u64),
     pub entries: BTreeMap<Id, IndexEntry>,
-    /// Each term's memory ids, sorted: a vector, not a set, since most terms are rare and a set
-    /// costs a whole tree node even for one id.
+    /// Each term's memory ids, sorted, for the versions indexed since the terms file was read (all
+    /// of them when there is none). Not written to the index: the terms file holds the rest.
     pub terms: BTreeMap<String, Vec<Id>>,
 }
 
@@ -65,7 +66,6 @@ impl IndexFile {
         put(&mut b, 40, &self.cluster_no.to_le_bytes());
         put(&mut b, 44, &(self.entries.len() as u32).to_le_bytes());
         put(&mut b, 48, &self.covered_through.0.to_le_bytes());
-        put(&mut b, 52, &(self.terms.len() as u32).to_le_bytes());
         put(&mut b, 56, &self.covered_through.1.to_le_bytes());
         for (id, e) in &self.entries {
             let mut x = [0u8; INDEX_ENTRY_LEN];
@@ -84,16 +84,6 @@ impl IndexFile {
             put(&mut x, 72, &e.expires_at.to_le_bytes());
             b.extend_from_slice(&x);
         }
-        // a term lists entry numbers: positions in the sorted entries above (SPEC "Index")
-        let number: BTreeMap<&Id, u32> = self.entries.keys().enumerate().map(|(i, id)| (id, i as u32)).collect();
-        for (term, ids) in &self.terms {
-            let nos: Vec<u32> = ids.iter().filter_map(|id| number.get(id).copied()).collect();
-            debug_assert_eq!(nos.len(), ids.len(), "a term names a memory with no entry");
-            b.extend_from_slice(&(term.len() as u32).to_le_bytes());
-            b.extend_from_slice(term.as_bytes());
-            b.extend_from_slice(&(nos.len() as u32).to_le_bytes());
-            nos.iter().for_each(|n| b.extend_from_slice(&n.to_le_bytes()));
-        }
         with_crc(b)
     }
 
@@ -105,6 +95,9 @@ impl IndexFile {
         }
         if b.len() < INDEX_HEADER_LEN {
             return Err(FormatError::Truncated);
+        }
+        if u32_at(b, 52) != 0 {
+            return invalid("index reserved field");
         }
         let mut o = INDEX_HEADER_LEN;
         let mut idx = IndexFile {
@@ -138,29 +131,228 @@ impl IndexFile {
             }
             idx.entries.insert(id, e);
         }
-        let ids: Vec<Id> = idx.entries.keys().copied().collect();
-        for _ in 0..u32_at(b, 52) {
-            let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
-            let term = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?.to_owned();
-            if idx.terms.last_key_value().is_some_and(|(k, _)| *k >= term) {
-                return invalid("terms not sorted");
-            }
-            let count = u32_at(take(b, &mut o, 4)?, 0);
-            let (mut held, mut last) = (Vec::with_capacity(count.min(1 << 20) as usize), None);
-            for _ in 0..count {
-                let no = u32_at(take(b, &mut o, 4)?, 0);
-                if last.is_some_and(|l| l >= no) {
-                    return invalid("term entry numbers not ascending");
-                }
-                held.push(*ids.get(no as usize).ok_or(FormatError::Invalid("term entry number"))?);
-                last = Some(no);
-            }
-            idx.terms.insert(term, held);
-        }
         if o != b.len() {
             return invalid("trailing bytes");
         }
         Ok(idx)
+    }
+}
+
+pub const TERMS_HEADER_LEN: usize = 72;
+pub const TERMS_BLOCK_LEN: usize = 4096;
+pub const TERMS_SLOTS: usize = 255;
+
+/// A cluster's terms file (SPEC "Terms"), built to be read one term at a time.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TermsFile {
+    pub cluster_no: u32,
+    pub covered: (u32, u64),
+    /// (memory id, segment_no, offset) of the version each entry's terms came from, sorted by id.
+    pub entries: Vec<(Id, u32, u64)>,
+    /// Each term's entry numbers, ascending.
+    pub terms: BTreeMap<String, Vec<u32>>,
+}
+
+/// FNV-1a, 64-bit: the term's slot hash.
+pub fn term_hash(t: &[u8]) -> u64 {
+    t.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ *b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TermsHeader {
+    pub cluster_no: u32,
+    pub entry_count: u32,
+    pub covered: (u32, u64),
+    pub block_count: u32,
+    pub term_count: u32,
+}
+
+impl TermsHeader {
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let b = b.get(..TERMS_HEADER_LEN).ok_or(FormatError::Truncated)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::TERMS || h.store_id != store_id {
+            return invalid("not this store's terms file");
+        }
+        if crc(&[&b[..68]]) != u32_at(b, 68) {
+            return Err(FormatError::BadChecksum);
+        }
+        let t = TermsHeader { cluster_no: u32_at(b, 40), entry_count: u32_at(b, 44), covered: (u32_at(b, 48), u64_at(b, 56)), block_count: u32_at(b, 52), term_count: u32_at(b, 64) };
+        if t.block_count == 0 || t.term_count as u64 * 2 > t.slots() {
+            return invalid("terms block_count");
+        }
+        Ok(t)
+    }
+
+    /// Where the entries start, and their bytes with entries_crc.
+    pub fn entries_at(&self) -> (u64, usize) {
+        (TERMS_HEADER_LEN as u64, 32 * self.entry_count as usize + 8)
+    }
+
+    pub fn block_at(&self, block: u64) -> u64 {
+        let (at, len) = self.entries_at();
+        at + len as u64 + block * TERMS_BLOCK_LEN as u64
+    }
+
+    pub fn slots(&self) -> u64 {
+        self.block_count as u64 * TERMS_SLOTS as u64
+    }
+}
+
+/// The entries and their entries_crc (SPEC "Terms").
+pub fn decode_terms_entries(b: &[u8], h: &TermsHeader) -> Result<Vec<(Id, u32, u64)>> {
+    let n = h.entry_count as usize;
+    if b.len() != 32 * n + 8 {
+        return Err(FormatError::Truncated);
+    }
+    if crc(&[&b[..32 * n]]) != u32_at(b, 32 * n) {
+        return Err(FormatError::BadChecksum);
+    }
+    if u32_at(b, 32 * n + 4) != 0 {
+        return invalid("terms entries reserved");
+    }
+    let mut out: Vec<(Id, u32, u64)> = Vec::with_capacity(n);
+    for x in b[..32 * n].as_chunks::<32>().0 {
+        if u32_at(x, 20) != 0 {
+            return invalid("terms entry reserved");
+        }
+        let id = id_at(x, 0);
+        if out.last().is_some_and(|l| l.0 >= id) {
+            return invalid("terms entries not sorted");
+        }
+        out.push((id, u32_at(x, 16), u64_at(x, 24)));
+    }
+    Ok(out)
+}
+
+/// A slot block's 255 slots: (hash, list offset, list length), all zero when empty.
+pub fn decode_terms_block(b: &[u8]) -> Result<Vec<(u64, u32, u32)>> {
+    if b.len() != TERMS_BLOCK_LEN {
+        return Err(FormatError::Truncated);
+    }
+    let n = TERMS_SLOTS * 16;
+    if crc(&[&b[..n]]) != u32_at(b, n) {
+        return Err(FormatError::BadChecksum);
+    }
+    if b[n + 4..].iter().any(|x| *x != 0) {
+        return invalid("terms block reserved");
+    }
+    Ok(b[..n].as_chunks::<16>().0.iter().map(|x| (u64_at(x, 0), u32_at(x, 8), u32_at(x, 12))).collect())
+}
+
+/// A term list's term and entry numbers, after its checks; `entries` bounds the numbers.
+pub fn decode_terms_list(b: &[u8], entries: u32) -> Result<(&str, Vec<u32>)> {
+    let b = checked(b)?;
+    let mut o = 0;
+    let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
+    let term = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
+    let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
+    if b.len() != o + 4 * count {
+        return invalid("terms list length");
+    }
+    let nos: Vec<u32> = b[o..].as_chunks::<4>().0.iter().map(|x| u32_at(x, 0)).collect();
+    if nos.windows(2).any(|w| w[0] >= w[1]) || nos.last().is_some_and(|l| *l >= entries) {
+        return invalid("terms list entry numbers");
+    }
+    Ok((term, nos))
+}
+
+impl TermsFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let blocks = (2 * self.terms.len()).div_ceil(TERMS_SLOTS).max(1);
+        let lists_at = TERMS_HEADER_LEN + 32 * self.entries.len() + 8 + blocks * TERMS_BLOCK_LEN;
+        let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
+        for (t, nos) in &self.terms {
+            let start = lists.len();
+            lists.extend_from_slice(&(t.len() as u32).to_le_bytes());
+            lists.extend_from_slice(t.as_bytes());
+            lists.extend_from_slice(&(nos.len() as u32).to_le_bytes());
+            nos.iter().for_each(|n| lists.extend_from_slice(&n.to_le_bytes()));
+            let c = crc(&[&lists[start..]]);
+            lists.extend_from_slice(&c.to_le_bytes());
+            let h = term_hash(t.as_bytes());
+            let mut i = (h % slots.len() as u64) as usize;
+            while slots[i].1 != 0 {
+                i = (i + 1) % slots.len();
+            }
+            slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
+        }
+        let mut b = vec![0u8; TERMS_HEADER_LEN];
+        put(&mut b, 0, &CommonHeader::new(file_type::TERMS, store_id).encode());
+        put(&mut b, 40, &self.cluster_no.to_le_bytes());
+        put(&mut b, 44, &(self.entries.len() as u32).to_le_bytes());
+        put(&mut b, 48, &self.covered.0.to_le_bytes());
+        put(&mut b, 52, &(blocks as u32).to_le_bytes());
+        put(&mut b, 56, &self.covered.1.to_le_bytes());
+        put(&mut b, 64, &(self.terms.len() as u32).to_le_bytes());
+        let c = crc(&[&b[..68]]);
+        put(&mut b, 68, &c.to_le_bytes());
+        let at = b.len();
+        for (id, seg, off) in &self.entries {
+            let mut x = [0u8; 32];
+            put(&mut x, 0, id);
+            put(&mut x, 16, &seg.to_le_bytes());
+            put(&mut x, 24, &off.to_le_bytes());
+            b.extend_from_slice(&x);
+        }
+        let c = crc(&[&b[at..]]);
+        b.extend_from_slice(&c.to_le_bytes());
+        b.extend_from_slice(&[0; 4]);
+        for block in slots.chunks(TERMS_SLOTS) {
+            let at = b.len();
+            block.iter().for_each(|(h, o, l)| {
+                b.extend_from_slice(&h.to_le_bytes());
+                b.extend_from_slice(&o.to_le_bytes());
+                b.extend_from_slice(&l.to_le_bytes());
+            });
+            let c = crc(&[&b[at..]]);
+            b.extend_from_slice(&c.to_le_bytes());
+            b.extend_from_slice(&[0; 12]);
+        }
+        b.extend_from_slice(&lists);
+        b
+    }
+
+    /// The whole file, every check included: each list must sit in the slot a reader finds it in.
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let h = TermsHeader::decode(b, store_id)?;
+        let (at, len) = h.entries_at();
+        let entries = decode_terms_entries(b.get(at as usize..at as usize + len).ok_or(FormatError::Truncated)?, &h)?;
+        let mut slots = Vec::new();
+        for i in 0..h.block_count as u64 {
+            let o = h.block_at(i) as usize;
+            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?)?);
+        }
+        let mut f = TermsFile { cluster_no: h.cluster_no, covered: h.covered, entries, terms: BTreeMap::new() };
+        let mut o = h.block_at(h.block_count as u64) as usize;
+        let mut used = BTreeSet::new();
+        while o < b.len() {
+            let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
+            let count = u32_at(b.get(o + 4 + n..o + 8 + n).ok_or(FormatError::Truncated)?, 0) as usize;
+            let len = 12 + n + 4 * count;
+            let (term, nos) = decode_terms_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, h.entry_count)?;
+            if f.terms.last_key_value().is_some_and(|(k, _)| k.as_str() >= term) {
+                return invalid("terms not sorted");
+            }
+            // the slot a reader reaches first with this hash and this list
+            let hash = term_hash(term.as_bytes());
+            let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
+            while slots[i] != (hash, o as u32, len as u32) {
+                probed += 1;
+                if slots[i].1 == 0 || probed == slots.len() {
+                    return invalid("term list not in its slot");
+                }
+                i = (i + 1) % slots.len();
+            }
+            used.insert(i);
+            f.terms.insert(term.to_owned(), nos);
+            o += len;
+        }
+        let full = slots.iter().filter(|s| s.1 != 0).count();
+        if full != used.len() || full != h.term_count as usize || slots.iter().any(|s| s.1 == 0 && *s != (0, 0, 0)) {
+            return invalid("terms slots");
+        }
+        Ok(f)
     }
 }
 
