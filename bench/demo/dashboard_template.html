@@ -1,0 +1,188 @@
+<title>Silt Memory Demo</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a summary strip of the four ways to answer, then the evidence: per question, Silt over time, then the benchmarks at scale. */
+:root {
+  --bg: #f3f2ee; --surface: #fbfaf7; --line: #dcd9d0; --fg: #1d2326; --muted: #5d666b;
+  --accent: #1f5c7a; --accent-soft: #d8e6ed;
+  --good: #2c7a4b; --good-soft: #dcefe2; --bad: #b3412e; --bad-soft: #f6dfd9; --warn: #9a6a12;
+  --level0: #1f5c7a; --level1: #4f8aa6; --level2: #9cc0d1; --level3: #c9b98f;
+  --display: "Instrument Sans", "Inter", system-ui, sans-serif;
+  --body: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #14181a; --surface: #1b2023; --line: #2e363a; --fg: #e6e8e6; --muted: #9aa4a8;
+  --accent: #7fb6d1; --accent-soft: #23394a;
+  --good: #6cc48f; --good-soft: #1f3a2a; --bad: #e98a76; --bad-soft: #3d2420; --warn: #e0b45a;
+  --level0: #7fb6d1; --level1: #5a8ea8; --level2: #3d6577; --level3: #8f8260; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #14181a; --surface: #1b2023; --line: #2e363a; --fg: #e6e8e6; --muted: #9aa4a8;
+  --accent: #7fb6d1; --accent-soft: #23394a;
+  --good: #6cc48f; --good-soft: #1f3a2a; --bad: #e98a76; --bad-soft: #3d2420; --warn: #e0b45a;
+  --level0: #7fb6d1; --level1: #5a8ea8; --level2: #3d6577; --level3: #8f8260; color-scheme: dark }
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--fg); font: 15px/1.55 var(--body); margin: 0 }
+.wrap { max-width: 1120px; margin: 0 auto; padding-block: 28px 56px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 36px }
+h1, h2, h3 { font-family: var(--display); text-wrap: balance; margin: 0; letter-spacing: -0.01em }
+h1 { font-size: 1.9rem; font-weight: 700 }
+h2 { font-size: 1.3rem; font-weight: 600 }
+h3 { font-size: 1rem; font-weight: 600 }
+p { margin: 0; max-width: 68ch }
+.muted { color: var(--muted) }
+.eyebrow { font: 500 0.72rem/1 var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted) }
+section { display: grid; gap: 14px }
+.num { font-variant-numeric: tabular-nums; font-family: var(--mono) }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 10px; min-width: 0 }
+.tile.silt { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent) }
+.tile .score { font: 600 2rem/1 var(--display) }
+.tile dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: 0.86rem }
+.tile dt { color: var(--muted) } .tile dd { margin: 0; text-align: right }
+.bar { height: 6px; background: var(--line); border-radius: 3px; overflow: hidden }
+.bar > i { display: block; height: 100%; background: var(--accent) }
+.scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--surface) }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 0.88rem }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top }
+th { font: 500 0.72rem/1.2 var(--mono); text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); background: var(--bg) }
+tr:last-child td { border-bottom: 0 }
+tbody tr.q { cursor: pointer } tbody tr.q:hover td { background: var(--accent-soft) }
+tbody tr.q:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 999px; font: 500 0.76rem/1.4 var(--mono) }
+.chip.ok { background: var(--good-soft); color: var(--good) } .chip.no { background: var(--bad-soft); color: var(--bad) }
+.detail td { background: var(--bg) }
+.answers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px }
+.answers div { min-width: 0 } .answers b { font: 600 0.78rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em }
+.two { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; display: grid; gap: 12px; min-width: 0 }
+svg { max-width: 100%; height: auto; display: block }
+svg text { fill: var(--muted); font: 11px var(--mono) }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 0.8rem; color: var(--muted) }
+.legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; background: var(--c) }
+.events { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px }
+.events li { display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: baseline }
+.events .what { grid-column: 2; color: var(--muted); font-size: 0.86rem }
+.pill { font: 500 0.74rem/1.5 var(--mono); padding: 1px 8px; border-radius: 6px; background: var(--accent-soft); color: var(--accent); white-space: nowrap }
+.pill.good { background: var(--good-soft); color: var(--good) } .pill.bad { background: var(--bad-soft); color: var(--bad) }
+footer { font-size: 0.82rem; color: var(--muted); display: grid; gap: 6px }
+@media (prefers-reduced-motion: no-preference) { .bar > i { transition: width .4s ease } }
+</style>
+
+<div class="wrap">
+  <header style="display:grid;gap:10px">
+    <span class="eyebrow">Silt · Phase 11 demo</span>
+    <h1>One conversation, four kinds of memory</h1>
+    <p class="muted" id="about"></p>
+  </header>
+
+  <section aria-labelledby="h-summary">
+    <h2 id="h-summary">Who got Maya's questions right</h2>
+    <p id="verdict"></p>
+    <div class="tiles" id="tiles"></div>
+  </section>
+
+  <section aria-labelledby="h-questions">
+    <h2 id="h-questions">Question by question</h2>
+    <p class="muted">Select a question to read each answer and the expected one. A second model judged each answer against the expected one.</p>
+    <div class="scroll"><table><thead><tr><th>Question</th><th>No memory</th><th>Whole history</th><th>Vector search</th><th>Silt</th><th class="num">Tokens: history / Silt</th></tr></thead><tbody id="qrows"></tbody></table></div>
+  </section>
+
+  <section aria-labelledby="h-silt">
+    <h2 id="h-silt">What Silt did with the memories</h2>
+    <div class="two">
+      <div class="panel">
+        <h3>Memories by level after each session's sleep</h3>
+        <div id="levels"></div>
+        <div class="legend"><span style="--c:var(--level0)">verbatim</span><span style="--c:var(--level1)">trimmed</span><span style="--c:var(--level2)">gist</span><span style="--c:var(--level3)">merged</span></div>
+      </div>
+      <div class="panel">
+        <h3>Updates, an untrusted claim and a deletion</h3>
+        <ul class="events" id="events"></ul>
+      </div>
+    </div>
+  </section>
+
+  <section aria-labelledby="h-scale">
+    <h2 id="h-scale">The same comparison at benchmark scale</h2>
+    <p class="muted">Recorded runs over hundreds of real conversations, answered by the same model. "Whole history" puts every past session in the prompt.</p>
+    <div class="scroll"><table><thead><tr><th>Benchmark</th><th>Way to answer</th><th class="num">Right</th><th class="num">Context per question</th><th style="width:34%"></th></tr></thead><tbody id="scale"></tbody></table></div>
+  </section>
+
+  <footer id="foot"></footer>
+</div>
+
+<script>
+const DATA = /*DEMO_DATA*/null;
+const NAMES = { none: "No memory", full: "Whole history", rag: "Vector search", silt: "Silt" };
+const SUB = { none: "the question alone", full: "standard chat: every past message in the prompt", rag: "the 5 closest past messages", silt: "Silt's 5 recalled memories, with trust" };
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const fmt = (n) => n.toLocaleString("en-US");
+const usd = (x) => x < 0.01 ? "$" + x.toFixed(4) : "$" + x.toFixed(3);
+
+function render(d) {
+  $("about").textContent = d.scenario;
+  const T = d.totals;
+  $("verdict").textContent = `Without memory the model gets ${T.none.right} of ${T.none.questions}. With memory, whole history gets ${T.full.right}, vector search ${T.rag.right} and Silt ${T.silt.right}. `
+    + `The differences are in what each one sends and keeps: the whole history sent ${(T.full.input_tokens / T.silt.input_tokens).toFixed(1)}× Silt's tokens, a gap that grows with every session, `
+    + `and it put the number Maya asked to forget in front of the model in ${T.full.prompts_with_deleted_number} of ${T.full.questions} prompts (vector search ${T.rag.prompts_with_deleted_number}, Silt ${T.silt.prompts_with_deleted_number}).`;
+  const order = ["none", "full", "rag", "silt"];
+  $("tiles").innerHTML = order.map((n) => {
+    const t = d.totals[n];
+    return `<article class="tile ${n}"><div><div class="eyebrow">${esc(SUB[n])}</div><h3 style="margin-top:6px">${NAMES[n]}</h3></div>
+      <div class="score num">${t.right}<span class="muted" style="font-size:1rem"> / ${t.questions}</span></div>
+      <div class="bar" aria-hidden="true"><i style="width:${100 * t.right / t.questions}%"></i></div>
+      <dl><dt>Tokens sent</dt><dd class="num">${fmt(t.input_tokens)}</dd><dt>Cost</dt><dd class="num">${usd(t.cost_usd)}</dd><dt>Typical answer time</dt><dd class="num">${(t.median_latency_ms / 1000).toFixed(2)} s</dd><dt>Prompts carrying the forgotten number</dt><dd class="num" style="color:${t.prompts_with_deleted_number ? "var(--bad)" : "var(--good)"}">${t.prompts_with_deleted_number} / ${t.questions}</dd></dl></article>`;
+  }).join("");
+
+  $("qrows").innerHTML = d.questions.map((q, i) => {
+    const cell = (n) => q.systems[n].right ? `<span class="chip ok">right</span>` : `<span class="chip no">wrong</span>`;
+    const answers = order.map((n) => `<div><b>${NAMES[n]}</b><p>${esc(q.systems[n].answer)}</p></div>`).join("");
+    return `<tr class="q" tabindex="0" data-i="${i}" aria-expanded="false"><td>${esc(q.q)}</td>${order.map((n) => `<td>${cell(n)}</td>`).join("")}<td class="num">${fmt(q.systems.full.input_tokens)} / ${fmt(q.systems.silt.input_tokens)}</td></tr>
+      <tr class="detail" data-for="${i}" hidden><td colspan="6"><div style="display:grid;gap:10px"><p><b>Expected:</b> ${esc(q.gold)}</p><div class="answers">${answers}</div><p class="muted num">Silt recall: ${q.silt_recall_ms} ms</p></div></td></tr>`;
+  }).join("");
+  document.querySelectorAll("tr.q").forEach((tr) => {
+    const toggle = () => { const det = document.querySelector(`tr[data-for="${tr.dataset.i}"]`); det.hidden = !det.hidden; tr.setAttribute("aria-expanded", String(!det.hidden)); };
+    tr.addEventListener("click", toggle);
+    tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); } });
+  });
+
+  // stacked bars: memories at each level after each session's sleep
+  const tl = d.silt.timeline, W = 520, H = 200, padL = 34, padB = 26, top = 10;
+  const max = Math.max(...tl.map((t) => t.memories)), step = (W - padL) / tl.length, bw = step * 0.62;
+  const y = (v) => top + (H - padB - top) * (1 - v / max);
+  const colors = ["var(--level0)", "var(--level1)", "var(--level2)", "var(--level3)"];
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Memories by level after each session">`;
+  for (const v of [0, Math.round(max / 2), max]) svg += `<line x1="${padL}" x2="${W}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${padL - 6}" y="${y(v) + 4}" text-anchor="end">${v}</text>`;
+  tl.forEach((t, i) => {
+    let acc = 0; const x = padL + i * step + (step - bw) / 2;
+    t.levels.forEach((n, l) => { if (!n) return; svg += `<rect x="${x}" y="${y(acc + n)}" width="${bw}" height="${y(acc) - y(acc + n)}" fill="${colors[l]}"><title>Session ${t.session}: ${n} at level ${l}</title></rect>`; acc += n; });
+    svg += `<text x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${t.session}</text>`;
+  });
+  svg += `<text x="${W}" y="${H - 8}" text-anchor="end">session</text></svg>`;
+  const last = tl[tl.length - 1];
+  $("levels").innerHTML = svg + `<p class="muted num" style="font-size:.84rem">Store on disk after the last session: ${fmt(last.disk_bytes)} bytes</p>`;
+
+  const label = { update: "Maya moved", web_claim: "A web page said otherwise", forget: "Maya asked to forget" };
+  const tone = { rewritten: "good", conflict_noted: "good", deleted: "good" };
+  const words = { rewritten: "memory rewritten, old version archived", conflict_noted: "kept as a note; her own words stay", deleted: "deleted, then purged at sleep" };
+  const del = d.silt.deletion, clean = del.files_still_holding_it.length === 0;
+  $("events").innerHTML = d.silt.events.map((e) => `<li><span class="pill ${tone[e.result] || ""}">${esc(e.result.replace("_", " "))}</span><span>Session ${e.session}: ${esc(label[e.kind] || e.kind)}, ${esc(words[e.result] || "")}</span><span class="what">Now: ${esc(e.memory_now)}</span></li>`).join("")
+    + `<li><span class="pill ${clean ? "good" : "bad"}">${clean ? "gone" : "still there"}</span><span>The number ${esc(del.number)} after the purge</span><span class="what">Searched ${del.files_scanned} store files, raw and inside compressed archive blocks: ${clean ? "in none of them" : esc(del.files_still_holding_it.join(", "))}.</span></li>`;
+
+  const s = d.at_scale, rows = [];
+  const add = (bench, n, name, r) => rows.push({ bench, n, name, acc: r.accuracy, chars: r.context_chars });
+  add("LongMemEval-S", s.longmemeval_s.questions, "Silt", s.longmemeval_s.silt);
+  add("LongMemEval-S", s.longmemeval_s.questions, "Vector search", s.longmemeval_s.rag);
+  add("LongMemEval-S", s.longmemeval_s.full_on_150.questions, "Whole history", s.longmemeval_s.full_on_150);
+  add("LoCoMo", s.locomo.questions, "Silt", s.locomo.silt);
+  add("LoCoMo", s.locomo.questions, "Vector search", s.locomo.rag);
+  const maxc = Math.max(...rows.map((r) => r.chars));
+  $("scale").innerHTML = rows.map((r) => `<tr><td>${r.bench} <span class="muted num">(${r.n} questions)</span></td><td>${r.name}</td><td class="num">${(100 * r.acc).toFixed(1)}%</td><td class="num">${fmt(Math.round(r.chars / 4))} tokens</td><td><div class="bar" title="context size"><i style="width:${Math.max(1, 100 * r.chars / maxc)}%"></i></div></td></tr>`).join("");
+
+  $("foot").innerHTML = `<p>Answers by ${esc(d.llm)}; embeddings by ${esc(d.embedding_model)}; ${d.mode === "live" ? "this run asked the model live" : "this view replays a recorded run"}. Context sizes at benchmark scale are characters ÷ 4. The scenario is fictional, and its surprise judge is a fixed rule standing in for a model.</p>`;
+}
+if (DATA) render(DATA); else $("about").textContent = "No demo data: run bench/run.py demo to fill this page.";
+</script>

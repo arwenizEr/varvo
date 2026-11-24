@@ -13,6 +13,7 @@ python3 bench/run.py writes 5
 bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
 bench/.venv/bin/python bench/run.py locomo
+bench/.venv/bin/python bench/run.py demo       # the dashboard in bench/demo/, from the recorded run (free); `demo live` asks Claude again
 bench/.venv/bin/python bench/run.py lme_m      # LongMemEval-M retrieval, all 500 questions: a 2.7 GB download and ~13 h of embedding on an M1, resumable
 ```
 

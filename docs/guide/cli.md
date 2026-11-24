@@ -115,6 +115,25 @@ Claude Haiku 5.5 answers from what was recalled, and judges the answers with Lon
 
 It needs an Anthropic API key, in `ANTHROPIC_API_KEY` or in `.env` at the repository root (ignored by git). Every batch's real cost is added to `bench/results/llm_spend.jsonl`. A batch that would take the total past `SILT_SPEND_CAP` (default $10) is refused before it is sent. Each question's answer and verdict is saved in `bench/data/longmemeval/details_*.json`.
 
+### `demo`: Silt against standard AI use, with a dashboard
+
+```bash
+bench/.venv/bin/python bench/run.py demo        # free: replays the recorded answers
+bench/.venv/bin/python bench/run.py demo live   # asks Claude again, under the spend cap
+```
+
+It replays one fictional conversation (`bench/demo/scenario.json`: eight sessions, twelve questions) into a Silt store. The demo agent recalls before each of the user's messages, as a real agent would. It rewrites the memory she updates, checks a web claim against what it knows, and deletes the number she asks it to forget. Then each question is answered four ways: with no memory, with the whole history in the prompt, with plain vector search, and with Silt.
+
+`live` asks Claude Haiku 5.5 for every answer and summary, and judges the answers with LongMemEval's prompts. It records everything in `bench/demo/recorded.json` and costs under one cent. Without `live`, the recorded run is replayed, so the numbers stay the same and nothing is spent. Both write `bench/results/demo_<date>.json` and `bench/demo/dashboard.html`, a single page that opens straight from disk.
+
+### `lme_m`: LongMemEval-M retrieval, all 500 questions
+
+```bash
+bench/.venv/bin/python bench/run.py lme_m
+```
+
+The same check as LongMemEval-S retrieval: are a question's answer sessions in Silt's top 5 / 10, and plain vector search's? It runs over the M set's much longer histories. It streams the 2.7 GB file once and embeds its 1.23 million unique rounds once. That takes about 13 hours on an M1, and an interrupted run resumes where it stopped. No LLM is asked.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash

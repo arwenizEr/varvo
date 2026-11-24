@@ -26,6 +26,42 @@ fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provena
     NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None }
 }
 
+/// A Python callable `judge(memory_text, new_text)` returning "consistent", "adds" or
+/// "contradicts". Anything else, or a raised error, counts as "adds": kept as a note, nothing
+/// overwritten.
+struct PyJudge(Py<PyAny>);
+
+impl silt_core::Judge for PyJudge {
+    fn judge(&self, memory: &str, new: &str) -> silt_core::Outcome {
+        let said = Python::attach(|py| self.0.call1(py, (memory, new)).and_then(|r| r.extract::<String>(py)).unwrap_or_default());
+        match said.as_str() {
+            "consistent" => silt_core::Outcome::Consistent,
+            "contradicts" => silt_core::Outcome::Contradicts,
+            _ => silt_core::Outcome::Adds,
+        }
+    }
+}
+
+/// A Python callable `gist(text, level, keep)` that writes a shorter version (level 1 trims,
+/// 2 gists, 3 merges several texts joined by newlines). An error or an empty reply falls back to
+/// truncation; sleep itself checks that every keep string survived.
+struct PyGister(Py<PyAny>);
+
+impl PyGister {
+    fn ask(&self, text: &str, level: u8, keep: &[String]) -> Option<String> {
+        Python::attach(|py| self.0.call1(py, (text, level, keep.to_vec())).and_then(|r| r.extract::<String>(py)).ok()).filter(|t| !t.trim().is_empty())
+    }
+}
+
+impl silt_core::Gister for PyGister {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.ask(text, level, keep).unwrap_or_else(|| silt_core::Truncate.shorten(text, level, keep))
+    }
+    fn merge(&self, texts: &[String], keep: &[String]) -> String {
+        self.ask(&texts.join("\n"), 3, keep).unwrap_or_else(|| silt_core::Truncate.merge(texts, keep))
+    }
+}
+
 #[pyclass(name = "Store")]
 struct PyStore {
     inner: Option<silt_core::Store>,
@@ -80,10 +116,12 @@ impl PyStore {
         self.store()?.take_over().map_err(err)
     }
 
-    /// Returns the new memory's id (hex). Durable after `flush`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
-        let (id, p) = self.store()?.write(&memory(text, embedding, trust, source_kind, provenance)).map_err(err)?;
+    /// Returns the new memory's id (hex). Durable after `flush`. `keep`: exact strings every
+    /// shorter version must still contain; `importance`: 0 normal, 1 important, 2 critical.
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0))]
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8) -> PyResult<String> {
+        let m = NewMemory { keep, importance, ..memory(text, embedding, trust, source_kind, provenance) };
+        let (id, p) = self.store()?.write(&m).map_err(err)?;
         self.pending.lock().unwrap().push(p);
         Ok(hex(&id))
     }
@@ -104,9 +142,15 @@ impl PyStore {
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust)).collect())
     }
 
-    /// One sleep pass with the built-in truncating helper. Returns what it did.
-    fn sleep(&mut self) -> PyResult<std::collections::HashMap<&'static str, usize>> {
-        let r = self.store()?.sleep(&silt_core::Truncate).map_err(err)?;
+    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it, the
+    /// built-in truncating helper does. Returns what it did.
+    #[pyo3(signature = (gist=None))]
+    fn sleep(&mut self, gist: Option<Py<PyAny>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let r = match gist {
+            Some(f) => self.store()?.sleep(&PyGister(f)),
+            None => self.store()?.sleep(&silt_core::Truncate),
+        }
+        .map_err(err)?;
         Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired), ("purged", r.purged)].into())
     }
 
@@ -114,6 +158,32 @@ impl PyStore {
     fn delete(&mut self, memory_id: &str) -> PyResult<()> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
         self.store()?.delete(id).map_err(err)
+    }
+
+    /// Checks new information about a memory and acts on the judge's verdict (SPEC "Rewrite on
+    /// surprise"): "accessed", "noted", "rewritten" or "conflict_noted".
+    #[pyo3(signature = (memory_id, text, embedding, judge, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
+    fn rewrite_on_surprise(&mut self, memory_id: &str, text: String, embedding: Vec<f32>, judge: Py<PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<&'static str> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        let m = memory(text, embedding, trust, source_kind, provenance);
+        Ok(match self.store()?.rewrite_on_surprise(id, &m, &PyJudge(judge)).map_err(err)? {
+            silt_core::Action::Accessed => "accessed",
+            silt_core::Action::Noted => "noted",
+            silt_core::Action::Rewritten { .. } => "rewritten",
+            silt_core::Action::ConflictNoted => "conflict_noted",
+        })
+    }
+
+    /// A memory's current version as (text, level, trust), or None if it is gone.
+    fn current(&mut self, memory_id: &str) -> PyResult<Option<(String, u8, u8)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.current(id).map_err(err)?.map(|(_, _, v)| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
+    /// Moves the agent clock forward, as if the agent had worked that long (for demos and tests).
+    fn advance_agent_clock(&mut self, seconds: f64) -> PyResult<()> {
+        self.store()?.advance_agent_clock((seconds * 1e6) as i64);
+        Ok(())
     }
 
     fn flush(&mut self) -> PyResult<()> {
@@ -137,7 +207,16 @@ impl PyStore {
     }
 }
 
+/// Every file under the store folder `root` holding `needle`, raw or in a decompressed archive
+/// block: to check that a delete's purge left the content nowhere.
+#[pyfunction]
+fn files_holding(root: PathBuf, needle: &str) -> PyResult<Vec<String>> {
+    let found = silt_core::files_holding(&root, needle.as_bytes()).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(found.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect())
+}
+
 #[pymodule]
 fn silt_memory(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add_class::<PyStore>()
+    m.add_class::<PyStore>()?;
+    m.add_function(wrap_pyfunction!(files_holding, m)?)
 }

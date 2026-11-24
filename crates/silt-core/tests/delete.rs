@@ -31,31 +31,8 @@ fn mem(text: &str, e: Vec<f32>) -> NewMemory {
     NewMemory { text: text.into(), embedding: e, trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() }
 }
 
-/// Every file under `root` where `needle` appears, raw or in a decompressed archive block.
 fn files_holding(root: &Path, needle: &[u8]) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    let mut stack = vec![root.to_owned()];
-    while let Some(d) = stack.pop() {
-        for e in fs::read_dir(&d).unwrap() {
-            let p = e.unwrap().path();
-            if p.is_dir() {
-                stack.push(p);
-                continue;
-            }
-            let b = fs::read(&p).unwrap();
-            let mut found = b.windows(needle.len()).any(|w| w == needle);
-            // archive blocks are compressed, and journal ARCHIVE entries carry whole blocks
-            for o in 0..b.len().saturating_sub(12) {
-                if let Some((_, raw)) = read_block(&b[o..]) {
-                    found |= raw.windows(needle.len()).any(|w| w == needle);
-                }
-            }
-            if found {
-                out.push(p);
-            }
-        }
-    }
-    out
+    silt_core::files_holding(root, needle).unwrap()
 }
 
 #[test]
