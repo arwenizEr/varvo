@@ -320,6 +320,8 @@ With decay off it is 7.6× at day 30 and 17.4× at day 365.
 
 The hint helps before the scan too: opening the store reads segments to catch up, and without it they push vectors files out. Silt's own RAM, 2.6 KB per memory at peak here, is the next thing to look at.
 
+**Index size** (SPEC #105): terms list 4-byte entry numbers instead of 16-byte ids. At 90 simulated days the index is 146 B per memory with decay on (was 293) and 151 B with decay off (was 366); write amplification at day 90 fell from 22.4x to 20.9x and from 10.4x to 9.4x, since cache rewrites are smaller.
+
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
 
 | Platform | Acknowledged memories | Kills inside a sleep | Checks (on faded or merged memories) | Lost |

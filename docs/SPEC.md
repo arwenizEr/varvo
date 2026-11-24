@@ -342,7 +342,7 @@ Entries are sorted by memory\_id, 80 bytes each:
 | 71 | 1 | flags: bit 0 deleted, bit 1 pointer (the memory's home is another cluster), bits 2–3 importance |
 | 72 | 8 | expires\_at |
 
-A keyword section MUST follow: for each term, sorted by its bytes: term length `u32`, the UTF-8 term, id count `u32`, then the sorted memory ids holding it. Only live memories whose home is this cluster have terms.
+A keyword section MUST follow: for each term, sorted by its bytes: term length `u32`, the UTF-8 term, count `u32`, then the entry numbers `u32` of the memories holding it, ascending. An entry number is the entry's position in the sorted entries above (the first is 0), so each memory costs 4 bytes per term instead of 16. Only live memories whose home is this cluster have terms.
 
 How records build the entries, in segment order: a version sets the entry from its header, but keeps the entry's access state (count and times) if that count is higher than the header's; an access adds one to the count and its time to last\_access; a tombstone sets the deleted flag; a pointer makes a pointer entry whose segment and offset are the pointer record's; notes change nothing.
 
@@ -872,3 +872,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 102 | Every sleep and close rewrote every changed cluster's index and vectors file and the whole locator: bytes written grew with the store, not with the new data (19-22x write amplification after 30 simulated days, rising) | Caches are rewritten only once the new data reaches a share of the cluster (0.25), or after a compaction; centroids are saved with their index |
 | 103 | Each cluster's fades, and each merge, were a transaction of their own, so a sleep's syncs grew with the cluster count; every sync writes filesystem metadata too | One transaction for all of a sleep's fades and one for all its merges: 138 syncs fell to 77 at 60 simulated days, and a sleep without a cache rewrite wrote 0.60 MB instead of 1.41 MB |
 | 104 | Sleep's scans and the rebuilds on open read every segment through the page cache, pushing out the vectors files recall needs | They read with the don't-cache hint. With 100k memories in a 420 MB container: recall 5.7 ms before a full scan and 6.9 ms after, against 7.1 and 7.7 ms without the hint |
+| 105 | The index's keyword section repeated each memory's 16-byte id under every term | Terms list entry numbers (4 bytes) into the sorted entries; an index written the old way fails its checks and is rebuilt from the segments |
