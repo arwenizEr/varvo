@@ -156,9 +156,9 @@ struct Loaded {
     /// The segment files those reads opened, kept for this recall only. A segment is append-only,
     /// so the bytes at an offset never change, even after compaction retires the file.
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
-    /// Token count and cue-term counts of the texts the worker already read, for keyword search
-    /// (with the vectors file only). Counts, not texts: the hits read their few texts again.
-    pre: IdMap<(usize, Vec<u32>)>,
+    /// Token count and cue-term counts, for keyword search: from the terms file, and from the
+    /// texts the worker read for the rest. Counts, not texts: the hits read their few texts again.
+    pre: crate::store::Counts,
 }
 
 /// One entry's similarity and home cluster (if a pointer), from the segment bytes read.
@@ -243,7 +243,7 @@ impl Loaded {
     /// holding a cue term that is not in over half of them. On a cold disk these reads then run
     /// in parallel across clusters, not one after another.
     fn prefetch(&mut self, cue: &[String], ctx: &crate::store::Ctx) -> Result<()> {
-        let ids: BTreeSet<Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().copied().collect();
+        let ids: BTreeSet<Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().filter(|id| !self.pre.contains_key(*id)).copied().collect();
         for id in ids {
             if let Some(v) = self.version(&id, ctx)? {
                 self.pre.insert(id, term_counts(&v.body, cue));
@@ -419,13 +419,15 @@ impl Store {
                     let g = c.read().unwrap();
                     let mut entries = IdMap::with_capacity_and_hasher(g.index.entries.len(), Default::default());
                     entries.extend(g.index.entries.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(g.cue_terms(sorted, ctx)?).filter(|(_, l)| !l.is_empty()).collect();
+                    let (lists, pre) = g.cue_terms(sorted, ctx)?;
+                    let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(lists).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
                     // shortcut: judged per cluster, BM25 judges over all clusters read; a term
                     // common here but rare elsewhere costs one read per record, still correct
-                    let few = terms.values().map(Vec::len).filter(|n| *n * 2 <= g.live as usize).sum::<usize>() <= TEXT_READS;
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() }, paths, few)
+                    // texts the terms file's counts don't stand in for
+                    let reads = terms.values().filter(|l| l.len() * 2 <= g.live as usize).map(|l| l.iter().filter(|id| !pre.contains_key(*id)).count()).sum::<usize>();
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS)
                 };
                 // the vectors file, read through the OS page cache (SPEC "Vectors")
                 if few {

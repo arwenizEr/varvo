@@ -19,6 +19,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// BM25's counts for a memory: its token count and each cue term's occurrences.
+pub(crate) type Counts = IdMap<(usize, Vec<u32>)>;
+
 /// Adds `x` to a sorted vector once.
 pub(crate) fn insert_sorted<T: Ord>(v: &mut Vec<T>, x: T) {
     if let Err(i) = v.binary_search(&x) {
@@ -184,7 +187,7 @@ impl Cluster {
             Some(Some(all)) => {
                 for (t, nos) in all.terms {
                     let l = index.terms.entry(t).or_default();
-                    l.extend(nos.into_iter().map(|n| all.entries[n as usize]).filter(|x| self.current(x)).map(|x| x.0));
+                    l.extend(nos.into_iter().map(|(n, _)| all.entries[n as usize]).filter(|x| self.current(x)).map(|x| x.memory_id));
                     l.sort_unstable();
                     l.dedup();
                 }
@@ -209,17 +212,19 @@ impl Cluster {
 
     /// A terms-file entry still holds its terms: the memory lives here and its index entry points
     /// at that version (SPEC "Reading a term").
-    fn current(&self, (id, seg, off): &(Id, u32, u64)) -> bool {
-        self.index.entries.get(id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (*seg, *off))
+    fn current(&self, t: &TermsEntry) -> bool {
+        self.index.entries.get(&t.memory_id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (t.segment_no, t.offset))
     }
 
     /// Each cue term's memories here, sorted: the terms file's entries still current plus the
     /// versions indexed since it was read, or every current version when the file can't be read.
-    pub(crate) fn cue_terms(&self, cue: &[String], ctx: &Ctx) -> Result<Vec<Vec<Id>>, Error> {
+    /// Also, for the memories the file lists, BM25's counts: token count and each cue term's
+    /// occurrences, so their texts need not be read.
+    pub(crate) fn cue_terms(&self, cue: &[String], ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
         if self.saved.is_none() {
-            return Ok(cue.iter().map(|t| self.index.terms.get(t).cloned().unwrap_or_default()).collect());
+            return Ok((cue.iter().map(|t| self.index.terms.get(t).cloned().unwrap_or_default()).collect(), Counts::default()));
         }
-        let Ok(lists) = self.file_terms(cue, ctx) else {
+        let Ok((lists, counts)) = self.file_terms(cue, ctx) else {
             let mut out = vec![Vec::new(); cue.len()];
             for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
@@ -227,9 +232,9 @@ impl Cluster {
                     cue.iter().zip(&mut out).filter(|(t, _)| held.contains(*t)).for_each(|(_, l)| l.push(*id));
                 }
             }
-            return Ok(out);
+            return Ok((out, Counts::default()));
         };
-        Ok(lists
+        let lists = lists
             .into_iter()
             .zip(cue)
             .map(|(mut l, t)| {
@@ -240,11 +245,12 @@ impl Cluster {
                 }
                 l
             })
-            .collect())
+            .collect();
+        Ok((lists, counts))
     }
 
     /// The cue terms' lists in the terms file, one block and one list read per term.
-    fn file_terms(&self, cue: &[String], ctx: &Ctx) -> Result<Vec<Vec<Id>>, Error> {
+    fn file_terms(&self, cue: &[String], ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
         let f = File::open(self.terms_path())?;
         let read = |at: u64, len: usize| -> Result<Vec<u8>, Error> {
             let mut b = vec![0u8; len];
@@ -259,8 +265,8 @@ impl Cluster {
         let entries = decode_terms_entries(&read(at, len)?, &h)?;
         type Block = Option<(u64, Vec<(u64, u32, u32)>)>; // the slot block last read
         let mut block: Block = None;
-        let mut out = Vec::with_capacity(cue.len());
-        for t in cue {
+        let (mut out, mut counts) = (Vec::with_capacity(cue.len()), Counts::default());
+        for (k, t) in cue.iter().enumerate() {
             let hash = term_hash(t.as_bytes());
             let (mut i, mut nos) = (hash % h.slots(), Vec::new());
             for _ in 0..h.slots() {
@@ -282,9 +288,17 @@ impl Cluster {
                 }
                 i = (i + 1) % h.slots();
             }
-            out.push(nos.into_iter().map(|n| entries[n as usize]).filter(|x| self.current(x)).map(|x| x.0).collect());
+            let mut l = Vec::with_capacity(nos.len());
+            for (n, times) in nos {
+                let e = &entries[n as usize];
+                if self.current(e) {
+                    l.push(e.memory_id);
+                    counts.entry(e.memory_id).or_insert_with(|| (e.tokens as usize, vec![0; cue.len()])).1[k] = times;
+                }
+            }
+            out.push(l);
         }
-        Ok(out)
+        Ok((out, counts))
     }
 
     pub(crate) fn open_no(&self) -> Option<u32> {
@@ -325,7 +339,11 @@ impl Cluster {
                 let len = frame(r, ctx.max_record).ok_or(FormatError::BadChecksum)?;
                 if !e.pointer {
                     if let Record::Version(v) = parse(&r[..len], ctx.embed)? {
-                        held.push(((id, seg, e.offset), terms_of(&v.body)));
+                        let toks = tokens_of(&v.body);
+                        let mut times: BTreeMap<String, u32> = BTreeMap::new();
+                        let tokens = toks.len() as u32;
+                        toks.into_iter().for_each(|t| *times.entry(t).or_default() += 1);
+                        held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }
                 }
                 let Some(emb) = embedding_of(&r[..len], ctx.embed)?.filter(|x| x.spec() == ctx.embed) else { continue };
@@ -340,11 +358,11 @@ impl Cluster {
             }
         }
         held.retain(|(_, ts)| !ts.is_empty());
-        held.sort_unstable_by_key(|x| x.0 .0);
+        held.sort_unstable_by_key(|x| x.0.memory_id);
         let mut terms = TermsFile { cluster_no: self.no, covered: self.index.covered_through, ..Default::default() };
         for (no, (x, ts)) in held.into_iter().enumerate() {
             terms.entries.push(x);
-            ts.into_iter().for_each(|t| terms.terms.entry(t).or_default().push(no as u32));
+            ts.into_iter().for_each(|(t, times)| terms.terms.entry(t).or_default().push((no as u32, times)));
         }
         Ok((VectorsFile { cluster_no: self.no, covered: self.index.covered_through, spec: ctx.embed, rows }, terms))
     }

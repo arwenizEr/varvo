@@ -329,7 +329,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `SegmentHeader::{encode, decode}`, `SealFooter::{encode, decode}` | A segment's header and seal footer |
 | `scan_segment(bytes, spec, max) -> Scan` | Every valid record in a segment file, with the torn-write rule |
 | `IndexFile::{encode, decode}`, `IndexEntry` | A cluster's index cache (entries only; `terms` holds just the words of versions indexed since the terms file was read) |
-| `TermsFile::{encode, decode}`, `TermsHeader`, `decode_terms_entries`, `decode_terms_block`, `decode_terms_list`, `term_hash` | A cluster's terms file: each keyword's memories, read one keyword at a time |
+| `TermsFile::{encode, decode}`, `TermsHeader`, `decode_terms_entries`, `decode_terms_block`, `decode_terms_list`, `term_hash` | A cluster's terms file: each keyword's memories with its occurrences (`TermsEntry` holds each version's token count), read one keyword at a time |
 | `VectorsFile::{encode, decode}`, `VectorRow`, `VectorsView` | A cluster's vectors file: live embeddings and norms side by side, read by recall |
 | `Embedding::decode_f32` | Encoded embedding bytes straight into a float32 buffer |
 | `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: where each memory, term, cache key and session lives |

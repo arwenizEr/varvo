@@ -334,6 +334,17 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 
+**Word counts in the terms file** (SPEC #108, 2026-11-24, macOS). With each version's token count and each word's occurrences on disk, keyword ranking reads no texts for the memories the file lists. Same 30,000 memories of 220 words, five cue words common in every cluster:
+
+| | Recall | Peak RSS |
+| --- | --- | --- |
+| Texts read and counted (strength on) | 94.6 ms | 71 MB |
+| **Counts from the terms file** (strength on) | **6.4 ms** | **38 MB** |
+| Texts read and counted (strength off) | 254 ms | 80 MB |
+| **Counts from the terms file** (strength off) | **10.6 ms** | **67 MB** |
+
+Identical results: on a store built with strength off, 20 first recalls give the same hits, scores to 12 decimals and texts as before. With strength on, results move with the agent clock, which advances in real time while a store is open: a 300 ms pause before a recall changes the old code's own results, so only the strength-off comparison can be exact. Strength off is slower in both columns because a different store was built for it.
+
 **Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
 
 | Store | Resting RAM, before → after | Peak over 200 recalls | Recall |
