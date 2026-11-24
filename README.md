@@ -35,7 +35,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Silt's own RAM, 100,000 memories at rest | 124 MB |
-| kill -9 tests on APFS and ext4 | No acknowledged write lost, no change half applied |
+| kill -9 tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
 
 ## What works today
 
@@ -119,6 +119,8 @@ docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
   -e CARGO_TARGET_DIR=/target -e TMPDIR=/work -w /src rust:1 \
   sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
 ```
+
+**Filesystems.** Silt needs only ordinary POSIX calls, so any local filesystem should work. The full test suite and the crash tests pass on APFS (macOS) and on ext4, XFS and btrfs (Linux). Untested: ZFS keeps its own cache instead of the page cache, so there Silt's cache hints do nothing. Not supported: network filesystems (NFS, SMB), where file locks and syncs can't be relied on, and tmpfs, which loses everything at reboot.
 
 Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 
