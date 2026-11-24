@@ -76,7 +76,9 @@ impl Store {
         let s = &self.manifest().strength;
         let mut report = SleepReport::default();
         let (mut expiring, mut fades) = (Vec::new(), Vec::new());
+        let (batch, slack) = (self.manifest().sleep.fade_batch as usize, self.manifest().sleep.fade_slack);
         for (no, entries) in self.live_entries() {
+            let mut due = Vec::new();
             for (id, e) in &entries {
                 if e.class == CLASS_CACHE && e.expires_at != 0 && e.expires_at <= wall {
                     // tombstones carry wall-clock time (SPEC "Small records")
@@ -91,7 +93,16 @@ impl Store {
                 // level 3 is reached only by merging (step 3), so fading stops at the gist
                 let level = (s.level_thresholds.iter().filter(|t| b < **t).count() as u8).min(2);
                 if level > e.level {
-                    fades.extend(self.plan_fade(no, *id, e, level, b, gister)?);
+                    due.push((*id, *e, level, b));
+                }
+            }
+            // a cluster fades once enough is due, or once a fade has waited too long: each cluster
+            // changed costs a sync (SPEC "Sleep", step 2)
+            // measured from the first threshold past its level: how long it has been due at all
+            let late = due.iter().any(|(_, e, _, b)| *b < s.level_thresholds[e.level as usize] - slack);
+            if due.len() >= batch || late {
+                for (id, e, level, b) in &due {
+                    fades.extend(self.plan_fade(no, *id, e, *level, *b, gister)?);
                 }
             }
         }

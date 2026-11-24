@@ -120,11 +120,24 @@ pub struct HelperModelParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SleepParams {
     pub merge_similarity: f64,
+    /// A cluster's due fades wait until this many are due (SPEC "Sleep", step 2).
+    #[serde(default = "default_fade_batch")]
+    pub fade_batch: u32,
+    /// ...or until a due memory's strength is this far below the threshold it crossed.
+    #[serde(default = "default_fade_slack")]
+    pub fade_slack: f64,
+}
+
+fn default_fade_batch() -> u32 {
+    8
+}
+fn default_fade_slack() -> f64 {
+    0.35
 }
 
 impl Default for SleepParams {
     fn default() -> Self {
-        SleepParams { merge_similarity: 0.85 }
+        SleepParams { merge_similarity: 0.85, fade_batch: default_fade_batch(), fade_slack: default_fade_slack() }
     }
 }
 

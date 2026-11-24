@@ -13,6 +13,7 @@ fn store(name: &str, f: impl FnOnce(&mut Manifest)) -> (Store, PathBuf) {
     let root = std::env::temp_dir().join(format!("silt-sleep-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.sleep.fade_batch = 1; // these tests check what a fade does; batching has its own test
     f(&mut m);
     (Store::create(&root, &m).unwrap(), root)
 }
@@ -210,5 +211,27 @@ fn a_helper_merge_longer_than_its_inputs_falls_back_to_joining_them() {
     let gist = silt_core::Gister::shorten(&Truncate, LONG, 2, &[]);
     assert!(merged.len() <= 2 * LONG.len() && merged.contains(&gist), "{merged}");
     drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_clusters_fades_wait_for_a_batch_but_never_too_long() {
+    let (s, root) = store("batch", |m| m.sleep.fade_batch = 8);
+    let id = write(&s, mem(LONG, [1.0, 0.0, 0.0, 0.0]));
+
+    s.advance_agent_clock(10 * HOUR); // B = -5.24: due for level 1, but alone in its cluster
+    assert_eq!(s.sleep(&Truncate).unwrap().faded, 0, "waits for more fades");
+    assert_eq!(current(&s, id).level, 0);
+
+    s.advance_agent_clock(6 * HOUR); // 16 h: B = -5.48, more than 0.35 below -5.1
+    assert_eq!(s.sleep(&Truncate).unwrap().faded, 1, "waited long enough");
+    assert_eq!(current(&s, id).level, 1);
+
+    // one that waits past a second threshold fades straight to it
+    let id2 = write(&s, mem(LONG, [1.0, 0.0, 0.0, 0.0]));
+    s.advance_agent_clock(50 * HOUR); // B = -6.0, past -5.9; no sleep since it was written
+    s.sleep(&Truncate).unwrap();
+    let v = current(&s, id2);
+    assert_eq!((v.level, v.body.sources.as_ref().map(|x| x.len())), (2, Some(1)), "one fade, straight to the gist");
     fs::remove_dir_all(&root).unwrap();
 }
