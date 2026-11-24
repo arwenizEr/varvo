@@ -4,12 +4,14 @@ mod body;
 mod caches;
 mod journal;
 mod record;
+mod rotation;
 mod segment;
 
 pub use body::*;
 pub use caches::*;
 pub use journal::*;
 pub use record::*;
+pub use rotation::Rotation;
 pub use segment::*;
 
 use std::fmt;

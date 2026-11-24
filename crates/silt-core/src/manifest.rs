@@ -36,6 +36,10 @@ pub struct EmbeddingParams {
     /// The model a change in progress moves to (SPEC "Changing the embedding model").
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<Box<EmbeddingParams>>,
+    /// Seed of the rotation applied to every embedding before it is stored (SPEC "Embedding
+    /// rotation"); none: embeddings are stored as given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<u64>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClusterParams {
@@ -155,7 +159,7 @@ impl Manifest {
             format_minor: FORMAT_MINOR,
             store_id: uuid::Uuid::from_bytes(store_id).to_string(),
             created_at,
-            embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "int8".into(), metric: "cosine".into(), next: None },
+            embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "int8".into(), metric: "cosine".into(), next: None, rotation: Some(u64::from_le_bytes(store_id[8..].try_into().unwrap())) },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 24, boundary_margin: 0.01, next_no: 1 },
             recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters() },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share() },

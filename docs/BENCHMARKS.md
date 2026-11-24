@@ -222,6 +222,27 @@ Same 470 LongMemEval-S questions (those with answer sessions), bge-small-en-v1.5
 
 The differences in recall are within noise for 470 questions; int8 halves what recall reads, which is what bounds a cold recall.
 
+**Rotated int8** (SPEC #113, 2026-11-24). Full scan of the 221k sentences, top 10 against the exact float32 top 10, for each way to store a vector in about a byte per dimension:
+
+| Encoding | Agreement with exact | Bytes per vector (384 dims) |
+| --- | --- | --- |
+| float16 | 99.98% | 768 |
+| int8, one symmetric scale per vector (before) | 98.38% | 388 |
+| int8 between each vector's min and max | 98.58% | 392 |
+| int8 after centring on the mean (LVQ) | 99.44% | 392, plus a stored mean |
+| int8 after a dense random rotation | 99.36–99.60% (by seed) | 388, plus a stored matrix |
+| **int8 after a randomized block Hadamard rotation** | **99.44%** | **388** |
+
+The block Hadamard rotation needs only a seed and is computed the same on every machine, so it was built. End to end, in the clustered store (500 queries, recall@10 against exact search):
+
+| Clusters read | float16 | int8 before | **rotated int8** |
+| --- | --- | --- | --- |
+| 12 | 83.38% | 82.84% | **83.20%** |
+| 24 | 90.84% | 90.08% | **90.64%** |
+| 32 | 93.30% | 92.38% | **93.08%** |
+
+Rotation recovers about three quarters of what int8 lost, at the same size. (Recall times in this run were inflated for every encoding by a long embedding job on the same machine: 6.35 ms for rotated int8 against 8.10 ms for float16.)
+
 **On a finer test, int8 does cost something** (2026-11-24, 221k sentences, 500 queries, recall@10 against the exact float32 top 10, warm page cache):
 
 | Clusters read | float16 | int8 |

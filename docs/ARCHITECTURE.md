@@ -39,7 +39,7 @@ Silt is a **library**, not a server. It runs inside the agent's process. The cal
 
 Pure functions, no I/O. They encode and decode every byte layout in the spec.
 
-- Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, embeddings (float16, int8 + scale).
+- Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, embeddings (float16, int8 + scale). New stores rotate every embedding before storing it (random signs, a permutation and a Hadamard transform per block of 128, from the seed in `MANIFEST`), and rotate each cue the same way at recall: one function, `Store::stored_space`, at the four ways in (write, bulk write, rewrite on surprise, recall), plus the model change's re-embedding.
 - Segment header and seal footer; index, centroids and clock files; journal entries; archive blocks (zstd).
 - CRC32C over the exact byte ranges in the spec. Padding must be zero.
 - `scan_segment` returns the valid records and stops at the first torn record (the torn-write rule). A record whose checksums pass but whose content is invalid makes the segment unreadable instead, so nothing is cut away silently.

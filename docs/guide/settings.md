@@ -33,7 +33,8 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `embedding.model_id` | The model whose vectors place memories |
 | `embedding.dims` | Embedding dimensions; every write must match |
 | `embedding.next` | Present only while `change_model` runs: the model it moves to. A store opened with it set, after a crash, drops the unfinished change |
-| `embedding.encoding` | `int8` (default for new stores: a per-vector scale and one byte per dimension) or `float16`. int8 measured the same answer recall on LongMemEval-S with half the bytes, but 0.76 points lower recall@10 against exact search on 221k sentences (90.08% against 90.84%): near-ties in the top 10 can swap. Choose `float16` if that matters more than disk and speed. Fixed when the store is created |
+| `embedding.encoding` | `int8` (default for new stores: a per-vector scale and one byte per dimension) or `float16`. With the rotation below, int8 scores 90.64% recall@10 against exact search on 221k sentences, against 90.84% for float16 and 90.08% for int8 without it, at half float16's bytes. Fixed when the store is created |
+| `embedding.rotation` | A seed, set for every new store: each embedding is rotated before it is stored, and each recall cue before it is compared, which spreads a few large dimensions over all of them so int8 loses less. Results rank as without it. Absent in stores made before it existed, which keep storing embeddings as given. Fixed when the store is created |
 | `embedding.metric` | `cosine` |
 | `checksum` | CRC32C of everything before its line; written by `save` |
 
