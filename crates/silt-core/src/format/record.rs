@@ -147,6 +147,8 @@ pub struct VersionRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SmallBody {
     Access,
+    /// An access record standing for `earlier` uses before its own (SPEC #106); never zero.
+    Uses { earlier: u32 },
     /// `conflict`: a contradiction from a less-trusted source, kept for the user to settle.
     Note { text: String, conflict: bool },
     /// `pointer_only`: retires this cluster's pointer to the memory, not the memory itself.
@@ -286,6 +288,7 @@ impl SmallRecord {
         let mut b = vec![0u8; SMALL_LEN];
         let (kind, extra) = match &self.body {
             SmallBody::Access => (KIND_ACCESS, 0),
+            SmallBody::Uses { earlier } => (KIND_ACCESS, *earlier),
             SmallBody::Note { text, conflict } => {
                 put(&mut b, 36, &(text.len() as u32).to_le_bytes());
                 b[11] = *conflict as u8;
@@ -322,7 +325,7 @@ impl SmallRecord {
         }
         let text_len = u32_at(b, 36) as usize;
         let at44 = u32_at(b, 44);
-        if kind != KIND_POINTER && at44 != 0 {
+        if kind != KIND_POINTER && kind != KIND_ACCESS && at44 != 0 {
             return invalid("reserved bytes not zero");
         }
         if kind != KIND_NOTE && text_len != 0 {
@@ -330,7 +333,8 @@ impl SmallRecord {
         }
         let body = match kind {
             KIND_ACCESS | KIND_TOMBSTONE if b.len() != SMALL_LEN => return invalid("record_len"),
-            KIND_ACCESS => SmallBody::Access,
+            KIND_ACCESS if at44 == 0 => SmallBody::Access,
+            KIND_ACCESS => SmallBody::Uses { earlier: at44 },
             KIND_TOMBSTONE => SmallBody::Tombstone { pointer_only: b[11] == 1 },
             KIND_NOTE if b.len() != SMALL_LEN + text_len => return invalid("record_len"),
             KIND_NOTE => SmallBody::Note { text: std::str::from_utf8(&b[SMALL_LEN..]).or_else(|_| invalid("utf-8"))?.to_owned(), conflict: b[11] == 1 },

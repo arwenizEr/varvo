@@ -320,6 +320,8 @@ With decay off it is 7.6× at day 30 and 17.4× at day 365.
 
 The hint helps before the scan too: opening the store reads segments to catch up, and without it they push vectors files out. Silt's own RAM, 2.6 KB per memory at peak here, is the next thing to look at.
 
+**Batched uses** (SPEC #106): at 1,000 recalls a day, one access record per hit made write amplification 80.9x at 30 days (6.6x at 20 recalls a day). Counting uses in the index at once and writing at most three records per memory per batch brought it to 26.4x. Segments stay larger (2,142 B per memory against 1,215) because the simulation's recalls hit memories at random: few memories are used more than three times between two sleeps. An agent that keeps returning to the same memories gains more.
+
 **Index size** (SPEC #105): terms list 4-byte entry numbers instead of 16-byte ids. At 90 simulated days the index is 146 B per memory with decay on (was 293) and 151 B with decay off (was 366); write amplification at day 90 fell from 22.4x to 20.9x and from 10.4x to 9.4x, since cache rewrites are smaller.
 
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.

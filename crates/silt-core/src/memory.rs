@@ -564,8 +564,7 @@ impl Store {
             if !seen.insert(id) {
                 continue;
             }
-            let access = SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: agent, body: SmallBody::Access };
-            self.append_unacknowledged(home_no, Record::Small(access));
+            self.record_use(home_no, id, agent);
             hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score });
         }
         self.focus_add(&hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), agent);

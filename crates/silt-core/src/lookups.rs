@@ -34,8 +34,7 @@ impl Store {
         let found = self.archived_version(id, level)?;
         if found.is_some() {
             if let Some((home, _, _)) = self.current(id)? {
-                let use_ = SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: self.agent_time(), body: SmallBody::Access };
-                self.append_unacknowledged(home, Record::Small(use_));
+                self.record_use(home, id, self.agent_time());
             }
         }
         Ok(found)
