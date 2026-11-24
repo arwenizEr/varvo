@@ -290,12 +290,30 @@ Within 2 points everywhere; the grown store has fewer, slightly larger clusters,
 - Haiku is a small reader: published results with GPT-4o or larger models answering are higher for every system. Compare the two columns, not these numbers with other papers.
 - Cost: $0.65 for both systems (5.3M input tokens each, at batch prices).
 
+## LoCoMo answer accuracy (2026-11-24)
+
+`bench/.venv/bin/python bench/run.py locomo_qa silt,rag,full 600 20`. 600 of LoCoMo's 1,540 questions (categories 1–4), sampled evenly across the categories. Each turn is one dated memory. The reader, judge and batch setup are the same as for LongMemEval-S. Temporal questions use LongMemEval's temporal judge prompt; the rest use its default prompt.
+
+| Category (count) | Silt, 20 turns | Plain vector search, 20 turns | Full conversation |
+| --- | --- | --- | --- |
+| **All (600)** | **50.3%** | 47.7% | **67.8%** |
+| Single-hop (168) | 69.6% | 68.5% | 89.3% |
+| Temporal (168) | 62.5% | 56.6% | 67.9% |
+| Multi-hop (168) | 32.7% | 32.7% | 64.9% |
+| Open-domain (96) | 26.0% | 21.9% | 35.4% |
+| Answer sessions recalled | 90.4% | 88.3% | 100% |
+| Context per question | 3,455 chars | 3,313 chars | 79,294 chars |
+
+- Silt beats plain vector search here too, by 2.6 points.
+- Full context wins clearly, because 20 LoCoMo turns are short: about 3,500 characters, against about 30,000 for 20 LongMemEval rounds. The reader sees too little, worst on multi-hop questions. The next step is to recall by context size, not by a fixed count.
+- Cost: $1.13 for the three systems, $0.91 of it for full context.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
 2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "A modern embedding model, compiled recall".
 3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
-4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". Still to do: LongMemEval-M, and **LoCoMo answer accuracy**.
+4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". Still to do: LongMemEval-M.
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. **Split on arrival** vs k-means up front.
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
