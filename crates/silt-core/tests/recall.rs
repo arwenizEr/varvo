@@ -20,6 +20,9 @@ fn store(name: &str, target: u32, margin: f64) -> (Store, PathBuf) {
     m.clusters.target_records = target;
     m.clusters.boundary_margin = margin;
     m.recall.strength_weight = 0.0; // these tests compare against exact search by meaning
+    // exact search here runs over the original float32 vectors; int8 rounds the stored ones
+    // more than float16, so a near tie can swap. Routing, not encoding, is what is tested.
+    m.embedding.encoding = "float16".into();
     (Store::create(&root, &m).unwrap(), root)
 }
 
