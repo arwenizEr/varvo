@@ -322,6 +322,15 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 **Batched uses** (SPEC #106): at 1,000 recalls a day, one access record per hit made write amplification 80.9x at 30 days (6.6x at 20 recalls a day). Counting uses in the index at once and writing at most three records per memory per batch brought it to 26.4x. Segments stay larger (2,142 B per memory against 1,215) because the simulation's recalls hit memories at random: few memories are used more than three times between two sleeps. An agent that keeps returning to the same memories gains more.
 
+**Silt's own RAM** (2026-11-24, macOS, 100,000 memories of real length written in 20 batches with a sleep after each: 227 clusters, 200,000 index entries with pointers, 1.29 million word postings). Physical footprint:
+
+| | Resting after open | Peak over 200 recalls | Peak over a sleep |
+| --- | --- | --- | --- |
+| Word lists as tree sets | 157 MB | 260 MB | 315 MB |
+| **Word lists as sorted vectors** | **124 MB** | **188 MB** | **243 MB** |
+
+A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
+
 **Index size** (SPEC #105): terms list 4-byte entry numbers instead of 16-byte ids. At 90 simulated days the index is 146 B per memory with decay on (was 293) and 151 B with decay off (was 366); write amplification at day 90 fell from 22.4x to 20.9x and from 10.4x to 9.4x, since cache rewrites are smaller.
 
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.
