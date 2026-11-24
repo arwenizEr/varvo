@@ -51,8 +51,17 @@ pub struct RecallOpts {
     pub meaning_weight: Option<f64>,
 }
 
+/// Eight running sums, so the compiler can use SIMD (one sequential float sum cannot be vectorized).
 fn dot(a: &[f32], b: &[f32]) -> f32 {
-    a.iter().zip(b).map(|(x, y)| x * y).sum()
+    let ((ca, ra), (cb, rb)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
+    let tail: f32 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
+    let mut acc = [0f32; 8];
+    for (x, y) in ca.iter().zip(cb) {
+        for i in 0..8 {
+            acc[i] += x[i] * y[i];
+        }
+    }
+    acc.iter().sum::<f32>() + tail
 }
 
 pub(crate) fn norm(v: &[f32]) -> f32 {
