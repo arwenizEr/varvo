@@ -334,6 +334,15 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 
+**Recall when cue words are common** (2026-11-24, macOS): 30,000 memories of 220 words each, 54 clusters, five cue words each in hundreds of memories per cluster. Before, the main thread split every matching text into owned strings, one memory after another, and kept every record until the end:
+
+| | Recall | Peak RSS over 300 recalls |
+| --- | --- | --- |
+| Texts tokenized on the main thread and kept | 137 ms | 420 MB |
+| **Workers count each text's length and cue words; hits re-read their text** | **94 ms** | **285 MB** |
+
+Results are identical: 20 first recalls on fresh copies of the store give the same hits, scores (to 12 decimals) and texts, and LongMemEval-S stays at 88.35% / 94.36% in the top 5 / 10. Reading the segments whole or record by record made no difference here (137 against 147 ms), so that fallback stays.
+
 **Index size** (SPEC #105): terms list 4-byte entry numbers instead of 16-byte ids. At 90 simulated days the index is 146 B per memory with decay on (was 293) and 151 B with decay off (was 366); write amplification at day 90 fell from 22.4x to 20.9x and from 10.4x to 9.4x, since cache rewrites are smaller.
 
 **kill -9 during sleep** (`cargo test --release --test crash -- --ignored`): a child writes memories in batches of 40, advances its agent clock 30 hours per round, and sleeps, with small settings (split at 32, target 16, merge below 4, 8 KiB segments), so fades, merges, cluster splits and merges, compaction and pointer repair all run. It is killed at random 30 times; after each reopen, every acknowledged memory must exist with its original text, a word-prefix of it (faded), or an empty text linking to a merged memory that contains it.

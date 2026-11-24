@@ -2,7 +2,7 @@
 //! bulk load, parallel cluster reads, BM25 over the keyword index, weighted reciprocal rank fusion.
 
 use crate::format::*;
-use crate::store::{now_micros, tokens, tokens_of, IdMap, Pending, Store};
+use crate::store::{now_micros, term_counts, tokens, IdMap, Pending, Store};
 use crate::strength::strength;
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -156,8 +156,9 @@ struct Loaded {
     /// The segment files those reads opened, kept for this recall only. A segment is append-only,
     /// so the bytes at an offset never change, even after compaction retires the file.
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
-    /// Texts the worker already read, for keyword search (with the vectors file only).
-    pre: IdMap<VersionRecord>,
+    /// Token count and cue-term counts of the texts the worker already read, for keyword search
+    /// (with the vectors file only). Counts, not texts: the hits read their few texts again.
+    pre: IdMap<(usize, Vec<u32>)>,
 }
 
 /// One entry's similarity and home cluster (if a pointer), from the segment bytes read.
@@ -241,20 +242,17 @@ impl Loaded {
     /// Reads, in the worker, every text keyword search may need from this cluster: the memories
     /// holding a cue term that is not in over half of them. On a cold disk these reads then run
     /// in parallel across clusters, not one after another.
-    fn prefetch(&mut self, ctx: &crate::store::Ctx) -> Result<()> {
+    fn prefetch(&mut self, cue: &[String], ctx: &crate::store::Ctx) -> Result<()> {
         let ids: BTreeSet<Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().copied().collect();
         for id in ids {
             if let Some(v) = self.version(&id, ctx)? {
-                self.pre.insert(id, v);
+                self.pre.insert(id, term_counts(&v.body, cue));
             }
         }
         Ok(())
     }
 
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
-        if let Some(v) = self.pre.get(id) {
-            return Ok(Some(v.clone()));
-        }
         let Some(e) = self.entries.get(id) else { return Ok(None) };
         let rec = match (self.segs.get(&e.segment_no).filter(|(base, _)| e.offset >= *base), &self.cluster) {
             (Some((base, seg)), _) => {
@@ -389,6 +387,7 @@ impl Store {
         let w = o.meaning_weight.unwrap_or(self.manifest().recall.meaning_weight);
         let (now, agent, qn) = (now_micros(), self.agent_time(), norm(q).max(1e-12));
         let cue: BTreeSet<String> = tokens(text).into_iter().collect();
+        let sorted: &[String] = &cue.iter().cloned().collect::<Vec<_>>();
         let mut nos: Vec<u32> = self.nearest(q, probe).iter().map(|(no, _)| *no).collect();
         // a rare cue term (a name, a number, a code) adds the clusters that hold it
         let limit = self.manifest().recall.exact_term_clusters as usize;
@@ -432,7 +431,7 @@ impl Store {
                 if few {
                     if l.read_vectors(c, q, qn, ctx)? {
                         l.cluster = Some(c.clone());
-                        l.prefetch(ctx)?;
+                        l.prefetch(sorted, ctx)?;
                         return Ok(scored(l));
                     }
                     (l.cands, l.segs) = (Vec::new(), HashMap::new());
@@ -499,27 +498,28 @@ impl Store {
         let df = |t: &String| loaded.iter().map(|l| l.terms.get(t).map_or(0, |s| s.len())).sum::<usize>() as f64;
         // shortcut: terms in over half the documents are skipped to bound the bodies read, and avgdl
         // is taken over the matching documents only; keep corpus-wide lengths once BM25 matters more.
-        let qterms: Vec<(String, f64)> = cue.iter().map(|t| (t.clone(), df(t))).filter(|(_, d)| *d > 0.0 && *d <= n_docs / 2.0).collect();
-        let mut texts: IdMap<VersionRecord> = IdMap::default();
-        let mut docs: Vec<(Id, Vec<String>)> = Vec::new();
+        // (position in `sorted`, document frequency)
+        let qterms: Vec<(usize, f64)> = sorted.iter().map(df).enumerate().filter(|(_, d)| *d > 0.0 && *d <= n_docs / 2.0).collect();
+        let mut docs: Vec<(Id, (usize, Vec<u32>))> = Vec::new();
         for l in &loaded {
-            let ids: BTreeSet<&Id> = qterms.iter().filter_map(|(t, _)| l.terms.get(t)).flatten().collect();
+            let ids: BTreeSet<&Id> = qterms.iter().filter_map(|(i, _)| l.terms.get(&sorted[*i])).flatten().collect();
             for id in ids {
-                if let Some(v) = l.version(id, ctx)? {
-                    docs.push((*id, tokens_of(&v.body)));
-                    texts.insert(*id, v);
+                if let Some(c) = l.pre.get(id) {
+                    docs.push((*id, c.clone()));
+                } else if let Some(v) = l.version(id, ctx)? {
+                    docs.push((*id, term_counts(&v.body, sorted)));
                 }
             }
         }
-        let avgdl = (docs.iter().map(|(_, t)| t.len()).sum::<usize>() as f64 / docs.len().max(1) as f64).max(1.0);
+        let avgdl = (docs.iter().map(|(_, (n, _))| n).sum::<usize>() as f64 / docs.len().max(1) as f64).max(1.0);
         let mut keyword: Vec<(Id, f64)> = docs
             .iter()
-            .map(|(id, toks)| {
-                let dl = toks.len() as f64;
+            .map(|(id, (n, tfs))| {
+                let dl = *n as f64;
                 let s = qterms
                     .iter()
-                    .map(|(t, d)| {
-                        let tf = toks.iter().filter(|x| *x == t).count() as f64;
+                    .map(|(i, d)| {
+                        let tf = tfs[*i] as f64;
                         let idf = ((n_docs - d + 0.5) / (d + 0.5) + 1.0).ln();
                         idf * tf * (BM25_K1 + 1.0) / (tf + BM25_K1 * (1.0 - BM25_B + BM25_B * dl / avgdl))
                     })
@@ -545,10 +545,9 @@ impl Store {
                 break;
             }
             let (_, li, home, _) = best[&id];
-            let found = match (texts.remove(&id), home) {
-                (Some(v), _) => Some((v, loaded[li].no)),
-                (None, None) => loaded[li].version(&id, ctx)?.map(|v| (v, loaded[li].no)),
-                (None, Some(h)) => self.home_version(h, &id)?.map(|v| (v, h)),
+            let found = match home {
+                None => loaded[li].version(&id, ctx)?.map(|v| (v, loaded[li].no)),
+                Some(h) => self.home_version(h, &id)?.map(|v| (v, h)),
             };
             let Some((mut v, mut home_no)) = found else { continue };
             let mut id = id;
