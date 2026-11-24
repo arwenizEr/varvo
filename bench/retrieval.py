@@ -85,7 +85,7 @@ def setup():
         return " ".join(words[j] for j in keep)
 
     queries = cached("queries.json", lambda: [half(int(i)) for i in picks])
-    qemb = embed(queries)
+    qemb = cached("queries_bge-small.npy", lambda: embed(queries))  # cached: later runs need no GPU
     exact = np.argsort(-(qemb @ emb.T), axis=1)[:, :10]
     return texts, emb, picks, queries, qemb, exact
 

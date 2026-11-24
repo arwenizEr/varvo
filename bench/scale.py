@@ -46,11 +46,14 @@ def scale(*sizes):
     _, emb, _, _, qemb, _ = setup()
     X, Q = emb.astype(np.float32), qemb.astype(np.float32)
     sizes = [int(s) for s in sizes] or [len(X), 1_000_000, 3_000_000]
+    t = time.perf_counter()
     nb = neighbours(X)
+    print(f"neighbours of {len(X)} vectors: {time.perf_counter() - t:.0f} s", flush=True)
     rows = []
     for n in sizes:
         V = grow(X, nb, n)
         truth = exact_top10(V, Q)
+        print(f"{n}: vectors and exact top 10 ready", flush=True)
         path = DATA / "stores" / "scale"
         import shutil
         shutil.rmtree(path, ignore_errors=True)
@@ -60,6 +63,7 @@ def scale(*sizes):
         for s in range(0, n, 50_000):  # a bulk load, then batches with a sleep after each, as a store grows
             ids += store.write_many([f"memory {k}" for k in range(s, min(s + 50_000, n))], V[s:s + 50_000].tolist())
             store.sleep()  # clusters split only here: without it they would grow far past split_at
+            print(f"  {n}: loaded {min(s + 50_000, n)}, {store.cluster_count()} clusters, {time.perf_counter() - t0:.0f} s", flush=True)
         load = time.perf_counter() - t0
         row = {i: k for k, i in enumerate(ids)}
         r = {"memories": n, "clusters": store.cluster_count(), "load_seconds": round(load, 1), "by_probe": {}}
