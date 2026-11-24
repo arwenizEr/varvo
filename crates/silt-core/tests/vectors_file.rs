@@ -160,6 +160,29 @@ fn the_terms_file_changes_nothing_stale_missing_or_damaged() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn a_damaged_terms_file_is_written_again_at_the_next_close() {
+    let root = scratch("repair");
+    run(&root);
+    let s = Store::open(&root).unwrap();
+    let store_id = s.manifest().store_id();
+    // the home cluster of the first cue's best hit: a cluster recall surely reads
+    let hit = s.recall("topic0 code0", &v(3), RecallOpts { k: 1, probe: Some(4), meaning_weight: None }).unwrap()[0].memory_id;
+    let home = s.clusters().into_iter().find(|c| c.index.entries.get(&hit).is_some_and(|e| !e.pointer)).unwrap().no;
+    let f = root.join(format!("clusters/c{home:08x}/terms.silt"));
+    let mut b = fs::read(&f).unwrap();
+    let at = b.len() - 9;
+    b[at] ^= 0xff; // a list, past the header that open checks
+    fs::write(&f, &b).unwrap();
+    let got = recall_all(&s); // falls back to the current versions, and notes the file is bad
+    s.close().unwrap(); // no new data: only the failure makes it rewrite
+    assert!(TermsFile::decode(&fs::read(&f).unwrap(), store_id).is_ok(), "written again");
+    let s = Store::open(&root).unwrap();
+    assert_eq!(recall_all(&s), got);
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
 /// Each cluster's (index, vectors file) bytes.
 fn caches(root: &Path) -> Vec<(Vec<u8>, Vec<u8>)> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path()).collect();

@@ -117,6 +117,9 @@ pub struct Cluster {
     saved: Option<((u32, u64), u32, Vec<f32>)>,
     /// A compaction retired a segment the saved index may name: write the caches at the next chance.
     caches_stale: bool,
+    /// A reader found the terms file unreadable: write it again at the next chance, or every
+    /// recall keeps reading the current versions instead.
+    terms_failed: AtomicBool,
 }
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
@@ -175,6 +178,7 @@ impl Cluster {
             doomed: BTreeSet::new(),
             saved: None,
             caches_stale: false,
+            terms_failed: AtomicBool::new(false),
         }
     }
 
@@ -225,6 +229,7 @@ impl Cluster {
             return Ok((cue.iter().map(|t| self.index.terms.get(t).cloned().unwrap_or_default()).collect(), Counts::default()));
         }
         let Ok((lists, counts)) = self.file_terms(cue, ctx) else {
+            self.terms_failed.store(true, Ordering::Relaxed);
             let mut out = vec![Vec::new(); cue.len()];
             for (id, e) in self.index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
@@ -1562,7 +1567,7 @@ impl Inner {
             let mut c = c.write().unwrap();
             let rewrite = match c.saved {
                 None => true,
-                Some((cov, ..)) => c.caches_stale || !c.vectors_path().exists() || !c.terms_path().exists() || {
+                Some((cov, ..)) => c.caches_stale || c.terms_failed.swap(false, Ordering::Relaxed) || !c.vectors_path().exists() || !c.terms_path().exists() || {
                     let (after, total) = c.bytes_after(cov);
                     after as f64 >= share * total as f64
                 },
