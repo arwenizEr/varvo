@@ -5,7 +5,7 @@
 ```bash
 brew install uv
 uv venv --python 3.12 bench/.venv
-VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk ijson
+VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk ijson pyarrow
 (cd crates/silt-py && VIRTUAL_ENV=../../bench/.venv ../../bench/.venv/bin/maturin develop --release)
 
 python3 bench/run.py fsync 5
