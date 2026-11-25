@@ -47,7 +47,7 @@ The two rankings are fused; `meaning_weight` (0.7) sets their balance. Each resu
 
 ## Finding things by id, call or session
 
-A store-wide **locator** knows where every memory lives, which clusters hold each word, every cached tool call and every session. It powers four lookups:
+A store-wide **locator** knows where every memory lives, which clusters hold each word (a session counts as a word, `session:7`), and every cached tool call. It powers four lookups:
 
 - **recall detail**: an older, more detailed version of a faded memory, from the archive;
 - **cache lookup**: a stored tool result found by its exact call;

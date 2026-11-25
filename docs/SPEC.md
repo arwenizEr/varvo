@@ -441,7 +441,7 @@ Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, 
 | Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`. Written empty: the memories are in `places.silt` (see "Places"). A reader still accepts a locator that holds them, from a store written before `places.silt`, and then has every memory | Delete, `links`, `sources`, pointers, recall detail |
 | Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. Written empty: the words are in `words.silt` (see "Words"). A reader still accepts a locator that holds them, from a store written before `words.silt`, and then has every word | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
-| Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order | Replaying an episode in order |
+| Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order. Written empty: a session is a term (see "Replay"). A locator that holds sessions is from a store written before session terms: on open, the owner deletes every cluster's `cache.silt`, then `words.silt`, `places.silt` and `locator.silt` last, and they are rebuilt from the records, now with session terms | Replaying an episode in order |
 
 ### Words (`words.silt`, file\_type 12)
 
@@ -609,7 +609,7 @@ Three lookups go through the locator instead of the centroids:
 
 - **Recall detail:** given a memory id and a level, return its newest archived version at that level, or its most detailed one if no level is given. The memory's level does not change, and it counts as one access.
 - **Cache lookup:** given a tool name and its arguments, hash them, find the memory id under Cache keys, and return it if it has not expired.
-- **Replay:** given a session number, return that session's memories in write order.
+- **Replay:** given a session number, return that session's memories in write order. A version with session\_no n ≠ 0 holds the term `session:` and n in decimal, in its cluster's terms and in `words.silt`, like the text's words. It is derived from the header, never stored in the body, and no cue can produce it (the tokenizer splits on `:`); it is not counted in BM25's lengths. Replay reads the clusters that `words.silt` lists for the term, then each cluster's list, and returns the live memories whose current version is still in session n, sorted by memory\_id (UUIDv7 order is write order). Nothing per session or per memory is held in RAM.
 
 ### Assemble context
 
@@ -1012,3 +1012,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 134 | The same question was answered again and again from the same memories, paying for a model call each time, with no safe way to reuse an answer | Answer cache: an answer keyed by its exact question and model, with its sources' versions; reused only while every source is unchanged |
 | 135 | Agents sharing a store (a planner and a coder, a team of assistants) had no identity: one agent could write over another's conclusions at equal trust, and recall couldn't ask for one agent's memories | An `agent` key in provenance; another named agent's contradiction becomes a conflict note; recall can filter by agent |
 | 136 | Opening a store checked `words.silt` and `places.silt` by decoding every word and row into RAM: at 500k memories, a 112 MB peak on every open, growing with the store | Both are still checked whole on open, so a damaged cache still changes no result, but streamed: RAM holds `words.silt`'s slot table and one list, and a 1 MiB buffer of `places.silt`'s rows. A save that finds damage arising later rebuilds instead of failing |
+| 137 | The locator held every session's memory ids in RAM (about 25 bytes per memory) and wrote them all to `locator.silt` at each save (16 bytes per memory): the last part of the locator that grew with the store | A session is a term derived from the header, found through `words.silt` and the clusters' terms like an exact word; the locator's sessions section is written empty |

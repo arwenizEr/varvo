@@ -47,14 +47,11 @@ impl LocatorFile {
                     m.pointer = 0; // it moved in
                 }
                 // a cluster may lose a term later; recall checks that cluster's own index
-                for t in terms_of(&v.body) {
+                for t in terms_of(v) {
                     crate::store::insert_sorted(self.terms.entry(t).or_default(), no);
                 }
                 if let Some(k) = v.body.cache_key {
                     self.cache_keys.insert(k, v.memory_id);
-                }
-                if v.session_no != 0 {
-                    self.sessions.entry(v.session_no).or_default().insert(v.memory_id);
                 }
             }
             Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { .. }, .. }) => self.memory_mut(*memory_id).pointer = no,

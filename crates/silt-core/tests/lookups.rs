@@ -499,3 +499,41 @@ fn a_save_that_finds_damaged_words_or_places_rebuilds_instead_of_failing() {
         fs::remove_dir_all(&root).unwrap();
     }
 }
+
+#[test]
+fn a_store_from_before_session_terms_rebuilds_its_caches_and_replays() {
+    let root = scratch("old-sessions");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let store_id = s.manifest().store_id();
+    let ids: Vec<Id> = ["one", "two", "three"].iter().map(|t| write(&s, NewMemory { session_no: 4, ..mem(t, [1.0, 0.0, 0.0, 0.0]) })).collect();
+    s.sleep(&silt_core::Keep).unwrap();
+    s.close().unwrap();
+    // what an older version wrote: the session's ids in the locator
+    let p = root.join("locator.silt");
+    let mut l = LocatorFile::decode(&fs::read(&p).unwrap(), store_id).unwrap();
+    assert!(l.sessions.is_empty(), "written empty now");
+    l.sessions.insert(4, ids.iter().copied().collect());
+    fs::write(&p, l.encode(store_id)).unwrap();
+    let w = root.join("words.silt");
+    let mut words = WordsFile::decode(&fs::read(&w).unwrap(), store_id).unwrap();
+    assert!(words.words.remove("session:4").is_some());
+    fs::write(&w, words.encode(store_id)).unwrap();
+
+    let s = Store::open(&root).unwrap();
+    // its caches were dropped and rebuilt, now holding the session's term
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        if let Ok(b) = fs::read(c.unwrap().path().join("cache.silt")) {
+            let h = CacheHeader::decode(&b, store_id).unwrap();
+            let t = TermsFile::decode(&b[h.terms.0 as usize..(h.terms.0 + h.terms.1) as usize], store_id).unwrap();
+            assert!(t.terms.contains_key("session:4"), "{:?}", t.terms.keys().collect::<Vec<_>>());
+        }
+    }
+    assert_eq!(s.replay(4).unwrap().iter().map(|v| v.memory_id).collect::<Vec<_>>(), ids, "replay works from the records");
+    s.sleep(&silt_core::Keep).unwrap();
+    s.close().unwrap();
+    assert!(LocatorFile::decode(&fs::read(&p).unwrap(), store_id).unwrap().sessions.is_empty());
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.replay(4).unwrap().iter().map(|v| v.memory_id).collect::<Vec<_>>(), ids, "and from the rebuilt caches");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
