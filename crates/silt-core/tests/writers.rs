@@ -86,13 +86,19 @@ fn appends_are_acknowledged_after_the_group_commit_or_a_flush() {
     s.write(&mem(0)).unwrap().1.wait().unwrap();
     assert!(t.elapsed() >= Duration::from_millis(250), "acknowledged before the group commit: {:?}", t.elapsed());
 
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+
+    // a group commit far longer than any fsync: a flush that didn't wait for it ends long before it
+    // (a 250 ms bound failed now and then on a busy machine, where the fsyncs alone took longer)
+    let (s, root) = store("group-flush", 30_000);
     let t = Instant::now();
     let pending: Vec<_> = (0..500).map(|i| s.write(&mem(i)).unwrap().1).collect();
     s.flush().unwrap();
     for p in pending {
         p.wait().unwrap();
     }
-    assert!(t.elapsed() < Duration::from_millis(250), "flush commits at once: {:?}", t.elapsed());
+    assert!(t.elapsed() < Duration::from_secs(10), "flush commits at once, not after the 30 s group commit: {:?}", t.elapsed());
     fs::remove_dir_all(&root).unwrap();
 }
 
