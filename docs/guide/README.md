@@ -7,6 +7,7 @@ Silt is a memory library for AI agents. It stores what an agent learns in ordina
 | [Quickstart](quickstart.md) | Build Silt, store a memory, find it again (Rust and Python) |
 | [Concepts](concepts.md) | Memories, versions, trust, clusters, recall, sleep, the agent clock, crash safety |
 | [API](api.md) | Every public type and function, with examples, and every error |
+| [MCP server](mcp.md) | `silt-mcp`: Silt as a memory tool for Claude Code, Claude Desktop or any MCP agent |
 | [Command line](cli.md) | The commands you can run: build, tests, crash tests, benchmarks |
 | [Settings](settings.md) | Every setting in a store's `MANIFEST`, its default, and when to change it |
 

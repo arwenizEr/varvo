@@ -203,6 +203,10 @@ Input: memory M and new information C.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
 - **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
+### 13. Python package and MCP server
+
+`crates/silt-py` builds the `silt_memory` Python package with maturin: the Rust binding is `silt_memory._native`, re-exported by `silt_memory/__init__.py`. The package's `mcp_server` module is `silt-mcp`. It is a stdio MCP server (the official `mcp` SDK's FastMCP), with its tools in a small `Memory` class over one store. It embeds text with fastembed and checks the store's model through `Store.model()` before it opens it. Tool calls are serialized by a lock, since the binding takes the store mutably. `remember` flushes before it answers, so a memory is reported only once it is durable. Writes are stored as the agent's (source kind 1, trust 2). Both extra dependencies are optional (`pip install silt-memory[mcp]`), so the benchmarks and the plain binding need neither.
+
 ## Data flow examples
 
 **Write "User prefers tea" (trust 3):**
