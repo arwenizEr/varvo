@@ -285,6 +285,14 @@ impl PyStore {
         Ok((e.model_id.clone(), e.dims))
     }
 
+    /// The store at a glance: live memories, clusters, whether this program owns it, damaged
+    /// stretches found in its segments since it opened, and the agent clock in hours.
+    fn stats(&mut self) -> PyResult<std::collections::HashMap<&'static str, f64>> {
+        let s = self.store()?;
+        let memories = s.memories().map_err(err)?.len() as f64;
+        Ok([("memories", memories), ("clusters", s.cluster_count() as f64), ("owner", s.is_owner() as u8 as f64), ("damaged", s.damaged().len() as f64), ("agent_hours", s.agent_time() as f64 / 3.6e9)].into())
+    }
+
     fn cluster_count(&mut self) -> PyResult<usize> {
         Ok(self.store()?.cluster_count())
     }

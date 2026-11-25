@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "status", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -91,6 +91,10 @@ def main():
     memory.close()
 
     # a store made with one model is refused under another
+    st = Memory(path, embed, embed, model="stand-in")
+    s = st.status()
+    assert s["owner"] and s["damaged"] == 0 and s["model"] == "stand-in" and s["memories"] >= 5, s
+    st.close()
     try:
         Memory(path, lambda t: [0.0] * 32, lambda t: [0.0] * 32, model="other")
         raise AssertionError("opened with the wrong model")
