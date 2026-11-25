@@ -636,6 +636,19 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## Reranking with a cross-encoder (2026-11-26)
+
+FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, the top 50 of Silt's recall reordered by a fastembed cross-encoder on the CPU of an M1 that was also running the domains benchmark on its GPU. nDCG@10:
+
+| | nDCG@10 | Typical recall |
+| --- | --- | --- |
+| Exact search over every document | 0.4035 | |
+| Silt | 0.3868 | |
+| Silt + `Xenova/ms-marco-MiniLM-L-6-v2` | 0.3763 | 4.1 s |
+| Silt + `BAAI/bge-reranker-base` | 0.3465 | 24.2 s |
+
+Both rerankers made results **worse** here, and the larger one more so. These are general web-search rerankers (MS MARCO) and FiQA's answers are forum posts, so on this data the embedding model's own order is better. The times are inflated by the busy machine, but even on a quiet one a cross-encoder costs far more than recall itself (about 4 ms). That's why `--rerank` is off by default: try it on your own data, with a reranker trained for it, before turning it on.
+
 ## Cold recall on macOS (2026-11-25)
 
 `bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Silt holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.
