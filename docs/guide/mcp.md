@@ -2,7 +2,7 @@
 
 `silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets eight tools, `remember`, `recall`, `context`, `detail`, `update`, `forget`, `status` and `sleep`, over one Silt store on your disk.
 
-The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB.
+The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB. The server keeps the last 1,024 texts and queries it embedded, so a repeated cue costs microseconds instead of a model call (5.5 ms on an M1).
 
 ## Install
 
