@@ -11,19 +11,21 @@
   "result": {
     "sessions": {
       "memories": 500000,
-      "open_heap_mb": 13.5,
-      "open_peak_mb": 30.5,
-      "locator_bytes": 8136140,
-      "replay_found": 50,
-      "replay_us": 4143
-    },
-    "no sessions": {
-      "memories": 500000,
       "open_heap_mb": 1.0,
       "open_peak_mb": 18.0,
       "locator_bytes": 16140,
+      "replay_found": 50,
+      "replay_us": 7160,
+      "replay_other_sessions_us": 7564
+    },
+    "no sessions": {
+      "memories": 500000,
+      "open_heap_mb": 0.9,
+      "open_peak_mb": 18.0,
+      "locator_bytes": 16140,
       "replay_found": 0,
-      "replay_us": 0
+      "replay_us": 54,
+      "replay_other_sessions_us": 14
     }
   }
 }

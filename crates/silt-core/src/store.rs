@@ -155,8 +155,19 @@ pub(crate) fn term_counts(body: &Body, cue: &[String]) -> (usize, Vec<u32>) {
 }
 
 /// Keyword-index terms of a version.
-pub fn terms_of(body: &Body) -> BTreeSet<String> {
-    tokens_of(body).into_iter().collect()
+/// A version's index terms: its keywords, and its session's term (SPEC "Replay"), which comes
+/// from the header and is never stored.
+pub fn terms_of(v: &VersionRecord) -> BTreeSet<String> {
+    let mut t: BTreeSet<String> = tokens_of(&v.body).into_iter().collect();
+    if v.session_no != 0 {
+        t.insert(session_term(v.session_no));
+    }
+    t
+}
+
+/// A session's term: `session:` and its number. No cue produces it: the tokenizer splits on `:`.
+pub fn session_term(n: u64) -> String {
+    format!("session:{n}")
 }
 
 pub(crate) fn parse_name(name: &str, prefix: &str, suffix: &str) -> Option<u32> {
@@ -325,7 +336,7 @@ impl Cluster {
                 index.terms.clear();
                 for (id, e) in index.entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                     if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
-                        terms_of(&v.body).into_iter().for_each(|t| index.terms.entry(t).or_default().push(*id));
+                        terms_of(&v).into_iter().for_each(|t| index.terms.entry(t).or_default().push(*id));
                     }
                 }
             }
@@ -364,7 +375,7 @@ impl Cluster {
             let mut out = vec![Vec::new(); cue.len()];
             for (id, e) in entries.iter().filter(|(_, e)| !e.deleted && !e.pointer) {
                 if let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? {
-                    let held = terms_of(&v.body);
+                    let held = terms_of(&v);
                     cue.iter().zip(&mut out).filter(|(t, _)| held.contains(*t)).for_each(|(_, l)| l.push(*id));
                 }
             }
@@ -458,6 +469,9 @@ impl Cluster {
                         let mut times: BTreeMap<String, u32> = BTreeMap::new();
                         let tokens = toks.len() as u32;
                         toks.into_iter().for_each(|t| *times.entry(t).or_default() += 1);
+                        if v.session_no != 0 {
+                            times.insert(session_term(v.session_no), 1); // not in `tokens`: BM25's lengths leave it out
+                        }
                         held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }
                 }
@@ -626,7 +640,7 @@ impl Cluster {
                 }
                 self.entries.set(id, e);
                 self.fresh.insert(id);
-                for t in terms_of(&v.body) {
+                for t in terms_of(v) {
                     insert_sorted(self.index.terms.entry(t).or_default(), id);
                 }
                 self.centroid_add(&v.embedding, ctx, 1.0);
@@ -683,7 +697,7 @@ impl Cluster {
         let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? else {
             return Err(FormatError::Invalid("index points at a non-version record").into());
         };
-        for t in terms_of(&v.body) {
+        for t in terms_of(&v) {
             if let Some(ids) = self.index.terms.get_mut(&t) {
                 if let Ok(i) = ids.binary_search(&id) {
                     ids.remove(i);
@@ -2078,6 +2092,20 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         .filter(|f| f.model_hash == manifest.model_hash() && f.spec == ctx.embed)
         .map(|f| f.clusters.into_iter().map(|e| (e.cluster_no, (e.live_records, e.centroid.to_f32()))).collect())
         .unwrap_or_default();
+    // a store from before session terms: its caches lack them, so they go and are rebuilt from the
+    // records; the locator last, so a crash part-way does this again on the next open (SPEC #137)
+    let old_sessions = fs::read(root.join("locator.silt")).ok().and_then(|b| LocatorFile::decode(&b, ctx.store_id).ok()).is_some_and(|l| !l.sessions.is_empty());
+    if writable && old_sessions {
+        for e in fs::read_dir(root.join("clusters"))?.flatten() {
+            if fs::remove_file(e.path().join("cache.silt")).is_ok() {
+                crate::os_io::sync_dir(&e.path())?;
+            }
+        }
+        for f in ["words.silt", "places.silt", "locator.silt"] {
+            let _ = fs::remove_file(root.join(f));
+        }
+        crate::os_io::sync_dir(root)?;
+    }
     let mut clusters = BTreeMap::new();
     let mut centroids_complete = true;
     for e in fs::read_dir(root.join("clusters"))? {

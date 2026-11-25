@@ -58,7 +58,12 @@ fn main() {
     let t = std::time::Instant::now();
     let replay = s.replay(1 + (n / 100) as u64).unwrap().len();
     let replay_us = t.elapsed().as_micros();
+    let t = std::time::Instant::now();
+    for k in 1..=20 {
+        s.replay(1 + (n / 50 / 21 * k) as u64).unwrap();
+    }
+    let replay_warm_us = t.elapsed().as_micros() / 20;
     let locator = std::fs::metadata(dir.join("locator.silt")).map(|m| m.len()).unwrap_or(0);
-    println!("{{\"memories\": {n}, \"open_heap_mb\": {:.1}, \"open_peak_mb\": {:.1}, \"locator_bytes\": {locator}, \"replay_found\": {replay}, \"replay_us\": {replay_us}}}", mb(live), mb(peak));
+    println!("{{\"memories\": {n}, \"open_heap_mb\": {:.1}, \"open_peak_mb\": {:.1}, \"locator_bytes\": {locator}, \"replay_found\": {replay}, \"replay_us\": {replay_us}, \"replay_other_sessions_us\": {replay_warm_us}}}", mb(live), mb(peak));
     drop(s);
 }

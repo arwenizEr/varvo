@@ -644,11 +644,13 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 | --- | --- | --- |
 | Before (#136): sessions of 50 | 13.7 MB | 125.3 MB |
 | Before: no sessions | 1.2 MB | 112.0 MB |
-| After: sessions of 50 | 13.5 MB | 30.5 MB |
-| After: no sessions | 1.0 MB | 18.0 MB |
+| After #136: sessions of 50 | 13.5 MB | 30.5 MB |
+| After #136: no sessions | 1.0 MB | 18.0 MB |
+| After #137 (sessions as terms): sessions of 50 | 1.0 MB | 18.0 MB |
 
 - **The peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.silt` and `places.silt` whole, just to check them. It now takes one cluster's index at a time and streams both checks, so the peak is about a sixth of what it was, and no longer grows with the whole store.
-- **What stays:** without sessions, RAM after open is about 2 bytes per memory. With sessions, the locator's in-RAM session map holds about 25 bytes per memory, and `locator.silt` rewrites all of it (16 bytes per memory) at every save. That map is the last part of the locator that grows with the store.
+- **Sessions (#137):** the locator's session map held about 25 bytes per memory in RAM, and `locator.silt` rewrote all of it (16 bytes per memory, 8.1 MB here) at every save. A session is now a term found through `words.silt` and the clusters' terms: RAM after open is about 2 bytes per memory with or without sessions, and `locator.silt` is 16 KB. The cost is replay: 7.2 ms for the first session after open and 7.6 ms for others, against 2.7 ms from RAM, since each of the clusters a session's 50 memories went to has its term list read through the page cache.
+- **What stays in RAM:** the centroids, the cache keys (one per cached tool result, state or answer, 48 bytes each), and what was written since the last save.
 
 ## Reranking with a cross-encoder (2026-11-26)
 

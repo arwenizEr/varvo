@@ -78,12 +78,12 @@ impl Store {
         }))
     }
 
-    /// The current versions of a session's memories, in write order.
+    /// The current versions of a session's memories, in write order: found by the session's
+    /// term (SPEC "Replay"), so nothing per session is held in RAM.
     pub fn replay(&self, session_no: u64) -> Result<Vec<VersionRecord>> {
-        let ids: Vec<Id> = self.inner.locator.read().unwrap().sessions.get(&session_no).map(|s| s.iter().copied().collect()).unwrap_or_default();
         let mut out = Vec::new();
-        for id in ids {
-            if let Some((_, _, v)) = self.current(id)? {
+        for id in self.with_term(&crate::store::session_term(session_no))? {
+            if let Some((_, _, v)) = self.current(id)?.filter(|(_, _, v)| v.session_no == session_no) {
                 out.push(v);
             }
         }
@@ -152,11 +152,16 @@ impl Store {
         Ok(v.body.text)
     }
 
-    /// Every live memory about this entity (SPEC "Related"), sorted: the clusters the words file
-    /// lists for its term, then each cluster's own term list. Only current versions count.
+    /// Every live memory about this entity (SPEC "Related"), sorted.
     pub fn with_entity(&self, name: &str) -> Result<Vec<Id>> {
+        self.with_term(&crate::store::entity_term(name))
+    }
+
+    /// Every live memory holding this exact term, sorted: the clusters the words file lists for
+    /// it, then each cluster's own term list.
+    fn with_term(&self, term: &str) -> Result<Vec<Id>> {
         self.inner.refresh()?;
-        let (term, ctx) = (crate::store::entity_term(name), &self.inner.ctx);
+        let (term, ctx) = (term.to_owned(), &self.inner.ctx);
         let mut clusters = {
             let loc = self.inner.locator.read().unwrap();
             let mut cs = if loc.words_all { Vec::new() } else { crate::locator::file_words(&self.inner.root, ctx.store_id, std::slice::from_ref(&term)).pop().unwrap_or_default() };

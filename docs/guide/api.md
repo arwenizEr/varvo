@@ -223,7 +223,7 @@ if store.cache_get("weather", args)?.is_none() {
 
 ### `store.replay(session_no) -> Result<Vec<VersionRecord>>`
 
-The current versions of one session's memories, in the order they were written. Set `session_no` on each `NewMemory` to group them.
+The current versions of one session's memories, in the order they were written. Set `session_no` on each `NewMemory` to group them. A session is found like an exact word, through files on disk, so it costs no RAM: about 7.5 ms for a session of 50 at 500k memories.
 
 ```rust
 for v in store.replay(7)? {
@@ -433,7 +433,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `TermsFile::{encode, decode}`, `TermsHeader`, `decode_terms_entries`, `decode_terms_block`, `decode_terms_list`, `term_hash` | A cluster's terms file: each keyword's memories with its occurrences (`TermsEntry` holds each version's token count), read one keyword at a time |
 | `VectorsFile::{encode, decode}`, `VectorRow`, `VectorsView` | A cluster's vectors file: live embeddings and norms side by side, read by recall |
 | `Embedding::decode_f32` | Encoded embedding bytes straight into a float32 buffer |
-| `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: covered points, cache keys and sessions; its memories and words sections are written empty |
+| `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: covered points and cache keys; its memories, words and sessions sections are written empty |
 | `PlacesFile::{encode, decode}`, `decode_places_header`, `decode_places_row`, `decode_places_archived`, `PLACES_HEADER_LEN`, `PLACES_ROW_LEN` | `places.silt`: each memory's home, pointer and archived versions in sorted 36-byte rows, each with its own checksum |
 | `WordsFile::{encode, decode}`, `decode_words_header`, `decode_words_list` | `words.silt`: each word and the clusters holding it, in the terms file's hashed layout |
 | `encode_focus`, `decode_focus`, `FocusEntry` | The focus file |
