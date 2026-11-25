@@ -169,11 +169,6 @@ fn export(root: &Path) -> Res {
     Ok(())
 }
 
-/// Whether a valid record frame starts anywhere after `from` (records start on 8-byte boundaries).
-fn valid_after(b: &[u8], from: usize, max: usize) -> bool {
-    (from.div_ceil(8) * 8 + 8..b.len()).step_by(8).any(|o| frame(&b[o..], max).is_some())
-}
-
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -206,11 +201,10 @@ fn verify(root: &Path) -> ExitCode {
         let Ok(b) = std::fs::read(&p) else { continue };
         let result: std::result::Result<String, String> = match file {
             n if rel.starts_with("clusters") && n.starts_with('s') && n.ends_with(".silt") => match scan_segment(&b, spec, max) {
-                Ok(sc) if sc.end == b.len() as u64 => Ok(format!("{} records", sc.records.len())),
-                // a torn write leaves nothing valid after it; a good record past the stop means a
-                // damaged one in the middle, and recovery would cut everything after it
-                Ok(sc) if sc.seal.is_none() && !valid_after(&b, sc.end as usize, max) => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
-                Ok(sc) => Err(format!("a bad record at byte {} with good records after it: {} records before it are readable", sc.end, sc.records.len())),
+                // damage has good records after it; the store reads past it and keeps a copy (SPEC "Segment")
+                Ok(sc) if !sc.damaged.is_empty() => Err(format!("{} damaged stretch(es) at {:?}: {} records still readable", sc.damaged.len(), sc.damaged.iter().map(|d| d.0).collect::<Vec<_>>(), sc.records.len())),
+                Ok(sc) if sc.end < b.len() as u64 => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
+                Ok(sc) => Ok(format!("{} records", sc.records.len())),
                 Err(e) => Err(format!("{e:?}")),
             },
             "cache.silt" => CacheHeader::decode(&b, id).map_err(|e| format!("{e:?}")).and_then(|h| {

@@ -42,7 +42,7 @@ Pure functions, no I/O. They encode and decode every byte layout in the spec.
 - Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, embeddings (float16, int8 + scale). New stores rotate every embedding before storing it (random signs, a permutation and a Hadamard transform per block of 128, from the seed in `MANIFEST`), and rotate each cue the same way at recall: one function, `Store::stored_space`, at the four ways in (write, bulk write, rewrite on surprise, recall), plus the model change's re-embedding.
 - Segment header and seal footer; index, centroids and clock files; journal entries; archive blocks (zstd).
 - CRC32C over the exact byte ranges in the spec. Padding must be zero.
-- `scan_segment` returns the valid records and stops at the first torn record (the torn-write rule). A record whose checksums pass but whose content is invalid makes the segment unreadable instead, so nothing is cut away silently.
+- `scan_segment` returns the valid records by the torn-write rule. At a bad record it looks ahead, on 8-byte boundaries, for a valid frame: with none, the bad record starts a torn tail (a crash's unfinished write) and reading stops; with one, the bad record is damage, listed in `Scan.damaged`, and reading resumes there. A record whose checksums pass but whose content is invalid makes the segment an error.
 - Unknown optional body tags (≥ 0x4000) are kept. Unknown critical tags (< 0x4000) make the record unreadable.
 
 ### 2. Platform layer (`os_io`)
@@ -67,7 +67,7 @@ Opening a store, in order:
 2. Read `MANIFEST`, falling back to `MANIFEST.bak` and repairing whichever is bad.
 3. Replay the journal: redo committed transactions that were not applied, delete what uncommitted ones created, then delete the journal files.
 4. Clean `tmp/`.
-5. Open each cluster: cut a torn tail off its open segment; load its index, catch it up from the segments, or rebuild it if it is missing, damaged, ahead of the data, or points into a retired segment.
+5. Open each cluster: cut a torn tail off its open segment (only a tail with nothing valid after it); copy any damaged stretch it read past to `damaged/` and list it in the cluster's report (`Store::damaged`); load its index, catch it up from the segments, or rebuild it if it is missing, damaged, ahead of the data, or points into a retired segment.
 6. Load the centroids (rebuilt if missing) and the agent clock (restarted from the newest record if lost).
 7. Find the archive's valid end; start one writer thread per shard.
 
@@ -206,7 +206,7 @@ Input: memory M and new information C.
 
 ### 13. The `silt` command
 
-`crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. To tell a crash's torn tail from damage in an open segment, it looks past the point where reading stopped: a valid record frame further on means a bad record in the middle.
+`crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. It reports a segment's torn tail (a crash's unfinished write) as harmless and its damaged stretches (`Scan.damaged`, a bad record with good ones after it) as damage.
 
 ### 14. Python package and MCP server
 

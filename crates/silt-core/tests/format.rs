@@ -156,11 +156,15 @@ fn cutting_a_segment_keeps_exactly_the_records_before_the_cut() {
 }
 
 #[test]
-fn damaged_sealed_segment_is_refused() {
-    let (mut b, _) = segment(true);
+fn a_damaged_record_in_a_sealed_segment_is_reported_not_refused() {
+    let (mut b, recs) = segment(true);
     let n = b.len();
     b[n - 40] ^= 1; // inside the last record: footer still valid, records no longer fill it
-    assert!(scan_segment(&b, PTR, MAX).is_err());
+    let s = scan_segment(&b, PTR, MAX).unwrap();
+    let last = recs.last().unwrap().0;
+    assert_eq!(s.records, recs[..recs.len() - 1], "every other record still read");
+    assert_eq!(s.damaged, [(last, (n - SEAL_LEN) as u64 - last)], "the stretch, listed");
+    assert!(s.seal.is_some());
 }
 
 #[test]
