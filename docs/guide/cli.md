@@ -40,6 +40,15 @@ cargo test
 
 Runs the format, store, recall, writer, journal, sleep and maintenance tests (about a minute).
 
+## Conformance kit
+
+```bash
+cargo test --test conformance        # the Rust implementation against conformance/
+python3 conformance/check.py         # a second reader, written from the spec alone
+```
+
+`conformance/` holds segment files with known bytes and the values a reader must decode from them, for anyone writing their own implementation (see `conformance/README.md`).
+
 ## Python tests
 
 ```bash

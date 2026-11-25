@@ -1,0 +1,174 @@
+"""A second, minimal reader of Silt segments, written from docs/SPEC.md alone (no Rust code).
+
+    python3 conformance/check.py
+
+Decodes every `segments/*.silt` by the spec and compares the result with the `.json` beside it.
+Anything it had to guess is a spec bug. The kit's store uses embeddings of 4 dimensions, int8.
+"""
+import json
+import pathlib
+import struct
+import sys
+
+DIMS, ENC = 4, 2  # the kit's MANIFEST: int8 embeddings of 4 dimensions (pointer records use it)
+SYNC = b"RCD1"
+
+
+def crc32c(*parts):
+    c = 0xFFFFFFFF
+    for b in parts:
+        for x in b:
+            c ^= x
+            for _ in range(8):
+                c = (c >> 1) ^ (0x82F63B78 & -(c & 1))
+    return c ^ 0xFFFFFFFF
+
+
+class Unreadable(Exception):
+    """Checksums pass but the content is invalid: the segment is refused (SPEC "Segment")."""
+
+
+u16 = lambda b, o: struct.unpack_from("<H", b, o)[0]
+u32 = lambda b, o: struct.unpack_from("<I", b, o)[0]
+u64 = lambda b, o: struct.unpack_from("<Q", b, o)[0]
+i64 = lambda b, o: struct.unpack_from("<q", b, o)[0]
+f32 = lambda b, o: struct.unpack_from("<f", b, o)[0]
+hx = lambda b: b.hex()
+
+
+def embedding(b, o, dims, enc):
+    """(json, length) of an embedding at o (SPEC "Encoding basics")."""
+    if enc == 2:
+        return {"encoding": "int8", "scale": f32(b, o), "values": list(struct.unpack_from(f"<{dims}b", b, o + 4))}, 4 + dims
+    if enc == 1:
+        return {"encoding": "float16", "bits": list(struct.unpack_from(f"<{dims}H", b, o))}, 2 * dims
+    raise Unreadable("embedding encoding")
+
+
+def strings(v):
+    out, o = [], 0
+    while o < len(v):
+        n = u32(v, o)
+        out.append(v[o + 4:o + 4 + n].decode())
+        o += 4 + n
+    if o != len(v):
+        raise Unreadable("string list")
+    return out
+
+
+def body(b):
+    """SPEC "Body: tagged fields"."""
+    seen, out, o = set(), {"text": None, "provenance": None, "keep": None, "links": None}, 0
+    while o < len(b):
+        tag, n = u16(b, o), u32(b, o + 2)
+        v = b[o + 6:o + 6 + n]
+        if len(v) != n or tag in seen:
+            raise Unreadable("field")
+        seen.add(tag)
+        if tag == 0x0001:
+            out["text"] = v.decode()
+        elif tag == 0x0003:
+            out["provenance"] = v.decode()
+        elif tag == 0x0004:
+            if n % 16:
+                raise Unreadable("links")
+            out["links"] = [hx(v[i:i + 16]) for i in range(0, n, 16)]
+        elif tag == 0x0005:
+            out["keep"] = strings(v)
+        elif tag in (0x0002, 0x0006, 0x4001, 0x4002) or tag >= 0x4000:
+            pass  # known fields this checker doesn't compare, and optional ones
+        else:
+            raise Unreadable(f"unknown critical tag 0x{tag:04x}")
+        o += 6 + n
+    return out
+
+
+def frame(b, o, limit):
+    """The record's length if a valid record starts at o: sync, length, checksums, zero padding."""
+    if o + 48 > limit or b[o:o + 4] != SYNC:
+        return None
+    n = u32(b, o + 4)
+    if n < 48 or o + n > limit:
+        return None
+    r = b[o:o + n]
+    pad = b[o + n:o + (n + 7) // 8 * 8]
+    if len(pad) != (-n) % 8 or any(pad):
+        return None
+    if 2 <= r[8] <= 5:  # a small record: byte 8 is its kind
+        ok = crc32c(r[0:40], r[44:48], r[48:]) == u32(r, 40)
+    else:  # a version record: byte 8 is the low byte of header_len
+        hl = u16(r, 8)
+        if hl % 8 or hl < 160 or hl > n:
+            return None
+        ok = crc32c(r[0:152], r[156:hl]) == u32(r, 152) and crc32c(r[hl:]) == u32(r, 140)
+    return n if ok else None
+
+
+def record(r):
+    if 2 <= r[8] <= 5:
+        kind = r[8]
+        o = {"source_kind": r[9], "trust": r[10], "memory_id": hx(r[12:28]), "time": i64(r, 28)}
+        if kind == 2:
+            o.update(kind="access", earlier=u32(r, 44))
+        elif kind == 3:
+            o.update(kind="note", text=r[48:48 + u32(r, 36)].decode(), conflict=bool(r[11] & 1))
+        elif kind == 4:
+            o.update(kind="tombstone", pointer_only=bool(r[11] & 1))
+        else:
+            o.update(kind="pointer", home_cluster=u32(r, 44), embedding=embedding(r, 48, DIMS, ENC)[0])
+        return o
+    hl, dims, enc, blen = u16(r, 8), u16(r, 132), r[134], u32(r, 136)
+    e, elen = embedding(r, hl, dims, enc)
+    return {
+        "kind": "version", "class": r[11], "level": r[12], "source_kind": r[13], "trust": r[14],
+        "older_in_archive": bool(r[15] & 2), "memory_id": hx(r[16:32]), "version_id": hx(r[32:48]),
+        "prev_version_id": hx(r[48:64]), "created_at": i64(r, 64), "first_seen": i64(r, 72),
+        "last_access": [i64(r, 80 + 8 * k) for k in range(3)], "access_count": u32(r, 104), "strength": f32(r, 108),
+        "expires_at": i64(r, 112), "model_hash": hx(r[120:128]), "cluster_no": u32(r, 128), "importance": r[135],
+        "session_no": u64(r, 144), "embedding": e, "body": body(r[hl + elen:hl + elen + blen]),
+    }
+
+
+def segment(b):
+    """SPEC "Segment": the torn-write rule, and damage read past."""
+    if b[:8] != b"\x89SLT\r\n\x1a\n" or crc32c(b[0:32]) != u32(b, 32) or crc32c(b[0:56]) != u32(b, 56):
+        raise Unreadable("header")
+    f = b[-32:]
+    sealed = len(b) >= 96 and f[:4] == b"SEAL" and crc32c(f[:24]) == u32(f, 24) and u64(f, 8) == len(b) - 96
+    limit = len(b) - 32 if sealed else len(b)
+    o, records, damaged = 64, [], []
+    while True:
+        while (n := frame(b, o, limit)) is not None:
+            r = record(b[o:o + n])
+            r["offset"] = o
+            records.append(r)
+            o += (n + 7) // 8 * 8
+        nxt = next((p for p in range(o + 8, limit, 8) if frame(b, p, limit) is not None), None)
+        if nxt is None:
+            break
+        damaged.append([o, nxt - o])
+        o = nxt
+    if sealed and o != limit:
+        damaged.append([o, limit - o])
+        o = limit
+    outcome = "damaged" if damaged else ("torn_tail" if o < limit else "read")
+    return {"outcome": outcome, "sealed": sealed, "end": o, "damaged": damaged, "records": records}
+
+
+def main():
+    root, failed = pathlib.Path(__file__).parent / "segments", 0
+    for p in sorted(root.glob("*.silt")):
+        want = json.loads(p.with_suffix(".json").read_text())
+        try:
+            got = segment(p.read_bytes())
+        except Unreadable as e:
+            got = {"outcome": "refuse", "reason": str(e)}
+        same = got == want if want["outcome"] != "refuse" else got["outcome"] == "refuse"
+        failed += not same
+        print(("ok    " if same else "FAIL  ") + p.name + ("" if same else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
+    print(f"{'all passed' if not failed else f'{failed} failed'}")
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,27 @@
+# Silt conformance kit
+
+Files with known bytes and the values a reader must decode from them, so anyone can check an implementation of the Silt format against [`docs/SPEC.md`](../docs/SPEC.md). It starts with segments and records; other file types follow.
+
+| File | What it checks | Required outcome |
+| --- | --- | --- |
+| `segments/segment-open.silt` | One record of each kind (a version and the four small records: access, note, tombstone, pointer) in an open segment | `read`: every record, with the values in its `.json` |
+| `segments/segment-sealed.silt` | The same, sealed with a footer | `read`, `sealed: true` |
+| `segments/segment-torn-tail.silt` | A crash's unfinished write at the end | `torn_tail`: the records before it; the tail is cut |
+| `segments/segment-damaged-record.silt` | One byte flipped inside the note, with good records after it | `damaged`: every other record still read, the damaged stretch listed |
+| `segments/segment-unknown-critical-tag.silt` | A record whose checksums pass but which holds an unknown critical tag | `refuse`: the segment is refused, not truncated |
+
+Each `.json` gives the outcome, whether the segment is sealed, `end` (where the last good record ends), the damaged stretches as `[offset, length]`, and every record read with its offset and fields.
+
+The kit's store: store id `11` × 16 bytes, embeddings of 4 dimensions in int8 (pointer records use the store's encoding). Times are microseconds; ids are 32 hex digits.
+
+## Checking an implementation
+
+`check.py` is a second, minimal reader written from the spec alone, in plain Python with no dependencies. It is also an example of what your own checker can do:
+
+```bash
+python3 conformance/check.py     # "all passed"
+```
+
+The Rust implementation checks the same files in `crates/silt-core/tests/conformance.rs`, which also writes them (`SILT_WRITE_KIT=1 cargo test --test conformance`) from fixed inputs. If your reader disagrees with a file, either it or the spec is wrong: open an issue, quoting the spec section you followed.
+
+The format is a draft (v0.1): files in this kit may change before 1.0.
