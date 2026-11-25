@@ -20,7 +20,7 @@ pub use delete::files_holding;
 pub use manifest::Manifest;
 pub use memory::{Hit, NewMemory, RecallOpts};
 pub use store::{ClusterInfo, Pending, Store};
-pub use sleep::{Gister, SleepReport, Truncate};
+pub use sleep::{Gister, Keep, SleepReport, Truncate};
 pub use surprise::{Action, Judge, Outcome};
 
 use std::fmt;

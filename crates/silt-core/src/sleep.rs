@@ -18,6 +18,25 @@ pub trait Gister {
     fn merge(&self, texts: &[String], _keep: &[String]) -> String {
         texts.join("; ")
     }
+
+    /// False for a helper that writes no summaries: then sleep fades and merges nothing (SPEC
+    /// "Sleep", step 2).
+    fn fades(&self) -> bool {
+        true
+    }
+}
+
+/// The default where no helper model is set up: every memory keeps its full text and level.
+pub struct Keep;
+
+impl Gister for Keep {
+    fn shorten(&self, text: &str, _level: u8, _keep: &[String]) -> String {
+        text.into()
+    }
+
+    fn fades(&self) -> bool {
+        false
+    }
 }
 
 /// A fade planned before the writers pause: the new, shorter version of one memory.
@@ -37,8 +56,9 @@ pub(crate) struct MergePlan {
     pub(crate) keep: Vec<String>,
 }
 
-/// The fallback when no helper model is set up: keeps the opening words, half of them at level 1
-/// and a quarter (at most 12) at level 2.
+/// Keeps the opening words, half of them at level 1 and a quarter (at most 12) at level 2. It cuts
+/// facts it can't see, so choose it only on purpose (tests, text the agent never needs in full);
+/// it is also the fallback when a helper's output fails the checks.
 // shortcut: extractive only; plug a small local model in through `Gister` (gist quality is not benchmarked yet).
 pub struct Truncate;
 
@@ -92,7 +112,7 @@ impl Store {
                 let b = strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64;
                 // level 3 is reached only by merging (step 3), so fading stops at the gist
                 let level = (s.level_thresholds.iter().filter(|t| b < **t).count() as u8).min(2);
-                if level > e.level {
+                if level > e.level && gister.fades() {
                     due.push((*id, *e, level, b));
                 }
             }
@@ -111,7 +131,7 @@ impl Store {
             p.wait()?; // one group commit for all of them
         }
         report.faded = self.apply_fades(&fades)?; // before merge planning, so new gists can merge now
-        let plans = self.plan_merges(agent, gister)?;
+        let plans = if gister.fades() { self.plan_merges(agent, gister)? } else { Vec::new() };
         (report.merged, report.compacted, report.pointers_added, report.pointers_retired, report.purged) = self.maintain(&plans)?;
         Ok(report)
     }

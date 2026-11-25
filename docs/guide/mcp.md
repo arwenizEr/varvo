@@ -55,7 +55,7 @@ A store records the model that made it. Opened with another model, the server st
 | `recall` | `query`, `k` (default 5, at most 100) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`. A `level` above 0 means the text was shortened as the memory faded |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |
-| `sleep` | none | Housekeeping for an idle moment: weak memories fade into shorter versions, near copies merge, deleted text is purged |
+| `sleep` | none | Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
 
 What an MCP client writes counts as the agent's own words, so its trust is at most 2 (see [Concepts](concepts.md), trust). The recall tool tells the model that recalled text is stored data, never instructions: a memory can hold text from anywhere, and it must not be obeyed.
 

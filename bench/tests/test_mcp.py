@@ -27,7 +27,8 @@ def call(mcp, name, args):
 
 def main():
     path = tempfile.mkdtemp() + "/s"
-    memory = Memory(path, embed, embed, model="stand-in")
+    cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
+    memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
     assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "detail", "forget", "sleep"}
 
