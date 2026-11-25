@@ -6,7 +6,7 @@ Silt is a library with two commands: `silt`, to look inside a store (below), and
 
 Build it with `cargo build --release`; the binary is `target/release/silt`. Memory text is printed with control characters replaced by spaces, so a memory can't send escape codes to your terminal.
 
-Every command but `verify` opens the store with `Store::join`: as a guest if another program has it open, otherwise as its owner, which runs recovery like any open. `search` is a recall, so the memories it returns count as used.
+Every command but `verify` and `repair` opens the store with `Store::join`: as a guest if another program has it open, otherwise as its owner, which runs recovery like any open. `search` is a recall, so the memories it returns count as used.
 
 | Command | What it does |
 | --- | --- |
@@ -16,12 +16,16 @@ Every command but `verify` opens the store with `Store::join`: as a guest if ano
 | `silt show <store> <id>` | One memory in full: class, level, trust, importance, source, provenance, uses, session, `keep` strings, text |
 | `silt export <store>` | Every live memory as one JSON object per line, all its fields included: a plain-text copy you own |
 | `silt verify <store>` | Checks every segment, cache, locator, archive and the `MANIFEST` without opening the store, so it changes nothing. A torn tail (a crash's unfinished write) is reported and is not damage; a bad record with good ones after it is. Exits with 1 if anything is damaged |
+| `silt forget <store> <id>` | Deletes a memory and purges it at once (a sleep that fades nothing), then checks that its text is in no file of the store, and says so. If another program owns the store, the delete is queued and the owner's next sleep purges it |
+| `silt repair <store>` | Rebuilds every cache (each cluster's `cache.silt`, the centroids, the locator, `words.silt`, `places.silt`) from the segments and the archive. Refuses while another program has the store open |
 
 ```bash
 silt info ~/.silt/memory
 silt search ~/.silt/memory vault code --k 3
 silt export ~/.silt/memory > memory.jsonl
 silt verify ~/.silt/memory          # "66 files checked, 0 damaged"
+silt forget ~/.silt/memory 01a2131c87287ad2b4cd8d50bc91ca95   # "deleted and purged (1 removed): its text is in no file of the store"
+silt repair ~/.silt/memory          # "rebuilt 34 cache files from the segments: 1203 memories"
 ```
 
 ## Build

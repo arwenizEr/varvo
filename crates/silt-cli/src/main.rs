@@ -12,7 +12,9 @@ const USAGE: &str = "usage:
   silt search <store> <words...> [--k N]
   silt show <store> <id>
   silt export <store>
-  silt verify <store>";
+  silt verify <store>
+  silt forget <store> <id>
+  silt repair <store>";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -37,6 +39,11 @@ fn main() -> ExitCode {
             None => Err("show needs an id".into()),
         },
         "export" => export(&root),
+        "forget" => match args.get(2) {
+            Some(id) => forget(&root, id),
+            None => Err("forget needs an id".into()),
+        },
+        "repair" => repair(&root),
         "verify" => return verify(&root),
         _ => {
             eprintln!("{USAGE}");
@@ -166,6 +173,49 @@ fn export(root: &Path) -> Res {
             break;
         }
     }
+    Ok(())
+}
+
+/// Deletes a memory, purges it at once, and shows that its text is in no file of the store.
+fn forget(root: &Path, id: &str) -> Res {
+    let s = open(root)?;
+    let mid = parse_id(id)?;
+    let Some((_, _, v)) = s.current(mid).map_err(|e| format!("{e:?}"))? else { return Err(format!("no live memory {id}")) };
+    let text = v.body.text.unwrap_or_default();
+    s.delete(mid).map_err(|e| format!("{e:?}"))?;
+    if !s.is_owner() {
+        println!("deleted; another program owns the store, and its next sleep removes the text from every file");
+        return Ok(());
+    }
+    // a sleep that fades nothing runs the purge (SPEC "Delete")
+    let r = s.sleep(&silt_core::Keep).map_err(|e| format!("{e:?}"))?;
+    s.close().map_err(|e| format!("{e:?}"))?;
+    let left = if text.is_empty() { Vec::new() } else { silt_core::files_holding(root, text.as_bytes()).map_err(|e| e.to_string())? };
+    if left.is_empty() {
+        println!("deleted and purged ({} removed): its text is in no file of the store", r.purged);
+        Ok(())
+    } else {
+        Err(format!("deleted, but its text is still in {}", left.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")))
+    }
+}
+
+/// Rebuilds every cache (each cluster's `cache.silt`, the centroids and the locator files) from the
+/// segments and the archive, the store's sources of truth. Needs the store closed by every other program.
+fn repair(root: &Path) -> Res {
+    let s = Store::open(root).map_err(|e| format!("can't open {} as its only program: {e:?}", root.display()))?;
+    drop(s); // only to check no other program has it open: the caches are removed with it closed
+    let mut removed = 0;
+    for p in walk(root) {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if matches!(name, "cache.silt" | "centroids.silt" | "locator.silt" | "words.silt" | "places.silt") {
+            std::fs::remove_file(&p).map_err(|e| e.to_string())?;
+            removed += 1;
+        }
+    }
+    let s = Store::open(root).map_err(|e| format!("{e:?}"))?;
+    let (n, damaged) = (s.memories().map_err(|e| format!("{e:?}"))?.len(), s.damaged().len());
+    s.close().map_err(|e| format!("{e:?}"))?;
+    println!("rebuilt {removed} cache files from the segments: {n} memories{}", if damaged > 0 { format!("; {damaged} damaged stretches read past and kept in damaged/") } else { String::new() });
     Ok(())
 }
 

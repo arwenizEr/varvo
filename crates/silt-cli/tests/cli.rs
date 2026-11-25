@@ -28,9 +28,17 @@ fn export_ls_and_verify_read_a_store_and_find_damage() {
     assert!(found.contains("the vault code is zx4471"));
 
     assert!(silt(&["verify", r]).0, "a sound store verifies");
-    let seg = std::fs::read_dir(root.join("clusters")).unwrap().next().unwrap().unwrap().path().join("s00000001.silt");
+    let (ok, out) = silt(&["repair", r]);
+    assert!(ok && out.contains("2 memories"), "{out}");
+    let vault = lines.iter().find(|l| l["text"] == "the vault code is zx4471").unwrap()["id"].as_str().unwrap().to_string();
+    let (ok, out) = silt(&["forget", r, &vault]);
+    assert!(ok && out.contains("in no file"), "{out}");
+    assert!(silt_core::files_holding(&root, b"zx4471").unwrap().is_empty());
+    assert_eq!(silt(&["export", r]).1.lines().count(), 1);
+    let dir = std::fs::read_dir(root.join("clusters")).unwrap().next().unwrap().unwrap().path();
+    let seg = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).find(|p| p.file_name().unwrap().to_str().unwrap().starts_with('s')).unwrap();
     let mut b = std::fs::read(&seg).unwrap();
-    b[100] ^= 0xff; // inside the first record: the second one is still good, so this is damage, not a torn tail
+    b[100] ^= 0xff; // inside the first record: a later one is still good, so this is damage, not a torn tail
     std::fs::write(&seg, b).unwrap();
     let (ok, out) = silt(&["verify", r]);
     assert!(!ok && out.contains("DAMAGED"), "{out}");

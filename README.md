@@ -62,7 +62,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Context assembly:** one call returns a turn's context within a budget: the pinned memories first, in bytes that stay the same while they do (so a provider's prompt cache keeps hitting), then what recall finds.
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
 - **Conformance kit:** `conformance/` holds segment files with known bytes and their expected decoded values, plus a second reader written from the spec alone that passes them.
-- **Inspect CLI:** `silt info`, `ls`, `search`, `show`, `export` (one JSON line per memory) and `verify` (checks every file without changing anything).
+- **Inspect CLI:** `silt info`, `ls`, `search`, `show`, `export` (one JSON line per memory), `verify` (checks every file without changing anything), `forget` (delete with proof the text is gone) and `repair` (rebuild every cache from the segments).
 - **MCP server:** `silt-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed.
 - **Several programs on one store:** one owner writes, guests queue their writes, and a guest takes over if the owner dies.
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
