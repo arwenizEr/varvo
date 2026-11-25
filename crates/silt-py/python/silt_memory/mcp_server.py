@@ -100,6 +100,13 @@ class Memory:
                 return {"skipped": "another program owns this store and runs its housekeeping"}
             return self.store.sleep(gist=self.gist)
 
+    def status(self) -> dict:
+        with self.lock:
+            st = self.store.stats()
+            model, dims = self.store.model()
+        return {"memories": int(st["memories"]), "clusters": int(st["clusters"]), "owner": bool(st["owner"]),
+                "damaged": int(st["damaged"]), "agent_hours": round(st["agent_hours"], 1), "model": model, "dims": dims}
+
     def close(self) -> None:
         with self.lock:
             self.store.close()
@@ -157,6 +164,13 @@ def server(memory: Memory):
     def forget(memory_id: str) -> str:
         """Delete a memory by its id. It is hidden at once; the next sleep removes its text from disk."""
         return memory.forget(memory_id)
+
+    @mcp.tool()
+    def status() -> dict:
+        """The memory store at a glance: how many memories, whether this server owns the store or
+        joined another's, any damage found on disk (`damaged` above 0: run `silt verify`), the
+        embedding model, and the agent clock in active hours."""
+        return memory.status()
 
     @mcp.tool()
     def sleep() -> dict:

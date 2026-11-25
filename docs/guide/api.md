@@ -423,6 +423,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
+| `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
 
 ```python

@@ -1,6 +1,6 @@
 # MCP server
 
-`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets seven tools, `remember`, `recall`, `context`, `detail`, `update`, `forget` and `sleep`, over one Silt store on your disk.
+`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets eight tools, `remember`, `recall`, `context`, `detail`, `update`, `forget`, `status` and `sleep`, over one Silt store on your disk.
 
 The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB.
 
@@ -57,6 +57,7 @@ A store records the model that made it. Opened with another model, the server st
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
 | `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |
+| `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours` |
 | `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
 
 What an MCP client writes is trusted by where it came from: the agent's own conclusions 2, a tool's output 1, a web page or someone else's file 0 (see [Concepts](concepts.md), trust). A lower-trust memory can never overwrite a higher-trust one.
