@@ -283,7 +283,7 @@ The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0
 | `0x0003` | provenance | UTF-8 JSON: origin URI, tool name, session id, author |
 | `0x0004` | links | List of 16-byte memory ids this memory is associated with |
 | `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
-| `0x0006` | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
+| `0x0006` | cache\_key | Cache class, or a pinned memory holding named state (see "State"): SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
 | `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
 | `0x4002` | attributes | UTF-8 JSON, free-form application data |
 
@@ -619,6 +619,14 @@ Input: a cue (text and embedding) and a budget in characters. Output, in this or
 2. **Fresh part:** recall's results for the cue, best first, skipping memories in the stable part and any whose text (lowercased, whitespace collapsed) equals one already taken, which keeps the more trusted copy. They are taken in rank order while they fit in what the stable part left of the budget; one that doesn't fit is skipped, and later, shorter ones may still fit. Each carries its trust and level, as recall returns them.
 
 The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
+
+### State
+
+Named state an agent must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a `pinned` memory (it never fades) whose `cache_key` is SHA-256 of `silt.state`, one zero byte, then its name; the locator's cache keys find it.
+
+- **Get:** by name, the state's current text and its version\_id, or none.
+- **Put:** by name, a new text, and the version\_id the caller last read (none for a new state). If the state's current version is not that one, the put is refused as stale and nothing changes, so of two writers racing, one wins and the other learns it lost (compare-and-swap). Otherwise a new version is written by the journal, as a rewrite is, with the old version archived: every value a state held stays retrievable. The trust rules apply: a lower-trust put to a state is refused.
+- A state is not a cache: cache lookup ignores it, and it never expires.
 
 ### Rewrite on surprise
 
@@ -986,3 +994,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 129 | An archive block's raw\_len came from the file and was trusted up to 4 GB once its CRC passed, and a CRC doesn't stop someone who can write the file: a crafted block could make a reader allocate that much | A block holds at most 64 MiB of records; writers split, readers refuse more; `max_record_bytes` is at most 64 MiB |
 | 130 | The 0700 mode was set when a store was created and never checked again, so a store copied or unpacked with wider modes stayed readable by other users | The owner narrows the folder back to 0700 on open |
 | 131 | Recall had no filter, no way to rerank and no citations: an agent couldn't ask for "only what the user said", couldn't put a cross-encoder over the candidates, and couldn't say where an answer came from | Optional filters (trust, class, source, session, time) applied while taking the top K; an optional caller's reranker over the top N; each hit carries its version id, source, provenance and time |
+| 132 | An agent had no safe way to keep named state: a pinned memory could hold it, but updating it went through rewrite on surprise, which takes a near-identical text ("step 4" to "step 5") as consistent and changes nothing, and two writers racing could both believe they won | State: a pinned memory found by name, updated by compare-and-swap on its version, its history archived |
