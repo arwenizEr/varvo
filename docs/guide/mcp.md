@@ -1,6 +1,6 @@
 # MCP server
 
-`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets six tools, `remember`, `recall`, `context`, `detail`, `forget` and `sleep`, over one Silt store on your disk.
+`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets seven tools, `remember`, `recall`, `context`, `detail`, `update`, `forget` and `sleep`, over one Silt store on your disk.
 
 The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB.
 
@@ -55,6 +55,7 @@ A store records the model that made it. Opened with another model, the server st
 | `recall` | `query`, `k` (default 5, at most 100) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`. A `level` above 0 means the text was shortened as the memory faded |
 | `context` | `query`, `budget` (characters, default 4000) | What to have in mind this turn: `stable`, every pinned memory as `[trust N] text` lines that stay the same while the pins do (keep it at the start of the context), with its `stable_hash`; and `fresh`, the best matches that fit the rest of the budget (`id`, `text`, `trust`, `level`) |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
+| `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
 | `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |
 | `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
 
