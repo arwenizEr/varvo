@@ -49,7 +49,13 @@ def embed(model, texts, prefix):
     if model not in _models:
         _models.clear()  # one model in memory at a time
         _models[model] = SentenceTransformer(model, device="mps")
-    return _models[model].encode([prefix + t for t in texts], batch_size=128, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False).astype(np.float32)
+    # 32 at a time, and the GPU's cache emptied after each chunk: bge-large on long FiQA posts ran
+    # out of the Mac's 20 GB of GPU memory at 128
+    out = _models[model].encode([prefix + t for t in texts], batch_size=32, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False).astype(np.float32)
+    import torch
+    if torch.backends.mps.is_available():
+        torch.mps.empty_cache()
+    return out
 
 
 def embedded(name, model, corpus, queries):
@@ -77,6 +83,16 @@ def recall100(ranked, rel):
 
 
 def run(name, model):
+    """One dataset and model, its result kept beside its embeddings, so a rerun after a crash skips it."""
+    done = OUT / name / model.replace("/", "__") / "result.json"
+    if done.exists():
+        return json.loads(done.read_text())
+    out = measure(name, model)
+    done.write_text(json.dumps(out))
+    return out
+
+
+def measure(name, model):
     corpus, queries, qrels = dataset(name)
     E, Q = embedded(name, model, corpus, queries)
     ids = [c for c, _ in corpus]
