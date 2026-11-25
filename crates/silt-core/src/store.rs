@@ -53,6 +53,20 @@ pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, b
     Ok(None)
 }
 
+/// Copies each damaged stretch of a segment to `<store>/damaged/` before anything changes the
+/// segment, once (SPEC "Segment"): what can't be read is kept, never dropped silently.
+fn quarantine(cluster_dir: &Path, no: u32, seg: u32, bytes: &[u8], damaged: &[(u64, u64)]) -> std::io::Result<()> {
+    let Some(dir) = cluster_dir.parent().and_then(Path::parent).map(|root| root.join("damaged")) else { return Ok(()) };
+    fs::create_dir_all(&dir)?;
+    for &(at, len) in damaged {
+        let p = dir.join(format!("c{no:08x}-s{seg:08x}-{at}.bin"));
+        if !p.exists() {
+            fs::write(&p, &bytes[at as usize..(at + len) as usize])?;
+        }
+    }
+    sync_dir(&dir)
+}
+
 /// Pointer repair's records, and each cluster's changed-since marks as it checked them.
 pub(crate) struct PointerPlan {
     records: Vec<(u32, Record)>,
@@ -207,6 +221,9 @@ pub struct Cluster {
     /// A reader found the terms file unreadable: write it again at the next chance, or every
     /// recall keeps reading the current versions instead.
     pub(crate) terms_failed: AtomicBool,
+    /// Damaged stretches found in this cluster's segments, as (segment, offset, length): read
+    /// past, copied to `damaged/`, reported by `Store::damaged` (SPEC "Segment").
+    pub(crate) damaged: Vec<(u32, u64, u64)>,
 }
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
@@ -268,6 +285,7 @@ impl Cluster {
             saved: None,
             caches_stale: false,
             terms_failed: AtomicBool::new(false),
+            damaged: Vec::new(),
         }
     }
 
@@ -495,6 +513,10 @@ impl Cluster {
         for seg in c.segments.clone().into_iter().filter(|s| *s >= from.0) {
             let bytes = read_once(&c.seg_path(seg))?;
             let scan = scan_segment(&bytes, ctx.embed, ctx.max_record)?;
+            if writable && !scan.damaged.is_empty() {
+                quarantine(&c.dir, no, seg, &bytes, &scan.damaged)?;
+                c.damaged.extend(scan.damaged.iter().map(|&(at, len)| (seg, at, len)));
+            }
             let h = scan.header;
             if h.common.store_id != ctx.store_id || h.cluster_no != no || h.segment_no != seg {
                 return Err(FormatError::Invalid("segment belongs elsewhere").into());
@@ -1460,6 +1482,20 @@ impl Inner {
         let path = dir.join(format!("s{seg:08x}.silt"));
         let bytes = read_once(&path)?;
         let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
+        if !scan.damaged.is_empty() {
+            // kept aside and reported; the segment stays as it is, damage and all, unless a delete must purge it
+            quarantine(dir, no, seg, &bytes, &scan.damaged)?;
+            let mut g = c.write().unwrap();
+            for &(at, len) in &scan.damaged {
+                if !g.damaged.contains(&(seg, at, len)) {
+                    g.damaged.push((seg, at, len));
+                }
+            }
+            drop(g);
+            if !force {
+                return Ok(false);
+            }
+        }
         let entries = c.read().unwrap().entries.all()?;
         let (mut keep, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());
         let mut accessed = BTreeSet::new(); // memories whose dropped access records live elsewhere

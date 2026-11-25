@@ -78,10 +78,14 @@ pub struct Scan {
     /// End of the last good record. An open segment must be truncated here before appending.
     pub end: u64,
     pub seal: Option<SealFooter>,
+    /// Damaged stretches as (offset, length): a bad record with a valid one after it, which
+    /// reading skipped. A torn tail, with nothing valid after it, is not listed.
+    pub damaged: Vec<(u64, u64)>,
 }
 
-/// Reads a whole segment file. Stops at the first torn record (the torn-write rule).
-/// A record whose checksums pass but whose content is invalid is an error, never a truncation point.
+/// Reads a whole segment file, by the torn-write rule: it stops at the first bad record if nothing
+/// valid follows (a torn write), and skips to the next valid record if one does (damage, listed in
+/// `damaged`). A record whose checksums pass but whose content is invalid is an error.
 pub fn scan_segment(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize) -> Result<Scan> {
     let header = SegmentHeader::decode(b)?;
     let seal = (b.len() >= SEGMENT_HEADER_LEN + SEAL_LEN)
@@ -89,16 +93,29 @@ pub fn scan_segment(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize)
         .flatten()
         .filter(|f| f.records_bytes == (b.len() - SEGMENT_HEADER_LEN - SEAL_LEN) as u64);
     let limit = if seal.is_some() { b.len() - SEAL_LEN } else { b.len() };
-    let mut o = SEGMENT_HEADER_LEN;
-    let mut records = Vec::new();
-    while let Some(len) = frame(&b[o..limit], max_record_bytes) {
-        records.push((o as u64, parse(&b[o..o + len], pointer_embed)?));
-        o += align8(len);
+    let (mut o, mut records, mut damaged) = (SEGMENT_HEADER_LEN, Vec::new(), Vec::new());
+    loop {
+        while let Some(len) = frame(&b[o..limit], max_record_bytes) {
+            records.push((o as u64, parse(&b[o..o + len], pointer_embed)?));
+            o += align8(len);
+        }
+        // a valid record further on means this one is damage, not a torn write (SPEC "Segment")
+        match (o + 8..limit).step_by(8).find(|&p| frame(&b[p..limit], max_record_bytes).is_some()) {
+            Some(next) => {
+                damaged.push((o as u64, (next - o) as u64));
+                o = next;
+            }
+            None => break,
+        }
     }
     if let Some(f) = &seal {
-        if o != limit || f.record_count as usize != records.len() {
+        if o != limit {
+            damaged.push((o as u64, (limit - o) as u64)); // a sealed segment has no torn tail
+            o = limit;
+        }
+        if damaged.is_empty() && f.record_count as usize != records.len() {
             return invalid("sealed segment damaged");
         }
     }
-    Ok(Scan { header, records, end: o as u64, seal })
+    Ok(Scan { header, records, end: o as u64, seal, damaged })
 }

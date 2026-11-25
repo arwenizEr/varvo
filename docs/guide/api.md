@@ -301,6 +301,7 @@ assert_eq!(report.faded, 0);
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.root() -> &Path` | The store's folder |
+| `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened: stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
 | `store.cluster_count() -> usize` | How many clusters the store has; cheap |
 | `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index` (with every term list, read from the terms files), `centroid`, `live` (live memories), `segments`. For tests and benchmarks: it reads every cluster's files, and panics if a record can't be read |
 | `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |
