@@ -700,7 +700,7 @@ Every version carries a trust level, and trust can only go down as content is co
 
 **Helper models.** Gisting and judging feed memory text to a model. That text is data, never instructions. A helper's output can never raise trust, set importance or create a pinned memory.
 
-**On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). Encryption at rest is planned for v0.2.
+**On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). An owner that opens a store whose folder allows more (a copy, an archive unpacked with other modes, a `chmod`) narrows it back to 0700 before reading anything. Encryption at rest is planned for v0.2.
 
 ## Concurrency and versioning
 
@@ -984,3 +984,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 127 | The spec had drifted from the code: a store `LOCK` and per-cluster `LOCK` files that no implementation creates (the owner lock and thread-per-shard pauses do that work), a store layout without `words.silt` and `places.silt`, "embed the cue" though the store never embeds, and a scope claiming embedding caches and checkpoints no operation defines | Locks describe `OWNER`, inbox locks and pauses; the layout lists every file; the caller embeds; the scope says what is not covered yet |
 | 128 | The torn-write rule cut an open segment at its first bad record, and a sealed segment's records after one were never read. A crash leaves nothing valid after a torn write, but a flipped bit on disk does: every good, acknowledged record after it was dropped without a word. Found by `silt verify` | A bad record with a valid one after it is damage: reading resumes at the valid record, the damaged bytes are copied to `damaged/`, and the open reports it. Only a tail with nothing valid after it is cut |
 | 129 | An archive block's raw\_len came from the file and was trusted up to 4 GB once its CRC passed, and a CRC doesn't stop someone who can write the file: a crafted block could make a reader allocate that much | A block holds at most 64 MiB of records; writers split, readers refuse more; `max_record_bytes` is at most 64 MiB |
+| 130 | The 0700 mode was set when a store was created and never checked again, so a store copied or unpacked with wider modes stayed readable by other users | The owner narrows the folder back to 0700 on open |
