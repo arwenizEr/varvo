@@ -55,7 +55,7 @@ Waits for every write, stops the writer threads, and saves the caches and the ag
 
 ### `store.write(&memory) -> Result<(Id, Pending)>`
 
-Writes one memory to its nearest cluster. It returns the new id and a `Pending` that resolves once the memory is on disk. Recall and the lookups (`current`, `rewrite_on_surprise`) see the memory once its cluster's writer has appended it, usually within microseconds of the call; wait on the `Pending` to be sure. It fails with `Error::BadInput` (wrong dimensions, a value out of range) or `Error::Trust` (a trust rule).
+Writes one memory to its nearest cluster. It returns the new id and a `Pending` that resolves once the memory is on disk. Recall and the lookups (`current`, `rewrite_on_surprise`) see the memory once its cluster's writer has appended it, usually within microseconds of the call; wait on the `Pending` to be sure. It fails with `Error::BadInput` (wrong dimensions, a value out of range), `Error::Trust` (a trust rule) or `Error::TooLarge` (the record would pass `segments.max_record_bytes`, 1 MiB by default; split long documents into parts, each with its own embedding). These come from `write` itself, never later from the `Pending`.
 
 ```rust
 let (id, durable) = store.write(&NewMemory {
@@ -72,7 +72,7 @@ durable.wait()?;
 
 ### `store.write_many(&[memory]) -> Result<Vec<Id>>`
 
-Writes many memories and returns once all are on disk. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
+Writes many memories and returns once all are on disk. Every memory is checked first, so a batch with one bad memory writes none. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
 
 ```rust
 let ids = store.write_many(&memories)?;

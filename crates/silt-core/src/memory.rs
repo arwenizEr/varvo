@@ -376,7 +376,7 @@ impl Store {
         self.check(m)?;
         let e = self.stored_space(&m.embedding);
         if !self.is_owner() {
-            return Ok(self.place(m, &e, (0, 0.0), None)); // queued; the owner picks its cluster
+            return self.place(m, &e, (0, 0.0), None); // queued; the owner picks its cluster
         }
         self.ensure_cluster()?;
         let near = self.nearest(&e, 2);
@@ -385,7 +385,7 @@ impl Store {
             Some(w) => self.inner.spill_for(&e, near[0].0, w as f32).map(|c| (c, f32::INFINITY)),
             None => near.get(1).copied(),
         };
-        Ok(self.place(m, &e, near[0], second))
+        self.place(m, &e, near[0], second)
     }
 
     /// Writes many memories and returns once all are durable. Into an empty store, a load of at
@@ -395,10 +395,10 @@ impl Store {
         // shortcut: two bulk loads racing into an empty store both run k-means and both create
         // clusters; nothing is lost, and sleep merges small clusters.
         let one_by_one = !self.is_owner() || !self.inner.clusters.read().unwrap().is_empty() || ms.len() < 2 * target;
+        ms.iter().try_for_each(|m| self.check(m))?; // every one first, so a refused batch writes nothing
         let placed: Vec<(Id, Pending)> = if one_by_one {
             ms.iter().map(|m| self.write(m)).collect::<Result<_>>()?
         } else {
-            ms.iter().try_for_each(|m| self.check(m))?;
             let es: Vec<_> = ms.iter().map(|m| self.stored_space(&m.embedding)).collect(); // `write` rotates the one-by-one path
             let d = self.inner.ctx.embed.dims as usize;
             let data: Vec<f32> = es.iter().flat_map(|e| { let n = norm(e).max(1e-12); e.iter().map(move |x| x / n) }).collect();
@@ -417,13 +417,13 @@ impl Store {
                     };
                     self.place(m, e, (nos[b], s1), second)
                 })
-                .collect()
+                .collect::<Result<_>>()?
         };
         placed.into_iter().map(|(id, p)| p.wait().map(|_| id)).collect()
     }
 
     /// `e` is `m`'s embedding in the store's space.
-    fn place(&self, m: &NewMemory, e: &[f32], home: (u32, f32), second: Option<(u32, f32)>) -> (Id, Pending) {
+    fn place(&self, m: &NewMemory, e: &[f32], home: (u32, f32), second: Option<(u32, f32)>) -> Result<(Id, Pending)> {
         let id = new_id();
         let embedding = self.encode(e);
         let now = now_micros();
@@ -450,13 +450,18 @@ impl Store {
             embedding: embedding.clone(),
             body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), keep: (!m.keep.is_empty()).then(|| m.keep.clone()), cache_key: m.cache_key, ..Default::default() },
         });
+        // refused here, not later at `wait`: a caller that never waits would not learn it was dropped
+        let bytes = rec.encode();
+        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.inner.ctx.max_record {
+            return Err(Error::TooLarge);
+        }
         let pending = self.append(home.0, rec);
         let margin = manifest.clusters.boundary_margin as f32;
         if let Some((c2, _)) = second.filter(|(c2, s2)| *c2 != home.0 && *s2 >= home.1 - margin) {
             let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding } };
             self.append_unacknowledged(c2, Record::Small(ptr)); // a missing pointer is harmless (SPEC "Write")
         }
-        (id, pending)
+        Ok((id, pending))
     }
 
     /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
@@ -731,6 +736,11 @@ impl crate::store::Inner {
         let ok = m.embedding.len() == self.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
         if !ok {
             return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
+        }
+        // an upper bound on the record's size, so a batch is refused before any of it is written
+        let body = m.text.len() + m.provenance.len() + m.keep.iter().map(|k| k.len() + 8).sum::<usize>() + 256;
+        if 160 + body + 2 * m.embedding.len() + 8 > self.ctx.max_record {
+            return Err(Error::TooLarge);
         }
         if m.cache_key.is_some() && m.class != CLASS_CACHE {
             return Err(Error::BadInput("only cache memories have a cache key"));
