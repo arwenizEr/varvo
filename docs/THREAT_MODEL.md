@@ -45,7 +45,7 @@ Defended:
 - Tests: every format decoder rejects every single-byte flip of its file; random damage (flips, truncation, extension) of thousands of files never panics; a damaged cache file changes no recall result.
 
 Not defended yet:
-- **No fuzzing.** The parsers are tested with random damage, not with a coverage-guided fuzzer.
+- **No coverage-guided fuzzer.** A mutation fuzzer (`tests/fuzz.rs`, no outside tools) feeds every decoder millions of mutated store files, recomputing their checksums as an attacker would, and fails on any panic or any single allocation over 256 MiB. It found the archive length problem when that fix was removed; with it, 8.7 million inputs in two minutes found nothing. A coverage-guided fuzzer would reach deeper.
 - Checksums are not signatures: a crafted file with valid checksums is read as data. It can't break the trust rules of the store it lands in, but it can contain anything.
 
 ### 3. A malicious guest program

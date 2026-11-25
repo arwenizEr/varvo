@@ -53,6 +53,15 @@ python3 conformance/check.py         # a second reader, written from the spec al
 
 `conformance/` holds segment files with known bytes and the values a reader must decode from them, for anyone writing their own implementation (see `conformance/README.md`).
 
+## Fuzzing
+
+```bash
+cargo test --release --test fuzz                                  # a short pass (20,000 inputs)
+FUZZ_SECS=600 cargo test --release --test fuzz -- --ignored       # as long as you ask
+```
+
+Mutates the files of a real store (segments, caches, locator files, archive, journal, `MANIFEST`), recomputes their checksums as someone crafting a file would, and feeds them to every decoder. It fails on any panic, or any single allocation over 256 MiB, and saves the input that caused it.
+
 ## Python tests
 
 ```bash
