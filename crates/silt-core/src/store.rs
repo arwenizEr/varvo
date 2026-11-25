@@ -1841,9 +1841,19 @@ impl Inner {
                 *l = f; // shortcut: records noted between the rebuild and here are back at the next open; rare (a failed read)
             }
             // places.silt and words.silt first, so neither is older than the locator beside them
-            let places = crate::locator::all_places(&l)?;
+            let merge = |l: &LocatorFile| -> Result<(PlacesFile, WordsFile)> { Ok((crate::locator::all_places(l)?, WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, l)? })) };
+            let (places, words) = match merge(&l) {
+                Ok(m) => m,
+                // a damaged row or list, found only now that open checks headers alone (SPEC #136)
+                Err(_) => {
+                    drop(l); // rebuilt outside the lock, as for a failed row above
+                    let f = crate::locator::rebuild(&self.root, &clusters, self.ctx.max_record, self.ctx.embed)?;
+                    l = self.locator.write().unwrap();
+                    *l = f;
+                    merge(&l)?
+                }
+            };
             atomic_replace(&self.ctx.tmp, &self.root.join("places.silt"), &places.encode(self.ctx.store_id))?;
-            let words = WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, &l)? };
             atomic_replace(&self.ctx.tmp, &self.root.join("words.silt"), &words.encode(self.ctx.store_id))?;
             let (noted, rows) = (std::mem::take(&mut l.terms), std::mem::take(&mut l.memories));
             if let Err(e) = atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id)) {
@@ -2083,16 +2093,18 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
     // losing the focus file never loses pinned memories (SPEC "Focus")
     let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
-    let all: Vec<IdTable<IndexEntry>> = clusters.values().map(|c| c.entries.all()).collect::<Result<_, _>>()?;
-    for entries in &all {
+    // one cluster's index at a time, so RAM never holds the whole store's (SPEC #136)
+    let mut newest = 0;
+    for c in clusters.values() {
+        let entries = c.entries.all()?;
         for (id, _) in entries.iter().filter(|(_, e)| !e.deleted && !e.pointer && e.class == CLASS_PINNED) {
             if !focus.iter().any(|f| f.memory_id == *id) {
                 focus.push(FocusEntry { memory_id: *id, added_at: 0, pinned_until: i64::MAX });
             }
         }
+        // The clock file is written only on close; after a crash, no record may be newer than the clock.
+        newest = entries.values().map(|e| e.first_seen.max(e.last_access[0])).fold(newest, i64::max);
     }
-    // The clock file is written only on close; after a crash, no record may be newer than the clock.
-    let newest = all.iter().flat_map(|e| e.values()).map(|e| e.first_seen.max(e.last_access[0])).max().unwrap_or(0);
     let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
     let now = now_micros();
     let mut clock = Clock {

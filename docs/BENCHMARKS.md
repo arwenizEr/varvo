@@ -4,7 +4,7 @@ Results from the first Python prototype (2026-11-23) and the plan for what to me
 
 ## Rerunning everything
 
-`bench/.venv/bin/python bench/run.py all` reruns every free benchmark in order: fsync, writes, year, guests, recall, locomo, grow, scale, lme_m, domains, demo. Each writes its own `bench/results/<name>_<date>.json` with the machine it ran on, as when run alone. A failure is reported in the final summary and doesn't stop the rest, and the exit code is 1 if any failed. `--paid` adds longmemeval and locomo_qa, which call Claude. The cold-cache run (`recall --cold`) needs sudo in the same shell, so it stays separate. Setup (the venv, the binding, the data) is in `bench/README.md`.
+`bench/.venv/bin/python bench/run.py all` reruns every free benchmark in order: fsync, writes, year, guests, ram, recall, locomo, grow, scale, lme_m, domains, demo. Each writes its own `bench/results/<name>_<date>.json` with the machine it ran on, as when run alone. A failure is reported in the final summary and doesn't stop the rest, and the exit code is 1 if any failed. `--paid` adds longmemeval and locomo_qa, which call Claude. The cold-cache run (`recall --cold`) needs sudo in the same shell, so it stays separate. Setup (the venv, the binding, the data) is in `bench/README.md`.
 
 ## Machine and setup
 
@@ -635,6 +635,20 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 | 48 | 97.3%, 10.91 ms | 92.9%, 12.41 ms |
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
+
+## RAM on open (2026-11-26)
+
+`python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim embeddings), slept and closed, then reopened. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
+
+| | Held after open | Peak while opening |
+| --- | --- | --- |
+| Before (#136): sessions of 50 | 13.7 MB | 125.3 MB |
+| Before: no sessions | 1.2 MB | 112.0 MB |
+| After: sessions of 50 | 13.5 MB | 30.5 MB |
+| After: no sessions | 1.0 MB | 18.0 MB |
+
+- **The peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.silt` and `places.silt` whole, just to check them. It now takes one cluster's index at a time and streams both checks, so the peak is about a sixth of what it was, and no longer grows with the whole store.
+- **What stays:** without sessions, RAM after open is about 2 bytes per memory. With sessions, the locator's in-RAM session map holds about 25 bytes per memory, and `locator.silt` rewrites all of it (16 bytes per memory) at every save. That map is the last part of the locator that grows with the store.
 
 ## Reranking with a cross-encoder (2026-11-26)
 

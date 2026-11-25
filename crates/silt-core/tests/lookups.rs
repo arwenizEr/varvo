@@ -472,3 +472,30 @@ fn agents_sharing_a_store_do_not_overwrite_each_other() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_save_that_finds_damaged_words_or_places_rebuilds_instead_of_failing() {
+    for name in ["words.silt", "places.silt"] {
+        let root = scratch(&format!("resave-{name}"));
+        let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+        let first = write(&s, mem("the heron nests by the quarry", [1.0, 0.0, 0.0, 0.0]));
+        s.sleep(&silt_core::Keep).unwrap();
+        // damaged while the store is open: open's check has already passed
+        let p = root.join(name);
+        let mut b = fs::read(&p).unwrap();
+        let at = b.len() - 6;
+        b[at] ^= 0x40;
+        fs::write(&p, &b).unwrap();
+        for i in 0..20 {
+            write(&s, mem(&format!("filler {i}"), [0.0, 1.0, 0.0, 0.0]));
+        }
+        s.sleep(&silt_core::Keep).unwrap();
+        s.close().unwrap();
+        let s = Store::open(&root).unwrap();
+        assert!(s.current(first).unwrap().is_some(), "{name}: the memory is still found");
+        let hits = s.recall("heron quarry", &[0.0, 0.0, 0.0, 1.0], RecallOpts { k: 1, probe: None, meaning_weight: Some(0.0) }).unwrap();
+        assert_eq!(hits[0].memory_id, first, "{name}: and by its words");
+        drop(s);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
