@@ -17,7 +17,7 @@ let store = Store::create(Path::new("/tmp/my-store"), &m)?;
 
 ### `Store::open(root) -> Result<Store>`
 
-Opens an existing store as its **owner** and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program owns it; use `join` to share it.
+Opens an existing store as its **owner**, narrows its folder to owner-only (0700) if it was wider, and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program owns it; use `join` to share it.
 
 ```rust
 let store = Store::open(Path::new("/tmp/my-store"))?;
@@ -102,7 +102,7 @@ for h in &hits {
 }
 ```
 
-A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by) and `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`. Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
 
 **Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
 
@@ -114,6 +114,35 @@ let context: Vec<String> = store
     .map(|h| h.text)
     .take_while(|t| budget.checked_sub(t.len()).map(|b| budget = b).is_some())
     .collect();
+```
+
+### `store.recall_with(text, &embedding, RecallOpts, &Filter, rerank) -> Result<Vec<Hit>>`
+
+Recall with a filter, and optionally a reranker.
+- `Filter { min_trust, classes, sources, session, created_after, created_before }` keeps only matching memories; `Filter::default()` lets everything through. It is applied while taking the top `k` from the ranked candidates, which goes on past those that fail, so you still get `k` while enough memories match in the clusters read.
+- `rerank: Some((&f, n))` passes the top `n` hits (at least `k`) and the cue to `f(cue, &hits) -> Vec<f64>`, one score per hit, and returns the `k` it scores highest: put a cross-encoder here. Only the hits returned count as used.
+
+```rust
+use silt_core::Filter;
+// only what the user said, newest first among equals
+let said = store.recall_with("where do I live?", &emb, RecallOpts { k: 5, probe: None, meaning_weight: None },
+    &Filter { min_trust: 3, ..Default::default() }, None)?;
+// a reranker over the top 50
+let rerank = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> { my_cross_encoder.score(cue, hits) };
+let best = store.recall_with(question, &emb, RecallOpts { k: 10, probe: None, meaning_weight: None }, &Filter::default(), Some((&rerank, 50)))?;
+```
+
+### `store.get_state(name)` and `store.put_state(name, &memory, expected) -> Result<Id>`
+
+Named state you must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a pinned memory (it never fades), found by its name. `get_state` returns `(text, version_id)`. `put_state` sets it to `memory.text` only if its current version is still `expected` (`None` for a new state), returning the new version id; if another write got there first, it fails with `Error::Stale` and changes nothing, so read again and retry. Every earlier value stays in the archive. A lower-trust put is refused, and a state is never a `cache_get` hit.
+
+```rust
+let (step, v) = store.get_state("migration")?.unwrap();
+match store.put_state("migration", &NewMemory { text: "step 5 of 7".into(), ..state_memory }, Some(v)) {
+    Ok(_) => {}
+    Err(silt_core::Error::Stale) => { /* someone else moved it: read and retry */ }
+    Err(e) => return Err(e.into()),
+}
 ```
 
 ### `store.current(id) -> Result<Option<(cluster, IndexEntry, VersionRecord)>>`
@@ -175,7 +204,9 @@ Everything a turn's prompt needs from memory, within `budget` characters (about 
 - `stable`: every pinned memory still live (pinned class, or pinned with `focus_pin`), in id order, one per line as `[trust N] text`. While the pins don't change, it is the same bytes, so put it at the very start of the prompt and a provider's prompt cache keeps hitting. `stable_hash` (CRC32C) tells you when it changed; `pinned` lists its ids.
 - `fresh`: recall's hits for the cue that fit the rest of the budget, best first. Pinned memories aren't repeated, and of memories with the same text only the most trusted is kept. A hit that doesn't fit is skipped, and a later, shorter one may still fit.
 
-The stable part is never cut: if it alone passes the budget, `fresh` is empty. Recall is asked for about as many hits as the budget can hold (one per 200 characters, 5 to 100), since every hit counts as a use.
+The stable part is never cut: if it alone passes the budget, `fresh` is empty.
+
+`store.assemble_context_with(text, &embedding, budget, &size)` measures the budget in your own units: `size(text)` counts one memory, for example with the model's tokenizer, so the budget is in tokens. Recall is asked for about as many hits as the budget can hold (one per 200 characters, 5 to 100), since every hit counts as a use.
 
 ```rust
 let ctx = store.assemble_context(question, &emb, 16_000)?;
@@ -408,7 +439,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
 | `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
-| `store.assemble_context(text, embedding, budget=4000)` | A turn's context: `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's rows that fit the rest of `budget` characters, best first |
+| `store.assemble_context(text, embedding, budget=4000, count=None)` | A turn's context (`count(text) -> int` measures the budget in your units, a tokenizer for example; otherwise characters): `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's rows that fit the rest of `budget` characters, best first |
 | `store.cache_get(tool, args)` | A cached tool result by its exact call, as `(id, text, trust)`, until it expires; `None` otherwise. Write `args` the same way every time |
 | `store.replay(session_no)` | One session's memories in the order they were written, as `(id, text, trust)` tuples |
 | `store.focus()`, `store.focus_pin(id, until=None)`, `store.focus_remove(id)` | The working-memory list as ids; recall adds what it returns. `focus_pin` keeps one there until agent time `until` (microseconds), or for good |
@@ -417,6 +448,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
+| `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`. `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
+| `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
 | `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |

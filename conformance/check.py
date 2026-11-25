@@ -155,8 +155,80 @@ def segment(b):
     return {"outcome": outcome, "sealed": sealed, "end": o, "damaged": damaged, "records": records}
 
 
+def common(b, file_type):
+    """The 40-byte common header (SPEC "Encoding basics"), and a whole-file CRC32C at the end."""
+    if b[:8] != b"\x89SLT\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
+        raise Unreadable("common header")
+
+
+def file_crc(b):
+    if crc32c(b[:-4]) != u32(b, len(b) - 4):
+        raise Unreadable("file crc")
+
+
+def clock(b):
+    common(b, 7)
+    file_crc(b)
+    return {"agent_time": i64(b, 40), "last_wall_time": i64(b, 48)}
+
+
+def focus(b):
+    common(b, 4)
+    file_crc(b)
+    n = u32(b, 40)
+    return {"entries": [{"memory_id": hx(b[44 + 32 * k:60 + 32 * k]), "added_at": i64(b, 60 + 32 * k), "pinned_until": i64(b, 68 + 32 * k)} for k in range(n)]}
+
+
+def centroids(b):
+    common(b, 3)
+    file_crc(b)
+    dims, enc, n, o, out = u16(b, 48), b[50], u32(b, 51), 55, []
+    for _ in range(n):
+        e, elen = embedding(b, o + 8, dims, enc)
+        out.append({"cluster_no": u32(b, o), "live_records": u32(b, o + 4), "centroid": e})
+        o += 8 + elen
+    return {"model_hash": hx(b[40:48]), "dims": dims, "encoding": {1: "float16", 2: "int8"}[enc], "clusters": out}
+
+
+def places(b):
+    common(b, 14)
+    if crc32c(b[0:48]) != u32(b, 48) or u32(b, 52):
+        raise Unreadable("places header")
+    rows, archived = u32(b, 40), u32(b, 44)
+    if len(b) != 56 + 36 * (rows + archived):
+        raise Unreadable("places length")
+    at = lambda i: 56 + 36 * i
+
+    def checked(i):
+        r = b[at(i):at(i) + 36]
+        if crc32c(r[:32]) != u32(r, 32):
+            raise Unreadable("places row")
+        return r
+
+    out = []
+    for i in range(rows):
+        r = checked(i)
+        first, n = u32(r, 24), u32(r, 28)
+        arch = [checked(rows + first + k) for k in range(n)]
+        out.append({"memory_id": hx(r[:16]), "home": u32(r, 16), "pointer": u32(r, 20),
+                    "archived": [{"version_id": hx(a[:16]), "level": a[16], "archive_no": u32(a, 20), "offset": u64(a, 24)} for a in arch]})
+    return {"memories": out}
+
+
+FILES = {"clock.silt": clock, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places}
+
+
 def main():
-    root, failed = pathlib.Path(__file__).parent / "segments", 0
+    failed = 0
+    for p in sorted((pathlib.Path(__file__).parent / "files").glob("*.silt")):
+        want = json.loads(p.with_suffix(".json").read_text())
+        try:
+            got = FILES[p.name](p.read_bytes())
+        except Unreadable as e:
+            got = {"refused": str(e)}
+        failed += got != want
+        print(("ok    " if got == want else "FAIL  ") + "files/" + p.name + ("" if got == want else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
+    root = pathlib.Path(__file__).parent / "segments"
     for p in sorted(root.glob("*.silt")):
         want = json.loads(p.with_suffix(".json").read_text())
         try:
@@ -165,7 +237,7 @@ def main():
             got = {"outcome": "refuse", "reason": str(e)}
         same = got == want if want["outcome"] != "refuse" else got["outcome"] == "refuse"
         failed += not same
-        print(("ok    " if same else "FAIL  ") + p.name + ("" if same else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
+        print(("ok    " if same else "FAIL  ") + "segments/" + p.name + ("" if same else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
     print(f"{'all passed' if not failed else f'{failed} failed'}")
     sys.exit(1 if failed else 0)
 

@@ -28,6 +28,8 @@ fn export_ls_and_verify_read_a_store_and_find_damage() {
     assert!(found.contains("the vault code is zx4471"));
 
     assert!(silt(&["verify", r]).0, "a sound store verifies");
+    let (ok, trail) = silt(&["log", r]);
+    assert!(ok && trail.lines().count() == 2 && trail.contains("write") && trail.contains("the vault code is zx4471"), "{trail}");
     let (ok, out) = silt(&["repair", r]);
     assert!(ok && out.contains("2 memories"), "{out}");
     let vault = lines.iter().find(|l| l["text"] == "the vault code is zx4471").unwrap()["id"].as_str().unwrap().to_string();

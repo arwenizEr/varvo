@@ -283,7 +283,7 @@ The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0
 | `0x0003` | provenance | UTF-8 JSON: origin URI, tool name, session id, author |
 | `0x0004` | links | List of 16-byte memory ids this memory is associated with |
 | `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
-| `0x0006` | cache\_key | Cache class only: SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
+| `0x0006` | cache\_key | Cache class, or a pinned memory holding named state (see "State"): SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
 | `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
 | `0x4002` | attributes | UTF-8 JSON, free-form application data |
 
@@ -428,7 +428,7 @@ Focus holds at most `focus.max_entries` memories (64 by default, *provisional*).
 
 ### Archive (`.silt`, file\_type 6)
 
-Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. A block holds at most 64 MiB of records (raw\_len ≤ 67,108,864): a writer with more splits them into several blocks, back to back, between records, and a reader refuses a block that claims more, before allocating anything for it, so a crafted length can't make it allocate without bound. A record must therefore fit one block, and a store's `max_record_bytes` is at most 64 MiB. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
 
 ### Locator (`.silt`, file\_type 8)
 
@@ -597,8 +597,8 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 3. Read those clusters in parallel. Skip deleted, expired and replaced versions. For meaning search a cluster is read through its vectors file (see "Vectors"): one read, plus the records written since the file was saved. Only the records whose text is needed (BM25 matches and the hits returned) are then read, one each. If the vectors file can't be used, or a cue term would need more than 64 texts from one cluster, that cluster's segments are read whole, one sequential read each.
 4. For each pointer record that matches, read the memory once from its home cluster.
 5. Score each memory: score = similarity + `strength_weight` × σ(Bₑ + `strength_offset`), by default 0.3 × σ(Bₑ + 5.5), where σ is the logistic function and Bₑ is strength with importance added *(weights provisional)*. Exact-word matches are ranked separately with BM25 over the keyword index, and the two rankings are fused by reciprocal rank fusion, weighted by meaning\_weight.
-6. Return the top K, each with its trust and its level. A level above 0 means the text is a shortened version: the agent can fetch the fuller one with Recall detail, and must not take a missing detail as absent.
-7. Hand one use per returned memory to its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. The writer counts the use in its index at once, so strength sees it, and writes it to disk later in a batch: per memory, its three newest uses as access records, the oldest of them carrying the earlier uses as a count. Applying those records gives the same count and the same three newest times as one record per use. Batches are written at flush and close, before every maintenance pause and every rewrite of that cluster, and when the writer holds uses for more than 4,096 memories. Uses not yet written MAY be lost in a crash.
+6. Optionally, keep only memories that pass a **filter**: a lowest trust, classes, source kinds, a session, a window of `created_at`. It is applied while taking the top K from the ranked candidates, which goes on past those that fail, so it never returns fewer than K while enough memories pass in the clusters read. Optionally, **rerank**: the top N (N ≥ K) go with the cue to a function the caller gives, which scores each, and the K best by that score are returned. Return the top K, each with its trust and its level, and for citing it: its version id, source kind, provenance and `created_at`. A level above 0 means the text is a shortened version: the agent can fetch the fuller one with Recall detail, and must not take a missing detail as absent.
+7. Hand one use per memory returned (after reranking: only the K returned, not the N looked at) to its home cluster's writer, and add the memories to `focus`. Recall itself never writes to a segment, so it never waits for a lock. The writer counts the use in its index at once, so strength sees it, and writes it to disk later in a batch: per memory, its three newest uses as access records, the oldest of them carrying the earlier uses as a count. Applying those records gives the same count and the same three newest times as one record per use. Batches are written at flush and close, before every maintenance pause and every rewrite of that cluster, and when the writer holds uses for more than 4,096 memories. Uses not yet written MAY be lost in a crash.
 8. Optional speed-up: advise the OS to pre-load the next-nearest clusters.
 
 A memory at level 3 whose `links` field points to a merged memory is replaced by that merged memory in the results.
@@ -619,6 +619,14 @@ Input: a cue (text and embedding) and a budget in characters. Output, in this or
 2. **Fresh part:** recall's results for the cue, best first, skipping memories in the stable part and any whose text (lowercased, whitespace collapsed) equals one already taken, which keeps the more trusted copy. They are taken in rank order while they fit in what the stable part left of the budget; one that doesn't fit is skipped, and later, shorter ones may still fit. Each carries its trust and level, as recall returns them.
 
 The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
+
+### State
+
+Named state an agent must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a `pinned` memory (it never fades) whose `cache_key` is SHA-256 of `silt.state`, one zero byte, then its name; the locator's cache keys find it.
+
+- **Get:** by name, the state's current text and its version\_id, or none.
+- **Put:** by name, a new text, and the version\_id the caller last read (none for a new state). If the state's current version is not that one, the put is refused as stale and nothing changes, so of two writers racing, one wins and the other learns it lost (compare-and-swap). Otherwise a new version is written by the journal, as a rewrite is, with the old version archived: every value a state held stays retrievable. The trust rules apply: a lower-trust put to a state is refused.
+- A state is not a cache: cache lookup ignores it, and it never expires.
 
 ### Rewrite on surprise
 
@@ -700,7 +708,7 @@ Every version carries a trust level, and trust can only go down as content is co
 
 **Helper models.** Gisting and judging feed memory text to a model. That text is data, never instructions. A helper's output can never raise trust, set importance or create a pinned memory.
 
-**On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). Encryption at rest is planned for v0.2.
+**On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). An owner that opens a store whose folder allows more (a copy, an archive unpacked with other modes, a `chmod`) narrows it back to 0700 before reading anything. Encryption at rest is planned for v0.2.
 
 ## Concurrency and versioning
 
@@ -983,3 +991,7 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 126 | Assembling the context of a turn (pinned facts always in, then what recall finds, within a budget) was left to every caller, and the scope claimed working memory and context management without an operation for them | Assemble context: a stable part of pinned memories that keeps the same bytes while they don't change, then recall's results packed into the budget |
 | 127 | The spec had drifted from the code: a store `LOCK` and per-cluster `LOCK` files that no implementation creates (the owner lock and thread-per-shard pauses do that work), a store layout without `words.silt` and `places.silt`, "embed the cue" though the store never embeds, and a scope claiming embedding caches and checkpoints no operation defines | Locks describe `OWNER`, inbox locks and pauses; the layout lists every file; the caller embeds; the scope says what is not covered yet |
 | 128 | The torn-write rule cut an open segment at its first bad record, and a sealed segment's records after one were never read. A crash leaves nothing valid after a torn write, but a flipped bit on disk does: every good, acknowledged record after it was dropped without a word. Found by `silt verify` | A bad record with a valid one after it is damage: reading resumes at the valid record, the damaged bytes are copied to `damaged/`, and the open reports it. Only a tail with nothing valid after it is cut |
+| 129 | An archive block's raw\_len came from the file and was trusted up to 4 GB once its CRC passed, and a CRC doesn't stop someone who can write the file: a crafted block could make a reader allocate that much | A block holds at most 64 MiB of records; writers split, readers refuse more; `max_record_bytes` is at most 64 MiB |
+| 130 | The 0700 mode was set when a store was created and never checked again, so a store copied or unpacked with wider modes stayed readable by other users | The owner narrows the folder back to 0700 on open |
+| 131 | Recall had no filter, no way to rerank and no citations: an agent couldn't ask for "only what the user said", couldn't put a cross-encoder over the candidates, and couldn't say where an answer came from | Optional filters (trust, class, source, session, time) applied while taking the top K; an optional caller's reranker over the top N; each hit carries its version id, source, provenance and time |
+| 132 | An agent had no safe way to keep named state: a pinned memory could hold it, but updating it went through rewrite on surprise, which takes a near-identical text ("step 4" to "step 5") as consistent and changes nothing, and two writers racing could both believe they won | State: a pinned memory found by name, updated by compare-and-swap on its version, its history archived |

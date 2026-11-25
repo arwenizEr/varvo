@@ -173,6 +173,74 @@ impl PyStore {
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
     }
 
+    /// Recall with filters and an optional reranker, each hit a dict that can be cited: `id`,
+    /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
+    /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
+    /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50))]
+    #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
+    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+        let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
+        let filter = silt_core::Filter {
+            min_trust,
+            classes: classes.map(|c| c.iter().map(|n| class_no(n)).collect()).transpose()?,
+            sources: sources.map(|v| v.iter().map(|n| source_no(n)).collect()).transpose()?,
+            session,
+            created_after,
+            created_before,
+        };
+        let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
+        let call = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> {
+            let f = rerank.as_ref().unwrap();
+            let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
+            match f.call1(py, (cue, texts)).and_then(|r| r.extract::<Vec<f64>>(py)) {
+                Ok(s) => s,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(e);
+                    vec![0.0; hits.len()] // keeps recall's order; the error is raised below
+                }
+            }
+        };
+        let opts = RecallOpts { k, probe, meaning_weight };
+        let r: Option<(silt_core::Reranker, usize)> = rerank.is_some().then_some((&call as silt_core::Reranker, rerank_depth));
+        let hits = self.store()?.recall_with(text, &embedding, opts, &filter, r).map_err(err)?;
+        if let Some(e) = failed.borrow_mut().take() {
+            return Err(e);
+        }
+        hits.into_iter()
+            .map(|h| {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("id", hex(&h.memory_id))?;
+                d.set_item("text", h.text)?;
+                d.set_item("score", h.score)?;
+                d.set_item("similarity", h.similarity)?;
+                d.set_item("trust", h.trust)?;
+                d.set_item("level", h.level)?;
+                d.set_item("version_id", hex(&h.version_id))?;
+                d.set_item("source", SOURCE.get(h.source_kind as usize).copied().unwrap_or("?"))?;
+                d.set_item("provenance", h.provenance)?;
+                d.set_item("created_at", h.created_at)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    /// A named state's `(value, version)`, or `None` (SPEC "State").
+    fn get_state(&mut self, name: &str) -> PyResult<Option<(String, String)>> {
+        Ok(self.store()?.get_state(name).map_err(err)?.map(|(t, v)| (t, hex(&v))))
+    }
+
+    /// Sets a named state to `value` if its version is still `expected` (None for a new one), and
+    /// returns the new version. Raises "Stale" if another write got there first: read and retry.
+    #[pyo3(signature = (name, value, embedding, expected=None, trust=2, source_kind=1, provenance="{\"origin\":\"python\"}"))]
+    #[allow(clippy::too_many_arguments)]
+    fn put_state(&mut self, name: &str, value: String, embedding: Vec<f32>, expected: Option<&str>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
+        let expected = expected.map(|e| parse_hex(e).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex version"))).transpose()?;
+        let m = memory(value, embedding, trust, source_kind, provenance);
+        Ok(hex(&self.store()?.put_state(name, &m, expected).map_err(err)?))
+    }
+
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it nothing
     /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
     #[pyo3(signature = (gist=None))]
@@ -214,9 +282,15 @@ impl PyStore {
     /// A turn's context: `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per
     /// line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's
     /// rows that fit the rest of `budget` characters, best first.
-    #[pyo3(signature = (text, embedding, budget=4000))]
-    fn assemble_context(&mut self, text: &str, embedding: Vec<f32>, budget: usize) -> PyResult<(String, u32, Vec<HitRow>)> {
-        let c = self.store()?.assemble_context(text, &embedding, budget).map_err(err)?;
+    /// `count(text) -> int` measures the budget in your units, for example with the model's tokenizer.
+    #[pyo3(signature = (text, embedding, budget=4000, count=None))]
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>)> {
+        let c = match count {
+            None => self.store()?.assemble_context(text, &embedding, budget),
+            // a count that fails is taken as the text's length in characters
+            Some(f) => self.store()?.assemble_context_with(text, &embedding, budget, &|t: &str| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
+        }
+        .map_err(err)?;
         Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect()))
     }
 

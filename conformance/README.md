@@ -1,6 +1,6 @@
 # Silt conformance kit
 
-Files with known bytes and the values a reader must decode from them, so anyone can check an implementation of the Silt format against [`docs/SPEC.md`](../docs/SPEC.md). It starts with segments and records; other file types follow.
+Files with known bytes and the values a reader must decode from them, so anyone can check an implementation of the Silt format against [`docs/SPEC.md`](../docs/SPEC.md). It covers segments, every record kind, and the store's small fixed-layout files; the cluster cache, words, locator, archive and journal follow.
 
 | File | What it checks | Required outcome |
 | --- | --- | --- |
@@ -10,7 +10,12 @@ Files with known bytes and the values a reader must decode from them, so anyone 
 | `segments/segment-damaged-record.silt` | One byte flipped inside the note, with good records after it | `damaged`: every other record still read, the damaged stretch listed |
 | `segments/segment-unknown-critical-tag.silt` | A record whose checksums pass but which holds an unknown critical tag | `refuse`: the segment is refused, not truncated |
 
-Each `.json` gives the outcome, whether the segment is sealed, `end` (where the last good record ends), the damaged stretches as `[offset, length]`, and every record read with its offset and fields.
+| `files/clock.silt` | The agent clock | `agent_time`, `last_wall_time` |
+| `files/focus.silt` | The working-memory list: one ordinary entry, one pinned for good | each entry's id, `added_at`, `pinned_until` |
+| `files/centroids.silt` | Two clusters' centroids, one with no live memories (a zero vector) | each cluster's number, live count and centroid |
+| `files/places.silt` | Two memories' homes and pointers, one with two archived versions | each memory's row and its archived versions |
+
+For a segment, each `.json` gives the outcome, whether the segment is sealed, `end` (where the last good record ends), the damaged stretches as `[offset, length]`, and every record read with its offset and fields.
 
 The kit's store: store id `11` × 16 bytes, embeddings of 4 dimensions in int8 (pointer records use the store's encoding). Times are microseconds; ids are 32 hex digits.
 

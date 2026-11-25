@@ -19,7 +19,7 @@ pub mod surprise;
 pub use delete::files_holding;
 pub use manifest::Manifest;
 pub use lookups::Context;
-pub use memory::{Hit, NewMemory, RecallOpts};
+pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};
 pub use surprise::{Action, Judge, Outcome};

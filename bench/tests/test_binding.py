@@ -46,6 +46,19 @@ def main():
     s.focus_pin(rule)
     s.focus_remove(hit)
     assert rule in s.focus() and hit not in s.focus()
+    # search: filters, a reranker, and citations
+    s.write("a forum says the flight is cancelled", [0.0, 0.0, 1.0, 0.0], trust=0, source_kind=3, provenance='{"url":"https://forum.example"}')
+    s.flush()
+    web = s.search("flight", [0.0, 0.0, 1.0, 0.0], k=3, sources=["web"])
+    assert len(web) == 1 and web[0]["source"] == "web" and web[0]["provenance"] == '{"url":"https://forum.example"}', web
+    assert all(h["trust"] == 3 for h in s.search("flight", [0.0, 0.0, 1.0, 0.0], k=5, min_trust=3))
+    order = s.search("flight", [0.0, 0.0, 1.0, 0.0], k=2, rerank=lambda cue, texts: [len(t) for t in texts], rerank_depth=10)
+    assert len(order) == 2 and len(order[0]["text"]) >= len(order[1]["text"]), order
+    try:
+        s.search("flight", [0.0, 0.0, 1.0, 0.0], rerank=lambda cue, texts: 1 / 0)
+        raise AssertionError("a failing reranker was ignored")
+    except ZeroDivisionError:
+        pass
     s.close()
     print("ok")
 

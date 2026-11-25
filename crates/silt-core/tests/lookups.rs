@@ -266,8 +266,90 @@ fn assembled_context_keeps_its_stable_part_and_fits_the_budget() {
     let again = s.assemble_context("something else entirely", &[0.0, 1.0, 0.0, 0.0], 600).unwrap();
     assert_eq!((again.stable.as_str(), again.stable_hash), (ctx.stable.as_str(), ctx.stable_hash), "same pins, same bytes");
     assert!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 10).unwrap().fresh.is_empty(), "the stable part is never cut");
+    // the budget in the caller's units: here words, as a tokenizer would count tokens
+    let words = |t: &str| t.split_whitespace().count();
+    let w = s.assemble_context_with("when does the office move", &[1.0, 0.15, 0.0, 0.0], 40, &words).unwrap();
+    let used = words(&w.stable) + w.fresh.iter().map(|h| words(&h.text) + 1).sum::<usize>();
+    assert!(used <= 40 && !w.fresh.is_empty(), "within 40 words: {used}");
     s.delete(state).unwrap();
     assert_eq!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 600).unwrap().pinned, vec![rule], "a deleted pin leaves at once");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn recall_filters_reranks_and_cites() {
+    use silt_core::Filter;
+    let root = scratch("filters");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.recall.strength_weight = 0.0;
+    let s = Store::create(&root, &m).unwrap();
+    let user: Vec<Id> = (0..6).map(|i| write(&s, NewMemory { session_no: 1, ..mem(&format!("the office plan {i}"), [1.0, 0.1 * i as f32, 0.0, 0.0]) })).collect();
+    let web: Vec<Id> = (0..6).map(|i| write(&s, NewMemory { source_kind: 3, trust: 0, provenance: format!(r#"{{"url":"https://x.example/{i}"}}"#), ..mem(&format!("the office plan rumor {i}"), [1.0, 0.1 * i as f32 + 0.05, 0.0, 0.0]) })).collect();
+    let cue = [1.0, 0.2, 0.0, 0.0];
+    let o = RecallOpts { k: 4, probe: None, meaning_weight: None };
+
+    let only_user = s.recall_with("office plan", &cue, o, &Filter { min_trust: 3, ..Default::default() }, None).unwrap();
+    assert_eq!(only_user.len(), 4, "still k, though half the candidates fail");
+    assert!(only_user.iter().all(|h| user.contains(&h.memory_id) && h.trust == 3));
+    let only_web = s.recall_with("office plan", &cue, o, &Filter { sources: Some(vec![3]), ..Default::default() }, None).unwrap();
+    assert!(only_web.len() == 4 && only_web.iter().all(|h| web.contains(&h.memory_id)));
+    assert!(only_web[0].provenance.as_deref().unwrap().starts_with(r#"{"url":"https://x.example/"#), "a citation: where it came from");
+    assert!(only_web.iter().all(|h| h.source_kind == 3 && h.created_at > 0 && h.version_id != [0; 16]));
+    let session = s.recall_with("office plan", &cue, o, &Filter { session: Some(1), ..Default::default() }, None).unwrap();
+    assert!(session.iter().all(|h| user.contains(&h.memory_id)));
+
+    // a reranker over the top 10 that prefers the highest-numbered text; only the 4 returned are used
+    let rank = |_: &str, hs: &[silt_core::Hit]| hs.iter().map(|h| h.text.chars().last().unwrap().to_digit(10).unwrap() as f64).collect();
+    s.flush().unwrap(); // the uses of the recalls above are counted by the writers, asynchronously
+    let before: u32 = (user.iter().chain(&web)).map(|id| s.current(*id).unwrap().unwrap().1.access_count).sum();
+    let hits = s.recall_with("office plan", &cue, o, &Filter::default(), Some((&rank, 10))).unwrap();
+    s.flush().unwrap();
+    assert_eq!(hits.len(), 4);
+    assert!(hits.windows(2).all(|w| w[0].text.ends_with(|c: char| c >= w[1].text.chars().last().unwrap())), "in the reranker's order");
+    let after: u32 = (user.iter().chain(&web)).map(|id| s.current(*id).unwrap().unwrap().1.access_count).sum();
+    assert_eq!(after - before, 4, "only the returned hits count as uses");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn named_state_is_compare_and_swap_with_its_history_kept() {
+    use silt_core::Error;
+    let root = scratch("state");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let st = |text: &str, trust: u8, source_kind: u8| NewMemory { text: text.into(), trust, source_kind, ..mem(text, [0.0, 1.0, 0.0, 0.0]) };
+    assert!(s.get_state("deploy").unwrap().is_none());
+    let v1 = s.put_state("deploy", &st("step 4 of 7", 2, 1), None).unwrap();
+    assert!(matches!(s.put_state("deploy", &st("step 4 again", 2, 1), None), Err(Error::Stale)), "it exists: creating again is stale");
+    let v2 = s.put_state("deploy", &st("step 5 of 7", 2, 1), Some(v1)).unwrap();
+    assert!(matches!(s.put_state("deploy", &st("step 9", 2, 1), Some(v1)), Err(Error::Stale)), "an old version loses");
+    assert_eq!(s.get_state("deploy").unwrap(), Some(("step 5 of 7".into(), v2)), "a near-identical text still updates");
+    assert!(matches!(s.put_state("deploy", &st("step 1", 1, 2), Some(v2)), Err(Error::Trust(_))), "a tool can't change the agent's state");
+    assert!(s.cache_get("silt.state", "deploy").unwrap().is_none(), "a state is not a cache hit");
+
+    // eight threads, each reading and putting +1 fifty times, retrying when stale: no update lost
+    let s = std::sync::Arc::new(s);
+    s.put_state("count", &st("0", 2, 1), None).unwrap();
+    let workers: Vec<_> = (0..8).map(|_| { let s = s.clone(); std::thread::spawn(move || {
+        for _ in 0..50 {
+            loop {
+                let (n, v) = s.get_state("count").unwrap().unwrap();
+                let next = (n.parse::<u32>().unwrap() + 1).to_string();
+                match s.put_state("count", &st(&next, 2, 1), Some(v)) {
+                    Ok(_) => break,
+                    Err(Error::Stale) => continue,
+                    Err(e) => panic!("{e:?}"),
+                }
+            }
+        }
+    }) }).collect();
+    workers.into_iter().for_each(|w| w.join().unwrap());
+    assert_eq!(s.get_state("count").unwrap().unwrap().0, "400", "every increment counted once");
+    let s = std::sync::Arc::try_unwrap(s).ok().unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.get_state("deploy").unwrap().unwrap().0, "step 5 of 7", "survives a reopen");
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
