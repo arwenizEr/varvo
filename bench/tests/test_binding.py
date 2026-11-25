@@ -25,6 +25,27 @@ def main():
     assert hit[0] == home and hit[5] == level, hit  # recall says the text is shortened
     assert s.recall_detail(home) == ("Maya moved from Lisbon to Porto", 0, 3), "the full version, from the archive"
     s.close()
+
+    # sessions, classes, the tool cache and focus, as the Rust API has them
+    s = silt_memory.Store.create(tempfile.mkdtemp() + "/p", "m", 4)
+    turns = [s.write(t, [0.0, 0.0, 1.0, 0.1 * i], session_no=7) for i, t in enumerate(["user asks for a flight to Oslo", "agent searches", "agent books SK 4123"])]
+    s.write("weather Paris: sunny, 21 C", [1.0, 0.0, 0.0, 0.0], trust=1, source_kind=2, provenance='{"tool":"weather"}', memory_class="cache", cache_key=("weather", '{"city":"Paris"}'))
+    rule = s.write("Always answer in Turkish", [0.0, 0.0, 0.0, 1.0], memory_class="pinned")
+    s.flush()
+    assert [r[0] for r in s.replay(7)] == turns and s.replay(7)[2][1] == "agent books SK 4123"
+    assert s.cache_get("weather", '{"city":"Paris"}')[1] == "weather Paris: sunny, 21 C"
+    assert s.cache_get("weather", '{"city":"Rome"}') is None
+    try:
+        s.write("task state", [0.0, 1.0, 0.0, 0.0], trust=2, source_kind=1, memory_class="pinned")
+        raise AssertionError("an agent pinned its own memory")
+    except RuntimeError as e:
+        assert "trust 3" in str(e)
+    hit = s.recall("flight", [0.0, 0.0, 1.0, 0.0], k=1)[0][0]
+    assert hit in s.focus(), "recall adds to focus"
+    s.focus_pin(rule)
+    s.focus_remove(hit)
+    assert rule in s.focus() and hit not in s.focus()
+    s.close()
     print("ok")
 
 

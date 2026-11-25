@@ -26,6 +26,25 @@ fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provena
     NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None }
 }
 
+/// (id, text, score, similarity, trust, level) of one recalled memory.
+type HitRow = (String, String, f64, f32, u8, u8);
+
+/// A class by name (SPEC "Terms").
+fn class_no(name: &str) -> PyResult<u8> {
+    Ok(match name {
+        "normal" => 0,
+        "pinned" => 1,
+        "cache" => 2,
+        "episode" => 3,
+        _ => return Err(PyRuntimeError::new_err("memory_class is normal, pinned, cache or episode")),
+    })
+}
+
+/// (id, text, trust) of a version.
+fn brief(v: silt_core::format::VersionRecord) -> (String, String, u8) {
+    (hex(&v.memory_id), v.body.text.unwrap_or_default(), v.trust)
+}
+
 /// A Python callable `judge(memory_text, new_text)` returning "consistent", "adds" or
 /// "contradicts". Anything else, or a raised error, counts as "adds": kept as a note, nothing
 /// overwritten.
@@ -118,9 +137,14 @@ impl PyStore {
 
     /// Returns the new memory's id (hex). Durable after `flush`. `keep`: exact strings every
     /// shorter version must still contain; `importance`: 0 normal, 1 important, 2 critical.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0))]
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8) -> PyResult<String> {
-        let m = NewMemory { keep, importance, ..memory(text, embedding, trust, source_kind, provenance) };
+    /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
+    /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
+    /// memories for `replay`.
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None))]
+    #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>) -> PyResult<String> {
+        let cache_key = cache_key.map(|(tool, args)| silt_core::lookups::cache_key(&tool, &args));
+        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, ..memory(text, embedding, trust, source_kind, provenance) };
         let (id, p) = self.store()?.write(&m).map_err(err)?;
         let mut held = self.pending.lock().unwrap();
         held.push(p);
@@ -144,7 +168,7 @@ impl PyStore {
     /// Returns (id, text, score, similarity, trust, level) per hit, best first. A level above 0 is a
     /// shortened version; `recall_detail` returns a fuller one.
     #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None))]
-    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<(String, String, f64, f32, u8, u8)>> {
+    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<HitRow>> {
         let hits = self.store()?.recall(text, &embedding, RecallOpts { k, probe, meaning_weight }).map_err(err)?;
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
     }
@@ -185,6 +209,35 @@ impl PyStore {
     fn current(&mut self, memory_id: &str) -> PyResult<Option<(String, u8, u8)>> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
         Ok(self.store()?.current(id).map_err(err)?.map(|(_, _, v)| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
+    /// A cached tool result by its exact call, as `(id, text, trust)`, until it expires.
+    fn cache_get(&mut self, tool: &str, args: &str) -> PyResult<Option<(String, String, u8)>> {
+        Ok(self.store()?.cache_get(tool, args).map_err(err)?.map(brief))
+    }
+
+    /// One session's memories in the order they were written, as `(id, text, trust)`.
+    fn replay(&mut self, session_no: u64) -> PyResult<Vec<(String, String, u8)>> {
+        Ok(self.store()?.replay(session_no).map_err(err)?.into_iter().map(brief).collect())
+    }
+
+    /// The working-memory list: ids, most recently added last. Recall adds what it returns.
+    fn focus(&mut self) -> PyResult<Vec<String>> {
+        Ok(self.store()?.focus().iter().map(|e| hex(&e.memory_id)).collect())
+    }
+
+    /// Keeps a memory in focus until agent time `until` (microseconds), or for good.
+    #[pyo3(signature = (memory_id, until=None))]
+    fn focus_pin(&mut self, memory_id: &str, until: Option<i64>) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.focus_pin(id, until.unwrap_or(i64::MAX));
+        Ok(())
+    }
+
+    fn focus_remove(&mut self, memory_id: &str) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.focus_remove(id);
+        Ok(())
     }
 
     /// An older, fuller version from the archive: the newest at `level`, or with `None` the most
