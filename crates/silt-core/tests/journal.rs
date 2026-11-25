@@ -306,3 +306,15 @@ fn a_torn_archive_tail_is_cut_on_open_and_the_journal_stays_small() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_too_large_memory_is_refused_at_write_and_a_batch_writes_nothing() {
+    let (s, root) = store("too-large");
+    let big = "word ".repeat(300_000); // 1.5 MB, over the 1 MiB record limit
+    assert!(matches!(s.write(&mem(&big, PARIS, 0, 3)), Err(Error::TooLarge)), "at write, not at wait");
+    let batch = vec![mem("small one", PARIS, 0, 3), mem(&big, BERLIN, 0, 3)];
+    assert!(matches!(s.write_many(&batch), Err(Error::TooLarge)));
+    s.flush().unwrap();
+    assert!(s.recall("small one", &PARIS, silt_core::RecallOpts { k: 5, probe: None, meaning_weight: None }).unwrap().is_empty(), "none of the batch was written");
+    fs::remove_dir_all(&root).unwrap();
+}
