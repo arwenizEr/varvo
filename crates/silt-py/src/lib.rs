@@ -23,7 +23,7 @@ fn parse_hex(s: &str) -> Option<Id> {
 }
 
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
-    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None }
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new() }
 }
 
 /// (id, text, score, similarity, trust, level) of one recalled memory.
@@ -140,11 +140,12 @@ impl PyStore {
     /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
     /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
     /// memories for `replay`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None))]
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new()))]
     #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>) -> PyResult<String> {
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>) -> PyResult<String> {
         let cache_key = cache_key.map(|(tool, args)| silt_core::lookups::cache_key(&tool, &args));
-        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, ..memory(text, embedding, trust, source_kind, provenance) };
+        let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, ..memory(text, embedding, trust, source_kind, provenance) };
         let (id, p) = self.store()?.write(&m).map_err(err)?;
         let mut held = self.pending.lock().unwrap();
         held.push(p);
@@ -224,6 +225,19 @@ impl PyStore {
                 Ok(d)
             })
             .collect()
+    }
+
+    /// Every live memory about this entity, by id (SPEC "Related").
+    fn with_entity(&mut self, name: &str) -> PyResult<Vec<String>> {
+        Ok(self.store()?.with_entity(name).map_err(err)?.iter().map(hex).collect())
+    }
+
+    /// The memories connected to one through links and shared entities, breadth first:
+    /// `(id, depth)` pairs, at most `limit`.
+    #[pyo3(signature = (memory_id, depth=2, limit=50))]
+    fn related(&mut self, memory_id: &str, depth: usize, limit: usize) -> PyResult<Vec<(String, usize)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.related(id, depth, limit).map_err(err)?.iter().map(|(i, d)| (hex(i), *d)).collect())
     }
 
     /// A named state's `(value, version)`, or `None` (SPEC "State").

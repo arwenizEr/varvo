@@ -28,6 +28,11 @@ pub struct NewMemory {
     pub session_no: u64,
     /// Exact strings (names, numbers, dates) every shorter version must still contain.
     pub keep: Vec<String>,
+    /// Memories this one is about or follows from: walked by `related`.
+    pub links: Vec<Id>,
+    /// Names of the people, places and things it is about (the caller extracts them): memories
+    /// sharing one are connected, and each is found by exact word (SPEC "Related").
+    pub entities: Vec<String>,
     /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
     pub cache_key: Option<[u8; 32]>,
 }
@@ -493,7 +498,15 @@ impl Store {
             importance: m.importance,
             session_no: m.session_no,
             embedding: embedding.clone(),
-            body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), keep: (!m.keep.is_empty()).then(|| m.keep.clone()), cache_key: m.cache_key, ..Default::default() },
+            body: Body {
+                text: Some(m.text.clone()),
+                provenance: Some(m.provenance.clone()),
+                keep: (!m.keep.is_empty()).then(|| m.keep.clone()),
+                cache_key: m.cache_key,
+                links: (!m.links.is_empty()).then(|| m.links.clone()),
+                keywords: crate::store::keywords_with(&m.text, &m.entities.iter().map(|e| crate::store::entity_term(e)).collect::<Vec<_>>()),
+                ..Default::default()
+            },
         });
         // refused here, not later at `wait`: a caller that never waits would not learn it was dropped
         let bytes = rec.encode();

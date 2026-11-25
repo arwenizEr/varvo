@@ -353,3 +353,46 @@ fn named_state_is_compare_and_swap_with_its_history_kept() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn related_walks_shared_entities_and_links_and_keeps_them_through_fades() {
+    use silt_core::{Judge, Outcome};
+    struct Contradicts;
+    impl Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> Outcome {
+            Outcome::Contradicts
+        }
+    }
+    let root = scratch("related");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.recall.strength_weight, m.sleep.fade_batch) = (0.0, 1);
+    let s = Store::create(&root, &m).unwrap();
+    let ent = |text: &str, e: &[&str], v: [f32; 4]| NewMemory { entities: e.iter().map(|x| x.to_string()).collect(), ..mem(text, v) };
+    let a = write(&s, ent("Priya Raman manages the data team", &["Priya Raman", "data team"], [1.0, 0.0, 0.0, 0.0]));
+    let b = write(&s, ent("The data team ships the Q3 dashboard", &["data team", "Q3 dashboard"], [0.0, 1.0, 0.0, 0.0]));
+    let c = write(&s, ent("The Q3 dashboard reads the Snowflake warehouse", &["Q3 dashboard", "Snowflake"], [0.0, 0.0, 1.0, 0.0]));
+    write(&s, ent("The cafeteria serves soup on Fridays", &["cafeteria"], [0.0, 0.0, 0.0, 1.0]));
+    let e = write(&s, NewMemory { links: vec![c], ..mem("follow-up on the warehouse costs", [0.0, 0.0, 0.9, 0.1]) });
+
+    let ids = |r: Vec<(Id, usize)>| r.into_iter().collect::<Vec<_>>();
+    assert_eq!(s.with_entity("Data Team").unwrap(), { let mut v = vec![a, b]; v.sort(); v }, "case and spaces don't matter");
+    assert_eq!(ids(s.related(a, 1, 50).unwrap()), vec![(b, 1)], "one hop: the team's other memory");
+    let two = ids(s.related(a, 2, 50).unwrap());
+    assert!(two.contains(&(b, 1)) && two.contains(&(c, 2)) && two.len() == 2, "two hops reach the warehouse: {two:?}");
+    assert_eq!(ids(s.related(e, 1, 50).unwrap()), vec![(c, 1)], "a link is followed");
+    // the text's own words still find it: entities are added to its keywords, not put in their place
+    let hits = s.recall("snowflake warehouse", &[0.0, 0.0, 1.0, 0.0], RecallOpts { k: 1, probe: None, meaning_weight: Some(0.0) }).unwrap();
+    assert_eq!(hits[0].memory_id, c);
+
+    // a rewrite, a fade with a real cutting helper, and a reopen keep the connections
+    s.rewrite_on_surprise(b, &mem("The data team now ships the Q4 dashboard", [0.0, 1.0, 0.0, 0.0]), &Contradicts).unwrap();
+    s.advance_agent_clock(300 * HOUR);
+    s.sleep(&silt_core::Truncate).unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert!(s.current(a).unwrap().unwrap().2.level > 0, "it faded");
+    let two = ids(s.related(a, 2, 50).unwrap());
+    assert!(two.contains(&(b, 1)) && two.contains(&(c, 2)), "still connected after a rewrite, a fade and a reopen: {two:?}");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

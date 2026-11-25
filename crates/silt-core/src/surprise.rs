@@ -79,7 +79,15 @@ impl Store {
                     importance: m.importance,
                     session_no: m.session_no,
                     embedding: self.encode(&ce),
-                    body: Body { text: Some(c.text.clone()), provenance: Some(c.provenance.clone()), keep: (!c.keep.is_empty()).then(|| c.keep.clone()), ..Default::default() },
+                    body: Body {
+                        text: Some(c.text.clone()),
+                        provenance: Some(c.provenance.clone()),
+                        keep: (!c.keep.is_empty()).then(|| c.keep.clone()),
+                        // the new information's links and entities, or else the memory's, so it stays connected
+                        links: if c.links.is_empty() { m.body.links.clone() } else { Some(c.links.clone()) },
+                        keywords: crate::store::keywords_with(&c.text, &if c.entities.is_empty() { crate::store::entity_terms(&m.body) } else { c.entities.iter().map(|e| crate::store::entity_term(e)).collect() }),
+                        ..Default::default()
+                    },
                 };
                 match self.rewrite(home, Record::Version(v), (e.segment_no, e.offset)).wait() {
                     Ok(_) => Action::Rewritten { version_id },
