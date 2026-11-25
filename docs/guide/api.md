@@ -1,6 +1,6 @@
 # API
 
-The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
+The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Keep`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
 
 The examples assume `store` is an open `Store`, and `emb` is an embedding with the store's dimensions.
 
@@ -265,7 +265,18 @@ Implement it to shorten and merge with your own model:
 - `shorten(text, level, keep)`: level 1 trims, level 2 gists;
 - `merge(texts, keep)`: combines similar gists. The default joins them with `"; "`.
 
-The store checks the output: an empty result, or one that isn't shorter, falls back to `Truncate`. `keep` strings are always put back. `Truncate` is the built-in gister; it keeps the opening words.
+The store checks the output: an empty result, or one that isn't shorter, falls back to `Truncate`. `keep` strings are always put back.
+
+Two gisters are built in:
+- **`Keep`**: writes no summaries, so nothing fades or merges; every memory keeps its full text. Use it when you have no model to summarize with. The Python binding and the MCP server use it unless you pass a `gist` function.
+- **`Truncate`**: keeps the opening words. It cuts facts it can't see (a time, a name, a number later in the text), so choose it only on purpose, for tests or text you never need in full.
+
+A gister that writes no summaries says so by returning `false` from `fades()` (the default is `true`).
+
+```rust
+let report = store.sleep(&silt_core::Keep)?; // housekeeping without fading
+assert_eq!(report.faded, 0);
+```
 
 ### The `Judge` trait and `Outcome`
 
@@ -388,7 +399,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
-| `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it, `Truncate` does it all; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
+| `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |

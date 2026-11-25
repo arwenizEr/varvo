@@ -1,7 +1,7 @@
 //! Sleep fades weak memories, keeps keep-strings, expires caches; strength in recall.
 
 use silt_core::format::*;
-use silt_core::{Manifest, NewMemory, RecallOpts, Store, Truncate};
+use silt_core::{Keep, Manifest, NewMemory, RecallOpts, Store, Truncate};
 use std::fs;
 use std::path::PathBuf;
 
@@ -233,5 +233,19 @@ fn a_clusters_fades_wait_for_a_batch_but_never_too_long() {
     s.sleep(&Truncate).unwrap();
     let v = current(&s, id2);
     assert_eq!((v.level, v.body.sources.as_ref().map(|x| x.len())), (2, Some(1)), "one fade, straight to the gist");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn without_a_helper_nothing_fades_and_truncate_must_be_chosen() {
+    let (s, root) = store("no-helper", |_| {});
+    let ids: Vec<Id> = (0..10).map(|i| write(&s, mem(&format!("{LONG} {i}"), [1.0, i as f32 * 0.1, 0.0, 0.0]))).collect();
+    s.advance_agent_clock(300 * HOUR);
+    let r = s.sleep(&Keep).unwrap();
+    assert_eq!((r.faded, r.merged), (0, 0), "Keep fades and merges nothing");
+    assert!(ids.iter().all(|id| { let v = current(&s, *id); v.level == 0 && v.body.text.as_deref().unwrap().starts_with(LONG) }), "full text, level 0");
+    let r = s.sleep(&Truncate).unwrap();
+    assert_eq!(r.faded, ids.len(), "the same memories fade once a cutting helper is chosen");
+    drop(s);
     fs::remove_dir_all(&root).unwrap();
 }

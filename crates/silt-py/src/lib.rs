@@ -149,13 +149,13 @@ impl PyStore {
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
     }
 
-    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it, the
-    /// built-in truncating helper does. Returns what it did.
+    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it nothing
+    /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
     #[pyo3(signature = (gist=None))]
     fn sleep(&mut self, gist: Option<Py<PyAny>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
         let r = match gist {
             Some(f) => self.store()?.sleep(&PyGister(f)),
-            None => self.store()?.sleep(&silt_core::Truncate),
+            None => self.store()?.sleep(&silt_core::Keep),
         }
         .map_err(err)?;
         Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired), ("purged", r.purged)].into())

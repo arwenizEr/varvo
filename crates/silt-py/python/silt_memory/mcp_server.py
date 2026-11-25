@@ -24,7 +24,7 @@ Embed = Callable[[str], List[float]]
 class Memory:
     """The tools over one store. `doc` embeds what is remembered, `query` what is asked."""
 
-    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL):
+    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL, gist: Optional[Callable[[str, int, List[str]], str]] = None):
         dims = len(doc("dimension check"))
         if os.path.exists(os.path.join(path, "MANIFEST")):
             self.store = Store.open(path)
@@ -34,7 +34,8 @@ class Memory:
                 raise ValueError(f"{path} was made with {have[0]} ({have[1]} dims), not {model} ({dims}): pass --model {have[0]} or use another store")
         else:
             self.store = Store.create(path, model, dims)
-        self.doc, self.query, self.lock = doc, query, threading.Lock()
+        # gist(text, level, keep) writes faded versions; without one nothing fades (SPEC "Sleep", step 2)
+        self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
 
     def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None) -> str:
         if importance not in (0, 1, 2):
@@ -63,7 +64,7 @@ class Memory:
 
     def sleep(self) -> dict:
         with self.lock:
-            return self.store.sleep()
+            return self.store.sleep(gist=self.gist)
 
     def close(self) -> None:
         with self.lock:
@@ -104,8 +105,9 @@ def server(memory: Memory):
 
     @mcp.tool()
     def sleep() -> dict:
-        """Maintenance for an idle moment: weak memories fade into shorter versions, near copies
-        merge, deleted text is purged. Returns what it did."""
+        """Maintenance for an idle moment: deleted text is purged, expired results removed, the
+        store's folders kept even. Memories keep their full text: this server has no summarizer,
+        so nothing fades. Returns what it did."""
         return memory.sleep()
 
     return mcp
