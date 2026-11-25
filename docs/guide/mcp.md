@@ -1,6 +1,6 @@
 # MCP server
 
-`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets eight tools, `remember`, `recall`, `context`, `detail`, `update`, `forget`, `status` and `sleep`, over one Silt store on your disk.
+`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets nine tools, `remember`, `remember_document`, `recall`, `context`, `detail`, `update`, `forget`, `status` and `sleep`, over one Silt store on your disk.
 
 The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB. The server keeps the last 1,024 texts and queries it embedded, so a repeated cue costs microseconds instead of a model call (5.5 ms on an M1).
 
@@ -52,6 +52,7 @@ A store records the model that made it. Opened with another model, the server st
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `remember` | `text`, `source` (`"agent"`, the default, `"tool"` or `"web"`), `origin` (the URL, tool or file), `importance` (0 normal, 1 important, 2 critical; agent only), `pinned` (never fades: the agent's own exact state, such as task progress; agent only), `keep` (exact strings) | Stores a memory and returns its id once it is on disk. `source` sets its trust: agent 2, tool 1, web 0. There is no `"user"`: the model can't claim the user's trust. `keep` lists names, numbers or codes that every shorter version must still contain if the memory fades |
+| `remember_document` | `text`, `source` (`"web"`, the default, `"tool"` or `"agent"`), `origin` | A long document (a page, a file, a report), split into parts of about 1,500 characters at paragraph and sentence breaks, each stored as its own memory with `{"part": i, "of": n}` in its provenance, so recall finds the part that answers. Returns `parts` and their `ids` |
 | `recall` | `query`, `k` (default 5, at most 100) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`. A `level` above 0 means the text was shortened as the memory faded |
 | `context` | `query`, `budget` (characters, default 4000) | What to have in mind this turn: `stable`, every pinned memory as `[trust N] text` lines that stay the same while the pins do (keep it at the start of the context), with its `stable_hash`; and `fresh`, the best matches that fit the rest of the budget (`id`, `text`, `trust`, `level`) |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |

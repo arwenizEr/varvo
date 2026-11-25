@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "status", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -88,6 +88,16 @@ def main():
     hit = [h for h in call(mcp, "recall", {"query": "quarterly review room", "k": 3}) if h["id"] == rid][0]
     assert hit["level"] > 0 and hit["text"] != long, hit
     assert call(mcp, "detail", {"memory_id": rid}) == {"id": rid, "text": long, "level": 0, "trust": 2}
+    # a long document is split at paragraph and sentence breaks; recall finds the part that answers
+    from silt_memory.mcp_server import chunks
+    doc = "\n\n".join(f"Section {k}. " + " ".join(f"filler{k}x{j}" for j in range(60)) + f" The key for section {k} is K{k}Q." for k in range(8))
+    parts = chunks(doc, 600)
+    assert all(len(p) <= 600 for p in parts) and len(parts) > 4 and "".join(parts).count("K3Q") == 1, [len(p) for p in parts]
+    out = call(mcp, "remember_document", {"text": doc, "origin": "file:report.txt"})
+    assert out["parts"] == len(chunks(doc)) and out["parts"] > 1
+    hit = call(mcp, "recall", {"query": "the key for section 5 is", "k": 3})
+    assert any("K5Q" in h["text"] and h["trust"] == 0 for h in hit), hit
+
     memory.close()
 
     # a store made with one model is refused under another
