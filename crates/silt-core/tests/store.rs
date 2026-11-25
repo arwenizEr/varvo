@@ -278,3 +278,15 @@ fn platform_hints_work_on_this_os() {
     silt_core::os_io::sync_dir(&root).unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn opening_narrows_a_store_folder_back_to_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("perms");
+    Store::create(&root, &manifest(4096)).unwrap().close().unwrap();
+    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap(); // copied or unpacked wide open
+    Store::open(&root).unwrap().close().unwrap();
+    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700, "the owner narrowed it");
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -908,10 +908,16 @@ impl Inner {
     }
 
     /// Tells the locator about an archive block just written at `at`.
-    fn located_archive(&self, at: (u32, u64), block: &[u8]) -> Result<()> {
-        let (n, raw) = read_block(block).ok_or(FormatError::BadChecksum)?;
-        let recs = crate::locator::block_records(&raw, self.ctx.max_record, self.ctx.embed)?;
-        self.locator.write().unwrap().note_archive(at.0, at.1, at.1 + n as u64, &recs);
+    /// Notes every block in `blocks`, written back to back from `at`, in the locator.
+    fn located_archive(&self, at: (u32, u64), blocks: &[u8]) -> Result<()> {
+        let mut o = 0;
+        while o < blocks.len() {
+            let (n, raw) = read_block(&blocks[o..]).ok_or(FormatError::BadChecksum)?;
+            let recs = crate::locator::block_records(&raw, self.ctx.max_record, self.ctx.embed)?;
+            let from = at.1 + o as u64;
+            self.locator.write().unwrap().note_archive(at.0, from, from + n as u64, &recs);
+            o += n;
+        }
         Ok(())
     }
 
@@ -2081,6 +2087,9 @@ impl Store {
         if root.exists() && fs::read_dir(root)?.next().is_some() {
             return Err(Error::Exists);
         }
+        if manifest.segments.max_record_bytes as usize > ARCHIVE_BLOCK_MAX {
+            return Err(Error::BadInput("max_record_bytes above 64 MiB: a record must fit one archive block"));
+        }
         fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
         fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
         for d in ["clusters", "archive", "journal", "tmp", "inbox"] {
@@ -2153,6 +2162,11 @@ impl Store {
     }
 
     fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
+        // only the owner may read or write it (SPEC "Trust and provenance", on disk): a copy or an
+        // unpacked archive can arrive with wider modes
+        if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        }
         // tmp/ holds only scratch files: a copy that dropped the empty folder is still the store
         if !root.join("tmp").is_dir() && (root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists()) {
             fs::create_dir(root.join("tmp"))?;

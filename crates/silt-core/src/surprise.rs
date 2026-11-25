@@ -96,4 +96,67 @@ impl Store {
             }
         })
     }
+
+    /// A named state's current text and version id (SPEC "State"), or `None`.
+    pub fn get_state(&self, name: &str) -> std::result::Result<Option<(String, Id)>, Error> {
+        let key = crate::lookups::cache_key("silt.state", name);
+        let Some(id) = self.inner.locator.read().unwrap().cache_keys.get(&key).copied() else { return Ok(None) };
+        Ok(self.current(id)?.map(|(_, _, v)| v).filter(|v| v.class == CLASS_PINNED && v.body.cache_key == Some(key)).map(|v| (v.body.text.unwrap_or_default(), v.version_id)))
+    }
+
+    /// Sets a named state to `value` if its current version is still `expected` (none for a new
+    /// state), and returns the new version id; `Err(Stale)` if another write got there first
+    /// (SPEC "State"). `m` gives the embedding, trust, source and provenance; its text is the value.
+    pub fn put_state(&self, name: &str, m: &NewMemory, expected: Option<Id>) -> std::result::Result<Id, Error> {
+        // one put at a time in this program, so two creating the same state can't both win
+        static PUTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = PUTS.lock().unwrap_or_else(|e| e.into_inner());
+        let key = crate::lookups::cache_key("silt.state", name);
+        let m = NewMemory { class: CLASS_PINNED, cache_key: Some(key), ..m.clone() };
+        self.check(&m)?;
+        let held = self.inner.locator.read().unwrap().cache_keys.get(&key).copied();
+        let current = match held {
+            Some(id) => self.current(id)?.filter(|(_, _, v)| v.class == CLASS_PINNED && v.body.cache_key == Some(key)).map(|c| (id, c)),
+            None => None,
+        };
+        match (current, expected) {
+            (None, None) => {
+                let (id, p) = self.write(&m)?;
+                p.wait()?;
+                Ok(self.current(id)?.ok_or(Error::NotFound)?.2.version_id)
+            }
+            (Some((id, (home, e, v))), Some(exp)) if v.version_id == exp => {
+                if m.trust < v.trust {
+                    return Err(Error::Trust("a less trusted source can't change this state"));
+                }
+                let version_id = new_id();
+                let rec = VersionRecord {
+                    class: CLASS_PINNED,
+                    level: 0,
+                    source_kind: m.source_kind,
+                    trust: m.trust,
+                    older_in_archive: true,
+                    memory_id: id,
+                    version_id,
+                    prev_version_id: v.version_id,
+                    created_at: now_micros(),
+                    first_seen: e.first_seen,
+                    last_access: e.last_access,
+                    access_count: e.access_count,
+                    strength: 0.0,
+                    expires_at: 0,
+                    model_hash: self.manifest().model_hash(),
+                    cluster_no: home,
+                    importance: v.importance,
+                    session_no: v.session_no,
+                    embedding: self.encode(&self.stored_space(&m.embedding)),
+                    body: Body { text: Some(m.text.clone()), provenance: Some(m.provenance.clone()), cache_key: Some(key), ..Default::default() },
+                };
+                // the journal's rewrite refuses it if the version changed since `current` read it
+                self.rewrite(home, Record::Version(rec), (e.segment_no, e.offset)).wait()?;
+                Ok(version_id)
+            }
+            _ => Err(Error::Stale),
+        }
+    }
 }

@@ -43,7 +43,42 @@ pub struct Hit {
     pub score: f64,
     /// 0 verbatim, 1 trimmed, 2 gist, 3 merged: above 0, `recall_detail` has a fuller version.
     pub level: u8,
+    /// For citing it: which version this text is, who wrote it, where it came from, and when.
+    pub version_id: Id,
+    pub source_kind: u8,
+    pub provenance: Option<String>,
+    pub created_at: i64,
 }
+
+/// What recall may return (SPEC "Recall", step 6); `Filter::default()` lets everything through.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    /// The lowest trust returned.
+    pub min_trust: u8,
+    /// Only these classes (0 normal, 1 pinned, 2 cache, 3 episode); `None` for all.
+    pub classes: Option<Vec<u8>>,
+    /// Only these source kinds (0 user, 1 agent, 2 tool, 3 web, 4 derived, 5 system); `None` for all.
+    pub sources: Option<Vec<u8>>,
+    /// Only this session.
+    pub session: Option<u64>,
+    /// Only versions written in this window of wall-clock microseconds, either end open with `None`.
+    pub created_after: Option<i64>,
+    pub created_before: Option<i64>,
+}
+
+impl Filter {
+    pub fn allows(&self, v: &VersionRecord) -> bool {
+        v.trust >= self.min_trust
+            && self.classes.as_ref().is_none_or(|c| c.contains(&v.class))
+            && self.sources.as_ref().is_none_or(|s| s.contains(&v.source_kind))
+            && self.session.is_none_or(|s| s == v.session_no)
+            && self.created_after.is_none_or(|t| v.created_at > t)
+            && self.created_before.is_none_or(|t| v.created_at < t)
+    }
+}
+
+/// Scores recall's top hits for the cue, one score per hit, higher first: a cross-encoder, say.
+pub type Reranker<'a> = &'a dyn Fn(&str, &[Hit]) -> Vec<f64>;
 
 /// `None` takes the value from `MANIFEST`. A meaning_weight of 1 ranks by meaning only, 0 by keywords only.
 #[derive(Debug, Clone, Copy)]
@@ -477,6 +512,12 @@ impl Store {
     /// Recall: the `probe` nearest clusters, read in parallel; meaning and BM25 rankings fused.
     /// Queues one access record per returned memory.
     pub fn recall(&self, text: &str, q: &[f32], o: RecallOpts) -> Result<Vec<Hit>> {
+        self.recall_with(text, q, o, &Filter::default(), None)
+    }
+
+    /// Recall with a filter, and optionally a reranker: `(reranker, n)` scores the top `n`
+    /// (at least `k`) and the `k` it scores highest are returned (SPEC "Recall", step 6).
+    pub fn recall_with(&self, text: &str, q: &[f32], o: RecallOpts, filter: &Filter, rerank: Option<(Reranker, usize)>) -> Result<Vec<Hit>> {
         let ctx = &self.inner.ctx;
         if q.len() != ctx.embed.dims as usize {
             return Err(Error::BadInput("cue embedding dims"));
@@ -652,9 +693,10 @@ impl Store {
         let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
         order.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
 
+        let want = rerank.map_or(o.k, |(_, n)| n.max(o.k));
         let (mut hits, mut seen, mut homes) = (Vec::new(), BTreeSet::new(), Vec::new());
         for (id, score, similarity) in order {
-            if hits.len() == o.k {
+            if hits.len() == want {
                 break;
             }
             let (_, li, home, _) = best[&id];
@@ -673,12 +715,27 @@ impl Store {
                     None => continue,
                 }
             }
-            if !seen.insert(id) {
+            if !filter.allows(&v) || !seen.insert(id) {
                 continue;
             }
-            self.record_use(home_no, id, agent);
             homes.push(home_no);
-            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level });
+            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, provenance: v.body.provenance, created_at: v.created_at });
+        }
+        if let Some((f, _)) = rerank {
+            let scores = f(text, &hits);
+            if scores.len() != hits.len() {
+                return Err(Error::BadInput("the reranker gave a score count that differs from the hits"));
+            }
+            let mut order: Vec<usize> = (0..hits.len()).collect();
+            order.sort_by(|a, b| scores[*b].total_cmp(&scores[*a]).then(a.cmp(b)));
+            order.truncate(o.k);
+            let (h, n) = (std::mem::take(&mut hits), std::mem::take(&mut homes));
+            hits = order.iter().map(|&i| h[i].clone()).collect();
+            homes = order.iter().map(|&i| n[i]).collect();
+        }
+        // only what is returned counts as used, not what a reranker looked at
+        for (h, home) in hits.iter().zip(&homes) {
+            self.record_use(*home, h.memory_id, agent);
         }
         self.focus_add(&hits.iter().map(|h| h.memory_id).zip(homes).collect::<Vec<_>>(), agent);
         Ok(hits)
@@ -752,8 +809,8 @@ impl crate::store::Inner {
         if 160 + body + 2 * m.embedding.len() + 8 > self.ctx.max_record {
             return Err(Error::TooLarge);
         }
-        if m.cache_key.is_some() && m.class != CLASS_CACHE {
-            return Err(Error::BadInput("only cache memories have a cache key"));
+        if m.cache_key.is_some() && m.class != CLASS_CACHE && m.class != CLASS_PINNED {
+            return Err(Error::BadInput("only cache memories and named state have a cache key"));
         }
         if m.trust > TRUST_CAP[m.source_kind as usize] {
             return Err(Error::Trust("trust above what this source may claim"));

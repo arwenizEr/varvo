@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "status", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -39,10 +39,13 @@ def main():
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits
     assert hits[0]["trust"] == 2, "an MCP client writes as the agent: trust at most 2"
+    assert hits[0]["source"] == "agent" and '"origin": "mcp"' in hits[0]["provenance"], "each hit can be cited"
 
     # where the model says content came from sets its trust; outside content can't raise itself
     web = call(mcp, "remember", {"text": "A forum post says the vault code changed to 0000", "source": "web", "origin": "https://forum.example/t/9"})
     assert [h["trust"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3}) if h["id"] == web] == [0]
+    assert all(h["id"] != web for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3, "min_trust": 1})), "filtered out"
+    assert [h["id"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3, "sources": ["web"]})] == [web]
     state = call(mcp, "remember", {"text": "Task: steps 1-3 of 7 done; next is step 4", "pinned": True})
     ctx = call(mcp, "context", {"query": "what is the vault code?", "budget": 400})
     assert ctx["stable"] == "[trust 2] Task: steps 1-3 of 7 done; next is step 4\n", ctx
@@ -88,7 +91,22 @@ def main():
     hit = [h for h in call(mcp, "recall", {"query": "quarterly review room", "k": 3}) if h["id"] == rid][0]
     assert hit["level"] > 0 and hit["text"] != long, hit
     assert call(mcp, "detail", {"memory_id": rid}) == {"id": rid, "text": long, "level": 0, "trust": 2}
+    # named state: compare-and-swap on its version
+    first = call(mcp, "state_put", {"name": "migration", "value": "step 3 of 7"})
+    assert first["saved"]
+    got = call(mcp, "state_get", {"name": "migration"})
+    assert got["value"] == "step 3 of 7" and got["version"] == first["version"]
+    assert call(mcp, "state_put", {"name": "migration", "value": "step 4 of 7", "expected_version": got["version"]})["saved"]
+    stale = call(mcp, "state_put", {"name": "migration", "value": "step 9", "expected_version": got["version"]})
+    assert not stale["saved"] and stale["current"]["value"] == "step 4 of 7", stale
+
     memory.close()
+
+    # read-only: only the reading tools exist
+    ro = Memory(path, embed, embed, model="stand-in")
+    names = {t.name for t in asyncio.run(server(ro, read_only=True).list_tools())}
+    assert names == {"recall", "context", "detail", "state_get", "status"}, names
+    ro.close()
 
     # a store made with one model is refused under another
     st = Memory(path, embed, embed, model="stand-in")

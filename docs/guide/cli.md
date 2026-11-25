@@ -16,6 +16,7 @@ Every command but `verify` and `repair` opens the store with `Store::join`: as a
 | `silt show <store> <id>` | One memory in full: class, level, trust, importance, source, provenance, uses, session, `keep` strings, text |
 | `silt export <store>` | Every live memory as one JSON object per line, all its fields included: a plain-text copy you own |
 | `silt verify <store>` | Checks every segment, cache, locator, archive and the `MANIFEST` without opening the store, so it changes nothing. A torn tail (a crash's unfinished write) is reported and is not damage; a bad record with good ones after it is. Exits with 1 if anything is damaged |
+| `silt log <store> [--limit N]` | An audit trail, oldest first: every write (memory, source, trust, level, provenance, the start of its text) and every delete the segments hold. Read-only, like `verify`. Compaction drops replaced records (their old versions stay in the archive), so it shows what the store holds now, not every write it ever took; notes and uses, which carry the agent clock, are left out |
 | `silt forget <store> <id>` | Deletes a memory and purges it at once (a sleep that fades nothing), then checks that its text is in no file of the store, and says so. If another program owns the store, the delete is queued and the owner's next sleep purges it |
 | `silt repair <store>` | Rebuilds every cache (each cluster's `cache.silt`, the centroids, the locator, `words.silt`, `places.silt`) from the segments and the archive. Refuses while another program has the store open |
 
@@ -52,6 +53,15 @@ python3 conformance/check.py         # a second reader, written from the spec al
 ```
 
 `conformance/` holds segment files with known bytes and the values a reader must decode from them, for anyone writing their own implementation (see `conformance/README.md`).
+
+## Fuzzing
+
+```bash
+cargo test --release --test fuzz                                  # a short pass (20,000 inputs)
+FUZZ_SECS=600 cargo test --release --test fuzz -- --ignored       # as long as you ask
+```
+
+Mutates the files of a real store (segments, caches, locator files, archive, journal, `MANIFEST`), recomputes their checksums as someone crafting a file would, and feeds them to every decoder. It fails on any panic, or any single allocation over 256 MiB, and saves the input that caused it.
 
 ## Python tests
 

@@ -41,11 +41,11 @@ Defended:
 - **Damage loses only itself.** A damaged record with good ones after it is read past, copied to `damaged/` and reported; a crash's unfinished write is cut (SPEC "Segment", #128). `silt verify` reports damage without changing anything.
 - Recovery refuses journal paths that are absolute or contain `..`, so a damaged journal can't touch files outside the store (SPEC #54).
 - A record larger than `segments.max_record_bytes` is refused when written and when read.
+- An archive block holds at most 64 MiB of records: writers split larger batches, and a reader refuses a block that claims more before allocating anything for it, so a crafted length can't make Silt allocate without bound (SPEC #129).
 - Tests: every format decoder rejects every single-byte flip of its file; random damage (flips, truncation, extension) of thousands of files never panics; a damaged cache file changes no recall result.
 
 Not defended yet:
-- **No fuzzing.** The parsers are tested with random damage, not with a coverage-guided fuzzer.
-- **Allocation from length fields.** An archive block's decompressed size is taken from the block, up to 4 GB, once its CRC passes. A crafted file could make Silt allocate that much while reading it. The fix (a cap on reading, and splitting large blocks when writing) is planned.
+- **No coverage-guided fuzzer.** A mutation fuzzer (`tests/fuzz.rs`, no outside tools) feeds every decoder millions of mutated store files, recomputing their checksums as an attacker would, and fails on any panic or any single allocation over 256 MiB. It found the archive length problem when that fix was removed; with it, 8.7 million inputs in two minutes found nothing. A coverage-guided fuzzer would reach deeper.
 - Checksums are not signatures: a crafted file with valid checksums is read as data. It can't break the trust rules of the store it lands in, but it can contain anything.
 
 ### 3. A malicious guest program
@@ -61,12 +61,11 @@ Not defended: a guest is a local program with access to the store folder, so it 
 *A copy of the store, or a file inside it, leaks, or a deleted memory survives somewhere.*
 
 Defended:
-- New store folders are created with mode 0700 (owner only).
+- Store folders are owner-only (mode 0700): set when created, and narrowed back on every open by the owner, so a copy or unpacked archive with wider modes is closed again.
 - `delete` hides a memory at once. The next sleep removes its text from the segments, the archive, the journal and the indexes, and deletes every memory made from it, such as a merge that included it. `files_holding` checks that the text is gone, compressed archive blocks included.
 
 Not defended:
 - **Stores are not encrypted** (planned for format v0.2). Anyone who can read the folder can read every memory.
-- The 0700 mode is set when a store is created but **not checked on open**.
 - Copies outside Silt's control keep what they hold: backups (Time Machine and similar), file-sync services, swap, and the operating system's page cache until it is evicted. A guest's inbox that was drained but is still held open may keep deleted text until that guest exits.
 - `damaged/` keeps copies of damaged stretches; they may hold memory text, including that of memories deleted later.
 
@@ -78,7 +77,7 @@ Not defended:
 
 Defended: oversized writes are refused at the call. Recall's `k` is capped at 100 in the MCP server. Sleep pauses the writers one bounded step at a time, so a sleep doesn't stall the agent's writes for long (SPEC #123). Fading, merging and compaction keep the disk proportional to what is stored.
 
-Not defended: a caller can write as many memories as the disk holds; there are no quotas. See also the archive allocation gap under threat 2.
+Not defended: a caller can write as many memories as the disk holds; there are no quotas.
 
 ## Reporting a problem
 
