@@ -215,8 +215,27 @@ pub fn read_entries(b: &[u8]) -> Vec<(usize, u64, Entry)> {
     out
 }
 
-/// A compressed archive block holding whole records exactly as they were in their segment.
+/// The most record bytes an archive block holds (SPEC "Archive"). A reader refuses a block that
+/// claims more, so a crafted length field can't make it allocate without bound.
+pub const ARCHIVE_BLOCK_MAX: usize = 64 << 20;
+
+/// Whole records exactly as they were in their segment, compressed: one block, or several back to
+/// back, each at most `ARCHIVE_BLOCK_MAX` of records, split between records.
 pub fn archive_block(records: &[u8]) -> Vec<u8> {
+    let (mut out, mut start, mut o) = (Vec::new(), 0, 0);
+    while o < records.len() {
+        let len = super::frame(&records[o..], usize::MAX).map_or(records.len() - o, super::align8).min(records.len() - o);
+        if o > start && o + len - start > ARCHIVE_BLOCK_MAX {
+            out.extend(one_block(&records[start..o]));
+            start = o;
+        }
+        o += len;
+    }
+    out.extend(one_block(&records[start..]));
+    out
+}
+
+fn one_block(records: &[u8]) -> Vec<u8> {
     let c = zstd::bulk::compress(records, 3).expect("zstd compress of in-memory bytes");
     let mut b = Vec::with_capacity(BLOCK_HEAD + c.len());
     b.extend_from_slice(&(c.len() as u32).to_le_bytes());
@@ -233,6 +252,9 @@ pub fn read_block(b: &[u8]) -> Option<(usize, Vec<u8>)> {
         return None;
     }
     let (clen, raw) = (u32_at(b, 0) as usize, u32_at(b, 4) as usize);
+    if raw > ARCHIVE_BLOCK_MAX {
+        return None; // never written: refused before anything is allocated for it
+    }
     let c = b.get(BLOCK_HEAD..BLOCK_HEAD + clen)?;
     if crc(&[&b[..8], c]) != u32_at(b, 8) {
         return None;
