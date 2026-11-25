@@ -2162,6 +2162,11 @@ impl Store {
     }
 
     fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
+        // only the owner may read or write it (SPEC "Trust and provenance", on disk): a copy or an
+        // unpacked archive can arrive with wider modes
+        if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
+            fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
+        }
         // tmp/ holds only scratch files: a copy that dropped the empty folder is still the store
         if !root.join("tmp").is_dir() && (root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists()) {
             fs::create_dir(root.join("tmp"))?;

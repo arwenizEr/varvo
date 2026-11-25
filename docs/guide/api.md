@@ -17,7 +17,7 @@ let store = Store::create(Path::new("/tmp/my-store"), &m)?;
 
 ### `Store::open(root) -> Result<Store>`
 
-Opens an existing store as its **owner** and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program owns it; use `join` to share it.
+Opens an existing store as its **owner**, narrows its folder to owner-only (0700) if it was wider, and runs recovery: it finishes or drops interrupted changes, cuts torn writes, and rebuilds missing caches. Fails with `Error::Locked` if another program owns it; use `join` to share it.
 
 ```rust
 let store = Store::open(Path::new("/tmp/my-store"))?;
