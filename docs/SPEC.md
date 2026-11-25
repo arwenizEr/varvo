@@ -284,7 +284,7 @@ The body is a list of fields, each `u16 tag`, `u32 length`, value. Tags below `0
 | `0x0004` | links | List of 16-byte memory ids this memory is associated with |
 | `0x0005` | keep | Exact strings that gisting MUST preserve (names, numbers, dates) |
 | `0x0006` | cache\_key | Cache class, or a pinned memory holding named state (see "State"): SHA-256 (32 bytes) of the tool name, one zero byte, then its arguments as the caller writes them in a fixed order (for example JSON with sorted keys) |
-| `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index |
+| `0x4001` | keywords | UTF-8 terms for the per-cluster keyword index, in place of the text's tokens. A memory with **entities** (names of people, places, things it is about, given by the caller) has its text's tokens here plus one term per entity: `entity:` and the name in lowercase, trimmed. The text tokenizer splits on `:`, so a cue never produces such a term by accident |
 | `0x4002` | attributes | UTF-8 JSON, free-form application data |
 
 List-valued fields (`keep`, `keywords`) hold each string as `u32` length + UTF-8, one after another. Writers write fields in increasing tag order; readers accept any order. A tag that appears twice, a field running past the body, or a fixed-size list whose length is not a multiple of its item size makes the record unreadable.
@@ -619,6 +619,10 @@ Input: a cue (text and embedding) and a budget in characters. Output, in this or
 2. **Fresh part:** recall's results for the cue, best first, skipping memories in the stable part and any whose text (lowercased, whitespace collapsed) equals one already taken, which keeps the more trusted copy. They are taken in rank order while they fit in what the stable part left of the budget; one that doesn't fit is skipped, and later, shorter ones may still fit. Each carries its trust and level, as recall returns them.
 
 The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
+
+### Related
+
+The memories connected to one: through its `links` (the memory ids it names), and through its entities, every live memory holding the same `entity:` term, found through the words file and each cluster's terms like any exact word. Walked breadth first to a given depth, each memory reported once with the depth it was first reached at, up to a limit. A version written from another one (a rewrite, a fade, a merge) carries its links and entity terms over, with the keyword tokens of its own text, so the connections outlive the text that made them.
 
 ### State
 
@@ -995,3 +999,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 130 | The 0700 mode was set when a store was created and never checked again, so a store copied or unpacked with wider modes stayed readable by other users | The owner narrows the folder back to 0700 on open |
 | 131 | Recall had no filter, no way to rerank and no citations: an agent couldn't ask for "only what the user said", couldn't put a cross-encoder over the candidates, and couldn't say where an answer came from | Optional filters (trust, class, source, session, time) applied while taking the top K; an optional caller's reranker over the top N; each hit carries its version id, source, provenance and time |
 | 132 | An agent had no safe way to keep named state: a pinned memory could hold it, but updating it went through rewrite on surprise, which takes a near-identical text ("step 4" to "step 5") as consistent and changes nothing, and two writers racing could both believe they won | State: a pinned memory found by name, updated by compare-and-swap on its version, its history archived |
+| 133 | An agent could link memories (the `links` field) but not through the API, and had no way to ask what is connected to a memory, so multi-hop questions ("who else works with Priya's manager?") needed a separate graph store | Entities as `entity:` keyword terms and links set on write; Related walks both, through the indexes Silt already keeps |
