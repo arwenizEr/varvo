@@ -103,6 +103,7 @@ def measure(name, model):
     t0 = time.perf_counter()
     sid = store.write_many([t for _, t in corpus], E.tolist())
     load_s = time.perf_counter() - t0
+    store.sleep()  # writes each cluster's cache file, as a store in use has; without it recall reads whole segments
     row = {i: n for n, i in enumerate(sid)}
     out = {"dataset": name, "industry": DATASETS[name], "model": model, "dims": int(E.shape[1]), "documents": len(corpus), "queries": len(qids), "clusters": store.cluster_count(), "load_seconds": round(load_s, 1)}
     systems = {"exact vector search": [], "Silt, meaning only": [], "Silt (meaning + keywords)": []}
