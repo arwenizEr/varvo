@@ -266,6 +266,11 @@ fn assembled_context_keeps_its_stable_part_and_fits_the_budget() {
     let again = s.assemble_context("something else entirely", &[0.0, 1.0, 0.0, 0.0], 600).unwrap();
     assert_eq!((again.stable.as_str(), again.stable_hash), (ctx.stable.as_str(), ctx.stable_hash), "same pins, same bytes");
     assert!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 10).unwrap().fresh.is_empty(), "the stable part is never cut");
+    // the budget in the caller's units: here words, as a tokenizer would count tokens
+    let words = |t: &str| t.split_whitespace().count();
+    let w = s.assemble_context_with("when does the office move", &[1.0, 0.15, 0.0, 0.0], 40, &words).unwrap();
+    let used = words(&w.stable) + w.fresh.iter().map(|h| words(&h.text) + 1).sum::<usize>();
+    assert!(used <= 40 && !w.fresh.is_empty(), "within 40 words: {used}");
     s.delete(state).unwrap();
     assert_eq!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 600).unwrap().pinned, vec![rule], "a deleted pin leaves at once");
     drop(s);
