@@ -186,8 +186,13 @@ def fastembed_model(name: str):
     """(doc, query) embedders from fastembed: ONNX on the CPU, downloaded once."""
     from fastembed import TextEmbedding
 
+    import functools
+
     m = TextEmbedding(model_name=name)
-    return (lambda t: next(iter(m.passage_embed([t]))).tolist(), lambda t: next(iter(m.query_embed(t))).tolist())
+    # agents repeat their cues and re-send texts: the last 1,024 of each are embedded once
+    doc = functools.lru_cache(maxsize=1024)(lambda t: tuple(next(iter(m.passage_embed([t]))).tolist()))
+    query = functools.lru_cache(maxsize=1024)(lambda t: tuple(next(iter(m.query_embed(t))).tolist()))
+    return (lambda t: list(doc(t)), lambda t: list(query(t)))
 
 
 def main() -> None:
