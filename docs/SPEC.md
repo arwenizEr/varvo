@@ -624,6 +624,14 @@ The stable part is never cut to fit: pinned memories are what the agent must alw
 
 The memories connected to one: through its `links` (the memory ids it names), and through its entities, every live memory holding the same `entity:` term, found through the words file and each cluster's terms like any exact word. Walked breadth first to a given depth, each memory reported once with the depth it was first reached at, up to a limit. A version written from another one (a rewrite, a fade, a merge) carries its links and entity terms over, with the keyword tokens of its own text, so the connections outlive the text that made them.
 
+### Answer cache
+
+An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
+
+- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2).
+- **Get:** the same question and model id give the answer back only if every source is still live at the listed version: a source rewritten, faded, merged or deleted since makes it a miss. A caller may also pass the memories its own recall returns now; then those must be exactly the sources, so a memory that has become relevant since also makes it a miss.
+- Closeness never counts: only the exact question, after lowercasing and collapsing whitespace, finds an answer. Deleting a source deletes the answer too (Delete, step 2).
+
 ### State
 
 Named state an agent must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a `pinned` memory (it never fades) whose `cache_key` is SHA-256 of `silt.state`, one zero byte, then its name; the locator's cache keys find it.
@@ -1000,3 +1008,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 131 | Recall had no filter, no way to rerank and no citations: an agent couldn't ask for "only what the user said", couldn't put a cross-encoder over the candidates, and couldn't say where an answer came from | Optional filters (trust, class, source, session, time) applied while taking the top K; an optional caller's reranker over the top N; each hit carries its version id, source, provenance and time |
 | 132 | An agent had no safe way to keep named state: a pinned memory could hold it, but updating it went through rewrite on surprise, which takes a near-identical text ("step 4" to "step 5") as consistent and changes nothing, and two writers racing could both believe they won | State: a pinned memory found by name, updated by compare-and-swap on its version, its history archived |
 | 133 | An agent could link memories (the `links` field) but not through the API, and had no way to ask what is connected to a memory, so multi-hop questions ("who else works with Priya's manager?") needed a separate graph store | Entities as `entity:` keyword terms and links set on write; Related walks both, through the indexes Silt already keeps |
+| 134 | The same question was answered again and again from the same memories, paying for a model call each time, with no safe way to reuse an answer | Answer cache: an answer keyed by its exact question and model, with its sources' versions; reused only while every source is unchanged |
