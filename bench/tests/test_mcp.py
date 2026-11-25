@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import json
 import tempfile
+import time
 
 from silt_memory.mcp_server import Memory, server
 
@@ -38,6 +39,27 @@ def main():
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits
     assert hits[0]["trust"] == 2, "an MCP client writes as the agent: trust at most 2"
+
+    # where the model says content came from sets its trust; outside content can't raise itself
+    web = call(mcp, "remember", {"text": "A forum post says the vault code changed to 0000", "source": "web", "origin": "https://forum.example/t/9"})
+    assert [h["trust"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3}) if h["id"] == web] == [0]
+    for bad in ({"source": "user"}, {"source": "web", "importance": 2}):
+        try:
+            asyncio.run(mcp.call_tool("remember", {"text": "x", **bad}))
+            raise AssertionError(f"accepted {bad}")
+        except Exception as e:  # the client receives it as a tool error
+            assert "source is one of" in str(e) or "can't raise itself" in str(e), e
+
+    # a second server on the same store joins as a guest: its writes reach the owner
+    guest = Memory(path, embed, embed, model="stand-in")
+    assert not guest.store.is_owner() and "skipped" in guest.sleep()
+    gid = guest.remember("The guest notes the printer is on floor 3")
+    assert guest.recall("printer floor", 1)[0]["id"] == gid, "a guest sees its own write at once"
+    deadline = time.time() + 5
+    while not any(h["id"] == gid for h in memory.recall("printer floor", 3)) and time.time() < deadline:
+        time.sleep(0.05)
+    assert any(h["id"] == gid for h in memory.recall("printer floor", 3)), "the owner applied the guest's write"
+    guest.close()
 
     call(mcp, "forget", {"memory_id": vault})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 3})
