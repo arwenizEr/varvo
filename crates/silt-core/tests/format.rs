@@ -246,3 +246,35 @@ fn back_len(b: &[u8], spec: EmbedSpec) -> usize {
     let stride = (36 + Embedding::byte_len(spec).unwrap()).div_ceil(8) * 8;
     64 + stride * u32::from_le_bytes(b[44..48].try_into().unwrap()) as usize + 4
 }
+
+#[test]
+fn archive_blocks_are_split_at_the_limit_and_a_larger_claim_is_refused() {
+    // about 70 MB of records: two blocks, split between records, each within the limit
+    let text = "x".repeat(900_000);
+    let one = version(Embedding::F16(vec![]), Body { text: Some(text), ..Default::default() }, 0).encode();
+    let mut records = Vec::new();
+    for _ in 0..78 {
+        records.extend(&one);
+        records.resize(records.len().div_ceil(8) * 8, 0);
+    }
+    let blocks = archive_block(&records);
+    let (mut o, mut back) = (0, Vec::new());
+    while o < blocks.len() {
+        let (n, raw) = read_block(&blocks[o..]).expect("each block reads");
+        assert!(raw.len() <= ARCHIVE_BLOCK_MAX);
+        back.extend(raw);
+        o += n;
+    }
+    assert!(o > 0 && back == records, "every record, in order, in more than one block");
+    assert!(read_block(&blocks).unwrap().1.len() < records.len(), "it was split");
+
+    // a crafted block whose checksum passes but which claims more than the limit
+    let c = vec![0u8; 16];
+    let mut b = Vec::new();
+    b.extend_from_slice(&(c.len() as u32).to_le_bytes());
+    b.extend_from_slice(&((ARCHIVE_BLOCK_MAX + 1) as u32).to_le_bytes());
+    let k = crc32c::crc32c_append(crc32c::crc32c(&b), &c);
+    b.extend_from_slice(&k.to_le_bytes());
+    b.extend_from_slice(&c);
+    assert!(read_block(&b).is_none(), "refused before allocating for it");
+}
