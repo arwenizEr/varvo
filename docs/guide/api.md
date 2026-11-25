@@ -102,7 +102,7 @@ for h in &hits {
 }
 ```
 
-A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue) and `score` (the fused score it was ranked by). Each returned memory is recorded as used.
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by) and `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
 
 **Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
 
@@ -386,7 +386,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `silt_memory.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
-| `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust)` tuples, best first |
+| `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
+| `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
 | `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it, `Truncate` does it all; returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |
@@ -396,6 +397,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 ```python
 store = silt_memory.Store.open("/tmp/my-store")
-for memory_id, text, score, similarity, trust in store.recall("meeting day", emb, k=3):
+for memory_id, text, score, similarity, trust, level in store.recall("meeting day", emb, k=3):
+    if level > 0 and (full := store.recall_detail(memory_id)):
+        text = full[0]  # it faded; the archive keeps the fuller version
     print(text, trust)
 ```

@@ -64,7 +64,7 @@ store = silt_memory.Store.create(tempfile.mkdtemp() + "/store", "bge-small-en-v1
 store.write("The user prefers tea", [1.0, 0.0, 0.0, 0.0], provenance='{"origin": "chat"}')
 store.flush()                                       # waits until every write is on disk
 hits = store.recall("what does the user drink?", [1.0, 0.1, 0.0, 0.0], k=1)
-memory_id, text, score, similarity, trust = hits[0]
+memory_id, text, score, similarity, trust, level = hits[0]
 print(text, trust)                                  # The user prefers tea 3
 store.close()
 ```

@@ -11,3 +11,4 @@ DECISIONS.md
 bench/demo/dashboard_artifact.html
 # the compiled binding, built into the package folder by maturin develop
 *.so
+docs/AUDIT.md
