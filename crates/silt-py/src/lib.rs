@@ -178,9 +178,9 @@ impl PyStore {
     /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
     /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
     /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
-    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50))]
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None))]
     #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
-    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
         const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
         let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
         let filter = silt_core::Filter {
@@ -190,6 +190,7 @@ impl PyStore {
             session,
             created_after,
             created_before,
+            agents,
         };
         let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
         let call = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> {

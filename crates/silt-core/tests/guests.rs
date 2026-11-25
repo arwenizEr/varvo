@@ -270,3 +270,28 @@ fn a_guest_reading_a_terms_file_the_owner_rewrote_ranks_as_the_owner_does() {
     drop(owner);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_owner_drops_a_guest_rewrite_that_breaks_the_trust_rules() {
+    let root = scratch("trust");
+    create(&root);
+    let owner = Store::open(&root).unwrap();
+    let (id, p) = owner.write(&mem("the user's account number is 1234", 5)).unwrap();
+    p.wait().unwrap();
+    let guest = Store::join(&root).unwrap();
+    wait_until("the guest to see it", || guest.current(id).unwrap().is_some());
+    let (home, _, cur) = guest.current(id).unwrap().unwrap();
+    // a guest that skips its own checks: a trust-0 version written straight over a trust-3 memory
+    let mut v = cur.clone();
+    (v.trust, v.source_kind, v.version_id, v.prev_version_id) = (0, 3, new_id(), cur.version_id);
+    v.body.text = Some("the account number is 9999".into());
+    v.body.provenance = Some(r#"{"url":"https://evil.example"}"#.into());
+    guest.append(home, Record::Version(v)).wait().unwrap();
+    let (marker, p) = guest.write(&mem("queued after it", 6)).unwrap();
+    p.wait().unwrap();
+    wait_until("the drain", || owner.current(marker).unwrap().is_some());
+    let now = owner.current(id).unwrap().unwrap().2;
+    assert_eq!((now.version_id, now.trust), (cur.version_id, 3), "the memory is unchanged");
+    drop((guest, owner));
+    fs::remove_dir_all(&root).unwrap();
+}

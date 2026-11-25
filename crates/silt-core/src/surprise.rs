@@ -31,6 +31,19 @@ pub enum Action {
     ConflictNoted,
 }
 
+/// The `agent` a provenance names (SPEC "Trust and provenance", rule 7), if any.
+pub fn agent_of(provenance: &str) -> Option<String> {
+    serde_json::from_str::<serde_json::Value>(provenance).ok()?.get("agent")?.as_str().map(str::to_owned)
+}
+
+/// Trust rules 1, 3 and 7: may a version at `trust` from `provenance` replace `cur`? Never a
+/// more trusted memory, a pin only from trust 2 up, and another named agent's memory only from a
+/// more trusted source.
+pub(crate) fn may_replace(trust: u8, provenance: &str, cur: &VersionRecord) -> bool {
+    let other_agent = matches!((agent_of(provenance), cur.body.provenance.as_deref().and_then(agent_of)), (Some(a), Some(b)) if a != b);
+    trust >= cur.trust && (cur.class != CLASS_PINNED || trust >= 2) && (trust > cur.trust || !other_agent)
+}
+
 fn normalized(s: &str) -> String {
     s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -56,8 +69,7 @@ impl Store {
                 self.append(home, note(false)).wait()?;
                 Action::Noted
             }
-            // rule 1 keeps a user's pin (trust 3) out of the agent's reach; rule 3 keeps tools and outside content off any pin
-            Outcome::Contradicts if c.trust >= m.trust && (m.class != CLASS_PINNED || c.trust >= 2) => {
+            Outcome::Contradicts if may_replace(c.trust, &c.provenance, &m) => {
                 let version_id = new_id();
                 let v = VersionRecord {
                     class: m.class,
@@ -134,8 +146,8 @@ impl Store {
                 Ok(self.current(id)?.ok_or(Error::NotFound)?.2.version_id)
             }
             (Some((id, (home, e, v))), Some(exp)) if v.version_id == exp => {
-                if m.trust < v.trust {
-                    return Err(Error::Trust("a less trusted source can't change this state"));
+                if !may_replace(m.trust, &m.provenance, &v) {
+                    return Err(Error::Trust("a less trusted source or another agent can't change this state"));
                 }
                 let version_id = new_id();
                 let rec = VersionRecord {

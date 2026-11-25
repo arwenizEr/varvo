@@ -199,6 +199,7 @@ Input: memory M and new information C.
   - Recall also scores its own versions that the owner has not applied yet, as one more cluster. They drop out once its `.mark` passes them.
 - **Drain:** a thread in the owner, run every group commit.
   - It reads what is new in each inbox, from its `.mark` up to the first record that fails its checks.
+  - A queued rewrite passes the same `may_replace` test as the owner's own (trust rules 1, 3 and 7, in `surprise.rs`), against the version current at drain time; one that fails becomes a conflict note.
   - With the writers paused, it applies everything in **one** journal transaction: appends into each record's cluster, archive copies for rewrites, one DRAIN entry and one REPLACE_FILE of the `.mark` per inbox.
   - A crash leaves either nothing applied with the mark unmoved, or everything applied with the mark moved, so nothing is applied twice.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.

@@ -72,6 +72,8 @@ pub struct Filter {
     /// Only versions written in this window of wall-clock microseconds, either end open with `None`.
     pub created_after: Option<i64>,
     pub created_before: Option<i64>,
+    /// Only memories these agents wrote: the `agent` key of their provenance (SPEC rule 7).
+    pub agents: Option<Vec<String>>,
 }
 
 impl Filter {
@@ -82,6 +84,7 @@ impl Filter {
             && self.session.is_none_or(|s| s == v.session_no)
             && self.created_after.is_none_or(|t| v.created_at > t)
             && self.created_before.is_none_or(|t| v.created_at < t)
+            && self.agents.as_ref().is_none_or(|a| v.body.provenance.as_deref().and_then(crate::surprise::agent_of).is_some_and(|x| a.contains(&x)))
     }
 }
 
