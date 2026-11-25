@@ -44,6 +44,7 @@ The store's folder is created on first use. One store per agent or project is a 
 | --- | --- | --- |
 | `--store PATH` | `$SILT_STORE`, else `~/.silt/memory` | The store's folder |
 | `--model NAME` | `$SILT_MODEL`, else `BAAI/bge-small-en-v1.5` | The fastembed model that embeds text |
+| `--rerank NAME` | `$SILT_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU |
 
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.
 
@@ -52,7 +53,7 @@ A store records the model that made it. Opened with another model, the server st
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `remember` | `text`, `source` (`"agent"`, the default, `"tool"` or `"web"`), `origin` (the URL, tool or file), `importance` (0 normal, 1 important, 2 critical; agent only), `pinned` (never fades: the agent's own exact state, such as task progress; agent only), `keep` (exact strings) | Stores a memory and returns its id once it is on disk. `source` sets its trust: agent 2, tool 1, web 0. There is no `"user"`: the model can't claim the user's trust. `keep` lists names, numbers or codes that every shorter version must still contain if the memory fades |
-| `recall` | `query`, `k` (default 5, at most 100) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`. A `level` above 0 means the text was shortened as the memory faded |
+| `recall` | `query`, `k` (default 5, at most 100), `min_trust`, `sources` | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`, and for citing: `source`, `provenance`, `created_at`. `min_trust=3` returns only what the user said; `sources=["web"]` only outside content. A `level` above 0 means the text was shortened as the memory faded |
 | `context` | `query`, `budget` (characters, default 4000) | What to have in mind this turn: `stable`, every pinned memory as `[trust N] text` lines that stay the same while the pins do (keep it at the start of the context), with its `stable_hash`; and `fresh`, the best matches that fit the rest of the budget (`id`, `text`, `trust`, `level`) |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
