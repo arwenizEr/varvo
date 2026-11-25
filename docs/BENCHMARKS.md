@@ -2,6 +2,10 @@
 
 Results from the first Python prototype (2026-11-23) and the plan for what to measure next. Use these numbers as **targets** for the new implementation.
 
+## Rerunning everything
+
+`bench/.venv/bin/python bench/run.py all` reruns every free benchmark in order: fsync, writes, year, guests, recall, locomo, grow, scale, lme_m, domains, demo. Each writes its own `bench/results/<name>_<date>.json` with the machine it ran on, as when run alone. A failure is reported in the final summary and doesn't stop the rest, and the exit code is 1 if any failed. `--paid` adds longmemeval and locomo_qa, which call Claude. The cold-cache run (`recall --cold`) needs sudo in the same shell, so it stays separate. Setup (the venv, the binding, the data) is in `bench/README.md`.
+
 ## Machine and setup
 
 - 2-core Linux VM (Intel Xeon 2.3 GHz, 7 GB RAM, virtual disk). Not a Mac: every macOS number is still to measure.

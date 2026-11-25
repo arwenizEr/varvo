@@ -14,6 +14,8 @@ bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
 bench/.venv/bin/python bench/run.py locomo
 bench/.venv/bin/python bench/run.py demo       # the dashboard in bench/demo/, from the recorded run (free); `demo live` asks Claude again
+bench/.venv/bin/python bench/run.py all        # every free benchmark in order (hours: lme_m and domains embed for most of it); a failure doesn't stop the rest
+bench/.venv/bin/python bench/run.py all --paid # also longmemeval and locomo_qa, which call Claude (the API key in .env, under the spend cap)
 bench/.venv/bin/python bench/run.py lme_m      # LongMemEval-M retrieval, all 500 questions: a 2.7 GB download and ~13 h of embedding on an M1, resumable
 ```
 

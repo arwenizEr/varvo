@@ -5,6 +5,7 @@
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
+    bench/.venv/bin/python bench/run.py all [--paid]   # every benchmark in order; --paid adds the ones that call Claude
 
 Results go to bench/results/<name>_<date>.json with the machine they ran on.
 """
@@ -16,6 +17,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -61,8 +63,8 @@ def guests(memories="20000"):
     return example("guests_bench", memories)
 
 
-def benchmarks():
-    if sys.argv[1] in ("fsync", "writes", "year", "guests"):
+def benchmarks(name):
+    if name in ("fsync", "writes", "year", "guests"):
         return {"fsync": fsync, "writes": writes, "year": year, "guests": guests}
     import answer
     import demo
@@ -74,13 +76,36 @@ def benchmarks():
     return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale}
 
 
-def main():
-    name, args = sys.argv[1], sys.argv[2:]
-    result = {"benchmark": name, "date": datetime.date.today().isoformat(), "machine": machine(), "result": benchmarks()[name](*args)}
+# `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
+FREE = ["fsync", "writes", "year", "guests", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
+PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
+
+
+def run(name, args):
+    result = {"benchmark": name, "date": datetime.date.today().isoformat(), "machine": machine(), "result": benchmarks(name)[name](*args)}
     out = ROOT / "bench/results" / f"{name}_{result['date']}.json"
     out.write_text(json.dumps(result, indent=2) + "\n")
     print(json.dumps(result, indent=2))
     print("wrote", out.relative_to(ROOT))
+    return out
+
+
+def main():
+    name, args = sys.argv[1], sys.argv[2:]
+    if name != "all":
+        run(name, args)
+        return
+    plan = [(n, []) for n in FREE] + (PAID if "--paid" in args else [])
+    done = []
+    for n, a in plan:
+        t0 = time.time()
+        try:
+            done.append((n, "ok", str(run(n, a).relative_to(ROOT)), time.time() - t0))
+        except Exception as e:  # one failure doesn't stop the rest; the summary names it
+            done.append((n, "FAILED", f"{type(e).__name__}: {e}", time.time() - t0))
+    for n, status, what, s in done:
+        print(f"{n:12} {status:7} {s / 60:6.1f} min  {what}")
+    sys.exit(any(d[1] != "ok" for d in done))
 
 
 if __name__ == "__main__":
