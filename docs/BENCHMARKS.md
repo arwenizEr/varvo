@@ -596,12 +596,36 @@ Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points w
 
 With a fifth of the full conversation's text, Silt closes about 60% of the gap; multi-hop questions gain most (33% to 58%). The guide now says to size `k` by the prompt's budget. Cost: $0.55 for both systems.
 
+## LongMemEval-M retrieval (2026-11-25)
+
+All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB file holds 1,233,137 unique rounds, each embedded once with bge-small-en-v1.5; each question then gets its own store of its rounds. The score is the share of a question's answer sessions found among the top 5 or 10 rounds recalled. No LLM is asked, so it costs nothing (`bench/run.py lme_m`, `bench/results/lme_m_2026-11-24.json`).
+
+| Answer sessions found | Silt | Plain vector search (exact) |
+| --- | --- | --- |
+| In the top 5 | **71.2%** | 67.7% |
+| In the top 10 | **80.9%** | 76.9% |
+
+By question type, top 5 (Silt): single-session-assistant 100%, knowledge-update 81.4%, single-session-user 77.1%, temporal-reasoning 63.2%, multi-session 61.4%, single-session-preference 56.7%. The same measure on LongMemEval-S, with about a tenth of the sessions, is 88.0% at 5 and 94.6% at 10.
+
+## Scale: 221k to 1M memories (2026-11-25)
+
+How recall quality and time change as a store grows (`bench/run.py scale`, `bench/results/scale_2026-11-24.json`). The 221k real bge-small sentence embeddings are grown to 1M by blending each real vector with one of its 50 nearest real neighbours plus slight noise, so new points stay on the shape of real embedding space. Each store is loaded in batches of 50,000 with a sleep after each, as a growing store would be; the same 500 real queries are scored against an exact brute-force top 10, meaning only (`meaning_weight` 1, strength off), warm page cache. The machine was also embedding LongMemEval-M during the run, so times are on the high side.
+
+| Clusters read | 221k memories, 384 clusters | 1M memories, 1,753 clusters |
+| --- | --- | --- |
+| 1 | 38.9%, 0.77 ms | 36.0%, 1.00 ms |
+| 12 | 85.7%, 3.24 ms | 79.8%, 3.90 ms |
+| 24 | 93.0%, 5.49 ms | 87.9%, 6.97 ms |
+| 48 | 97.3%, 10.91 ms | 92.9%, 12.41 ms |
+
+(recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
 2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "A modern embedding model, compiled recall".
 3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
-4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". Still to do: LongMemEval-M.
+4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". LongMemEval-M retrieval: 71.2% vs 67.7% in the top 5, see "LongMemEval-M retrieval".
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. **Split on arrival** vs k-means up front.
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
