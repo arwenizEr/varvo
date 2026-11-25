@@ -132,6 +132,20 @@ let rerank = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> { my_cross_encoder
 let best = store.recall_with(question, &emb, RecallOpts { k: 10, probe: None, meaning_weight: None }, &Filter::default(), Some((&rerank, 50)))?;
 ```
 
+### `store.related(id, depth, limit)` and `store.with_entity(name)`
+
+Memories connect through **entities** and **links**, set on write: `NewMemory { entities: vec!["Priya Raman".into(), "data team".into()], links: vec![other_id], .. }`. You extract the entities (with a model or a named-entity tagger); Silt stores each as an exact-word term (`entity:priya raman`) beside the text's own words, so the memory is still found by its text.
+- `with_entity(name)` returns every live memory about that entity, case and spacing ignored.
+- `related(id, depth, limit)` walks breadth first: the memories the starting one links to, and those sharing one of its entities, then theirs, up to `depth` hops. It returns `(id, depth)` pairs, each memory once, at most `limit`. Links are followed one way; entities connect both ways. Rewrites, fades and merges carry links and entities over, so the connections outlive the text.
+
+```rust
+// "who runs the team that owns the Q3 dashboard?": two hops from the dashboard's memory
+for (id, hops) in store.related(dashboard_note, 2, 20)? {
+    let text = store.current(id)?.unwrap().2.body.text.unwrap_or_default();
+    println!("{hops} hop(s): {text}");
+}
+```
+
 ### `store.get_state(name)` and `store.put_state(name, &memory, expected) -> Result<Id>`
 
 Named state you must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a pinned memory (it never fades), found by its name. `get_state` returns `(text, version_id)`. `put_state` sets it to `memory.text` only if its current version is still `expected` (`None` for a new state), returning the new version id; if another write got there first, it fails with `Error::Stale` and changes nothing, so read again and retry. Every earlier value stays in the archive. A lower-trust put is refused, and a state is never a `cache_get` hit.
@@ -449,6 +463,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
 | `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`. `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
+| `store.related(id, depth=2, limit=50)`, `store.with_entity(name)` | Connected memories: `(id, depth)` pairs through links and shared entities; every memory about an entity. Set `links=[ids]` and `entities=[names]` on `write` |
 | `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
 | `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |

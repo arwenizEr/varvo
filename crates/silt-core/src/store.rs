@@ -116,6 +116,22 @@ pub fn tokens_of(body: &Body) -> Vec<String> {
     }
 }
 
+/// The keyword term of an entity (SPEC "Body: tagged fields"): `entity:` and the name, lowercase.
+pub fn entity_term(name: &str) -> String {
+    format!("entity:{}", name.trim().to_lowercase())
+}
+
+/// A body's entity terms.
+pub(crate) fn entity_terms(body: &Body) -> Vec<String> {
+    body.keywords.iter().flatten().filter(|k| k.starts_with("entity:")).cloned().collect()
+}
+
+/// The keywords of a version with these entity terms: its text's tokens and the terms, or none
+/// (the index then takes the text's tokens) when there are no entities.
+pub(crate) fn keywords_with(text: &str, entity_terms: &[String]) -> Option<Vec<String>> {
+    (!entity_terms.is_empty()).then(|| tokens(text).into_iter().chain(entity_terms.iter().cloned()).collect())
+}
+
 /// Lowercase, split on anything not a letter or digit, drop terms under 2 characters (SPEC "Index").
 pub fn tokens(text: &str) -> Vec<String> {
     text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).map(str::to_owned).collect()
@@ -1286,6 +1302,13 @@ impl Inner {
                 sources: Some(plan.members.iter().map(|(id, _, v)| (*id, v.version_id)).collect()),
                 provenance: Some(r#"{"derived":"merge"}"#.into()),
                 keep: (!plan.keep.is_empty()).then(|| plan.keep.clone()),
+                // the members' entities, so the merged memory keeps their connections (SPEC "Related")
+                keywords: keywords_with(&plan.text, &{
+                    let mut t: Vec<String> = plan.members.iter().flat_map(|m| entity_terms(&m.2.body)).collect();
+                    t.sort();
+                    t.dedup();
+                    t
+                }),
                 ..Default::default()
             },
         })];

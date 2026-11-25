@@ -89,6 +89,62 @@ impl Store {
         self.inner.focus.lock().unwrap().clone()
     }
 
+    /// Every live memory about this entity (SPEC "Related"), sorted: the clusters the words file
+    /// lists for its term, then each cluster's own term list. Only current versions count.
+    pub fn with_entity(&self, name: &str) -> Result<Vec<Id>> {
+        self.inner.refresh()?;
+        let (term, ctx) = (crate::store::entity_term(name), &self.inner.ctx);
+        let mut clusters = {
+            let loc = self.inner.locator.read().unwrap();
+            let mut cs = if loc.words_all { Vec::new() } else { crate::locator::file_words(&self.inner.root, ctx.store_id, std::slice::from_ref(&term)).pop().unwrap_or_default() };
+            for c in loc.terms.get(&term).into_iter().flatten() {
+                crate::store::insert_sorted(&mut cs, *c);
+            }
+            cs
+        };
+        clusters.dedup();
+        let mut out = Vec::new();
+        for no in clusters {
+            let Some(c) = self.inner.cluster(no) else { continue };
+            let g = c.read().unwrap();
+            let cache = g.open_cache(ctx);
+            let all = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
+            let (lists, _) = g.cue_terms(std::slice::from_ref(&term), &all, cache.as_ref(), ctx)?;
+            out.extend(lists.into_iter().flatten().filter(|id| all.get(id).is_some_and(|e| !e.deleted && !e.pointer)));
+        }
+        out.sort_unstable();
+        out.dedup();
+        Ok(out)
+    }
+
+    /// The memories connected to `id`, breadth first to `depth`, at most `limit` of them, each with
+    /// the depth it was first reached at: through its links, and through every memory sharing one
+    /// of its entities (SPEC "Related"). Nothing counts as a use.
+    pub fn related(&self, id: Id, depth: usize, limit: usize) -> Result<Vec<(Id, usize)>> {
+        let (mut seen, mut out, mut frontier) = (std::collections::BTreeSet::from([id]), Vec::new(), vec![id]);
+        for d in 1..=depth {
+            let mut next = Vec::new();
+            for x in frontier {
+                let Some((_, _, v)) = self.current(x)? else { continue };
+                let mut near = v.body.links.clone().unwrap_or_default();
+                for t in crate::store::entity_terms(&v.body) {
+                    near.extend(self.with_entity(t.trim_start_matches("entity:"))?);
+                }
+                for n in near {
+                    if seen.insert(n) && self.current(n)?.is_some() {
+                        out.push((n, d));
+                        next.push(n);
+                        if out.len() >= limit {
+                            return Ok(out);
+                        }
+                    }
+                }
+            }
+            frontier = next;
+        }
+        Ok(out)
+    }
+
     /// Damage found in the segments since the store opened, as (cluster, segment, offset, length):
     /// stretches reading skipped, each copied to `damaged/` (SPEC "Segment"). Empty when sound.
     pub fn damaged(&self) -> Vec<(u32, u32, u64, u64)> {

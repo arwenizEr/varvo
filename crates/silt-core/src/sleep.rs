@@ -221,7 +221,8 @@ impl Store {
             access_count: e.access_count,
             strength: b as f32,
             cluster_no: home,
-            body: Body { text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
+            // the keywords follow the shorter text, keeping the entity terms (SPEC "Related")
+            body: Body { keywords: crate::store::keywords_with(&text, &crate::store::entity_terms(&old.body)), text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
             ..old
         };
         Ok(Some(FadePlan { cluster: home, planned: *e, version: v }))

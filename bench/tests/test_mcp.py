@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "status", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -101,6 +101,13 @@ def main():
     hit = call(mcp, "recall", {"query": "the key for section 5 is", "k": 3})
     assert any("K5Q" in h["text"] and h["trust"] == 0 for h in hit), hit
 
+    # entities connect memories; related walks them
+    ma = call(mcp, "remember", {"text": "Priya Raman manages the data team", "entities": ["Priya Raman", "data team"]})
+    mb = call(mcp, "remember", {"text": "The data team owns the Q3 dashboard", "entities": ["data team", "Q3 dashboard"]})
+    mc = call(mcp, "remember", {"text": "The Q3 dashboard reads the warehouse", "entities": ["Q3 dashboard"]})
+    hops = {h["id"]: h["depth"] for h in call(mcp, "related", {"memory_id": ma, "depth": 2})}
+    assert hops == {mb: 1, mc: 2}, hops
+
     # named state: compare-and-swap on its version
     first = call(mcp, "state_put", {"name": "migration", "value": "step 3 of 7"})
     assert first["saved"]
@@ -115,7 +122,7 @@ def main():
     # read-only: only the reading tools exist
     ro = Memory(path, embed, embed, model="stand-in")
     names = {t.name for t in asyncio.run(server(ro, read_only=True).list_tools())}
-    assert names == {"recall", "context", "detail", "state_get", "status"}, names
+    assert names == {"recall", "context", "detail", "related", "state_get", "status"}, names
     ro.close()
 
     # a store made with one model is refused under another

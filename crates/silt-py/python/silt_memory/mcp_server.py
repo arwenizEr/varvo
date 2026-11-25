@@ -60,7 +60,7 @@ class Memory:
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
         self.rerank = rerank  # rerank(query, texts) -> scores, a cross-encoder; None keeps recall's order
 
-    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False) -> str:
+    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
         if source not in SOURCES:
@@ -70,7 +70,7 @@ class Memory:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = json.dumps({"origin": origin or "mcp", "source": source})
         with self.lock:
-            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal")
+            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []))
             self.store.flush()  # durable before it is reported as remembered
         return id_
 
@@ -154,6 +154,15 @@ class Memory:
                         "current": None if cur is None else {"value": cur[0], "version": cur[1]}}
         return {"saved": True, "version": v}
 
+    def related(self, memory_id: str, depth: int = 2, limit: int = 20) -> List[dict]:
+        with self.lock:
+            out = []
+            for i, d in self.store.related(memory_id, depth=max(1, min(depth, 4)), limit=max(1, min(limit, 100))):
+                cur = self.store.current(i)
+                if cur:
+                    out.append({"id": i, "text": cur[0], "trust": cur[2], "depth": d})
+        return out
+
     def status(self) -> dict:
         with self.lock:
             st = self.store.stats()
@@ -178,15 +187,17 @@ def server(memory: Memory, read_only: bool = False):
     mcp = FastMCP("silt", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
 
     @mcp.tool()
-    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False) -> str:
+    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None) -> str:
         """Store something worth knowing later: a fact, a preference, a decision, a result.
         source: where it came from, "agent" (your own conclusion, the default), "tool" (a tool's
         output) or "web" (a web page, a file or a message from someone else); be honest, it sets
         how far the memory is trusted. origin: the URL, tool or file it came from. importance:
         0 normal, 1 important, 2 critical (agent only). keep: exact strings (names, numbers,
         codes) that any shorter version must still contain. pinned: never fades, for your own
-        exact state (task progress, a plan); agent only. Returns the memory's id."""
-        return memory.remember(text, importance, keep, source, origin, pinned)
+        exact state (task progress, a plan); agent only. entities: the people, places, projects
+        and things it is about ("Priya Raman", "Q3 dashboard"); memories sharing one are connected,
+        and `related` follows them. Returns the memory's id."""
+        return memory.remember(text, importance, keep, source, origin, pinned, entities)
 
     @mcp.tool()
     def recall(query: str, k: int = 5, min_trust: int = 0, sources: Optional[List[str]] = None) -> List[dict]:
@@ -249,6 +260,13 @@ def server(memory: Memory, read_only: bool = False):
         return memory.state_put(name, value, expected_version)
 
     @mcp.tool()
+    def related(memory_id: str, depth: int = 2) -> List[dict]:
+        """The memories connected to one, for questions that need several steps ("who runs the
+        team that owns this dashboard?"): those sharing an entity with it, and those it links to,
+        then theirs, up to `depth` hops (at most 4). Each with its text, trust and hop count."""
+        return memory.related(memory_id, depth)
+
+    @mcp.tool()
     def status() -> dict:
         """The memory store at a glance: how many memories, whether this server owns the store or
         joined another's, any damage found on disk (`damaged` above 0: run `silt verify`), the
@@ -294,7 +312,7 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="silt-mcp", description="Silt as an MCP memory server (stdio).")
     p.add_argument("--store", default=os.environ.get("SILT_STORE", os.path.expanduser("~/.silt/memory")), help="the store's folder; created if missing (default: $SILT_STORE or ~/.silt/memory)")
     p.add_argument("--model", default=os.environ.get("SILT_MODEL", MODEL), help=f"fastembed model (default: {MODEL})")
-    p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, state_get, status")
+    p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, related, state_get, status")
     p.add_argument("--rerank", default=os.environ.get("SILT_RERANK"), help="a fastembed cross-encoder that reorders recall's top results, e.g. Xenova/ms-marco-MiniLM-L-6-v2 (default: none)")
     a = p.parse_args()
     memory = Memory(a.store, *fastembed_model(a.model), model=a.model, rerank=fastembed_reranker(a.rerank) if a.rerank else None)
