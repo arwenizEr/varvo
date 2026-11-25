@@ -7,6 +7,7 @@ import json
 import pathlib
 import shutil
 import subprocess
+import threading
 import time
 import urllib.request
 
@@ -125,13 +126,28 @@ def grow(batch="2000"):
     return result
 
 
+def keep_sudo():
+    """Asks for the password once, then keeps sudo's permission alive (it lasts about 5 minutes)."""
+    subprocess.run(["sudo", "-v"], check=True)
+
+    def refresh():
+        while True:
+            time.sleep(60)
+            subprocess.run(["sudo", "-n", "-v"])
+
+    threading.Thread(target=refresh, daemon=True).start()
+
+
 def recall(*flags):
+    if "--cold" in flags:
+        keep_sudo()  # at the start: the first purge comes minutes later, after loading
     texts, emb, picks, queries, qemb, exact = setup()
     store = fresh_store("recall")
     t = time.perf_counter()
     ids = store.write_many(texts, emb.tolist())
     store.flush()
     load_s = time.perf_counter() - t
+    store.sleep()  # writes each cluster's cache file, as a store in use has; without it recall reads whole segments
     index = {id_: i for i, id_ in enumerate(ids)}
 
     def run(probe):
