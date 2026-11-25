@@ -1562,6 +1562,27 @@ impl Inner {
     /// for every memory); every pointer is still checked against its home.
     // shortcut: an older memory misses a pointer to a neighbour whose centroid drifted closer;
     // harmless (pointers only add recall), and it is found when the memory is next moved or rewritten.
+    /// Each cluster with memories: (number, centroid).
+    fn centroids(&self) -> Vec<(u32, Vec<f32>)> {
+        self.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.live > 0).map(|g| (g.no, g.centroid.clone())).collect()
+    }
+
+    /// Marks for pointer repair every memory of the clusters nearest one that the splits and
+    /// merges since `before` created or removed: their candidate clusters changed (SPEC "Sleep", step 8).
+    fn check_neighbours(&self, before: &[(u32, Vec<f32>)]) {
+        let now = self.centroids();
+        let map = self.clusters.read().unwrap();
+        let created = now.iter().filter(|(n, _)| !before.iter().any(|b| b.0 == *n));
+        let removed = before.iter().filter(|(n, _)| !map.contains_key(n));
+        for (_, at) in created.chain(removed) {
+            let mut near: Vec<(u32, f32)> = now.iter().map(|(n, c)| (*n, crate::memory::cosine(at, c))).collect();
+            near.sort_by(|a, b| b.1.total_cmp(&a.1));
+            for (n, _) in near.iter().take(crate::memory::SPILL_CANDIDATES + 1) {
+                map[n].write().unwrap().fresh_all = true;
+            }
+        }
+    }
+
     fn repair_pointers(&self) -> Result<(usize, usize)> {
         let margin = self.manifest.clusters.boundary_margin as f32;
         let clusters: Vec<Shared> = self.clusters.read().unwrap().values().cloned().collect();
@@ -2204,11 +2225,13 @@ impl Store {
         let merged = parts.len();
         self.inner.journaled_parts(parts)?;
         let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
+        let before = self.inner.centroids();
         for &no in &nos {
             if !self.inner.split(no)? {
                 self.inner.merge_cluster(no)?;
             }
         }
+        self.inner.check_neighbours(&before);
         let touched: BTreeSet<u32> = self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.touched).map(|g| g.no).collect();
         for &no in &touched {
             compacted += self.inner.compact(no)?;

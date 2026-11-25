@@ -296,3 +296,34 @@ fn a_big_open_segment_is_compacted_too() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn after_a_split_every_memory_still_spills() {
+    let root = scratch("spill-split");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 1);
+    let s = Store::create(&root, &m).unwrap();
+    let old = s.write_many(&(0..64).map(|i| mem(&format!("m{i}"), dir(i), 0, 3)).collect::<Vec<_>>()).unwrap();
+    s.sleep(&Truncate).unwrap(); // after it, nothing written so far counts as changed
+    let pointers = |s: &Store| -> (BTreeMap<Id, u32>, Vec<(Id, u32)>) {
+        let cs = s.clusters();
+        let home = cs.iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| !e.pointer && !e.deleted).map(move |(id, _)| (*id, c.no))).collect();
+        let ptrs = cs.iter().flat_map(|c| c.index.entries.iter().filter(|(_, e)| e.pointer && !e.deleted).map(move |(id, _)| (*id, c.no))).collect();
+        (home, ptrs)
+    };
+    let (home, ptrs) = pointers(&s);
+    let target = home[&old[0]];
+    let pointing_in: Vec<Id> = ptrs.iter().filter(|(id, c)| *c == target && home[id] != target).map(|(id, _)| *id).collect();
+    assert!(!pointing_in.is_empty(), "an untouched memory elsewhere spills into the cluster that will split");
+
+    // memory 0's cluster grows past split_at; a split drops the pointers into it
+    let near: Vec<NewMemory> = (0..40).map(|k| { let mut e = dir(0); e[3] += 0.01 * k as f32; mem(&format!("near {k}"), e, 0, 3) }).collect();
+    s.write_many(&near).unwrap();
+    s.sleep(&Truncate).unwrap();
+    let (home, ptrs) = pointers(&s);
+    assert!(!home.values().any(|c| *c == target), "it split");
+    assert_eq!(ptrs.len(), home.len(), "every memory has one pointer again: {} of {}", ptrs.len(), home.len());
+    assert!(pointing_in.iter().all(|id| ptrs.iter().any(|(p, _)| p == id)), "including those never written since");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
