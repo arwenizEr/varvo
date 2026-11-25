@@ -44,6 +44,7 @@ The store's folder is created on first use. One store per agent or project is a 
 | --- | --- | --- |
 | `--store PATH` | `$SILT_STORE`, else `~/.silt/memory` | The store's folder |
 | `--model NAME` | `$SILT_MODEL`, else `BAAI/bge-small-en-v1.5` | The fastembed model that embeds text |
+| `--read-only` | off | Only the tools that read: `recall`, `context`, `detail`, `state_get`, `status`. For an agent that should consult the memory but never change it, whatever text it reads tells it |
 | `--rerank NAME` | `$SILT_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU |
 
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.

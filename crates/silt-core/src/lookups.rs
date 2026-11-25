@@ -103,6 +103,12 @@ impl Store {
     /// Pinned memories, then recall's results for the cue packed into `budget` characters (about
     /// four per token in English). The stable part is never cut: over the budget, fresh is empty.
     pub fn assemble_context(&self, text: &str, embedding: &[f32], budget: usize) -> Result<Context> {
+        self.assemble_context_with(text, embedding, budget, &|t: &str| t.len())
+    }
+
+    /// `assemble_context` with the budget in the caller's own units: `size(text)` counts one
+    /// memory's line, for example with the model's tokenizer.
+    pub fn assemble_context_with(&self, text: &str, embedding: &[f32], budget: usize, size: &dyn Fn(&str) -> usize) -> Result<Context> {
         let agent = self.agent_time();
         let mut pinned: Vec<Id> = self.focus().iter().filter(|e| e.pinned_until > agent).map(|e| e.memory_id).collect();
         pinned.sort_unstable();
@@ -118,7 +124,8 @@ impl Store {
             }
         }
         // recall marks every hit as used, so ask for about what the budget can hold, not 100
-        let k = (budget.saturating_sub(stable.len()) / 200).clamp(5, 100);
+        let used = size(&stable);
+        let k = (budget.saturating_sub(used) * text.len().max(1) / size(text).max(1) / 200).clamp(5, 100);
         let hits = self.recall(text, embedding, crate::RecallOpts { k, probe: None, meaning_weight: None })?;
         // of copies with the same text, only the most trusted
         let mut best: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
@@ -126,13 +133,14 @@ impl Store {
             let e = best.entry(norm(&h.text)).or_insert(h.trust);
             *e = (*e).max(h.trust);
         }
-        let (mut left, mut fresh) = (budget.saturating_sub(stable.len()), Vec::new());
+        let (mut left, mut fresh) = (budget.saturating_sub(used), Vec::new());
         for h in hits {
             let n = norm(&h.text);
-            if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) || h.text.len() + 1 > left {
+            let cost = size(&h.text) + 1; // the line and its break
+            if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) || cost > left {
                 continue;
             }
-            left -= h.text.len() + 1;
+            left -= cost;
             taken.insert(n);
             fresh.push(h);
         }

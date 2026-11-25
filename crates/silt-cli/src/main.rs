@@ -13,6 +13,7 @@ const USAGE: &str = "usage:
   silt show <store> <id>
   silt export <store>
   silt verify <store>
+  silt log <store> [--limit N]
   silt forget <store> <id>
   silt repair <store>";
 
@@ -39,6 +40,7 @@ fn main() -> ExitCode {
             None => Err("show needs an id".into()),
         },
         "export" => export(&root),
+        "log" => log(&root, flag("--limit")),
         "forget" => match args.get(2) {
             Some(id) => forget(&root, id),
             None => Err("forget needs an id".into()),
@@ -170,6 +172,39 @@ fn export(root: &Path) -> Res {
             "sources": v.body.sources.map(|l| l.iter().map(|(m, ver)| (hex(m), hex(ver))).collect::<Vec<_>>()),
         });
         if !out(format_args!("{line}")) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Every record the segments hold, oldest first: an audit trail of who wrote what, when, from
+/// where. Read-only, like `verify`. Compaction drops replaced records (their old versions stay
+/// in the archive), so this is what the store holds now, not every write it ever took.
+fn log(root: &Path, limit: Option<usize>) -> Res {
+    let m = Manifest::load(root)?;
+    let (spec, max) = (m.embed_spec(), m.segments.max_record_bytes as usize);
+    // versions and deletes carry wall-clock time; notes and uses carry the agent clock, so they
+    // can't be put in the same order and are left out
+    let mut rows: Vec<(i64, String)> = Vec::new();
+    for p in walk(&root.join("clusters")) {
+        let file = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if !(file.starts_with('s') && file.ends_with(".silt")) {
+            continue;
+        }
+        let Ok(b) = std::fs::read(&p) else { continue };
+        let Ok(scan) = scan_segment(&b, spec, max) else { continue };
+        for (_, rec) in scan.records {
+            match rec {
+                Record::Version(v) => rows.push((v.created_at, format!("write   {}  {:<6} trust {}  level {}  {}  {}", hex(&v.memory_id), name(&SOURCES, v.source_kind), v.trust, v.level, safe(v.body.provenance.as_deref().unwrap_or(""), 60), safe(v.body.text.as_deref().unwrap_or(""), 60)))),
+                Record::Small(s) if matches!(s.body, SmallBody::Tombstone { pointer_only: false }) => rows.push((s.time, format!("delete  {}  {:<6} trust {}", hex(&s.memory_id), name(&SOURCES, s.source_kind), s.trust))),
+                _ => {}
+            }
+        }
+    }
+    rows.sort_by_key(|r| r.0);
+    for (t, r) in rows.iter().take(limit.unwrap_or(usize::MAX)) {
+        if !out(format_args!("{t:>16}  {r}")) {
             break;
         }
     }

@@ -282,9 +282,15 @@ impl PyStore {
     /// A turn's context: `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per
     /// line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's
     /// rows that fit the rest of `budget` characters, best first.
-    #[pyo3(signature = (text, embedding, budget=4000))]
-    fn assemble_context(&mut self, text: &str, embedding: Vec<f32>, budget: usize) -> PyResult<(String, u32, Vec<HitRow>)> {
-        let c = self.store()?.assemble_context(text, &embedding, budget).map_err(err)?;
+    /// `count(text) -> int` measures the budget in your units, for example with the model's tokenizer.
+    #[pyo3(signature = (text, embedding, budget=4000, count=None))]
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>)> {
+        let c = match count {
+            None => self.store()?.assemble_context(text, &embedding, budget),
+            // a count that fails is taken as the text's length in characters
+            Some(f) => self.store()?.assemble_context_with(text, &embedding, budget, &|t: &str| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
+        }
+        .map_err(err)?;
         Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect()))
     }
 
