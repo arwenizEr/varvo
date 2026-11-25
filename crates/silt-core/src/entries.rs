@@ -57,19 +57,25 @@ impl Entries {
         let Some(path) = &self.file else { return Ok(None) };
         let f = File::open(path)?;
         let count = section_count(&f)?;
-        let (mut lo, mut hi, mut x) = (0u64, count as u64, [0u8; INDEX_ENTRY_LEN]);
-        while lo < hi {
-            let mid = (lo + hi) / 2;
-            f.read_exact_at(&mut x, AT + INDEX_HEADER_LEN as u64 + mid * INDEX_ENTRY_LEN as u64)?;
-            let (k, e) = decode_index_entry(&x)?;
-            match k.cmp(id) {
-                std::cmp::Ordering::Equal => return Ok(Some(e)),
-                std::cmp::Ordering::Less => lo = mid + 1,
-                std::cmp::Ordering::Greater => hi = mid,
-            }
-        }
-        Ok(None)
+        search(&f, count, id)
     }
+
+    /// Several entries through one open of the file.
+    pub(crate) fn get_many(&self, ids: &[Id]) -> Result<Vec<Option<IndexEntry>>> {
+        let f = match &self.file {
+            Some(path) if ids.iter().any(|id| self.changed.get(id).is_none()) => Some(File::open(path)?),
+            _ => None,
+        };
+        let count = f.as_ref().map(section_count).transpose()?.unwrap_or(0);
+        ids.iter()
+            .map(|id| match (self.changed.get(id), &f) {
+                (Some(e), _) => Ok(*e),
+                (None, Some(f)) => search(f, count, id),
+                (None, None) => Ok(None),
+            })
+            .collect()
+    }
+
 
     /// Every entry, the file's with the changes applied: for scans of a whole cluster.
     pub(crate) fn all(&self) -> Result<IdTable<IndexEntry>> {
@@ -106,4 +112,20 @@ impl Entries {
     pub(crate) fn remove(&mut self, id: Id) {
         self.changed.insert(id, None);
     }
+}
+
+/// A binary search over `count` sorted entries in the index section of `f`, one small read per step.
+fn search(f: &File, count: u32, id: &Id) -> Result<Option<IndexEntry>> {
+    let (mut lo, mut hi, mut x) = (0u64, count as u64, [0u8; INDEX_ENTRY_LEN]);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        f.read_exact_at(&mut x, AT + INDEX_HEADER_LEN as u64 + mid * INDEX_ENTRY_LEN as u64)?;
+        let (k, e) = decode_index_entry(&x)?;
+        match k.cmp(id) {
+            std::cmp::Ordering::Equal => return Ok(Some(e)),
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    Ok(None)
 }

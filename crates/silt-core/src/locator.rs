@@ -127,7 +127,7 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
 /// Home and pointer of every memory held in RAM, from the clusters' indexes (SPEC "Locator"):
 /// records are replayed cluster by cluster, not in write order, so a memory that moved, or whose
 /// pointer was retired and added again, can come out of the replay wrong.
-fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(u32, IdTable<IndexEntry>)>>) -> Result<()> {
+pub(crate) fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(u32, IdTable<IndexEntry>)>>) -> Result<()> {
     let mut live: std::collections::HashMap<Id, (Option<u32>, u32)> = std::collections::HashMap::new();
     for x in indexes {
         let (no, t) = x?;

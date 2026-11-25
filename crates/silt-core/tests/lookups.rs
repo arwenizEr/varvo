@@ -155,6 +155,11 @@ fn focus_keeps_the_strongest_and_the_pinned() {
     let f = s.focus();
     assert!(f.iter().any(|e| e.memory_id == first), "a pinned entry is never evicted");
     assert!(f.len() <= 3, "at most max_entries: {}", f.len());
+    // five hits at once into a focus of three: several leave in one go, never the pinned one
+    s.recall("", &dir(2), RecallOpts { k: 5, probe: None, meaning_weight: Some(1.0) }).unwrap();
+    let f = s.focus();
+    assert_eq!(f.len(), 3, "exactly max_entries after several leave at once");
+    assert!(f.iter().any(|e| e.memory_id == first), "the pinned one stays");
     s.focus_remove(first);
     assert!(s.focus().iter().all(|e| e.memory_id != first));
     s.close().unwrap();

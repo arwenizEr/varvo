@@ -635,7 +635,7 @@ impl Store {
         let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
         order.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
 
-        let (mut hits, mut seen) = (Vec::new(), BTreeSet::new());
+        let (mut hits, mut seen, mut homes) = (Vec::new(), BTreeSet::new(), Vec::new());
         for (id, score, similarity) in order {
             if hits.len() == o.k {
                 break;
@@ -660,9 +660,10 @@ impl Store {
                 continue;
             }
             self.record_use(home_no, id, agent);
+            homes.push(home_no);
             hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score });
         }
-        self.focus_add(&hits.iter().map(|h| h.memory_id).collect::<Vec<_>>(), agent);
+        self.focus_add(&hits.iter().map(|h| h.memory_id).zip(homes).collect::<Vec<_>>(), agent);
         Ok(hits)
     }
 
