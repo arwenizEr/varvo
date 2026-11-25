@@ -307,3 +307,44 @@ fn recall_filters_reranks_and_cites() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn named_state_is_compare_and_swap_with_its_history_kept() {
+    use silt_core::Error;
+    let root = scratch("state");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let st = |text: &str, trust: u8, source_kind: u8| NewMemory { text: text.into(), trust, source_kind, ..mem(text, [0.0, 1.0, 0.0, 0.0]) };
+    assert!(s.get_state("deploy").unwrap().is_none());
+    let v1 = s.put_state("deploy", &st("step 4 of 7", 2, 1), None).unwrap();
+    assert!(matches!(s.put_state("deploy", &st("step 4 again", 2, 1), None), Err(Error::Stale)), "it exists: creating again is stale");
+    let v2 = s.put_state("deploy", &st("step 5 of 7", 2, 1), Some(v1)).unwrap();
+    assert!(matches!(s.put_state("deploy", &st("step 9", 2, 1), Some(v1)), Err(Error::Stale)), "an old version loses");
+    assert_eq!(s.get_state("deploy").unwrap(), Some(("step 5 of 7".into(), v2)), "a near-identical text still updates");
+    assert!(matches!(s.put_state("deploy", &st("step 1", 1, 2), Some(v2)), Err(Error::Trust(_))), "a tool can't change the agent's state");
+    assert!(s.cache_get("silt.state", "deploy").unwrap().is_none(), "a state is not a cache hit");
+
+    // eight threads, each reading and putting +1 fifty times, retrying when stale: no update lost
+    let s = std::sync::Arc::new(s);
+    s.put_state("count", &st("0", 2, 1), None).unwrap();
+    let workers: Vec<_> = (0..8).map(|_| { let s = s.clone(); std::thread::spawn(move || {
+        for _ in 0..50 {
+            loop {
+                let (n, v) = s.get_state("count").unwrap().unwrap();
+                let next = (n.parse::<u32>().unwrap() + 1).to_string();
+                match s.put_state("count", &st(&next, 2, 1), Some(v)) {
+                    Ok(_) => break,
+                    Err(Error::Stale) => continue,
+                    Err(e) => panic!("{e:?}"),
+                }
+            }
+        }
+    }) }).collect();
+    workers.into_iter().for_each(|w| w.join().unwrap());
+    assert_eq!(s.get_state("count").unwrap().unwrap().0, "400", "every increment counted once");
+    let s = std::sync::Arc::try_unwrap(s).ok().unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.get_state("deploy").unwrap().unwrap().0, "step 5 of 7", "survives a reopen");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

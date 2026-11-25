@@ -58,6 +58,8 @@ A store records the model that made it. Opened with another model, the server st
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
 | `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |
+| `state_get` | `name` | Named state the agent keeps exactly (a task's step, a plan, a checkpoint): `value` and `version`, or nothing. It never fades |
+| `state_put` | `name`, `value`, `expected_version` | Saves it only if it hasn't changed since the agent read it (compare-and-swap); otherwise `saved: false` and the `current` value to merge with. Every earlier value is kept |
 | `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours` |
 | `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
 

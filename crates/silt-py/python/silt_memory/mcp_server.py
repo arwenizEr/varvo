@@ -104,6 +104,23 @@ class Memory:
                 return {"skipped": "another program owns this store and runs its housekeeping"}
             return self.store.sleep(gist=self.gist)
 
+    def state_get(self, name: str) -> Optional[dict]:
+        with self.lock:
+            got = self.store.get_state(name)
+        return None if got is None else {"name": name, "value": got[0], "version": got[1]}
+
+    def state_put(self, name: str, value: str, expected_version: Optional[str] = None) -> dict:
+        with self.lock:
+            try:
+                v = self.store.put_state(name, value, self.doc(value), expected=expected_version, trust=2, source_kind=1, provenance=json.dumps({"origin": "mcp", "state": name}))
+            except RuntimeError as e:
+                if "Stale" not in str(e):
+                    raise
+                cur = self.store.get_state(name)
+                return {"saved": False, "reason": "it changed since you read it: merge with the current value and put again",
+                        "current": None if cur is None else {"value": cur[0], "version": cur[1]}}
+        return {"saved": True, "version": v}
+
     def status(self) -> dict:
         with self.lock:
             st = self.store.stats()
@@ -170,6 +187,19 @@ def server(memory: Memory):
     def forget(memory_id: str) -> str:
         """Delete a memory by its id. It is hidden at once; the next sleep removes its text from disk."""
         return memory.forget(memory_id)
+
+    @mcp.tool()
+    def state_get(name: str) -> Optional[dict]:
+        """Named state you keep exactly: a task's step, a plan, a checkpoint. Returns its value and
+        version, or nothing if there is no such state. It never fades."""
+        return memory.state_get(name)
+
+    @mcp.tool()
+    def state_put(name: str, value: str, expected_version: Optional[str] = None) -> dict:
+        """Saves named state, only if it hasn't changed since you read it: pass the version from
+        `state_get` (nothing for a new state). If something else changed it first, nothing is
+        saved and you get the current value to merge with. Every earlier value is kept."""
+        return memory.state_put(name, value, expected_version)
 
     @mcp.tool()
     def status() -> dict:
