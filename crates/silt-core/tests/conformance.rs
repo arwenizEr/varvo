@@ -1,0 +1,172 @@
+//! The conformance kit (`conformance/`): segment files with known bytes and their expected
+//! decoded values, so other implementations of the format can check themselves. This test builds
+//! every case from fixed inputs and checks the committed files match byte for byte, and that this
+//! implementation decodes them to the expected values. `SILT_WRITE_KIT=1` writes the kit afresh.
+use serde_json::{json, Value};
+use silt_core::format::*;
+use std::fs;
+use std::path::PathBuf;
+
+const STORE: Id = [0x11; 16];
+const SPEC: EmbedSpec = EmbedSpec { dims: 4, encoding: ENC_I8 };
+const MAX: usize = 1 << 20;
+
+fn id(n: u8) -> Id {
+    let mut b = [0u8; 16];
+    b[0] = 0x01;
+    b[15] = n;
+    b
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn emb() -> Embedding {
+    Embedding::I8 { scale: 0.5, values: vec![1, -2, 3, -4] }
+}
+
+fn emb_json(e: &Embedding) -> Value {
+    match e {
+        Embedding::I8 { scale, values } => json!({"encoding": "int8", "scale": scale, "values": values}),
+        Embedding::F16(v) => json!({"encoding": "float16", "bits": v}),
+    }
+}
+
+/// The version record and one of each small record, all fixed.
+fn records() -> Vec<Record> {
+    let v = VersionRecord {
+        class: 0,
+        level: 0,
+        source_kind: 0,
+        trust: 3,
+        older_in_archive: false,
+        memory_id: id(1),
+        version_id: id(2),
+        prev_version_id: [0; 16],
+        created_at: 1_790_000_000_000_000,
+        first_seen: 3_600_000_000,
+        last_access: [7_200_000_000, 0, 0],
+        access_count: 1,
+        strength: 0.25,
+        expires_at: 0,
+        model_hash: [1, 2, 3, 4, 5, 6, 7, 8],
+        cluster_no: 1,
+        importance: 1,
+        session_no: 42,
+        embedding: emb(),
+        body: Body {
+            text: Some("The user's locker is 4471 in building C".into()),
+            provenance: Some(r#"{"origin":"chat"}"#.into()),
+            keep: Some(vec!["4471".into(), "building C".into()]),
+            links: Some(vec![id(9)]),
+            ..Default::default()
+        },
+    };
+    let small = |body| Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id(1), time: 9_000_000_000, body });
+    vec![
+        Record::Version(v),
+        small(SmallBody::Uses { earlier: 2 }),
+        Record::Small(SmallRecord { source_kind: 3, trust: 0, memory_id: id(1), time: 9_100_000_000, body: SmallBody::Note { text: "a web page says building D".into(), conflict: true } }),
+        small(SmallBody::Tombstone { pointer_only: true }),
+        Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: id(1), time: 0, body: SmallBody::Pointer { home_cluster: 7, embedding: emb() } }),
+    ]
+}
+
+fn rec_json(r: &Record) -> Value {
+    match r {
+        Record::Version(v) => json!({
+            "kind": "version", "class": v.class, "level": v.level, "source_kind": v.source_kind, "trust": v.trust,
+            "older_in_archive": v.older_in_archive, "memory_id": hex(&v.memory_id), "version_id": hex(&v.version_id),
+            "prev_version_id": hex(&v.prev_version_id), "created_at": v.created_at, "first_seen": v.first_seen,
+            "last_access": v.last_access, "access_count": v.access_count, "strength": v.strength, "expires_at": v.expires_at,
+            "model_hash": hex(&v.model_hash), "cluster_no": v.cluster_no, "importance": v.importance, "session_no": v.session_no,
+            "embedding": emb_json(&v.embedding),
+            "body": {"text": v.body.text, "provenance": v.body.provenance, "keep": v.body.keep,
+                     "links": v.body.links.as_ref().map(|l| l.iter().map(|i| hex(i)).collect::<Vec<_>>())},
+        }),
+        Record::Small(s) => {
+            let mut o = json!({"source_kind": s.source_kind, "trust": s.trust, "memory_id": hex(&s.memory_id), "time": s.time});
+            let extra = match &s.body {
+                SmallBody::Access => json!({"kind": "access", "earlier": 0}),
+                SmallBody::Uses { earlier } => json!({"kind": "access", "earlier": earlier}),
+                SmallBody::Note { text, conflict } => json!({"kind": "note", "text": text, "conflict": conflict}),
+                SmallBody::Tombstone { pointer_only } => json!({"kind": "tombstone", "pointer_only": pointer_only}),
+                SmallBody::Pointer { home_cluster, embedding } => json!({"kind": "pointer", "home_cluster": home_cluster, "embedding": emb_json(embedding)}),
+            };
+            o.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+            o
+        }
+    }
+}
+
+/// A segment of these records: its bytes, and each record's offset.
+fn segment(recs: &[Record], sealed: bool) -> (Vec<u8>, Vec<u64>) {
+    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, STORE), cluster_no: 1, segment_no: 1, created_at: 1_790_000_000_000_000 };
+    let (mut b, mut offs) = (h.encode().to_vec(), Vec::new());
+    for r in recs {
+        offs.push(b.len() as u64);
+        b.extend(r.encode());
+        b.resize(b.len().div_ceil(8) * 8, 0);
+    }
+    if sealed {
+        let f = SealFooter { record_count: recs.len() as u32, records_bytes: (b.len() - SEGMENT_HEADER_LEN) as u64, sealed_at: 1_790_000_100_000_000 };
+        b.extend(f.encode());
+    }
+    (b, offs)
+}
+
+/// Every case: (file name, bytes, expected).
+fn cases() -> Vec<(String, Vec<u8>, Value)> {
+    let recs = records();
+    let all: Vec<Value> = recs.iter().map(rec_json).collect();
+    let expect = |outcome: &str, offs: &[u64], keep: &[usize], end: u64, sealed: bool, damaged: Value| {
+        json!({"outcome": outcome, "sealed": sealed, "end": end, "damaged": damaged,
+               "records": keep.iter().map(|&i| { let mut r = all[i].clone(); r["offset"] = json!(offs[i]); r }).collect::<Vec<_>>()})
+    };
+    let mut out = Vec::new();
+    let (open, offs) = segment(&recs, false);
+    out.push(("segment-open.silt".into(), open.clone(), expect("read", &offs, &[0, 1, 2, 3, 4], open.len() as u64, false, json!([]))));
+    let (sealed, offs_s) = segment(&recs, true);
+    out.push(("segment-sealed.silt".into(), sealed.clone(), expect("read", &offs_s, &[0, 1, 2, 3, 4], (sealed.len() - SEAL_LEN) as u64, true, json!([]))));
+    // a crash's unfinished write: the first 30 bytes of another record, nothing valid after
+    let mut torn = open.clone();
+    torn.extend(&recs[1].encode()[..30]);
+    out.push(("segment-torn-tail.silt".into(), torn, expect("torn_tail", &offs, &[0, 1, 2, 3, 4], open.len() as u64, false, json!([]))));
+    // damage: one byte flipped inside the note; the records after it are still read (SPEC #128)
+    let mut dam = open.clone();
+    dam[offs[2] as usize + 20] ^= 0xff;
+    out.push(("segment-damaged-record.silt".into(), dam, expect("damaged", &offs, &[0, 1, 3, 4], open.len() as u64, false, json!([[offs[2], offs[3] - offs[2]]]))));
+    // a record whose checksums pass but whose content is invalid: the segment is refused
+    let bad = Record::Version(VersionRecord { body: Body { unknown_optional: vec![(0x0100, vec![1])], ..Default::default() }, ..match &recs[0] { Record::Version(v) => v.clone(), _ => unreachable!() } });
+    let (refused, _) = segment(&[bad], false);
+    out.push(("segment-unknown-critical-tag.silt".into(), refused, json!({"outcome": "refuse", "reason": "unknown critical tag 0x0100"})));
+    out
+}
+
+#[test]
+fn the_conformance_kit_matches_its_files_and_decodes_as_expected() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/segments");
+    let write = std::env::var("SILT_WRITE_KIT").is_ok();
+    if write {
+        fs::create_dir_all(&dir).unwrap();
+    }
+    for (name, bytes, want) in cases() {
+        let exp = dir.join(name.replace(".silt", ".json"));
+        if write {
+            fs::write(dir.join(&name), &bytes).unwrap();
+            fs::write(&exp, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+        }
+        assert_eq!(fs::read(dir.join(&name)).unwrap(), bytes, "{name}: the committed bytes are what the encoders write");
+        assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&exp).unwrap()).unwrap(), want, "{name}: expected values");
+        // and this implementation agrees
+        match scan_segment(&bytes, SPEC, MAX) {
+            Err(_) => assert_eq!(want["outcome"], "refuse", "{name}"),
+            Ok(s) => {
+                let got: Vec<Value> = s.records.iter().map(|(o, r)| { let mut v = rec_json(r); v["offset"] = json!(o); v }).collect();
+                assert_eq!(json!(got), want["records"], "{name}: records");
+                assert_eq!((s.end, s.seal.is_some(), json!(s.damaged)), (want["end"].as_u64().unwrap(), want["sealed"].as_bool().unwrap(), want["damaged"].clone()), "{name}");
+            }
+        }
+    }
+}
