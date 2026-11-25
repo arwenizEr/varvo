@@ -80,6 +80,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `strength.importance_boost` | 0.5 *(provisional)* | Added to strength per importance level, so important memories stay detailed longer |
 | `sleep.merge_similarity` | 0.85 *(provisional)* | Cosine above which two old gists of the same trust are merged |
 | `sleep.fade_batch` | 8 *(provisional)* | A cluster's memories that are due to fade wait until this many are due, so a sleep changes (and syncs) fewer cluster files. Set 1 to fade every memory at the first sleep after it is due |
+| `sleep.max_per_pause` | 1000 *(provisional)* | The most fades or merges one transaction holds. The writers pause for one transaction at a time, so this bounds how long an agent's write can wait during a sleep. Lower waits less but syncs more often |
 | `sleep.fade_slack` | 0.35 *(provisional)* | ...but none waits once its strength is this far below the threshold it crossed (about until its age has doubled since it became due). Lower fades sooner; higher waits longer |
 
 ## Other

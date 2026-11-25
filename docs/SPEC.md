@@ -161,7 +161,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "durability": { "group_commit_ms": 100 },
   "helper_model": { "default": "local" },
   "focus": { "max_entries": 64 },
-  "sleep": { "merge_similarity": 0.85, "fade_batch": 8, "fade_slack": 0.35 },
+  "sleep": { "merge_similarity": 0.85, "fade_batch": 8, "fade_slack": 0.35, "max_per_pause": 1000 },
   "checksum": "crc32c:5a1f09c3"
 }
 ```
@@ -187,6 +187,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `segments.cache_rewrite_share` | A cluster's caches (index, vectors file, centroid) are rewritten once the bytes written since they were saved reach this share of its segment bytes | 0.25 *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `sleep.fade_batch` | A cluster's due fades wait until this many are due | 8 *(provisional)* |
+| `sleep.max_per_pause` | The most fades or merges one transaction holds, so writers wait for at most that much work | 1000 *(provisional)* |
 | `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
@@ -628,7 +629,7 @@ A version written by a rewrite keeps the memory's class, importance, session and
 
 ### Sleep
 
-Runs when the agent is idle, one cluster at a time, by that cluster's writer. Each step that touches more than one file uses the journal. All of one sleep's fades are applied in a single transaction across every cluster they reach, and so are all of its merges: one journal commit, one archive block and one sync per file touched, however many clusters there are.
+Runs when the agent is idle, by the owner. Each step that touches more than one file uses the journal. A sleep's fades are applied in as few transactions as possible, and so are its merges: each transaction holds at most `sleep.max_per_pause` fades or merges, clusters in order, with one journal commit, one archive block and one sync per file it touches. The writers pause for one transaction or one step at a time, never for the whole sleep, and writes queued during a pause are made durable before the next one: an agent's write waits for at most one step.
 
 1. Write any queued access records, then compute Bₑ for every live memory from the index.
 2. **Fade:** only with a helper that writes real summaries. A helper may decline (the built-in `Keep`, the default where no helper is set up): then steps 2 and 3 are skipped, and every memory keeps its text and level. Cutting text without a model to judge what matters loses the facts an agent needs, and a gist that has lost them is worse than the full text. For each `normal` or `episode` memory whose Bₑ crossed a threshold, write a version at the lower level. A cluster's due fades wait until at least `sleep.fade_batch` of them are due, or until one memory's Bₑ is `sleep.fade_slack` below the first threshold past its level (at the default decay, about when its age has doubled since it became due). Each cluster changed costs a sync, so this changes fewer clusters per sleep; a memory is only ever more detailed than it would be otherwise, and one that waits past a second threshold fades straight to that level. Level 1 trims and level 2 gists; both MUST keep every string in the `keep` field. The new version has source\_kind 4, `sources` = the old version, and the old version's trust and importance. The old version goes to the archive.
@@ -965,3 +966,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 120 | Pointer repair checked only memories written or moved since the last sleep, so a memory kept the spill pointer chosen when the store had far fewer clusters. A store grown in batches of 10,000 found 91.4% of the true top 10 at 24 clusters against 95.3% for one built at once; one full check raised it to 94.4% | Also check every memory of the clusters nearest a cluster that a split or merge created or removed |
 | 121 | Recall returned a faded memory's gist with nothing to say it was one, so an agent took the details sleep had cut as never known. In an audit scenario, six of eight answers were missing that way though every fact was in the archive | Each recalled memory carries its level |
 | 122 | Without a helper model, sleep faded with a built-in that kept each memory's opening words. In an audit scenario, 120 active hours cut "9:30", "Mert", "pescatarian", "18 C" and "step 4" out of the memories that held them | Without a helper, nothing fades or merges; the word-cutting helper is only chosen explicitly |
+| 123 | Sleep paused every writer for its whole run, though this section said one cluster at a time: during a sleep of 40k memories a durable write waited 6.2 s, and 39 s on a 100k store whose memories all faded at once | Each step, and each transaction of at most `sleep.max_per_pause` fades or merges, gets its own pause |

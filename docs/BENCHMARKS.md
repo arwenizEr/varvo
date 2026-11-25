@@ -632,6 +632,19 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## Writes during a sleep (2026-11-25)
+
+Sleep used to pause every writer for its whole run, though the spec said one cluster at a time: an agent that waited for its write to be durable (the MCP server's `remember` does) waited for the whole sleep. Now each step, and each transaction of at most `sleep.max_per_pause` fades or merges, gets its own pause; pointer repair reads with the writers running; compaction and cache writes pause per segment and per cluster (SPEC #123). A write and its wait for durability in a loop while the sleep runs, 100k-memory store:
+
+| Sleep | | Durable writes during it | Median wait | Slowest wait |
+| --- | --- | --- | --- | --- |
+| After 2,000 new memories (nothing due to fade) | before | 4 | 179–349 ms | 11.6–12.0 s |
+| | **now** | **539–558** | **8–9 ms** | **0.35–0.98 s** |
+| Every memory due to fade at once (101,392 fades) | before | 34–38 | 119–120 ms | 39.0–39.3 s |
+| | **now** | **801–805** | **72–82 ms** | **1.8–1.9 s** |
+
+The longest pauses left are about a second each: compacting one large open segment, one transaction of 1,000 fades, rewriting one cluster's cache. Sleep itself takes about the same time (13–15 s against 12 s for the first case).
+
 ## A store that grows over time (2026-11-25)
 
 Real stores grow a little at a time. `bench/run.py grow [batch]` builds the same 221k bge-small sentences two ways: all at once, which places them by k-means, and in batches with a sleep after each, where clusters split as they fill. Recall@10 against exact search, meaning only, the same 500 queries (`bench/results/grow_2026-11-25*.json`).
