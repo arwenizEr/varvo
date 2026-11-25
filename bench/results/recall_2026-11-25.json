@@ -1,0 +1,103 @@
+{
+  "benchmark": "recall",
+  "date": "2026-11-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "memories": 220910,
+    "queries": 500,
+    "clusters": 440,
+    "load_seconds": 208.1,
+    "exact_source_in_top10": 0.854,
+    "by_probe": {
+      "1": {
+        "warm": {
+          "recall_at_10": 0.4726,
+          "source_in_top10": 0.434,
+          "typical_ms": 0.67,
+          "slowest_1pct_ms": 1.01
+        }
+      },
+      "3": {
+        "warm": {
+          "recall_at_10": 0.691,
+          "source_in_top10": 0.61,
+          "typical_ms": 0.96,
+          "slowest_1pct_ms": 1.48
+        }
+      },
+      "6": {
+        "warm": {
+          "recall_at_10": 0.8154,
+          "source_in_top10": 0.72,
+          "typical_ms": 1.66,
+          "slowest_1pct_ms": 2.95
+        }
+      },
+      "12": {
+        "warm": {
+          "recall_at_10": 0.901,
+          "source_in_top10": 0.778,
+          "typical_ms": 2.99,
+          "slowest_1pct_ms": 9.71
+        },
+        "cold": {
+          "queries": 30,
+          "typical_ms": 30.8,
+          "slowest_1pct_ms": 82.05
+        }
+      },
+      "16": {
+        "warm": {
+          "recall_at_10": 0.9248,
+          "source_in_top10": 0.79,
+          "typical_ms": 5.5,
+          "slowest_1pct_ms": 15.46
+        }
+      },
+      "20": {
+        "warm": {
+          "recall_at_10": 0.9398,
+          "source_in_top10": 0.8,
+          "typical_ms": 6.2,
+          "slowest_1pct_ms": 19.74
+        }
+      },
+      "24": {
+        "warm": {
+          "recall_at_10": 0.9508,
+          "source_in_top10": 0.81,
+          "typical_ms": 7.18,
+          "slowest_1pct_ms": 18.08
+        },
+        "cold": {
+          "queries": 30,
+          "typical_ms": 35.86,
+          "slowest_1pct_ms": 80.05
+        }
+      },
+      "28": {
+        "warm": {
+          "recall_at_10": 0.9618,
+          "source_in_top10": 0.812,
+          "typical_ms": 9.19,
+          "slowest_1pct_ms": 19.29
+        }
+      },
+      "32": {
+        "warm": {
+          "recall_at_10": 0.9686,
+          "source_in_top10": 0.818,
+          "typical_ms": 8.71,
+          "slowest_1pct_ms": 22.51
+        }
+      }
+    }
+  }
+}

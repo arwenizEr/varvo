@@ -632,6 +632,17 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## Cold recall on macOS (2026-11-25)
+
+`bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Silt holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.
+
+| Clusters read | Warm, typical | Cold, typical | Cold, slowest of 30 |
+| --- | --- | --- | --- |
+| 12 (90.1% of the exact top 10) | 2.99 ms | **30.8 ms** | 82 ms |
+| 24 (95.1%) | 7.18 ms | **35.9 ms** | 80 ms |
+
+A cold recall reads each cluster's `cache.silt` and the few records whose text it returns from the SSD: about 31–36 ms, against 23–29 ms on 2026-11-23, before spill pointers added 50% to the vector bytes read (SPEC #114) and with a quieter machine. The warm numbers in the same run, at 16 clusters, were 5.5 ms typical (92.5%).
+
 ## Writes during a sleep (2026-11-25)
 
 Sleep used to pause every writer for its whole run, though the spec said one cluster at a time: an agent that waited for its write to be durable (the MCP server's `remember` does) waited for the whole sleep. Now each step, and each transaction of at most `sleep.max_per_pause` fades or merges, gets its own pause; pointer repair reads with the writers running; compaction and cache writes pause per segment and per cluster (SPEC #123). A write and its wait for durability in a loop while the sleep runs, 100k-memory store:
@@ -662,7 +673,7 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
-2. ~~**Cold recall on APFS**~~: 28.9 ms at 24 folders, see "A modern embedding model, compiled recall".
+2. ~~**Cold recall on APFS**~~: 35.9 ms at 24 clusters, 30.8 ms at 12, see "Cold recall on macOS (2026-11-25)".
 3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
 4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". LongMemEval-M retrieval: 71.2% vs 67.7% in the top 5, see "LongMemEval-M retrieval".
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.

@@ -33,6 +33,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | --- | --- |
 | Recall, 24 clusters of 20,000 memories, warm page cache | 4.1 ms |
 | Recall, page cache emptied first (Linux VM, real-length texts) | 12.5 ms |
+| Recall, page cache emptied before each query (macOS, 221k sentences) | 31 ms reading 12 clusters, 36 ms reading 24 (typical) |
 | Recall@10 against exact search, 221k real sentences, 432 clusters | 93.0% reading 16 (default), 95.5% reading 24 |
 | Same, store grown in batches of 10,000 with a sleep after each | 93.9% reading 24 (95.2% for the store built at once) |
 | Same at 1M memories (real sentences grown by blending), 1,753 clusters | 87.9% reading 24 in 7.0 ms, 92.9% reading 48 in 12.4 ms |
