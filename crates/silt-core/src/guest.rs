@@ -213,6 +213,7 @@ impl Inner {
                             cache_key: v.body.cache_key,
                             links: v.body.links.clone().unwrap_or_default(),
                             entities: Vec::new(), // only checked here; the queued record keeps its keywords
+                            sources: v.body.sources.clone().unwrap_or_default(),
                         };
                         if v.embedding.spec() != self.ctx.embed || v.model_hash != self.manifest.model_hash() || self.check(&m).is_err() {
                             continue; // the owner checks trust exactly as for its own writes

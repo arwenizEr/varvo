@@ -33,6 +33,9 @@ pub struct NewMemory {
     /// Names of the people, places and things it is about (the caller extracts them): memories
     /// sharing one are connected, and each is found by exact word (SPEC "Related").
     pub entities: Vec<String>,
+    /// The memories, at their versions, this was made from (a summary, a reflection, an answer):
+    /// it cites them, and deleting one of them deletes this too (SPEC "Delete", step 2).
+    pub sources: Vec<(Id, Id)>,
     /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
     pub cache_key: Option<[u8; 32]>,
 }
@@ -504,6 +507,7 @@ impl Store {
                 keep: (!m.keep.is_empty()).then(|| m.keep.clone()),
                 cache_key: m.cache_key,
                 links: (!m.links.is_empty()).then(|| m.links.clone()),
+                sources: (!m.sources.is_empty()).then(|| m.sources.clone()),
                 keywords: crate::store::keywords_with(&m.text, &m.entities.iter().map(|e| crate::store::entity_term(e)).collect::<Vec<_>>()),
                 ..Default::default()
             },

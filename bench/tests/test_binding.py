@@ -59,6 +59,13 @@ def main():
         raise AssertionError("a failing reranker was ignored")
     except ZeroDivisionError:
         pass
+    # the answer cache: reused only while its sources are unchanged
+    src = [h["id"] for h in s.search("flight", [0.0, 0.0, 1.0, 0.0], k=2)]
+    s.answer_put("Is my flight on?", "m1", "Yes, it leaves at 9.", [0.0, 0.0, 1.0, 0.0], src)
+    assert s.answer_get("is my  flight on?", "m1") == "Yes, it leaves at 9."
+    assert s.answer_get("Is my flight on?", "m1", recalled=src[:1]) is None
+    s.delete(src[0])
+    assert s.answer_get("Is my flight on?", "m1") is None
     s.close()
     print("ok")
 

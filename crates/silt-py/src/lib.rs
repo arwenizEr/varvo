@@ -23,7 +23,7 @@ fn parse_hex(s: &str) -> Option<Id> {
 }
 
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
-    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new() }
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new() }
 }
 
 /// (id, text, score, similarity, trust, level) of one recalled memory.
@@ -225,6 +225,21 @@ impl PyStore {
                 Ok(d)
             })
             .collect()
+    }
+
+    /// Keeps a model's answer to `question`, made from the memories `sources` (ids); returns its id
+    /// (SPEC "Answer cache").
+    fn answer_put(&mut self, question: &str, model: &str, answer: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+        let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        Ok(hex(&self.store()?.answer_put(question, model, answer, &embedding, &ids).map_err(err)?))
+    }
+
+    /// The kept answer, or `None` if any of its sources changed, or (given `recalled`, the ids
+    /// your recall returns now) they aren't exactly its sources.
+    #[pyo3(signature = (question, model, recalled=None))]
+    fn answer_get(&mut self, question: &str, model: &str, recalled: Option<Vec<String>>) -> PyResult<Option<String>> {
+        let ids = recalled.map(|r| r.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()).transpose()?;
+        self.store()?.answer_get(question, model, ids.as_deref()).map_err(err)
     }
 
     /// Every live memory about this entity, by id (SPEC "Related").

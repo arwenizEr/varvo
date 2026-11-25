@@ -396,3 +396,45 @@ fn related_walks_shared_entities_and_links_and_keeps_them_through_fades() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn an_answer_is_reused_only_while_its_sources_are_unchanged() {
+    use silt_core::{Judge, Outcome};
+    struct Contradicts;
+    impl Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> Outcome {
+            Outcome::Contradicts
+        }
+    }
+    let root = scratch("answers");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let a = write(&s, mem("The deploy window is Tuesday 14:00", [1.0, 0.0, 0.0, 0.0]));
+    let b = write(&s, NewMemory { trust: 1, ..mem("Deploys need two approvals", [0.0, 1.0, 0.0, 0.0]) });
+    let q = "When can I deploy?";
+    let ans = s.answer_put(q, "model-x", "Tuesday at 14:00, with two approvals.", &[0.5, 0.5, 0.0, 0.0], &[a, b]).unwrap();
+    assert_eq!(s.current(ans).unwrap().unwrap().2.trust, 1, "the lowest trust of its sources");
+
+    let hit = Some("Tuesday at 14:00, with two approvals.".to_string());
+    assert_eq!(s.answer_get("  when CAN i   deploy? ", "model-x", None).unwrap(), hit, "case and spacing don't matter");
+    assert_eq!(s.answer_get(q, "model-y", None).unwrap(), None, "another model's answer is not reused");
+    assert_eq!(s.answer_get("When can I deploy today?", "model-x", None).unwrap(), None, "only the exact question");
+    assert_eq!(s.answer_get(q, "model-x", Some(&[b, a])).unwrap(), hit, "the same sources, in any order");
+    let c = write(&s, mem("Deploys are frozen in December", [0.0, 0.0, 1.0, 0.0]));
+    assert_eq!(s.answer_get(q, "model-x", Some(&[a, b, c])).unwrap(), None, "a newly relevant memory forces a fresh answer");
+
+    let act = s.rewrite_on_surprise(a, &mem("The deploy window is Thursday 10:00", [0.6, 0.0, 0.0, 0.8]), &Contradicts).unwrap();
+    assert!(matches!(act, silt_core::Action::Rewritten { .. }), "{act:?}");
+    assert_eq!(s.answer_get(q, "model-x", None).unwrap(), None, "a source changed");
+
+    // a fresh answer on the new version; deleting a source takes the answer with it at the next sleep
+    let ans = s.answer_put(q, "model-x", "Thursday at 10:00.", &[0.5, 0.5, 0.0, 0.0], &[a, b]).unwrap();
+    assert_eq!(s.answer_get(q, "model-x", None).unwrap().as_deref(), Some("Thursday at 10:00."));
+    s.delete(b).unwrap();
+    assert_eq!(s.answer_get(q, "model-x", None).unwrap(), None);
+    s.sleep(&silt_core::Keep).unwrap();
+    assert!(s.current(ans).unwrap().is_none(), "the answer was purged with its source");
+    assert!(silt_core::files_holding(&root, b"Thursday at 10:00.").unwrap().is_empty());
+    assert_eq!(s.answer_put(q, "m", "x", &[1.0, 0.0, 0.0, 0.0], &[b]).unwrap_err().to_string(), silt_core::Error::NotFound.to_string());
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

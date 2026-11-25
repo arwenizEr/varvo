@@ -42,7 +42,7 @@ fn vector(i: usize) -> Vec<f32> {
 }
 
 fn mem(i: usize, text: String) -> NewMemory {
-    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new() }
+    NewMemory { text, embedding: vector(i), class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new() }
 }
 
 fn opts(k: usize, probe: usize, w: f64) -> RecallOpts {
