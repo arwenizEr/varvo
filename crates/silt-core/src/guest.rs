@@ -174,7 +174,7 @@ type Current = (u32, Id, Vec<u8>, Option<(u32, u64)>);
 impl Inner {
     /// A memory's home, current version id and raw bytes, if it is live.
     fn current_raw(&self, id: Id) -> Result<Option<Current>> {
-        let Some(home) = self.locator.read().unwrap().memories.get(&id).map(|m| m.home) else { return Ok(None) };
+        let Some(home) = self.locator.read().unwrap().memory(&id).map(|m| m.home) else { return Ok(None) };
         let Some(c) = self.cluster(home) else { return Ok(None) };
         let g = c.read().unwrap();
         let Some(e) = g.entries.get(&id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) };

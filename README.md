@@ -37,7 +37,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | Same at 1M memories (real sentences grown by blending), 1,753 clusters | 87.9% reading 24 in 7.0 ms, 92.9% reading 48 in 12.4 ms |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
-| Silt's own RAM, 100,000 memories at rest | 16 MB (7 MB of it heap): index entries and word lists stay on disk |
+| Silt's own RAM, 100,000 memories at rest | 0.9 MB of heap: index entries, word lists and the per-memory map stay on disk |
 | kill -9 tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
 | Random-damage tests: 4,000+ corrupted, truncated or extended files | No crash; a damaged cache file changes no recall result |
 

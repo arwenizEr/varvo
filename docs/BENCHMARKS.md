@@ -486,7 +486,9 @@ A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
 | Heap | 17.9 MB | **6.9 MB** |
 | Physical footprint | 28.1 MB | **15.8 MB** |
 
-Over the day, Silt's heap at rest went from 51.4 MB to 6.9 MB at 100k memories, with the same results. What is left is mostly the locator's per-memory map. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
+**The per-memory map on disk too** (SPEC #118, 2026-11-25, same store): the locator's per-memory map moved to `places.silt` (3.6 MB on disk). Heap at rest **6.9 → 0.9 MB**, 1.1 MB after 500 recalls. The physical footprint (17.6 MB) is now mostly code and thread stacks. Grouped writes are unchanged: 16,544 writes/s against 16,298 before (30,000 writes into the same store, four rounds alternating), since a new memory's id is later than every row in the file and reads none.
+
+Over two days, Silt's heap at rest went from 51.4 MB to 0.9 MB at 100k memories, with the same results. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
 
 **One cache file per cluster** (SPEC #117, 2026-11-25, macOS, same 100k store, machine busy with an embedding run). A recall read three cache files in each of its 16 clusters; opening and closing those 48 files alone took 0.59 ms. They are now sections of one `cache.silt`, opened once:
 

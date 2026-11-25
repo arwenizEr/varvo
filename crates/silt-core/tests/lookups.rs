@@ -174,7 +174,16 @@ fn locator_and_focus_files_round_trip_and_detect_damage() {
     let loc = fs::read(root.join("locator.silt")).unwrap();
     let decoded = LocatorFile::decode(&loc, store_id).unwrap();
     assert_eq!(decoded.encode(store_id), loc);
-    assert!(decoded.memories.values().any(|m| m.archived.len() == 2), "two archived versions of the faded memory");
+    assert!(decoded.memories.is_empty(), "written empty: the memories are in places.silt");
+    let places = fs::read(root.join("places.silt")).unwrap();
+    let p = PlacesFile::decode(&places, store_id).unwrap();
+    assert_eq!(p.encode(store_id), places, "places round trip");
+    assert!(p.memories.values().any(|m| m.archived.len() == 2), "two archived versions of the faded memory");
+    for i in 0..places.len() {
+        let mut d = places.clone();
+        d[i] ^= 0x10;
+        assert!(PlacesFile::decode(&d, store_id).is_err(), "places byte {i}");
+    }
     let focus = fs::read(root.join("focus.silt")).unwrap();
     assert_eq!(encode_focus(&decode_focus(&focus, store_id).unwrap(), store_id), focus);
     for i in 0..loc.len() {
@@ -187,5 +196,42 @@ fn locator_and_focus_files_round_trip_and_detect_damage() {
         d[i] ^= 0x10;
         assert!(decode_focus(&d, store_id).is_err(), "focus byte {i}");
     }
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn places_read_from_disk_and_changed_later_match_a_rebuild() {
+    let root = scratch("places");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.merge_below, m.recall.strength_weight) = (16, 1, 0.0);
+    m.segments.cache_rewrite_share = 0.0; // every close writes the locator's files, so they can be compared
+    let s = Store::create(&root, &m).unwrap();
+    let store_id = s.manifest().store_id();
+    s.write_many(&(0..120).map(|i| mem(&format!("ordinary note {i}"), dir(i))).collect::<Vec<_>>()).unwrap();
+    let faded = write(&s, NewMemory { keep: vec!["Paris".into()], ..mem(LONG, [0.0, 0.0, 1.0, 0.0]) });
+    s.advance_agent_clock(10 * HOUR);
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+
+    // its row is on disk only now; fading it again changes that row and adds an archived version
+    let s = Store::open(&root).unwrap();
+    s.advance_agent_clock(40 * HOUR);
+    s.sleep(&Truncate).unwrap();
+    s.write_many(&(120..160).map(|i| mem(&format!("later note {i}"), dir(i))).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    let saved = PlacesFile::decode(&fs::read(root.join("places.silt")).unwrap(), store_id).unwrap();
+    assert_eq!(saved.memories.get(&faded).unwrap().archived.len(), 2, "both fades archived");
+    assert_eq!(saved.memories.len(), 161);
+
+    // the same rows from the records alone
+    for f in ["locator.silt", "places.silt", "words.silt"] {
+        fs::remove_file(root.join(f)).unwrap();
+    }
+    Store::open(&root).unwrap().close().unwrap();
+    let rebuilt = PlacesFile::decode(&fs::read(root.join("places.silt")).unwrap(), store_id).unwrap();
+    assert_eq!(saved, rebuilt, "rows kept on disk and changed later equal a rebuild");
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.recall_detail(faded, Some(1)).unwrap().unwrap().level, 1, "an archived version found through its row");
+    drop(s);
     fs::remove_dir_all(&root).unwrap();
 }

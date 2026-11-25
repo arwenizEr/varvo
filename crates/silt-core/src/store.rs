@@ -1692,16 +1692,26 @@ impl Inner {
             *saved_nos = Some(nos);
         }
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
+            // a row failed to read while noting: rebuilt from the records, not merged (SPEC "Places")
+            let failed = self.locator.read().unwrap().places_failed;
+            let fresh = if failed { Some(crate::locator::rebuild(&self.root, &clusters, self.ctx.max_record, self.ctx.embed)?) } else { None };
             let mut l = self.locator.write().unwrap();
-            // words.silt first, so it is never older than the locator beside it (SPEC "Words")
+            if let Some(f) = fresh {
+                *l = f; // shortcut: records noted between the rebuild and here are back at the next open; rare (a failed read)
+            }
+            // places.silt and words.silt first, so neither is older than the locator beside them
+            let places = crate::locator::all_places(&l)?;
+            atomic_replace(&self.ctx.tmp, &self.root.join("places.silt"), &places.encode(self.ctx.store_id))?;
             let words = WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, &l)? };
             atomic_replace(&self.ctx.tmp, &self.root.join("words.silt"), &words.encode(self.ctx.store_id))?;
-            let noted = std::mem::take(&mut l.terms);
+            let (noted, rows) = (std::mem::take(&mut l.terms), std::mem::take(&mut l.memories));
             if let Err(e) = atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id)) {
-                l.terms = noted; // still in RAM; the words file holds them too, which is harmless
+                (l.terms, l.memories) = (noted, rows); // still in RAM; the files hold them too, which is harmless
                 return Err(e.into());
             }
             l.words_all = false;
+            l.places = Some((self.root.join("places.silt"), self.ctx.store_id));
+            l.places_last = places.memories.last_key_value().map(|(id, _)| *id).unwrap_or_default();
             *self.locator_saved.lock().unwrap() = Some(l.covered.clone());
         }
         let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
@@ -2053,7 +2063,7 @@ impl Store {
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
             // a locator holding every word in RAM is written at the next chance, moving them to words.silt
-            locator_saved: Mutex::new((!located && !locator.words_all).then(|| locator.covered.clone())),
+            locator_saved: Mutex::new((!located && !locator.words_all && locator.places.is_some()).then(|| locator.covered.clone())),
             centroids_saved: Mutex::new(None),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
@@ -2223,7 +2233,7 @@ impl Store {
     /// A memory's home cluster, merged index entry and current version, if it is live.
     pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
         self.inner.refresh()?;
-        let home = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.home);
+        let home = self.inner.locator.read().unwrap().memory(&id).map(|m| m.home);
         let Some(c) = home.and_then(|h| self.inner.cluster(h)) else { return Ok(None) };
         let g = c.read().unwrap();
         let Some(e) = g.entries.get(&id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) };

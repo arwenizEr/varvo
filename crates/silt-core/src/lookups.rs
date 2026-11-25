@@ -45,7 +45,7 @@ impl Store {
         if self.current(id)?.is_none() {
             return Ok(None); // deleted: hidden at once, before sleep removes it
         }
-        let archived = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.archived.clone()).unwrap_or_default();
+        let archived = self.inner.locator.read().unwrap().memory(&id).map(|m| m.archived).unwrap_or_default();
         // newest first, so the first match (or the first lowest level) is the newest
         let pick = match level {
             Some(l) => archived.iter().rev().find(|a| a.level == l),
@@ -117,7 +117,7 @@ impl Store {
 
     /// A memory's merged index entry in its home cluster.
     fn entry(&self, id: Id) -> Option<IndexEntry> {
-        let home = self.inner.locator.read().unwrap().memories.get(&id)?.home;
+        let home = self.inner.locator.read().unwrap().memory(&id)?.home;
         let c = self.inner.cluster(home)?;
         let g = c.read().unwrap();
         // focus ranking only: an entry that can't be read ranks weakest

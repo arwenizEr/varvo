@@ -56,7 +56,7 @@ impl Store {
         let Some((home, e, _)) = self.current(id)? else { return Err(Error::NotFound) };
         let t = tombstone(id, self.agent_time());
         let mut waits = vec![self.append(home, t.clone())];
-        let pointer = self.inner.locator.read().unwrap().memories.get(&id).map(|m| m.pointer).filter(|p| *p != 0 && *p != home);
+        let pointer = self.inner.locator.read().unwrap().memory(&id).map(|m| m.pointer).filter(|p| *p != 0 && *p != home);
         if let Some(p) = pointer.filter(|_| self.is_owner()) {
             waits.push(self.append(p, t));
         }
@@ -97,7 +97,7 @@ impl Inner {
             let mut groups: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
             for (id, home) in &derived {
                 groups.entry(*home).or_default().push(tombstone(*id, agent));
-                let pointer = self.locator.read().unwrap().memories.get(id).map_or(0, |m| m.pointer);
+                let pointer = self.locator.read().unwrap().memory(id).map_or(0, |m| m.pointer);
                 if pointer != 0 && pointer != *home && self.cluster(pointer).is_some() {
                     groups.entry(pointer).or_default().push(tombstone(*id, agent));
                 }
