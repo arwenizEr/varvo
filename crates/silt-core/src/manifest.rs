@@ -133,6 +133,9 @@ pub struct SleepParams {
     /// ...or until a due memory's strength is this far below the threshold it crossed.
     #[serde(default = "default_fade_slack")]
     pub fade_slack: f64,
+    /// The most fades or merges one transaction, and so one pause of the writers, holds.
+    #[serde(default = "default_max_per_pause")]
+    pub max_per_pause: u32,
 }
 
 fn default_fade_batch() -> u32 {
@@ -141,10 +144,13 @@ fn default_fade_batch() -> u32 {
 fn default_fade_slack() -> f64 {
     0.35
 }
+fn default_max_per_pause() -> u32 {
+    1000
+}
 
 impl Default for SleepParams {
     fn default() -> Self {
-        SleepParams { merge_similarity: 0.85, fade_batch: default_fade_batch(), fade_slack: default_fade_slack() }
+        SleepParams { merge_similarity: 0.85, fade_batch: default_fade_batch(), fade_slack: default_fade_slack(), max_per_pause: default_max_per_pause() }
     }
 }
 
