@@ -61,12 +61,11 @@ Not defended: a guest is a local program with access to the store folder, so it 
 *A copy of the store, or a file inside it, leaks, or a deleted memory survives somewhere.*
 
 Defended:
-- New store folders are created with mode 0700 (owner only).
+- Store folders are owner-only (mode 0700): set when created, and narrowed back on every open by the owner, so a copy or unpacked archive with wider modes is closed again.
 - `delete` hides a memory at once. The next sleep removes its text from the segments, the archive, the journal and the indexes, and deletes every memory made from it, such as a merge that included it. `files_holding` checks that the text is gone, compressed archive blocks included.
 
 Not defended:
 - **Stores are not encrypted** (planned for format v0.2). Anyone who can read the folder can read every memory.
-- The 0700 mode is set when a store is created but **not checked on open**.
 - Copies outside Silt's control keep what they hold: backups (Time Machine and similar), file-sync services, swap, and the operating system's page cache until it is evicted. A guest's inbox that was drained but is still held open may keep deleted text until that guest exits.
 - `damaged/` keeps copies of damaged stretches; they may hold memory text, including that of memories deleted later.
 
