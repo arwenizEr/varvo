@@ -6,7 +6,9 @@ Nov 23, 2026 · @Mert
 
 This spec defines how an agent's memory is stored on an ordinary filesystem and how it may change: the files, the bytes in them, and the rules for writing, recalling, fading and rewriting memories. Any implementation that follows it can read any other's store.
 
-**Covered:** working, long-term, episodic and procedural memory; document retrieval (RAG); tool-result and embedding caches; checkpoints; one store per agent (several agents on one machine each get their own store; shared stores are planned for a later version).
+**Covered:** working memory (focus, pinned memories, context assembly), long-term, episodic and procedural memory; document retrieval (RAG), for content the caller has split and embedded; tool-result caches; one store per agent, which several programs may use at once (shared stores across agents are planned for a later version).
+
+**Not yet covered:** an embedding cache (looking up an embedding already made for a text), splitting documents, reranking, reflections that cite their sources, and checkpoints of task state beyond pinned memories.
 
 **Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (planned for v0.2), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
 
@@ -59,7 +61,6 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 ```
 <store>/
   MANIFEST                  store identity and parameters
-  LOCK                      held by the store-level writer
   OWNER                     locked by the owner program
   inbox/
     <guest id>.silt          one guest's queued writes
@@ -67,12 +68,13 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   centroids.silt             all cluster centroids
   focus.silt                 working-memory list
   clock.silt                 the agent clock
-  locator.silt              where each memory, word, key and session lives
+  locator.silt              covered points, cache keys and sessions
+  words.silt                each word and the clusters holding it
+  places.silt               each memory's home, pointer and archived versions
   journal/
     000000000001.silt        write-ahead log files
   clusters/
     c00000412/
-      LOCK                  held by this cluster's writer
       s00000001.silt         sealed segment
       s00000002.silt         open segment (at most one per cluster)
       cache.silt             the cluster's caches in one file: its index, vectors and terms
@@ -589,7 +591,7 @@ A write is durable once its segment is fsynced. Implementations MAY group severa
 
 ### Recall
 
-1. Embed the cue.
+1. The caller embeds the cue with the `MANIFEST` model.
 2. Pick the `probe` clusters with the nearest centroids. A cue term held by at most `recall.exact_term_clusters` clusters is rare (a name, a number, a code): add the clusters the locator lists for it.
 3. Read those clusters in parallel. Skip deleted, expired and replaced versions. For meaning search a cluster is read through its vectors file (see "Vectors"): one read, plus the records written since the file was saved. Only the records whose text is needed (BM25 matches and the hits returned) are then read, one each. If the vectors file can't be used, or a cue term would need more than 64 texts from one cluster, that cluster's segments are read whole, one sequential read each.
 4. For each pointer record that matches, read the memory once from its home cluster.
@@ -671,7 +673,7 @@ Vectors from two models cannot be compared, so the store is never half old and h
 
 1. Record the new model in `MANIFEST` as `embedding.next`. Recall and writes keep using the old model and the old clusters, which stay the only home of every memory.
 2. In the background, re-embed every current version and write a copy into new clusters under `clusters.next/`, with their own centroids. Note how far the job has read in each old cluster.
-3. Take every cluster lock and copy whatever was written or changed since step 2 passed it. Then one journal transaction renames `clusters.next/` to `clusters/`, replaces the centroids, the locator and `MANIFEST`, and retires the old folders. The next sleep rebuilds the pointers.
+3. Pause every writer and copy whatever was written or changed since step 2 passed it. Then one journal transaction renames `clusters.next/` to `clusters/`, replaces the centroids, the locator and `MANIFEST`, and retires the old folders. The next sleep rebuilds the pointers.
 4. Archived versions have no embeddings to re-embed: they are only ever fetched by id.
 5. To abandon the change before step 3, delete `clusters.next/` and remove `embedding.next`. Nothing else was touched.
 
@@ -753,15 +755,14 @@ One-time scans read without caching: sleep's maintenance (compaction, vectors fi
 
 | Lock | Held by | Protects |
 | --- | --- | --- |
-| `<store>/LOCK` | Whoever appends to the journal or replaces `MANIFEST` or `centroids.silt` | Store-wide files |
-| `clusters/cNNNNNNNN/LOCK` | That cluster's writer | The open segment and the index |
+| `<store>/OWNER` | The owner program, for as long as it runs | Every file only the owner writes: segments, journal, archive, the caches, `MANIFEST` |
+| `inbox/<guest id>.silt` | That guest, for as long as it runs | Its inbox, which the owner drains but never cuts while the lock is held |
 
-- Locks are advisory OS file locks (`flock` on Unix, `LockFileEx` on Windows).
-- To avoid deadlock, take the store lock before any cluster lock, and cluster locks in increasing cluster number.
-- Hold the store lock only while appending journal entries or replacing a store-wide file, never during model calls.
-- With one thread per group of clusters (the thread-per-shard design), each thread simply owns its clusters' locks.
+- Locks are advisory OS file locks (`flock` on Unix, `LockFileEx` on Windows), released by the operating system when their program exits or dies.
+- Inside the owner, each cluster is written by one thread, the one that owns its group of clusters (thread-per-shard). Whatever changes several clusters or a store-wide file (the journal, sleep's steps, `MANIFEST`) first pauses every such thread, one pause at a time; a pause makes every queued append durable before it starts.
+- Never hold a pause during a model call: helpers run before it.
 
-The store lock also covers `locator.silt`, `clock.silt` and `focus.silt`. The clock and focus files are written at most once per group commit and on clean close.
+The clock and focus files are written at most once per group commit and on clean close.
 
 ### Readers
 
@@ -979,3 +980,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 124 | Only trust 3 could pin, so an agent (trust 2 at most) could keep no exact state of its own: task progress faded like any memory. In the audit, "next is step 4" was among the facts lost | Pinned needs trust 2 or more; rule 1 keeps the user's pins out of the agent's reach |
 | 125 | Write step 1 said long content is split, but a store can't embed the parts. The code accepted a 1.5 MB write and failed only at its wait, so a caller that didn't wait never learned it was dropped | Refused at the write call, before anything is queued; a batch is checked whole first. The caller splits |
 | 126 | Assembling the context of a turn (pinned facts always in, then what recall finds, within a budget) was left to every caller, and the scope claimed working memory and context management without an operation for them | Assemble context: a stable part of pinned memories that keeps the same bytes while they don't change, then recall's results packed into the budget |
+| 127 | The spec had drifted from the code: a store `LOCK` and per-cluster `LOCK` files that no implementation creates (the owner lock and thread-per-shard pauses do that work), a store layout without `words.silt` and `places.silt`, "embed the cue" though the store never embeds, and a scope claiming embedding caches and checkpoints no operation defines | Locks describe `OWNER`, inbox locks and pauses; the layout lists every file; the caller embeds; the scope says what is not covered yet |
