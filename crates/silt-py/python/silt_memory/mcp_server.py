@@ -133,8 +133,13 @@ class Memory:
             self.store.close()
 
 
-def server(memory: Memory):
-    """The MCP server over `memory`, its four tools registered."""
+# the tools that change the store; `--read-only` leaves them out
+WRITES = ("remember", "remember_document", "update", "forget", "state_put", "sleep")
+
+
+def server(memory: Memory, read_only: bool = False):
+    """The MCP server over `memory`, its tools registered; read-only leaves out every one that
+    writes, so an agent (or text injected into it) can consult the memory but never change it."""
     from mcp.server.fastmcp import FastMCP
 
     mcp = FastMCP("silt", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
@@ -215,6 +220,10 @@ def server(memory: Memory):
         so nothing fades. Returns what it did."""
         return memory.sleep()
 
+    if read_only:
+        for name in WRITES:
+            if name in {t.name for t in mcp._tool_manager.list_tools()}:
+                mcp.remove_tool(name)
     return mcp
 
 
@@ -243,11 +252,12 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="silt-mcp", description="Silt as an MCP memory server (stdio).")
     p.add_argument("--store", default=os.environ.get("SILT_STORE", os.path.expanduser("~/.silt/memory")), help="the store's folder; created if missing (default: $SILT_STORE or ~/.silt/memory)")
     p.add_argument("--model", default=os.environ.get("SILT_MODEL", MODEL), help=f"fastembed model (default: {MODEL})")
+    p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, state_get, status")
     p.add_argument("--rerank", default=os.environ.get("SILT_RERANK"), help="a fastembed cross-encoder that reorders recall's top results, e.g. Xenova/ms-marco-MiniLM-L-6-v2 (default: none)")
     a = p.parse_args()
     memory = Memory(a.store, *fastembed_model(a.model), model=a.model, rerank=fastembed_reranker(a.rerank) if a.rerank else None)
     try:
-        server(memory).run()
+        server(memory, read_only=a.read_only).run()
     finally:
         memory.close()
 
