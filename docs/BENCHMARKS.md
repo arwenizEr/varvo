@@ -622,6 +622,20 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## A store that grows over time (2026-11-25)
+
+Real stores grow a little at a time. `bench/run.py grow [batch]` builds the same 221k bge-small sentences two ways: all at once, which places them by k-means, and in batches with a sleep after each, where clusters split as they fill. Recall@10 against exact search, meaning only, the same 500 queries (`bench/results/grow_2026-11-25*.json`).
+
+| Built | 12 clusters read | 24 | 32 |
+| --- | --- | --- | --- |
+| All at once (k-means) | 90.1–90.3% | 95.2–95.4% | 96.8–96.9% |
+| Batches of 50,000, before | 86.0% | 93.2% | 95.4% |
+| Batches of 10,000, before | 83.6% | 91.7% | 94.0% |
+| Batches of 10,000, one full pointer check afterwards | 87.8% | 94.4% | 96.2% |
+| **Batches of 10,000, now** | **86.2%** | **93.9%** | **95.6%** |
+
+The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked only memories written or moved since the last sleep, so a memory kept the pointer chosen when the store had far fewer clusters. Worse, a split drops the pointers into the old cluster, so untouched memories elsewhere that spilled into it were left with none: one full check added 89,651 pointers and retired 38,325, but took 27.5 s. Now (SPEC #120) a sleep also checks every memory of the 9 clusters nearest each cluster a split or merge created or removed. That closes about two thirds of the gap at 24 clusters, for 12% more time spent growing (308 s against 274 s). On 2026-11-23, before spill pointers, a store grown in batches of 2,000 matched k-means (91.8% against 91.1% at 24): spill pointers lifted the store built at once more than the grown one.
+
 ## To measure next (on the Mac)
 
 1. ~~**F_FULLFSYNC cost**~~: done, see "macOS fsync cost".
@@ -629,7 +643,7 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 3. ~~**A modern embedding model**~~: done with bge-small, see "A modern embedding model, compiled recall". Pointers still undecided.
 4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". LongMemEval-M retrieval: 71.2% vs 67.7% in the top 5, see "LongMemEval-M retrieval".
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
-6. **Split on arrival** vs k-means up front.
+6. ~~**Split on arrival** vs k-means up front~~: 93.9% vs 95.2% at 24 clusters, see "A store that grows over time".
 7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
 8. ~~**Guests:**~~ the owner's recall with 4 guests writing: +5.5% on Linux, within noise on macOS (`bench/run.py guests`).
 9. **Crash tests on APFS**, including during journal transactions and sleep.
