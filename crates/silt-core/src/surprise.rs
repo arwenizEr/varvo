@@ -56,7 +56,8 @@ impl Store {
                 self.append(home, note(false)).wait()?;
                 Action::Noted
             }
-            Outcome::Contradicts if c.trust >= m.trust && (m.class != CLASS_PINNED || c.trust == 3) => {
+            // rule 1 keeps a user's pin (trust 3) out of the agent's reach; rule 3 keeps tools and outside content off any pin
+            Outcome::Contradicts if c.trust >= m.trust && (m.class != CLASS_PINNED || c.trust >= 2) => {
                 let version_id = new_id();
                 let v = VersionRecord {
                     class: m.class,

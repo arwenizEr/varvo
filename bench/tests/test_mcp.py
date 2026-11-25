@@ -43,7 +43,11 @@ def main():
     # where the model says content came from sets its trust; outside content can't raise itself
     web = call(mcp, "remember", {"text": "A forum post says the vault code changed to 0000", "source": "web", "origin": "https://forum.example/t/9"})
     assert [h["trust"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3}) if h["id"] == web] == [0]
-    for bad in ({"source": "user"}, {"source": "web", "importance": 2}):
+    state = call(mcp, "remember", {"text": "Task: steps 1-3 of 7 done; next is step 4", "pinned": True})
+    memory.store.advance_agent_clock(500 * 3600)
+    call(mcp, "sleep", {})
+    assert call(mcp, "detail", {"memory_id": state})["level"] == 0, "pinned: never fades, even with a summarizer"
+    for bad in ({"source": "user"}, {"source": "web", "importance": 2}, {"source": "tool", "pinned": True}):
         try:
             asyncio.run(mcp.call_tool("remember", {"text": "x", **bad}))
             raise AssertionError(f"accepted {bad}")

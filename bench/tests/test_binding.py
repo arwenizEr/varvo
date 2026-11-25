@@ -35,11 +35,12 @@ def main():
     assert [r[0] for r in s.replay(7)] == turns and s.replay(7)[2][1] == "agent books SK 4123"
     assert s.cache_get("weather", '{"city":"Paris"}')[1] == "weather Paris: sunny, 21 C"
     assert s.cache_get("weather", '{"city":"Rome"}') is None
+    s.write("task state: step 4 of 7", [0.0, 1.0, 0.0, 0.0], trust=2, source_kind=1, provenance='{"origin":"agent"}', memory_class="pinned")  # the agent's own state
     try:
-        s.write("task state", [0.0, 1.0, 0.0, 0.0], trust=2, source_kind=1, memory_class="pinned")
-        raise AssertionError("an agent pinned its own memory")
+        s.write("tool result", [0.0, 1.0, 0.0, 0.0], trust=1, source_kind=2, provenance='{"tool":"x"}', memory_class="pinned")
+        raise AssertionError("a tool pinned its output")
     except RuntimeError as e:
-        assert "trust 3" in str(e)
+        assert "trust 2 or higher" in str(e)
     hit = s.recall("flight", [0.0, 0.0, 1.0, 0.0], k=1)[0][0]
     assert hit in s.focus(), "recall adds to focus"
     s.focus_pin(rule)
