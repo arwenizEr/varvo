@@ -301,6 +301,7 @@ assert_eq!(report.faded, 0);
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.root() -> &Path` | The store's folder |
+| `store.memories() -> Result<Vec<(Id, u32, IndexEntry)>>` | Every live memory as (id, home cluster, index entry), sorted by id: for listing and export. Reads each cluster's index once; nothing counts as a use |
 | `store.cluster_count() -> usize` | How many clusters the store has; cheap |
 | `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index` (with every term list, read from the terms files), `centroid`, `live` (live memories), `segments`. For tests and benchmarks: it reads every cluster's files, and panics if a record can't be read |
 | `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |

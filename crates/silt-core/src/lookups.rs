@@ -128,6 +128,19 @@ impl Store {
         Ok(Context { stable_hash: crc32c::crc32c(stable.as_bytes()), stable, pinned: kept, fresh })
     }
 
+    /// Every live memory as `(id, home cluster, index entry)`, sorted by id: for listing and
+    /// export. Reads each cluster's index once; no record is read and nothing counts as a use.
+    pub fn memories(&self) -> Result<Vec<(Id, u32, IndexEntry)>> {
+        self.inner.refresh()?;
+        let mut out = Vec::new();
+        for c in self.inner.clusters.read().unwrap().values() {
+            let g = c.read().unwrap();
+            out.extend(g.entries.all()?.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, e)| (*id, g.no, *e)));
+        }
+        out.sort_unstable_by_key(|m| m.0);
+        Ok(out)
+    }
+
     /// Keeps a memory in focus until agent time `until` (adding it if needed).
     pub fn focus_pin(&self, id: Id, until: i64) {
         let now = self.agent_time();

@@ -1,0 +1,38 @@
+//! The `silt` command against a real store.
+use silt_core::{format::new_id, Manifest, NewMemory, Store};
+use std::path::PathBuf;
+use std::process::Command;
+
+fn silt(args: &[&str]) -> (bool, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_silt")).args(args).output().unwrap();
+    (o.status.success(), String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+#[test]
+fn export_ls_and_verify_read_a_store_and_find_damage() {
+    let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let mem = |t: &str, e: [f32; 4]| NewMemory { text: t.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() };
+    s.write_many(&[mem("the vault code is zx4471", [1.0, 0.0, 0.0, 0.0]), mem("a memory with an escape \u{1b}[31m inside", [0.0, 1.0, 0.0, 0.0])]).unwrap();
+    s.close().unwrap();
+    let r = root.to_str().unwrap();
+
+    let (ok, out) = silt(&["export", r]);
+    assert!(ok && out.lines().count() == 2, "{out}");
+    let lines: Vec<serde_json::Value> = out.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(lines.iter().any(|l| l["text"] == "the vault code is zx4471" && l["trust"] == 3 && l["source"] == "user"));
+    let (_, listed) = silt(&["ls", r]);
+    assert!(!listed.contains('\u{1b}'), "no terminal escape reaches the screen");
+    let (_, found) = silt(&["search", r, "zx4471"]);
+    assert!(found.contains("the vault code is zx4471"));
+
+    assert!(silt(&["verify", r]).0, "a sound store verifies");
+    let seg = std::fs::read_dir(root.join("clusters")).unwrap().next().unwrap().unwrap().path().join("s00000001.silt");
+    let mut b = std::fs::read(&seg).unwrap();
+    b[100] ^= 0xff; // inside the first record: the second one is still good, so this is damage, not a torn tail
+    std::fs::write(&seg, b).unwrap();
+    let (ok, out) = silt(&["verify", r]);
+    assert!(!ok && out.contains("DAMAGED"), "{out}");
+    std::fs::remove_dir_all(&root).unwrap();
+}
