@@ -25,6 +25,8 @@ All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [
 
 A small model answers here, so compare the columns with each other, not with published scores.
 
+**Finding the answer sessions** (no LLM): on LongMemEval-M, all 500 questions over 1.23 million rounds, Silt's top 5 holds **71.2%** of the answer sessions against 67.7% for exact vector search; its top 10, **80.9%** against 76.9%.
+
 **Speed and resources**
 
 | Measure | Result |
@@ -32,6 +34,7 @@ A small model answers here, so compare the columns with each other, not with pub
 | Recall, 24 clusters of 20,000 memories, warm page cache | 4.1 ms |
 | Recall, page cache emptied first (Linux VM, real-length texts) | 12.5 ms |
 | Recall@10 against exact search, 221k real sentences, 432 clusters | 93.0% reading 16 (default), 95.5% reading 24 |
+| Same at 1M memories (real sentences grown by blending), 1,753 clusters | 87.9% reading 24 in 7.0 ms, 92.9% reading 48 in 12.4 ms |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second (74 ms to acknowledge) |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Silt's own RAM, 100,000 memories at rest | 16 MB (7 MB of it heap): index entries and word lists stay on disk |
@@ -59,7 +62,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
 
-**Not built yet:** prefetch hints, encryption at rest, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: LongMemEval-M, MemoryAgentBench, MemCut, MemPoison.
+**Not built yet:** prefetch hints, encryption at rest, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: MemoryAgentBench, MemCut, MemPoison.
 
 ## Quick start (Rust)
 
