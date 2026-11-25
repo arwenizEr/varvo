@@ -2,6 +2,7 @@
     python3 bench/run.py fsync [seconds per mode]
     python3 bench/run.py writes [seconds per mode]
     python3 bench/run.py year [days]
+    python3 bench/run.py ram [memories]   # heap held after opening a store, and its peak while opening
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
@@ -40,10 +41,10 @@ def machine():
     return {"chip": platform.processor(), "os": platform.platform()}
 
 
-def example(name, seconds):
+def example(name, *args):
     subprocess.run(["cargo", "build", "--release", "--example", name], cwd=ROOT, check=True)
     with tempfile.TemporaryDirectory(dir=ROOT / "bench") as d:
-        out = sh(str(ROOT / "target/release/examples" / name), d, seconds)
+        out = sh(str(ROOT / "target/release/examples" / name), d, *args)
     return json.loads(out)
 
 
@@ -63,9 +64,13 @@ def guests(memories="20000"):
     return example("guests_bench", memories)
 
 
+def ram(memories="500000"):
+    return {"sessions": example("open_ram", memories), "no sessions": example("open_ram", memories, "nosession")}
+
+
 def benchmarks(name):
-    if name in ("fsync", "writes", "year", "guests"):
-        return {"fsync": fsync, "writes": writes, "year": year, "guests": guests}
+    if name in ("fsync", "writes", "year", "guests", "ram"):
+        return {"fsync": fsync, "writes": writes, "year": year, "guests": guests, "ram": ram}
     import answer
     import demo
     import domains
@@ -77,7 +82,7 @@ def benchmarks(name):
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
-FREE = ["fsync", "writes", "year", "guests", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
+FREE = ["fsync", "writes", "year", "guests", "ram", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
 PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
 
 

@@ -1,0 +1,29 @@
+{
+  "benchmark": "ram",
+  "date": "2026-11-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "sessions": {
+      "memories": 500000,
+      "open_heap_mb": 13.5,
+      "open_peak_mb": 30.5,
+      "locator_bytes": 8136140,
+      "replay_found": 50,
+      "replay_us": 4143
+    },
+    "no sessions": {
+      "memories": 500000,
+      "open_heap_mb": 1.0,
+      "open_peak_mb": 18.0,
+      "locator_bytes": 16140,
+      "replay_found": 0,
+      "replay_us": 0
+    }
+  }
+}

@@ -97,20 +97,20 @@ pub(crate) fn block_records(raw: &[u8], max_record: usize, spec: EmbedSpec) -> R
 pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, max_record: usize, spec: EmbedSpec) -> Result<(LocatorFile, bool)> {
     let mut saved = fs::read(root.join("locator.silt")).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
     // its words are in words.silt, written first; without that file they must come from the records,
-    // unless the locator still holds them itself (a store from before words.silt)
-    // checked whole here; a word that fails to read later is only skipped (see `file_word`)
-    let words_ok = crate::os_io::read_once(&root.join("words.silt")).ok().and_then(|b| WordsFile::decode(&b, store_id).ok());
-    // the same for its memories and places.silt (SPEC "Places")
+    // unless the locator still holds them itself (a store from before words.silt). Both files are
+    // checked whole, streamed: RAM holds neither (SPEC #136).
+    let words_ok = words_check(&root.join("words.silt"), store_id).is_ok();
     let places = root.join("places.silt");
-    let places_ok = crate::os_io::read_once(&places).ok().and_then(|b| PlacesFile::decode(&b, store_id).ok());
-    let places_last = places_ok.as_ref().and_then(|p| p.memories.last_key_value().map(|(id, _)| *id)).unwrap_or_default();
-    let places_ok = places_ok.is_some();
+    let (places_ok, places_last) = match places_head(&places, store_id) {
+        Ok(last) => (true, last),
+        Err(_) => (false, Id::default()),
+    };
     if let Some(s) = saved.as_mut() {
-        s.words_all = words_ok.is_none() && !s.terms.is_empty();
+        s.words_all = !words_ok && !s.terms.is_empty();
         s.places = (places_ok && s.memories.is_empty()).then(|| (places.clone(), store_id));
         s.places_last = places_last;
     }
-    if saved.as_ref().is_some_and(|s| (words_ok.is_none() && !s.words_all) || (!places_ok && s.memories.is_empty())) {
+    if saved.as_ref().is_some_and(|s| (!words_ok && !s.words_all) || (!places_ok && s.memories.is_empty())) {
         saved = None;
     }
     let mut changed = saved.is_none();
@@ -122,6 +122,109 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     changed |= catch_up_archive(&mut l, root, max_record, spec)?;
     settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.entries.all()?))))?;
     Ok((l, changed))
+}
+
+/// `words.silt` checked as `WordsFile::decode` checks it (every list's CRC, words sorted, each
+/// in its slot, every slot accounted for), reading the lists in order through a buffer: RAM holds
+/// the slot table and one list, not the words (SPEC "Words").
+fn words_check(path: &Path, store_id: Id) -> Result<()> {
+    use std::io::{BufReader, Read};
+    let bad = |why| -> Error { FormatError::Invalid(why).into() };
+    let f = fs::File::open(path)?;
+    let len = f.metadata()?.len() as usize;
+    let mut r = BufReader::with_capacity(1 << 20, f);
+    let mut h = [0u8; WORDS_HEADER_LEN];
+    r.read_exact(&mut h)?;
+    let (blocks, count) = decode_words_header(&h, store_id)?;
+    if (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN) > len {
+        return Err(FormatError::Truncated.into());
+    }
+    let mut slots = Vec::new();
+    let mut block = vec![0u8; TERMS_BLOCK_LEN];
+    for _ in 0..blocks {
+        r.read_exact(&mut block)?;
+        slots.extend(decode_terms_block(&block)?);
+    }
+    let (mut o, mut used, mut prev, mut list) = (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize, None::<String>, Vec::new());
+    while o < len {
+        let mut n4 = [0u8; 4];
+        r.read_exact(&mut n4)?;
+        let n = u32::from_le_bytes(n4) as usize;
+        if o + 8 + n > len {
+            return Err(FormatError::Truncated.into());
+        }
+        list.clear();
+        list.extend_from_slice(&n4);
+        list.resize(8 + n, 0);
+        r.read_exact(&mut list[4..])?;
+        let k = u32_at(&list, 4 + n) as usize;
+        let total = 12 + n + 4 * k;
+        if o + total > len {
+            return Err(FormatError::Truncated.into());
+        }
+        list.resize(total, 0);
+        r.read_exact(&mut list[8 + n..])?;
+        let (word, _) = decode_words_list(&list)?;
+        if prev.as_deref().is_some_and(|p| p >= word) {
+            return Err(bad("words not sorted"));
+        }
+        let hash = term_hash(word.as_bytes());
+        let (mut i, mut probed) = ((hash % slots.len().max(1) as u64) as usize, 0);
+        while slots.get(i) != Some(&(hash, o as u32, total as u32)) {
+            probed += 1;
+            if slots.get(i).is_none_or(|s| s.1 == 0) || probed >= slots.len() {
+                return Err(bad("word list not in its slot"));
+            }
+            i = (i + 1) % slots.len();
+        }
+        prev = Some(word.to_owned());
+        used += 1;
+        o += total;
+    }
+    let full = slots.iter().filter(|s| s.1 != 0).count();
+    if full != used || full != count as usize || slots.iter().any(|s| s.1 == 0 && *s != (0, 0, 0)) {
+        return Err(bad("words slots"));
+    }
+    Ok(())
+}
+
+/// `places.silt` checked as `PlacesFile::decode` checks it (every row and archived version, rows
+/// ascending, ranges covering every archived entry), through a fixed buffer instead of decoded:
+/// the last memory id it holds (SPEC "Places").
+fn places_head(path: &Path, store_id: Id) -> Result<Id> {
+    let f = fs::File::open(path)?;
+    let mut h = [0u8; PLACES_HEADER_LEN];
+    std::os::unix::fs::FileExt::read_exact_at(&f, &mut h, 0)?;
+    let (rows, archived) = decode_places_header(&h, store_id)?;
+    let (rows, archived) = (rows as usize, archived as usize);
+    if f.metadata()?.len() != (PLACES_HEADER_LEN + (rows + archived) * PLACES_ROW_LEN) as u64 {
+        return Err(FormatError::Truncated.into());
+    }
+    let bad = || -> Error { FormatError::Invalid("places row order").into() };
+    let (mut next, mut last) = (0usize, None::<Id>);
+    let mut buf = vec![0u8; (1 << 20) / PLACES_ROW_LEN * PLACES_ROW_LEN];
+    let mut i = 0;
+    while i < rows + archived {
+        let n = (buf.len() / PLACES_ROW_LEN).min(rows + archived - i);
+        let b = &mut buf[..n * PLACES_ROW_LEN];
+        std::os::unix::fs::FileExt::read_exact_at(&f, b, (PLACES_HEADER_LEN + i * PLACES_ROW_LEN) as u64)?;
+        for (k, r) in b.chunks(PLACES_ROW_LEN).enumerate() {
+            if i + k < rows {
+                let (id, _, _, first, count) = decode_places_row(r)?;
+                if last.is_some_and(|l| l >= id) || first as usize != next {
+                    return Err(bad());
+                }
+                (next, last) = (next + count as usize, Some(id));
+            } else {
+                decode_places_archived(r)?;
+            }
+        }
+        i += n;
+    }
+    if next != archived {
+        return Err(bad());
+    }
+    Ok(last.unwrap_or_default())
 }
 
 /// Home and pointer of every memory held in RAM, from the clusters' indexes (SPEC "Locator"):
@@ -283,4 +386,61 @@ pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, max_record: usi
         }
     }
     Ok(changed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The streamed checks accept exactly what the full decoders accept, on real files and on
+    /// thousands of damaged copies.
+    #[test]
+    fn streamed_checks_agree_with_the_decoders() {
+        let root = std::env::temp_dir().join(format!("silt-streamed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let mut m = crate::Manifest::new("t", 8, new_id(), 0);
+        m.clusters.target_records = 40;
+        let s = crate::Store::create(&root, &m).unwrap();
+        let store_id = s.manifest().store_id();
+        let ms: Vec<crate::NewMemory> = (0..600)
+            .map(|i| crate::NewMemory { text: format!("note {i} about topic{} word{}", i % 13, i % 97), embedding: (0..8).map(|j| ((i * 7 + j * 3) as f32 * 0.37).sin()).collect(), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() })
+            .collect();
+        let ids = s.write_many(&ms).unwrap();
+        s.delete(ids[5]).unwrap();
+        s.sleep(&crate::Keep).unwrap();
+        s.close().unwrap();
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let tmp = root.join("mutated");
+        for (name, full) in [("words.silt", true), ("places.silt", false)] {
+            let good = fs::read(root.join(name)).unwrap();
+            let decodes = |b: &[u8]| if full { WordsFile::decode(b, store_id).is_ok() } else { PlacesFile::decode(b, store_id).is_ok() };
+            let streams = |p: &Path| if full { words_check(p, store_id).is_ok() } else { places_head(p, store_id).is_ok() };
+            fs::write(&tmp, &good).unwrap();
+            assert!(decodes(&good) && streams(&tmp), "{name} as written");
+            let mut refused = 0;
+            for round in 0..3000 {
+                let mut d = good.clone();
+                match next() % 3 {
+                    0 => {
+                        let i = (next() % d.len() as u64) as usize;
+                        d[i] ^= 1 << (next() % 8);
+                    }
+                    1 => d.truncate((next() % d.len() as u64) as usize),
+                    _ => d.extend((0..1 + next() % 40).map(|_| next() as u8)),
+                }
+                fs::write(&tmp, &d).unwrap();
+                let want = decodes(&d);
+                assert_eq!(streams(&tmp), want, "{name}, round {round}");
+                refused += !want as usize;
+            }
+            assert!(refused > 2500, "{name}: the mutations were mostly refused ({refused})");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 }
