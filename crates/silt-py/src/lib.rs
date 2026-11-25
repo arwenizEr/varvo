@@ -208,6 +208,12 @@ impl PyStore {
         }
     }
 
+    /// The store's embedding model id and dimensions, as its MANIFEST records them.
+    fn model(&mut self) -> PyResult<(String, u16)> {
+        let e = &self.store()?.manifest().embedding;
+        Ok((e.model_id.clone(), e.dims))
+    }
+
     fn cluster_count(&mut self) -> PyResult<usize> {
         Ok(self.store()?.cluster_count())
     }
@@ -222,7 +228,7 @@ fn files_holding(root: PathBuf, needle: &str) -> PyResult<Vec<String>> {
 }
 
 #[pymodule]
-fn silt_memory(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStore>()?;
     m.add_function(wrap_pyfunction!(files_holding, m)?)
 }

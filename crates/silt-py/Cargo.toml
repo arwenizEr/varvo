@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [lib]
-name = "silt_memory"
+name = "_native"
 crate-type = ["cdylib"]
 test = false
 doctest = false

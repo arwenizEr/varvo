@@ -59,6 +59,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Write and recall:** placement by meaning, recall that fuses meaning and exact words (BM25), parallel per-cluster reads, a group-committed write path.
 - **Lookups:** by id, an older version from the archive, a cached tool result by its exact call, a session replayed in order, and a working-memory list (focus).
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
+- **MCP server:** `silt-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed.
 - **Several programs on one store:** one owner writes, guests queue their writes, and a guest takes over if the owner dies.
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
@@ -100,6 +101,17 @@ fn main() -> Result<(), silt_core::Error> {
     Ok(())
 }
 ```
+
+## Use it from any agent (MCP)
+
+`silt-mcp` gives Claude Code, Claude Desktop or any MCP client four memory tools: `remember`, `recall`, `forget` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install "./crates/silt-py[mcp]"
+claude mcp add silt -- "$PWD/.venv/bin/silt-mcp" --store ~/.silt/memory
+```
+
+Setup for Claude Desktop, the options and the tools: [`docs/guide/mcp.md`](docs/guide/mcp.md).
 
 ## Quick start (Python)
 

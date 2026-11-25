@@ -1,6 +1,6 @@
 # Command line
 
-Silt is a library; it has no command-line tool of its own yet. These are the commands for building, testing and benchmarking it. Run them from the repository folder.
+Silt is a library. Its one command so far is `silt-mcp`, the MCP server (see [MCP server](mcp.md)). The rest of this page is the commands for building, testing and benchmarking it. Run them from the repository folder.
 
 ## Build
 
@@ -17,6 +17,15 @@ cargo test
 ```
 
 Runs the format, store, recall, writer, journal, sleep and maintenance tests (about a minute).
+
+## Python tests
+
+```bash
+bench/.venv/bin/python bench/tests/test_binding.py   # the binding's lookups, rewrite and fading
+bench/.venv/bin/python bench/tests/test_mcp.py       # the MCP server's tools, through the MCP layer
+```
+
+Each prints `ok`. The MCP test needs the `mcp` extra installed and uses a stand-in embedder, so it downloads no model.
 
 ## Crash tests
 
