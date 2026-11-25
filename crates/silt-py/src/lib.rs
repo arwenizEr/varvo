@@ -226,6 +226,21 @@ impl PyStore {
             .collect()
     }
 
+    /// A named state's `(value, version)`, or `None` (SPEC "State").
+    fn get_state(&mut self, name: &str) -> PyResult<Option<(String, String)>> {
+        Ok(self.store()?.get_state(name).map_err(err)?.map(|(t, v)| (t, hex(&v))))
+    }
+
+    /// Sets a named state to `value` if its version is still `expected` (None for a new one), and
+    /// returns the new version. Raises "Stale" if another write got there first: read and retry.
+    #[pyo3(signature = (name, value, embedding, expected=None, trust=2, source_kind=1, provenance="{\"origin\":\"python\"}"))]
+    #[allow(clippy::too_many_arguments)]
+    fn put_state(&mut self, name: &str, value: String, embedding: Vec<f32>, expected: Option<&str>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
+        let expected = expected.map(|e| parse_hex(e).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex version"))).transpose()?;
+        let m = memory(value, embedding, trust, source_kind, provenance);
+        Ok(hex(&self.store()?.put_state(name, &m, expected).map_err(err)?))
+    }
+
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it nothing
     /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
     #[pyo3(signature = (gist=None))]

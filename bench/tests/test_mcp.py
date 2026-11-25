@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "status", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -91,6 +91,15 @@ def main():
     hit = [h for h in call(mcp, "recall", {"query": "quarterly review room", "k": 3}) if h["id"] == rid][0]
     assert hit["level"] > 0 and hit["text"] != long, hit
     assert call(mcp, "detail", {"memory_id": rid}) == {"id": rid, "text": long, "level": 0, "trust": 2}
+    # named state: compare-and-swap on its version
+    first = call(mcp, "state_put", {"name": "migration", "value": "step 3 of 7"})
+    assert first["saved"]
+    got = call(mcp, "state_get", {"name": "migration"})
+    assert got["value"] == "step 3 of 7" and got["version"] == first["version"]
+    assert call(mcp, "state_put", {"name": "migration", "value": "step 4 of 7", "expected_version": got["version"]})["saved"]
+    stale = call(mcp, "state_put", {"name": "migration", "value": "step 9", "expected_version": got["version"]})
+    assert not stale["saved"] and stale["current"]["value"] == "step 4 of 7", stale
+
     memory.close()
 
     # a store made with one model is refused under another

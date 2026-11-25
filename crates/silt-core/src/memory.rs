@@ -809,8 +809,8 @@ impl crate::store::Inner {
         if 160 + body + 2 * m.embedding.len() + 8 > self.ctx.max_record {
             return Err(Error::TooLarge);
         }
-        if m.cache_key.is_some() && m.class != CLASS_CACHE {
-            return Err(Error::BadInput("only cache memories have a cache key"));
+        if m.cache_key.is_some() && m.class != CLASS_CACHE && m.class != CLASS_PINNED {
+            return Err(Error::BadInput("only cache memories and named state have a cache key"));
         }
         if m.trust > TRUST_CAP[m.source_kind as usize] {
             return Err(Error::Trust("trust above what this source may claim"));
