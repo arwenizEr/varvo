@@ -433,6 +433,113 @@ impl CacheHeader {
     }
 }
 
+pub const PLACES_HEADER_LEN: usize = 56;
+/// A row and an archived version in `places.silt` are both this long, checksum included.
+pub const PLACES_ROW_LEN: usize = 36;
+
+/// `places.silt` (file_type 14, SPEC "Places"): each memory's home, pointer and archived versions,
+/// in sorted fixed-size rows a reader finds by binary search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PlacesFile {
+    pub memories: super::IdTable<LocatorMemory>,
+}
+
+fn crc_row(mut b: Vec<u8>) -> Vec<u8> {
+    let c = crc(&[&b]);
+    b.extend_from_slice(&c.to_le_bytes());
+    b
+}
+
+fn checked_row(b: &[u8]) -> Result<&[u8]> {
+    let b = b.get(..PLACES_ROW_LEN).ok_or(FormatError::Truncated)?;
+    if crc(&[&b[..32]]) != u32_at(b, 32) {
+        return Err(FormatError::BadChecksum);
+    }
+    Ok(&b[..32])
+}
+
+impl PlacesFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let archived: usize = self.memories.values().map(|m| m.archived.len()).sum();
+        let mut b = vec![0u8; PLACES_HEADER_LEN];
+        put(&mut b, 0, &CommonHeader::new(file_type::PLACES, store_id).encode());
+        put(&mut b, 40, &(self.memories.len() as u32).to_le_bytes());
+        put(&mut b, 44, &(archived as u32).to_le_bytes());
+        let c = crc(&[&b[..48]]);
+        put(&mut b, 48, &c.to_le_bytes());
+        let mut first = 0u32;
+        for (id, m) in &self.memories {
+            let mut r = id.to_vec();
+            [m.home, m.pointer, first, m.archived.len() as u32].iter().for_each(|v| r.extend_from_slice(&v.to_le_bytes()));
+            b.extend(crc_row(r));
+            first += m.archived.len() as u32;
+        }
+        for a in self.memories.values().flat_map(|m| &m.archived) {
+            let mut r = a.version_id.to_vec();
+            r.extend_from_slice(&[a.level, 0, 0, 0]);
+            r.extend_from_slice(&a.archive_no.to_le_bytes());
+            r.extend_from_slice(&a.offset.to_le_bytes());
+            b.extend(crc_row(r));
+        }
+        b
+    }
+
+    /// The whole file, every rule checked.
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let (rows, archived) = decode_places_header(b, store_id)?;
+        let (rows, archived) = (rows as usize, archived as usize);
+        if b.len() != PLACES_HEADER_LEN + (rows + archived) * PLACES_ROW_LEN {
+            return invalid("places length");
+        }
+        let at = |i: usize| &b[PLACES_HEADER_LEN + i * PLACES_ROW_LEN..];
+        let (mut out, mut next, mut last) = (PlacesFile::default(), 0usize, None::<Id>);
+        for i in 0..rows {
+            let (id, home, pointer, first, n) = decode_places_row(at(i))?;
+            if last.is_some_and(|l| l >= id) || first as usize != next {
+                return invalid("places row order");
+            }
+            let archived = (0..n as usize).map(|k| decode_places_archived(at(rows + next + k))).collect::<Result<Vec<_>>>()?;
+            (next, last) = (next + n as usize, Some(id));
+            out.memories.insert(id, LocatorMemory { home, pointer, archived });
+        }
+        if next != archived {
+            return invalid("places archived count");
+        }
+        Ok(out)
+    }
+}
+
+/// `places.silt`'s header: (row count, archived count).
+pub fn decode_places_header(b: &[u8], store_id: Id) -> Result<(u32, u32)> {
+    let b = b.get(..PLACES_HEADER_LEN).ok_or(FormatError::Truncated)?;
+    let h = CommonHeader::decode(b)?;
+    if h.file_type != file_type::PLACES || h.store_id != store_id {
+        return invalid("not this store's places file");
+    }
+    if crc(&[&b[..48]]) != u32_at(b, 48) {
+        return Err(FormatError::BadChecksum);
+    }
+    if u32_at(b, 52) != 0 {
+        return invalid("places reserved field");
+    }
+    Ok((u32_at(b, 40), u32_at(b, 44)))
+}
+
+/// One row: (memory id, home, pointer, first archived, archived count).
+pub fn decode_places_row(b: &[u8]) -> Result<(Id, u32, u32, u32, u32)> {
+    let r = checked_row(b)?;
+    Ok((id_at(r, 0), u32_at(r, 16), u32_at(r, 20), u32_at(r, 24), u32_at(r, 28)))
+}
+
+/// One archived version.
+pub fn decode_places_archived(b: &[u8]) -> Result<ArchivedAt> {
+    let r = checked_row(b)?;
+    if r[17..20] != [0; 3] || r[16] > 3 {
+        return invalid("archived level");
+    }
+    Ok(ArchivedAt { version_id: id_at(r, 0), level: r[16], archive_no: u32_at(r, 20), offset: u64_at(r, 24) })
+}
+
 pub const WORDS_HEADER_LEN: usize = 56;
 
 /// `words.silt` (file_type 12, SPEC "Words"): each word of the store and the clusters holding it,
@@ -661,7 +768,17 @@ pub struct LocatorFile {
     pub covered: BTreeMap<u32, (u32, u64)>,
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
+    /// In RAM, only the memories noted since `places.silt` was written (SPEC "Places"), unless
+    /// `places` is `None`. Written to this file empty.
     pub memories: super::IdTable<LocatorMemory>,
+    /// Not stored: `places.silt` and the store id, whose rows are the memories not in `memories`;
+    /// `None` when `memories` holds them all (after a rebuild, or a store from before it).
+    pub places: Option<(std::path::PathBuf, Id)>,
+    /// Not stored: the last memory id in `places.silt` when it was opened or written. A later id
+    /// is not in it, so a new memory reads nothing (a newer file's rows reach a guest as records).
+    pub places_last: Id,
+    /// Not stored: a row could not be read while noting a record, so the next save rebuilds.
+    pub places_failed: bool,
     /// Each term's cluster numbers, sorted: in RAM, only the terms noted since `words.silt` was
     /// written (SPEC "Words"), unless `words_all`. Written to this file empty.
     pub terms: BTreeMap<String, Vec<u32>>,

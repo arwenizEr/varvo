@@ -26,7 +26,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  └──────────────────────────────────────────────────────────────────────────┘
                  │
                  ▼
-   <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  focus.silt  clock.silt  OWNER  inbox/
+   <store>/  MANIFEST(.bak)  centroids.silt  locator.silt  places.silt  words.silt  focus.silt  clock.silt  OWNER  inbox/
              clusters/cNNNNNNNN/sNNNNNNNN.silt + cache.silt (index, vectors, terms)
              journal/  archive/  tmp/
 ```
@@ -88,7 +88,8 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 - A cluster's three caches (index, vectors, terms) are sections of one `cache.silt`, written in one atomic replace, so they always describe the same records. Recall opens it once per cluster (`ClusterCache`) and reads each section from that handle: at 100k memories, 3 opens fewer per cluster, 48 per recall. A damaged vectors or terms section marks the cluster, and the next save writes the file again.
 - A cluster's index entries are not held in RAM (`entries::Entries`). Scans of a cluster (recall, sleep, compaction) read the index section of its `cache.silt` whole through the page cache. One memory's entry (a write, a use, a lookup) comes from a binary search over the file's sorted entries. RAM holds only the entries changed since the file was written, and writing the caches clears them. After a reopen, "every memory needs its pointers checked" is one flag, not a list of every id.
 - The locator's word lists live in `words.silt`, in the same hashed layout as `terms.silt` and read through one shared lookup (`store::hashed_list`). Recall opens it once per cue. RAM holds only the words noted since it was written, or all of them right after a rebuild (`words_all`), when the next save replaces the file instead of adding to it.
-- The locator's per-memory map is a sorted array (`format::IdTable`), not a tree: half the RAM, and new memories append at the end.
+- The locator's per-memory map lives in `places.silt`: fixed 36-byte rows sorted by id, each checksummed, found by binary search (`locator::file_place`). RAM holds only the memories noted since it was written. A new memory reads nothing: its id is later than the file's last, which is kept when the file is opened or written. If a row fails to read while a record is noted, the locator is marked and the next save rebuilds it from the records instead of merging.
+- Replaying records cluster by cluster is not their write order, so after catching up or rebuilding, each memory replayed takes its home and pointer from the clusters' indexes (`locator::settle`). Before this, a rebuilt locator lost the pointer of a memory that had moved or whose pointer was added back.
 - New segments and seal footers are made durable outside the cluster's lock, so a reader never waits for a writer's fsync.
 - Each open segment remembers how far this process has fsynced it. A group commit or a transaction's pre-journal fsync is skipped for a segment with nothing appended since. The pause before sleep's maintenance has just made every append durable, so the transactions after it no longer fsync the same files again. A segment opened at startup counts as not yet fsynced.
 - **Uses** from recall are sent to the cluster's writer, which counts each one in the index at once (so strength sees it) and holds it in a per-cluster buffer. The buffer is written as access records in a batch, per memory its three newest uses with the oldest carrying the rest as a count, without applying them again: at flush and close, before a maintenance pause or a rewrite, and once it holds more than 4,096 memories. Losing them in a crash is allowed, so they never start a group commit of their own; they become durable with the next commit of their cluster, or at a flush.
@@ -128,7 +129,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 
 ### 8. Locator and focus
 
-- The **locator** lives in RAM: each memory's home, pointer cluster and archived versions (with their level), each term's clusters, each cache key's memory, each session's memories. Every append and every archive block updates it as it is written.
+- The **locator**: each memory's home, pointer cluster and archived versions (with their level; on disk in `places.silt`), each term's clusters (on disk in `words.silt`), each cache key's memory, each session's memories. Every append and every archive block updates it as it is written.
 - It is saved with the other caches, with how far it had read each cluster and the archive. On open it reads only what came after; if its file is lost it reads every segment and the archive.
 - It powers `current`, `recall_detail`, `cache_get`, `replay` and exact terms in recall.
 - **Focus** holds up to `focus.max_entries` memories; recall adds what it returns, and the weakest entry that is not pinned is dropped. Pinned-class memories are added back on open.

@@ -135,7 +135,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words, 13 cluster cache |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words, 13 cluster cache, 14 places |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -428,13 +428,13 @@ Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, cr
 
 ### Locator (`.silt`, file\_type 8)
 
-One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close, when the rule above calls for it. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. It takes about 40 bytes a memory plus 28 per archived version, so 1 million memories need roughly 40–70 MB.
+One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close, when the rule above calls for it. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. Records are read cluster by cluster, not in the order they were written, so after catching up or rebuilding, each memory read takes its home and pointer from the clusters' indexes: home is the cluster holding its live version, pointer the cluster holding its live pointer, or zero. Its two largest parts live in files of their own, read a piece at a time: the words in `words.silt` and the memories in `places.silt`. RAM holds only what changed since those were written.
 
 Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, segment\_no `u32`, offset `u64`; the archive's covered point: archive file number `u32`, offset `u64`; then four sections, each a count `u32` followed by sorted entries; and last a file\_crc `u32` of every byte before it.
 
 | Section | Entry | Used for |
 | --- | --- | --- |
-| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64` | Delete, `links`, `sources`, pointers, recall detail |
+| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`. Written empty: the memories are in `places.silt` (see "Places"). A reader still accepts a locator that holds them, from a store written before `places.silt`, and then has every memory | Delete, `links`, `sources`, pointers, recall detail |
 | Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. Written empty: the words are in `words.silt` (see "Words"). A reader still accepts a locator that holds them, from a store written before `words.silt`, and then has every word | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
 | Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order | Replaying an episode in order |
@@ -446,6 +446,14 @@ One per store: each word of the store and the clusters holding it, for the exact
 Common header, then block\_count `u32` (at least 1), word\_count `u32`, a CRC32C `u32` of bytes 0–47 and 4 zero bytes (56 bytes); then the slot blocks and the word lists. The blocks, the hash and the slot rule are the terms file's (see "Terms"). A word list is: word length `u32`, the UTF-8 word, count `u32`, the cluster numbers `u32` holding it, ascending, then a CRC32C `u32` of the list's bytes before it.
 
 A save writes every word: the file's and those noted since. After a delete's purge, which rebuilds the locator from the records alone, it writes only what the records hold, so a deleted memory's words go with it. A cluster may have lost a word since; recall reads that cluster's own terms file.
+
+### Places (`places.silt`, file\_type 14)
+
+One per store: each memory's home cluster, pointer cluster and archived versions, as the locator's memories section held them. Its rows are fixed-size and sorted by memory\_id, so a reader finds one memory by binary search, holding none of them, and only the memories noted since it was written. It is written with the locator, before `words.silt` and the locator, so it is never older than the locator. It is a cache: if it is missing or fails its checks when the store opens, the locator is rebuilt from the records.
+
+Common header, then row\_count `u32`, archived\_count `u32`, a CRC32C `u32` of bytes 0–47 and 4 zero bytes (56 bytes). Then row\_count rows of 36 bytes, ascending by memory\_id with no repeats: memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), first archived `u32`, archived count `u32`, and a CRC32C `u32` of the row's 32 bytes before it. Then archived\_count archived versions of 36 bytes: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`, and a CRC32C `u32` of the 32 bytes before it. A row's archived versions are entries first … first + count − 1, oldest first; the rows' ranges follow each other in row order, from 0, and together cover every entry. The file ends there.
+
+A save writes every memory: the file's, with those noted since in their place. A reader that cannot read a row it needs while noting a record marks the locator, and the next save rebuilds it from the records instead. After a delete's purge, which rebuilds the locator, the save writes only what the records hold.
 
 ## Embedding rotation
 
@@ -952,3 +960,5 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 115 | Every cluster's index entries stayed in RAM from open to close: at 100k memories, 29 MB of Silt's 40 MB heap, growing with every memory | Readers keep the entries in the index file, read through the OS page cache, and hold in RAM only those changed since it was written: heap 40.3 → 17.9 MB at 100k memories |
 | 116 | The locator's word lists stayed in RAM: at 100k memories, 11 MB of the 18 MB heap left after #115 | `words.silt` (file\_type 12), in the terms file's hashed layout, read one word at a time; RAM holds only the words noted since it was written |
 | 117 | A recall opened three cache files in each of its 16 clusters: 0.59 ms of opens alone per recall, at 100k memories | One `cache.silt` per cluster holding the three as sections, read through one open: 1.17 against 1.79 ms to read a recall's caches |
+| 118 | The locator's per-memory map stayed in RAM: about 48 bytes a memory, 48 MB at 1M memories | `places.silt` (file\_type 14): fixed 36-byte sorted rows, each checksummed, found by binary search; RAM holds only the memories noted since it was written |
+| 119 | A locator rebuilt from the records kept no pointer for some memories that have one: it replays cluster by cluster, and a memory that moved, or whose pointer was retired and added again, came out wrong (found comparing a saved locator with a rebuild; already in main) | After catching up or rebuilding, home and pointer come from the clusters' indexes, which settle each cluster's own records |

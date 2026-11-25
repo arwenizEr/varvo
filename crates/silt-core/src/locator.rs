@@ -11,12 +11,37 @@ use std::path::Path;
 type Result<T, E = Error> = std::result::Result<T, E>;
 
 impl LocatorFile {
+    /// Where memory `id` lives: noted since `places.silt` was written, else its row there. A row
+    /// that fails to read counts as none.
+    pub(crate) fn memory(&self, id: &Id) -> Option<LocatorMemory> {
+        match (self.memories.get(id), &self.places) {
+            (Some(m), _) => Some(m.clone()),
+            (None, Some(_)) if *id > self.places_last => None,
+            (None, Some((path, store_id))) => file_place(path, *store_id, id).ok().flatten(),
+            (None, None) => None,
+        }
+    }
+
+    /// Memory `id`'s entry to change, brought into RAM from `places.silt` first.
+    fn memory_mut(&mut self, id: Id) -> &mut LocatorMemory {
+        if self.memories.get(&id).is_none() && id <= self.places_last {
+            if let Some((path, store_id)) = &self.places {
+                match file_place(path, *store_id, &id) {
+                    Ok(Some(m)) => drop(self.memories.insert(id, m)),
+                    Ok(None) => {}
+                    Err(_) => self.places_failed = true, // the next save rebuilds, so nothing wrong is written
+                }
+            }
+        }
+        self.memories.get_or_default(id)
+    }
+
     /// Applies one record that cluster `no` now holds; `covered` is where that cluster's records now end.
     pub(crate) fn note(&mut self, no: u32, covered: (u32, u64), rec: &Record) {
         self.covered.insert(no, covered);
         match rec {
             Record::Version(v) => {
-                let m = self.memories.get_or_default(v.memory_id);
+                let m = self.memory_mut(v.memory_id);
                 m.home = no;
                 if m.pointer == no {
                     m.pointer = 0; // it moved in
@@ -32,10 +57,10 @@ impl LocatorFile {
                     self.sessions.entry(v.session_no).or_default().insert(v.memory_id);
                 }
             }
-            Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { .. }, .. }) => self.memories.get_or_default(*memory_id).pointer = no,
+            Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { .. }, .. }) => self.memory_mut(*memory_id).pointer = no,
             Record::Small(SmallRecord { memory_id, body: SmallBody::Tombstone { pointer_only: true }, .. }) => {
-                if let Some(m) = self.memories.get_mut(memory_id).filter(|m| m.pointer == no) {
-                    m.pointer = 0;
+                if self.memory(memory_id).is_some_and(|m| m.pointer == no) {
+                    self.memory_mut(*memory_id).pointer = 0;
                 }
             }
             Record::Small(_) => {}
@@ -46,7 +71,7 @@ impl LocatorFile {
     pub(crate) fn note_archive(&mut self, archive_no: u32, offset: u64, end: u64, records: &[Record]) {
         for r in records {
             if let Record::Version(v) = r {
-                let m = self.memories.get_or_default(v.memory_id);
+                let m = self.memory_mut(v.memory_id);
                 if !m.archived.iter().any(|a| a.version_id == v.version_id) {
                     m.archived.push(ArchivedAt { version_id: v.version_id, level: v.level, archive_no, offset });
                 }
@@ -75,10 +100,17 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     // unless the locator still holds them itself (a store from before words.silt)
     // checked whole here; a word that fails to read later is only skipped (see `file_word`)
     let words_ok = crate::os_io::read_once(&root.join("words.silt")).ok().and_then(|b| WordsFile::decode(&b, store_id).ok());
+    // the same for its memories and places.silt (SPEC "Places")
+    let places = root.join("places.silt");
+    let places_ok = crate::os_io::read_once(&places).ok().and_then(|b| PlacesFile::decode(&b, store_id).ok());
+    let places_last = places_ok.as_ref().and_then(|p| p.memories.last_key_value().map(|(id, _)| *id)).unwrap_or_default();
+    let places_ok = places_ok.is_some();
     if let Some(s) = saved.as_mut() {
         s.words_all = words_ok.is_none() && !s.terms.is_empty();
+        s.places = (places_ok && s.memories.is_empty()).then(|| (places.clone(), store_id));
+        s.places_last = places_last;
     }
-    if words_ok.is_none() && saved.as_ref().is_some_and(|s| !s.words_all) {
+    if saved.as_ref().is_some_and(|s| (words_ok.is_none() && !s.words_all) || (!places_ok && s.memories.is_empty())) {
         saved = None;
     }
     let mut changed = saved.is_none();
@@ -88,7 +120,32 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
         changed |= catch_up_cluster(&mut l, *no, c, max_record, spec)?;
     }
     changed |= catch_up_archive(&mut l, root, max_record, spec)?;
+    settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.entries.all()?))))?;
     Ok((l, changed))
+}
+
+/// Home and pointer of every memory held in RAM, from the clusters' indexes (SPEC "Locator"):
+/// records are replayed cluster by cluster, not in write order, so a memory that moved, or whose
+/// pointer was retired and added again, can come out of the replay wrong.
+fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(u32, IdTable<IndexEntry>)>>) -> Result<()> {
+    let mut live: std::collections::HashMap<Id, (Option<u32>, u32)> = std::collections::HashMap::new();
+    for x in indexes {
+        let (no, t) = x?;
+        for (id, e) in t.iter().filter(|(id, e)| !e.deleted && l.memories.get(id).is_some()) {
+            let s = live.entry(*id).or_default();
+            if e.pointer {
+                s.1 = no;
+            } else {
+                s.0 = Some(no);
+            }
+        }
+    }
+    for (id, (home, pointer)) in live {
+        let m = l.memories.get_mut(&id).unwrap();
+        m.home = home.unwrap_or(m.home);
+        m.pointer = pointer;
+    }
+    Ok(())
 }
 
 /// A locator built from nothing but the segments and the archive, as delete needs: it holds no
@@ -99,7 +156,55 @@ pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared
         catch_up_cluster(&mut l, *no, &c.read().unwrap(), max_record, spec)?;
     }
     catch_up_archive(&mut l, root, max_record, spec)?;
+    settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.read().unwrap().entries.all()?))))?;
     Ok(l)
+}
+
+/// Memory `id`'s row in `places.silt` (SPEC "Places"): the last row first, since a new id is
+/// later than every one written, then a binary search. The header is read each time: the
+/// owner may have replaced the file since.
+fn file_place(path: &Path, store_id: Id, id: &Id) -> Result<Option<LocatorMemory>> {
+    let f = fs::File::open(path)?;
+    let read = |i: u64, len: usize| -> Result<Vec<u8>> {
+        let mut b = vec![0u8; len];
+        std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, PLACES_HEADER_LEN as u64 + i * PLACES_ROW_LEN as u64)?;
+        Ok(b)
+    };
+    let mut h = [0u8; PLACES_HEADER_LEN];
+    std::os::unix::fs::FileExt::read_exact_at(&f, &mut h, 0)?;
+    let (rows, _) = decode_places_header(&h, store_id)?;
+    let row = |i: u64| -> Result<(Id, u32, u32, u32, u32)> { Ok(decode_places_row(&read(i, PLACES_ROW_LEN)?)?) };
+    if rows == 0 || row(rows as u64 - 1)?.0 < *id {
+        return Ok(None);
+    }
+    let (mut lo, mut hi) = (0u64, rows as u64);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let (k, home, pointer, first, n) = row(mid)?;
+        match k.cmp(id) {
+            std::cmp::Ordering::Equal => {
+                let b = read(rows as u64 + first as u64, n as usize * PLACES_ROW_LEN)?;
+                let archived = b.chunks(PLACES_ROW_LEN).map(decode_places_archived).collect::<Result<Vec<_>, _>>()?;
+                return Ok(Some(LocatorMemory { home, pointer, archived }));
+            }
+            std::cmp::Ordering::Less => lo = mid + 1,
+            std::cmp::Ordering::Greater => hi = mid,
+        }
+    }
+    Ok(None)
+}
+
+/// Every memory: `places.silt`'s with those noted since in their place, or (`places` is `None`)
+/// the noted ones alone. What a save writes as the new `places.silt`.
+pub(crate) fn all_places(l: &LocatorFile) -> Result<PlacesFile> {
+    let mut p = match &l.places {
+        Some((path, store_id)) => PlacesFile::decode(&crate::os_io::read_once(path)?, *store_id)?,
+        None => PlacesFile::default(),
+    };
+    for (id, m) in &l.memories {
+        p.memories.insert(*id, m.clone());
+    }
+    Ok(p)
 }
 
 /// The clusters `words.silt` lists for each of `words` (SPEC "Words"), with one open of the file;
