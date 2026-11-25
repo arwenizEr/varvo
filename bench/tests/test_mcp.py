@@ -61,10 +61,12 @@ def main():
             assert "source is one of" in str(e) or "can't raise itself" in str(e), e
 
     # a second server on the same store joins as a guest: its writes reach the owner
-    guest = Memory(path, embed, embed, model="stand-in")
+    guest = Memory(path, embed, embed, model="stand-in", agent="coder")
     assert not guest.store.is_owner() and "skipped" in guest.sleep()
     gid = guest.remember("The guest notes the printer is on floor 3")
     assert guest.recall("printer floor", 1)[0]["id"] == gid, "a guest sees its own write at once"
+    mine = guest.recall("printer floor", 10, agents=["coder"])
+    assert [h["id"] for h in mine] == [gid] and json.loads(mine[0]["provenance"])["agent"] == "coder", mine
     deadline = time.time() + 5
     while not any(h["id"] == gid for h in memory.recall("printer floor", 3)) and time.time() < deadline:
         time.sleep(0.05)

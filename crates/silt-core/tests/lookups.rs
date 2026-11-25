@@ -438,3 +438,37 @@ fn an_answer_is_reused_only_while_its_sources_are_unchanged() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn agents_sharing_a_store_do_not_overwrite_each_other() {
+    use silt_core::{Action, Filter, Judge, Outcome};
+    struct Contradicts;
+    impl Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> Outcome {
+            Outcome::Contradicts
+        }
+    }
+    let root = scratch("agents");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let by = |agent: &str, text: &str, v: [f32; 4]| NewMemory { trust: 2, source_kind: 1, provenance: format!(r#"{{"agent":"{agent}"}}"#), ..mem(text, v) };
+    let plan = write(&s, by("planner", "The release ships on Friday", [1.0, 0.0, 0.0, 0.0]));
+    write(&s, by("coder", "The release branch is cut", [0.9, 0.1, 0.0, 0.0]));
+    let other = s.rewrite_on_surprise(plan, &by("coder", "The release ships on Monday", [0.6, 0.0, 0.0, 0.8]), &Contradicts).unwrap();
+    assert_eq!(other, Action::ConflictNoted, "another agent at equal trust leaves a note");
+    let own = s.rewrite_on_surprise(plan, &by("planner", "The release ships on Monday", [0.6, 0.0, 0.0, 0.8]), &Contradicts).unwrap();
+    assert!(matches!(own, Action::Rewritten { .. }), "the same agent may change its own: {own:?}");
+    let user = s.rewrite_on_surprise(plan, &mem("The release ships on Tuesday", [0.0, 0.6, 0.0, 0.8]), &Contradicts).unwrap();
+    assert!(matches!(user, Action::Rewritten { .. }), "the user, more trusted, still can: {user:?}");
+
+    let st = s.put_state("sprint", &by("planner", "day 3", [0.0, 0.0, 1.0, 0.0]), None).unwrap();
+    assert!(matches!(s.put_state("sprint", &by("coder", "day 9", [0.0, 0.0, 1.0, 0.0]), Some(st)), Err(silt_core::Error::Trust(_))), "nor another agent's state");
+
+    let q = |agents: &[&str]| {
+        let f = Filter { agents: Some(agents.iter().map(|a| a.to_string()).collect()), ..Default::default() };
+        s.recall_with("release", &[1.0, 0.0, 0.0, 0.0], RecallOpts { k: 10, probe: None, meaning_weight: None }, &f, None).unwrap().into_iter().map(|h| h.text).collect::<Vec<_>>()
+    };
+    assert_eq!(q(&["coder"]), vec!["The release branch is cut".to_string()]);
+    assert_eq!(q(&["planner"]), vec!["day 3".to_string()], "only its state: the user's rewrite has no agent");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

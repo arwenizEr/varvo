@@ -226,6 +226,10 @@ impl Inner {
                                 };
                                 (home, Record::Version(VersionRecord { cluster_no: home, ..v }))
                             }
+                            // the trust rules again, on the owner's side: a guest's own check can't be relied on
+                            Some((home, current, raw, _)) if v.prev_version_id == current && !frame(&raw, self.ctx.max_record).and_then(|n| parse(&raw[..n], self.ctx.embed).ok()).is_some_and(|r| matches!(&r, Record::Version(cv) if crate::surprise::may_replace(v.trust, &m.provenance, cv))) => {
+                                (home, Record::Small(SmallRecord { source_kind: v.source_kind, trust: v.trust, memory_id: id, time: agent, body: SmallBody::Note { text: m.text, conflict: true } }))
+                            }
                             Some((home, current, raw, at)) if v.prev_version_id == current => {
                                 replaced.extend_from_slice(&raw);
                                 let (segment_no, offset) = at.unwrap_or((0, 0)); // (0, 0): written earlier in this drain

@@ -32,6 +32,8 @@ Trust only goes down: content from a less-trusted source can never replace conte
 
 A write is refused if its trust is above what its source may claim, if a pinned memory is below trust 2 (the agent may pin its own exact state, such as task progress; it can never change what the user pinned), if importance is set below trust 2, or if provenance is missing.
 
+**Agents sharing a store.** Each agent names itself with an `agent` key in its provenance, `{"agent": "planner", ...}`. Then one agent's contradiction of a memory another named agent wrote becomes a conflict note, not a new version, even at equal trust: a coder agent can't overwrite the planner's conclusions, or its named state. The user, more trusted, still can. Recall can keep only given agents' memories (`Filter { agents }`). Memories and writers with no `agent` key follow the rules above alone.
+
 ## Clusters and recall
 
 Memories with similar meaning share a **cluster** folder. A memory's **home** is the cluster with the nearest centroid. Every memory also gets a **pointer** in one other cluster, chosen to cover where its home falls short: among the nearby clusters, the one lying "across" from the home rather than further along the same direction (SOAR's rule). A recall that misses the home can still find the memory through the pointer, so reading 16 clusters now finds more than 24 did before.
@@ -103,7 +105,7 @@ One exception: if a guest wrote the memory, its inbox file still holds the text 
 Open a store with `join` and any number of programs can use it at once. The first one is the **owner**: it does all writing into the clusters and runs sleep. The others are **guests**: they read the files directly and queue their writes in an inbox file of their own. Nobody waits for anybody.
 
 - A guest's write is durable as soon as it is in its inbox. The guest sees it at once; everyone else sees it once the owner applies it, about 0.1 seconds later.
-- The owner checks a guest's writes against the same trust rules as its own. If a guest rewrites a memory that someone else changed first, the guest's version is kept as a note.
+- The owner checks a guest's writes against the same trust rules as its own, rewrites included: a guest that skips its own checks still can't replace a more trusted memory, or another agent's; its version is kept as a conflict note. If a guest rewrites a memory that someone else changed first, the guest's version is kept as a note.
 - If the owner exits or dies, a guest calls `take_over` and becomes the owner. Nothing is applied twice: each inbox records how far it was applied in the same journal transaction that applies it.
 
 ## Durability and crashes
