@@ -240,3 +240,34 @@ fn places_read_from_disk_and_changed_later_match_a_rebuild() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn assembled_context_keeps_its_stable_part_and_fits_the_budget() {
+    let root = scratch("context");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let pin = |text: &str, source_kind: u8, trust: u8, e: [f32; 4]| write(&s, NewMemory { class: CLASS_PINNED, source_kind, trust, ..mem(text, e) });
+    let rule = pin("Always answer in Turkish", 0, 3, [0.0, 0.0, 0.0, 1.0]);
+    let state = pin("Task: step 4 of 7 is next", 1, 2, [0.0, 0.0, 1.0, 0.0]);
+    for i in 0..30 {
+        write(&s, mem(&format!("note {i} about the Lisbon office move and its budget"), dir(i)));
+    }
+    write(&s, NewMemory { source_kind: 3, trust: 0, ..mem("The office moves on May 3", [1.0, 0.1, 0.0, 0.0]) });
+    write(&s, mem("the office moves on may 3", [1.0, 0.2, 0.0, 0.0])); // the same text, from the user
+    let ctx = s.assemble_context("when does the office move", &[1.0, 0.15, 0.0, 0.0], 600).unwrap();
+    let mut ids = vec![rule, state];
+    ids.sort();
+    assert_eq!(ctx.pinned, ids, "every pin, in id order");
+    assert!(ctx.stable.contains("[trust 3] Always answer in Turkish\n") && ctx.stable.contains("[trust 2] Task: step 4 of 7 is next\n"));
+    let used = ctx.stable.len() + ctx.fresh.iter().map(|h| h.text.len() + 1).sum::<usize>();
+    assert!(used <= 600 && !ctx.fresh.is_empty(), "within the budget: {used}");
+    assert!(ctx.fresh.iter().all(|h| !ids.contains(&h.memory_id)), "no pin twice");
+    let copies: Vec<u8> = ctx.fresh.iter().filter(|h| h.text.to_lowercase() == "the office moves on may 3").map(|h| h.trust).collect();
+    assert_eq!(copies, [3], "of identical texts, only the most trusted");
+    let again = s.assemble_context("something else entirely", &[0.0, 1.0, 0.0, 0.0], 600).unwrap();
+    assert_eq!((again.stable.as_str(), again.stable_hash), (ctx.stable.as_str(), ctx.stable_hash), "same pins, same bytes");
+    assert!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 10).unwrap().fresh.is_empty(), "the stable part is never cut");
+    s.delete(state).unwrap();
+    assert_eq!(s.assemble_context("x", &[1.0, 0.0, 0.0, 0.0], 600).unwrap().pinned, vec![rule], "a deleted pin leaves at once");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

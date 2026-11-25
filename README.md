@@ -58,6 +58,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 embeddings (rotated first, so they lose less) or float16.
 - **Write and recall:** placement by meaning, recall that fuses meaning and exact words (BM25), parallel per-cluster reads, a group-committed write path.
 - **Lookups:** by id, an older version from the archive, a cached tool result by its exact call, a session replayed in order, and a working-memory list (focus).
+- **Context assembly:** one call returns a turn's context within a budget: the pinned memories first, in bytes that stay the same while they do (so a provider's prompt cache keeps hitting), then what recall finds.
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
 - **MCP server:** `silt-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed.
 - **Several programs on one store:** one owner writes, guests queue their writes, and a guest takes over if the owner dies.
@@ -104,7 +105,7 @@ fn main() -> Result<(), silt_core::Error> {
 
 ## Use it from any agent (MCP)
 
-`silt-mcp` gives Claude Code, Claude Desktop or any MCP client five memory tools: `remember`, `recall`, `detail`, `forget` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
+`silt-mcp` gives Claude Code, Claude Desktop or any MCP client six memory tools: `remember`, `recall`, `context`, `detail`, `forget` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install "./crates/silt-py[mcp]"

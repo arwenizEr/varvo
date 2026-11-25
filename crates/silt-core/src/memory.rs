@@ -378,6 +378,16 @@ impl Store {
         if !self.is_owner() {
             return self.place(m, &e, (0, 0.0), None); // queued; the owner picks its cluster
         }
+        if m.class == CLASS_PINNED {
+            let placed = self.write_placed(m, &e)?;
+            self.focus_pin(placed.0, i64::MAX); // in focus at once, as open puts it there (SPEC "Focus")
+            return Ok(placed);
+        }
+        self.write_placed(m, &e)
+    }
+
+    fn write_placed(&self, m: &NewMemory, e: &[f32]) -> Result<(Id, Pending)> {
+        let e = e.to_vec();
         self.ensure_cluster()?;
         let near = self.nearest(&e, 2);
         let second = match self.manifest().clusters.spill_weight {
