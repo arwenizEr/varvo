@@ -1,6 +1,6 @@
 # API
 
-The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Keep`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
+The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Context`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Keep`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
 
 The examples assume `store` is an open `Store`, and `emb` is an embedding with the store's dimensions.
 
@@ -169,9 +169,22 @@ for v in store.replay(7)? {
 }
 ```
 
+### `store.assemble_context(text, &embedding, budget) -> Result<Context>`
+
+Everything a turn's prompt needs from memory, within `budget` characters (about four per token in English):
+- `stable`: every pinned memory still live (pinned class, or pinned with `focus_pin`), in id order, one per line as `[trust N] text`. While the pins don't change, it is the same bytes, so put it at the very start of the prompt and a provider's prompt cache keeps hitting. `stable_hash` (CRC32C) tells you when it changed; `pinned` lists its ids.
+- `fresh`: recall's hits for the cue that fit the rest of the budget, best first. Pinned memories aren't repeated, and of memories with the same text only the most trusted is kept. A hit that doesn't fit is skipped, and a later, shorter one may still fit.
+
+The stable part is never cut: if it alone passes the budget, `fresh` is empty. Recall is asked for about as many hits as the budget can hold (one per 200 characters, 5 to 100), since every hit counts as a use.
+
+```rust
+let ctx = store.assemble_context(question, &emb, 16_000)?;
+let prompt = format!("{}\n{}\n\n{question}", ctx.stable, ctx.fresh.iter().map(|h| h.text.as_str()).collect::<Vec<_>>().join("\n"));
+```
+
 ### `store.focus()`, `store.focus_pin(id, until)`, `store.focus_remove(id)`
 
-Focus is the working-memory list: recall adds what it returns, and when it holds more than `focus.max_entries` the weakest entry that is not pinned is dropped. `focus_pin` keeps a memory in focus until agent time `until` (`i64::MAX` for good); `focus_remove` takes it out. Pinned-class memories are always added back when the store opens. Each `FocusEntry` has `memory_id`, `added_at` and `pinned_until`.
+Focus is the working-memory list: recall adds what it returns, and when it holds more than `focus.max_entries` the weakest entry that is not pinned is dropped. `focus_pin` keeps a memory in focus until agent time `until` (`i64::MAX` for good); `focus_remove` takes it out. Pinned-class memories are pinned in focus when written, and added back when the store opens. Each `FocusEntry` has `memory_id`, `added_at` and `pinned_until`.
 
 ```rust
 store.focus_pin(id, i64::MAX);
@@ -393,6 +406,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
 | `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
+| `store.assemble_context(text, embedding, budget=4000)` | A turn's context: `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's rows that fit the rest of `budget` characters, best first |
 | `store.cache_get(tool, args)` | A cached tool result by its exact call, as `(id, text, trust)`, until it expires; `None` otherwise. Write `args` the same way every time |
 | `store.replay(session_no)` | One session's memories in the order they were written, as `(id, text, trust)` tuples |
 | `store.focus()`, `store.focus_pin(id, until=None)`, `store.focus_remove(id)` | The working-memory list as ids; recall adds what it returns. `focus_pin` keeps one there until agent time `until` (microseconds), or for good |

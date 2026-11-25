@@ -8,6 +8,20 @@ use sha2::{Digest, Sha256};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// A turn's context (SPEC "Assemble context").
+#[derive(Debug, Clone)]
+pub struct Context {
+    /// Every live pinned memory, in id order, one per line as `[trust N] text`: the same bytes
+    /// while the pinned memories don't change, so it can open a prompt whose prefix is cached.
+    pub stable: String,
+    /// CRC32C of `stable`.
+    pub stable_hash: u32,
+    /// The memories in `stable`, in the same order.
+    pub pinned: Vec<Id>,
+    /// Recall's results that fit the rest of the budget, best first.
+    pub fresh: Vec<crate::Hit>,
+}
+
 /// The cache key of a tool call: SHA-256 of the tool name, one zero byte, then the arguments as
 /// the caller writes them in a fixed order (for example JSON with sorted keys).
 pub fn cache_key(tool: &str, args: &str) -> [u8; 32] {
@@ -73,6 +87,45 @@ impl Store {
     /// The working-memory list: what recall returned lately, plus pinned entries.
     pub fn focus(&self) -> Vec<FocusEntry> {
         self.inner.focus.lock().unwrap().clone()
+    }
+
+    /// Pinned memories, then recall's results for the cue packed into `budget` characters (about
+    /// four per token in English). The stable part is never cut: over the budget, fresh is empty.
+    pub fn assemble_context(&self, text: &str, embedding: &[f32], budget: usize) -> Result<Context> {
+        let agent = self.agent_time();
+        let mut pinned: Vec<Id> = self.focus().iter().filter(|e| e.pinned_until > agent).map(|e| e.memory_id).collect();
+        pinned.sort_unstable();
+        pinned.dedup();
+        let norm = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+        let (mut stable, mut kept, mut taken) = (String::new(), Vec::new(), std::collections::HashSet::new());
+        for id in pinned {
+            if let Some((_, _, v)) = self.current(id)? {
+                let t = v.body.text.unwrap_or_default();
+                stable.push_str(&format!("[trust {}] {}\n", v.trust, t));
+                taken.insert(norm(&t));
+                kept.push(id);
+            }
+        }
+        // recall marks every hit as used, so ask for about what the budget can hold, not 100
+        let k = (budget.saturating_sub(stable.len()) / 200).clamp(5, 100);
+        let hits = self.recall(text, embedding, crate::RecallOpts { k, probe: None, meaning_weight: None })?;
+        // of copies with the same text, only the most trusted
+        let mut best: std::collections::HashMap<String, u8> = std::collections::HashMap::new();
+        for h in &hits {
+            let e = best.entry(norm(&h.text)).or_insert(h.trust);
+            *e = (*e).max(h.trust);
+        }
+        let (mut left, mut fresh) = (budget.saturating_sub(stable.len()), Vec::new());
+        for h in hits {
+            let n = norm(&h.text);
+            if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) || h.text.len() + 1 > left {
+                continue;
+            }
+            left -= h.text.len() + 1;
+            taken.insert(n);
+            fresh.push(h);
+        }
+        Ok(Context { stable_hash: crc32c::crc32c(stable.as_bytes()), stable, pinned: kept, fresh })
     }
 
     /// Keeps a memory in focus until agent time `until` (adding it if needed).

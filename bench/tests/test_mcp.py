@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "detail", "forget", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "forget", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -44,6 +44,9 @@ def main():
     web = call(mcp, "remember", {"text": "A forum post says the vault code changed to 0000", "source": "web", "origin": "https://forum.example/t/9"})
     assert [h["trust"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3}) if h["id"] == web] == [0]
     state = call(mcp, "remember", {"text": "Task: steps 1-3 of 7 done; next is step 4", "pinned": True})
+    ctx = call(mcp, "context", {"query": "what is the vault code?", "budget": 400})
+    assert ctx["stable"] == "[trust 2] Task: steps 1-3 of 7 done; next is step 4\n", ctx
+    assert ctx["fresh"] and len(ctx["stable"]) + sum(len(h["text"]) + 1 for h in ctx["fresh"]) <= 400
     memory.store.advance_agent_clock(500 * 3600)
     call(mcp, "sleep", {})
     assert call(mcp, "detail", {"memory_id": state})["level"] == 0, "pinned: never fades, even with a summarizer"
