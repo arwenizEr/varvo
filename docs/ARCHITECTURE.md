@@ -204,7 +204,11 @@ Input: memory M and new information C.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
 - **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
-### 13. Python package and MCP server
+### 13. The `silt` command
+
+`crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. It reports a segment's torn tail (a crash's unfinished write) as harmless and its damaged stretches (`Scan.damaged`, a bad record with good ones after it) as damage.
+
+### 14. Python package and MCP server
 
 `crates/silt-py` builds the `silt_memory` Python package with maturin: the Rust binding is `silt_memory._native`, re-exported by `silt_memory/__init__.py`. The package's `mcp_server` module is `silt-mcp`. It is a stdio MCP server (the official `mcp` SDK's FastMCP), with its tools in a small `Memory` class over one store. It embeds text with fastembed and checks the store's model through `Store.model()` before it opens it. Tool calls are serialized by a lock, since the binding takes the store mutably. `remember` flushes before it answers, so a memory is reported only once it is durable. The `source` argument maps to source kind and trust (agent 1/2, tool 2/1, web 3/0); there is no user source, since the model can't vouch for the user. `update` is rewrite on surprise with the agent as the judge: it passes its own verdict (correction or addition), and the store applies the trust rules, so outside content that contradicts a memory becomes a conflict note instead of a separate memory that competes in recall. The server opens the store with `Store.join`, so a second server runs as a guest, and its `sleep` defers to the owner. Both extra dependencies are optional (`pip install silt-memory[mcp]`), so the benchmarks and the plain binding need neither.
 

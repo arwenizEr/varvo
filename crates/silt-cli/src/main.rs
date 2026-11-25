@@ -1,0 +1,243 @@
+//! `silt`: look inside a store. See docs/guide/cli.md.
+use serde_json::json;
+use silt_core::format::*;
+use silt_core::{Manifest, RecallOpts, Store};
+use std::path::{Path, PathBuf};
+use std::io::Write;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage:
+  silt info <store>
+  silt ls <store> [--limit N]
+  silt search <store> <words...> [--k N]
+  silt show <store> <id>
+  silt export <store>
+  silt verify <store>";
+
+const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
+const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let (Some(cmd), Some(root)) = (args.first(), args.get(1)) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    let root = PathBuf::from(root);
+    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok());
+    let out = match cmd.as_str() {
+        "info" => info(&root),
+        "ls" => ls(&root, flag("--limit")),
+        "search" => {
+            let words: Vec<&str> = args[2..].iter().take_while(|a| *a != "--k").map(String::as_str).collect();
+            search(&root, &words.join(" "), flag("--k").unwrap_or(10))
+        }
+        "show" => match args.get(2) {
+            Some(id) => show(&root, id),
+            None => Err("show needs an id".into()),
+        },
+        "export" => export(&root),
+        "verify" => return verify(&root),
+        _ => {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        }
+    };
+    match out {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("silt: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+type Res = std::result::Result<(), String>;
+
+/// Prints a line; false once the reader has gone (`silt export | head`), so the caller stops.
+fn out(line: std::fmt::Arguments) -> bool {
+    writeln!(std::io::stdout().lock(), "{line}").is_ok()
+}
+
+/// The store as the owner if no program has it open, else as a guest (`Store::join`).
+fn open(root: &Path) -> std::result::Result<Store, String> {
+    Store::join(root).map_err(|e| format!("can't open {}: {e:?}", root.display()))
+}
+
+/// One line of memory text a terminal can't act on: control characters become spaces.
+fn safe(text: &str, max: usize) -> String {
+    let t: String = text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if t.chars().count() > max {
+        format!("{}…", t.chars().take(max).collect::<String>())
+    } else {
+        t
+    }
+}
+
+fn hex(id: &Id) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn parse_id(s: &str) -> std::result::Result<Id, String> {
+    let b: Vec<u8> = (0..s.len()).step_by(2).filter_map(|i| s.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect();
+    b.try_into().map_err(|_| "an id is 32 hex digits".to_string())
+}
+
+fn name<'a>(names: &'a [&'a str], i: u8) -> &'a str {
+    names.get(i as usize).copied().unwrap_or("?")
+}
+
+fn info(root: &Path) -> Res {
+    let m = Manifest::load(root)?;
+    let s = open(root)?;
+    let mems = s.memories().map_err(|e| format!("{e:?}"))?;
+    let count = |f: &dyn Fn(&IndexEntry) -> usize, n: usize| (0..n).map(|k| mems.iter().filter(|(_, _, e)| f(e) == k).count()).collect::<Vec<_>>();
+    let disk: u64 = walk(root).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
+    println!("store       {}", root.display());
+    println!("format      {}.{}", m.format_major, m.format_minor);
+    println!("model       {} ({} dims, {})", m.embedding.model_id, m.embedding.dims, m.embedding.encoding);
+    println!("owner       {}", if s.is_owner() { "this program (no other had it open)" } else { "another program; opened as a guest" });
+    println!("memories    {} in {} clusters", mems.len(), s.cluster_count());
+    println!("by class    {:?}", CLASSES.iter().zip(count(&|e| e.class as usize, 4)).collect::<Vec<_>>());
+    println!("by level    {:?}", ["verbatim", "trimmed", "gist", "merged"].iter().zip(count(&|e| e.level as usize, 4)).collect::<Vec<_>>());
+    println!("by trust    {:?}", (0..4).zip(count(&|e| e.trust as usize, 4)).collect::<Vec<_>>());
+    println!("disk        {:.1} MB", disk as f64 / 1e6);
+    println!("agent clock {:.1} active hours", s.agent_time() as f64 / 3.6e9);
+    Ok(())
+}
+
+fn ls(root: &Path, limit: Option<usize>) -> Res {
+    let s = open(root)?;
+    let mems = s.memories().map_err(|e| format!("{e:?}"))?;
+    println!("{:<32}  {:<7}  lvl  trust  text", "id", "class");
+    for (id, _, e) in mems.iter().take(limit.unwrap_or(usize::MAX)) {
+        let text = s.current(*id).map_err(|e| format!("{e:?}"))?.and_then(|c| c.2.body.text).unwrap_or_default();
+        if !out(format_args!("{}  {:<7}  {:>3}  {:>5}  {}", hex(id), name(&CLASSES, e.class), e.level, e.trust, safe(&text, 80))) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn search(root: &Path, words: &str, k: usize) -> Res {
+    let s = open(root)?;
+    // exact words only: the command has no embedding model, so the cue's embedding is unused
+    let zero = vec![0.0; s.manifest().embedding.dims as usize];
+    for h in s.recall(words, &zero, RecallOpts { k, probe: None, meaning_weight: Some(0.0) }).map_err(|e| format!("{e:?}"))? {
+        println!("{}  trust {}  level {}  {}", hex(&h.memory_id), h.trust, h.level, safe(&h.text, 100));
+    }
+    Ok(())
+}
+
+fn show(root: &Path, id: &str) -> Res {
+    let s = open(root)?;
+    let Some((home, e, v)) = s.current(parse_id(id)?).map_err(|e| format!("{e:?}"))? else { return Err(format!("no live memory {id}")) };
+    println!("id          {id}");
+    println!("home        cluster {home}");
+    println!("class       {}   level {}   trust {}   importance {}", name(&CLASSES, v.class), v.level, v.trust, v.importance);
+    println!("source      {}   provenance {}", name(&SOURCES, v.source_kind), safe(v.body.provenance.as_deref().unwrap_or(""), 200));
+    println!("used        {} times; first seen at agent time {:.1} h", e.access_count, e.first_seen as f64 / 3.6e9);
+    if v.session_no != 0 {
+        println!("session     {}", v.session_no);
+    }
+    if let Some(k) = &v.body.keep {
+        println!("keep        {}", k.iter().map(|k| safe(k, 60)).collect::<Vec<_>>().join(" | "));
+    }
+    if v.level > 0 || v.older_in_archive {
+        println!("older       fuller versions are in the archive (recall_detail)");
+    }
+    println!("text\n{}", v.body.text.unwrap_or_default().lines().map(|l| format!("  {}", safe(l, usize::MAX))).collect::<Vec<_>>().join("\n"));
+    Ok(())
+}
+
+fn export(root: &Path) -> Res {
+    let s = open(root)?;
+    for (id, home, _) in s.memories().map_err(|e| format!("{e:?}"))? {
+        let Some((_, e, v)) = s.current(id).map_err(|e| format!("{e:?}"))? else { continue };
+        let line = json!({
+            "id": hex(&id), "home": home, "class": name(&CLASSES, v.class), "level": v.level, "trust": v.trust,
+            "source": name(&SOURCES, v.source_kind), "importance": v.importance, "session": v.session_no,
+            "created_at": v.created_at, "access_count": e.access_count,
+            "provenance": v.body.provenance, "keep": v.body.keep, "text": v.body.text,
+            "links": v.body.links.map(|l| l.iter().map(hex).collect::<Vec<_>>()),
+            "sources": v.body.sources.map(|l| l.iter().map(|(m, ver)| (hex(m), hex(ver))).collect::<Vec<_>>()),
+        });
+        if !out(format_args!("{line}")) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+fn walk(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(walk(&p));
+        } else {
+            out.push(p);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Checks every file it knows, without opening the store, so nothing is changed. Exit code 1 if
+/// anything is damaged; a torn tail on an open segment is reported, and is what recovery cuts.
+fn verify(root: &Path) -> ExitCode {
+    let m = match Manifest::load(root) {
+        Ok(m) => m,
+        Err(e) => {
+            println!("DAMAGED  MANIFEST: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let (id, spec, max) = (m.store_id(), m.embed_spec(), m.segments.max_record_bytes as usize);
+    let (mut checked, mut bad) = (0, 0);
+    for p in walk(root) {
+        let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
+        let file = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let Ok(b) = std::fs::read(&p) else { continue };
+        let result: std::result::Result<String, String> = match file {
+            n if rel.starts_with("clusters") && n.starts_with('s') && n.ends_with(".silt") => match scan_segment(&b, spec, max) {
+                // damage has good records after it; the store reads past it and keeps a copy (SPEC "Segment")
+                Ok(sc) if !sc.damaged.is_empty() => Err(format!("{} damaged stretch(es) at {:?}: {} records still readable", sc.damaged.len(), sc.damaged.iter().map(|d| d.0).collect::<Vec<_>>(), sc.records.len())),
+                Ok(sc) if sc.end < b.len() as u64 => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
+                Ok(sc) => Ok(format!("{} records", sc.records.len())),
+                Err(e) => Err(format!("{e:?}")),
+            },
+            "cache.silt" => CacheHeader::decode(&b, id).map_err(|e| format!("{e:?}")).and_then(|h| {
+                let part = |(at, len): (u64, u64)| b.get(at as usize..(at + len) as usize).ok_or("section past the end".to_string());
+                IndexFile::decode(part(h.index)?, id).map_err(|e| format!("index: {e:?}"))?;
+                VectorsView::new(part(h.vectors)?, id).map_err(|e| format!("vectors: {e:?}"))?;
+                TermsFile::decode(part(h.terms)?, id).map_err(|e| format!("terms: {e:?}"))?;
+                Ok("index, vectors and terms".into())
+            }),
+            "centroids.silt" => CentroidsFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
+            "locator.silt" => LocatorFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
+            "words.silt" => WordsFile::decode(&b, id).map(|w| format!("{} words", w.words.len())).map_err(|e| format!("{e:?}")),
+            "places.silt" => PlacesFile::decode(&b, id).map(|p| format!("{} memories", p.memories.len())).map_err(|e| format!("{e:?}")),
+            "focus.silt" => decode_focus(&b, id).map(|f| format!("{} entries", f.len())).map_err(|e| format!("{e:?}")),
+            "clock.silt" => ClockFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
+            n if rel.starts_with("archive") && n.ends_with(".silt") => CommonHeader::decode(&b).map_err(|e| format!("{e:?}")).and_then(|_| {
+                let (mut o, mut blocks) = (40, 0);
+                while let Some((n, _)) = b.get(o..).and_then(read_block) {
+                    (o, blocks) = (o + n, blocks + 1);
+                }
+                if o == b.len() { Ok(format!("{blocks} blocks")) } else { Err(format!("{} bytes after the last good block", b.len() - o)) }
+            }),
+            _ => continue, // MANIFEST (checked above), locks, the journal, inboxes, tmp
+        };
+        checked += 1;
+        match result {
+            Ok(note) => println!("ok       {rel}  {note}"),
+            Err(e) => {
+                bad += 1;
+                println!("DAMAGED  {rel}: {e}");
+            }
+        }
+    }
+    println!("{checked} files checked, {bad} damaged{}", if bad > 0 { ": a damaged cache is rebuilt at the next open; a damaged segment or archive needs a backup" } else { "" });
+    if bad > 0 { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}

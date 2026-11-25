@@ -1,6 +1,28 @@
 # Command line
 
-Silt is a library. Its one command so far is `silt-mcp`, the MCP server (see [MCP server](mcp.md)). The rest of this page is the commands for building, testing and benchmarking it. Run them from the repository folder.
+Silt is a library with two commands: `silt`, to look inside a store (below), and `silt-mcp`, the MCP server (see [MCP server](mcp.md)). The rest of this page is the commands for building, testing and benchmarking. Run them from the repository folder.
+
+## `silt`: look inside a store
+
+Build it with `cargo build --release`; the binary is `target/release/silt`. Memory text is printed with control characters replaced by spaces, so a memory can't send escape codes to your terminal.
+
+Every command but `verify` opens the store with `Store::join`: as a guest if another program has it open, otherwise as its owner, which runs recovery like any open. `search` is a recall, so the memories it returns count as used.
+
+| Command | What it does |
+| --- | --- |
+| `silt info <store>` | Format version, model, who owns it, memories by class, level and trust, disk use, the agent clock |
+| `silt ls <store> [--limit N]` | One line per live memory: id, class, level, trust, the start of its text |
+| `silt search <store> <words...> [--k N]` | Exact-word search (the command has no embedding model) |
+| `silt show <store> <id>` | One memory in full: class, level, trust, importance, source, provenance, uses, session, `keep` strings, text |
+| `silt export <store>` | Every live memory as one JSON object per line, all its fields included: a plain-text copy you own |
+| `silt verify <store>` | Checks every segment, cache, locator, archive and the `MANIFEST` without opening the store, so it changes nothing. A torn tail (a crash's unfinished write) is reported and is not damage; a bad record with good ones after it is. Exits with 1 if anything is damaged |
+
+```bash
+silt info ~/.silt/memory
+silt search ~/.silt/memory vault code --k 3
+silt export ~/.silt/memory > memory.jsonl
+silt verify ~/.silt/memory          # "66 files checked, 0 damaged"
+```
 
 ## Build
 
