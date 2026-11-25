@@ -608,6 +608,15 @@ Three lookups go through the locator instead of the centroids:
 - **Cache lookup:** given a tool name and its arguments, hash them, find the memory id under Cache keys, and return it if it has not expired.
 - **Replay:** given a session number, return that session's memories in write order.
 
+### Assemble context
+
+Input: a cue (text and embedding) and a budget in characters. Output, in this order:
+
+1. **Stable part:** every memory pinned in focus (pinned class, or pinned with `focus_pin`) that is still live, in memory-id order, one per line as `[trust N] text`. The same pinned memories at the same versions give the same bytes, so a prompt that starts with it keeps the same prefix from turn to turn. It comes with a CRC32C of its bytes, so the caller can tell when it changed.
+2. **Fresh part:** recall's results for the cue, best first, skipping memories in the stable part and any whose text (lowercased, whitespace collapsed) equals one already taken, which keeps the more trusted copy. They are taken in rank order while they fit in what the stable part left of the budget; one that doesn't fit is skipped, and later, shorter ones may still fit. Each carries its trust and level, as recall returns them.
+
+The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
+
 ### Rewrite on surprise
 
 Input: a recalled memory M and new information C about the same thing, from the agent's current context.
@@ -969,3 +978,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 123 | Sleep paused every writer for its whole run, though this section said one cluster at a time: during a sleep of 40k memories a durable write waited 6.2 s, and 39 s on a 100k store whose memories all faded at once | Each step, and each transaction of at most `sleep.max_per_pause` fades or merges, gets its own pause |
 | 124 | Only trust 3 could pin, so an agent (trust 2 at most) could keep no exact state of its own: task progress faded like any memory. In the audit, "next is step 4" was among the facts lost | Pinned needs trust 2 or more; rule 1 keeps the user's pins out of the agent's reach |
 | 125 | Write step 1 said long content is split, but a store can't embed the parts. The code accepted a 1.5 MB write and failed only at its wait, so a caller that didn't wait never learned it was dropped | Refused at the write call, before anything is queued; a batch is checked whole first. The caller splits |
+| 126 | Assembling the context of a turn (pinned facts always in, then what recall finds, within a budget) was left to every caller, and the scope claimed working memory and context management without an operation for them | Assemble context: a stable part of pinned memories that keeps the same bytes while they don't change, then recall's results packed into the budget |
