@@ -1,0 +1,35 @@
+{
+  "clusters": [
+    {
+      "centroid": {
+        "encoding": "int8",
+        "scale": 0.5,
+        "values": [
+          1,
+          -2,
+          3,
+          -4
+        ]
+      },
+      "cluster_no": 1,
+      "live_records": 12
+    },
+    {
+      "centroid": {
+        "encoding": "int8",
+        "scale": 0.0,
+        "values": [
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "cluster_no": 4,
+      "live_records": 0
+    }
+  ],
+  "dims": 4,
+  "encoding": "int8",
+  "model_hash": "0102030405060708"
+}

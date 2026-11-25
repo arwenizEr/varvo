@@ -144,6 +144,50 @@ fn cases() -> Vec<(String, Vec<u8>, Value)> {
     out
 }
 
+/// The store's small fixed-layout files: (file name, bytes, expected values).
+fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
+    let mut out = Vec::new();
+    let clock = ClockFile { agent_time: 36_000_000_000, last_wall_time: 1_790_000_000_000_000 };
+    out.push(("clock.silt".into(), clock.encode(STORE), json!({"agent_time": clock.agent_time, "last_wall_time": clock.last_wall_time})));
+    let focus = vec![FocusEntry { memory_id: id(1), added_at: 3_600_000_000, pinned_until: 0 }, FocusEntry { memory_id: id(3), added_at: 0, pinned_until: i64::MAX }];
+    out.push(("focus.silt".into(), encode_focus(&focus, STORE), json!({"entries": focus.iter().map(|f| json!({"memory_id": hex(&f.memory_id), "added_at": f.added_at, "pinned_until": f.pinned_until})).collect::<Vec<_>>()})));
+    let cen = CentroidsFile { model_hash: [1, 2, 3, 4, 5, 6, 7, 8], spec: SPEC, clusters: vec![CentroidEntry { cluster_no: 1, live_records: 12, centroid: emb() }, CentroidEntry { cluster_no: 4, live_records: 0, centroid: Embedding::I8 { scale: 0.0, values: vec![0; 4] } }] };
+    out.push(("centroids.silt".into(), cen.encode(STORE), json!({"model_hash": hex(&cen.model_hash), "dims": 4, "encoding": "int8",
+        "clusters": cen.clusters.iter().map(|c| json!({"cluster_no": c.cluster_no, "live_records": c.live_records, "centroid": emb_json(&c.centroid)})).collect::<Vec<_>>()})));
+    let mut places = PlacesFile::default();
+    places.memories.insert(id(1), LocatorMemory { home: 1, pointer: 4, archived: vec![ArchivedAt { version_id: id(5), level: 0, archive_no: 1, offset: 40 }, ArchivedAt { version_id: id(6), level: 1, archive_no: 1, offset: 4026 }] });
+    places.memories.insert(id(3), LocatorMemory { home: 4, pointer: 0, archived: vec![] });
+    out.push(("places.silt".into(), places.encode(STORE), json!({"memories": places.memories.iter().map(|(i, m)| json!({"memory_id": hex(i), "home": m.home, "pointer": m.pointer,
+        "archived": m.archived.iter().map(|a| json!({"version_id": hex(&a.version_id), "level": a.level, "archive_no": a.archive_no, "offset": a.offset})).collect::<Vec<_>>()})).collect::<Vec<_>>()})));
+    out
+}
+
+#[test]
+fn the_small_files_match_their_bytes_and_decode() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/files");
+    let write = std::env::var("SILT_WRITE_KIT").is_ok();
+    if write {
+        fs::create_dir_all(&dir).unwrap();
+    }
+    for (name, bytes, want) in file_cases() {
+        let exp = dir.join(name.replace(".silt", ".json"));
+        if write {
+            fs::write(dir.join(&name), &bytes).unwrap();
+            fs::write(&exp, serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+        }
+        assert_eq!(fs::read(dir.join(&name)).unwrap(), bytes, "{name}: the committed bytes are what the encoders write");
+        assert_eq!(serde_json::from_str::<Value>(&fs::read_to_string(&exp).unwrap()).unwrap(), want, "{name}");
+        // and this implementation reads them back (byte-flip tests for each are in store.rs and lookups.rs)
+        let ok = match name.as_str() {
+            "clock.silt" => ClockFile::decode(&bytes, STORE).is_ok(),
+            "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
+            "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
+            _ => PlacesFile::decode(&bytes, STORE).is_ok(),
+        };
+        assert!(ok, "{name} decodes");
+    }
+}
+
 #[test]
 fn the_conformance_kit_matches_its_files_and_decodes_as_expected() {
     let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/segments");
