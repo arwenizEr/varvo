@@ -131,7 +131,7 @@ A write-ahead log for any change that touches more than one file: rewrites, fade
 
 - The **locator**: each memory's home, pointer cluster and archived versions (with their level; on disk in `places.silt`), each term's clusters (on disk in `words.silt`), each cache key's memory, each session's memories. Every append and every archive block updates it as it is written.
 - It is saved with the other caches, with how far it had read each cluster and the archive. On open it reads only what came after; if its file is lost it reads every segment and the archive.
-- It powers `current`, `recall_detail`, `cache_get`, `replay` and exact terms in recall.
+- It powers `current`, `recall_detail`, `cache_get`, `answer_get`, `get_state`, `replay` and exact terms in recall. `answer_get` then checks each cited source's current version, one locator lookup per source.
 - **Context assembly** (`lookups::assemble_context`) puts every pinned memory still live in focus, in id order, as `[trust N] text` lines, then packs recall's hits into the rest of the budget. A pinned-class write is pinned in focus at once, not only at the next open. The stable part's bytes depend only on the pinned memories' versions, so the prompt prefix stays cacheable.
 - **Focus** holds up to `focus.max_entries` memories; recall adds what it returns, and the weakest entries that are not pinned are dropped. Each member is scored once per recall, its entry read through one open per home cluster, and its home comes from a small map of what recall last saw (`focus_homes`, at most the focus size), so ranking focus reads no `places.silt` row. Pinned-class memories are added back on open.
 

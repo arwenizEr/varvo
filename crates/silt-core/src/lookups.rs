@@ -32,6 +32,12 @@ pub fn cache_key(tool: &str, args: &str) -> [u8; 32] {
     h.finalize().into()
 }
 
+/// An answer's key: the model and the question, lowercased with its whitespace collapsed.
+fn answer_key(model: &str, question: &str) -> [u8; 32] {
+    let q = question.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
+    cache_key("silt.answer", &format!("{model}\0{q}"))
+}
+
 impl Store {
     /// The cached result of a tool call, if one is stored and has not expired.
     pub fn cache_get(&self, tool: &str, args: &str) -> Result<Option<VersionRecord>> {
@@ -87,6 +93,63 @@ impl Store {
     /// The working-memory list: what recall returned lately, plus pinned entries.
     pub fn focus(&self) -> Vec<FocusEntry> {
         self.inner.focus.lock().unwrap().clone()
+    }
+
+    /// Keeps a model's answer to `question`, made from the memories `sources` (SPEC "Answer
+    /// cache"): a derived `cache` memory at the lowest trust of its sources, citing their current
+    /// versions. `embedding` is the answer's. `NotFound` if a source isn't live.
+    pub fn answer_put(&self, question: &str, model: &str, answer: &str, embedding: &[f32], sources: &[Id]) -> Result<Id> {
+        let mut cited = Vec::new();
+        let mut trust = 3;
+        for id in sources {
+            let (_, _, v) = self.current(*id)?.ok_or(Error::NotFound)?;
+            cited.push((*id, v.version_id));
+            trust = trust.min(v.trust);
+        }
+        let m = crate::NewMemory {
+            text: answer.into(),
+            embedding: embedding.to_vec(),
+            class: CLASS_CACHE,
+            source_kind: 4,
+            trust: if sources.is_empty() { 2 } else { trust }, // no sources: the model's own word, as the agent's
+            provenance: serde_json::json!({"derived": "answer", "model": model, "question": question}).to_string(),
+            cache_key: Some(answer_key(model, question)),
+            sources: cited,
+            ..Default::default()
+        };
+        let (id, p) = self.write(&m)?;
+        p.wait()?;
+        Ok(id)
+    }
+
+    /// The answer kept for `question` and `model`, if every memory it was made from is still at
+    /// the version it cited, and (given `recalled`, what the caller's recall returns now) those
+    /// are exactly its sources. Otherwise `None`: the answer would rest on something that changed.
+    pub fn answer_get(&self, question: &str, model: &str, recalled: Option<&[Id]>) -> Result<Option<String>> {
+        let key = answer_key(model, question);
+        let Some(id) = self.inner.locator.read().unwrap().cache_keys.get(&key).copied() else { return Ok(None) };
+        let now = now_micros();
+        let Some((_, _, v)) = self.current(id)? else { return Ok(None) };
+        if v.class != CLASS_CACHE || v.body.cache_key != Some(key) || (v.expires_at != 0 && v.expires_at <= now) {
+            return Ok(None);
+        }
+        let sources = v.body.sources.clone().unwrap_or_default();
+        for (mid, ver) in &sources {
+            if self.current(*mid)?.is_none_or(|(_, _, cur)| cur.version_id != *ver) {
+                return Ok(None);
+            }
+        }
+        if let Some(r) = recalled {
+            let (mut a, mut b): (Vec<Id>, Vec<Id>) = (sources.iter().map(|s| s.0).collect(), r.to_vec());
+            for v in [&mut a, &mut b] {
+                v.sort_unstable();
+                v.dedup();
+            }
+            if a != b {
+                return Ok(None);
+            }
+        }
+        Ok(v.body.text)
     }
 
     /// Every live memory about this entity (SPEC "Related"), sorted: the clusters the words file
