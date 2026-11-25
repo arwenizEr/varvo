@@ -271,3 +271,39 @@ fn assembled_context_keeps_its_stable_part_and_fits_the_budget() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn recall_filters_reranks_and_cites() {
+    use silt_core::Filter;
+    let root = scratch("filters");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.recall.strength_weight = 0.0;
+    let s = Store::create(&root, &m).unwrap();
+    let user: Vec<Id> = (0..6).map(|i| write(&s, NewMemory { session_no: 1, ..mem(&format!("the office plan {i}"), [1.0, 0.1 * i as f32, 0.0, 0.0]) })).collect();
+    let web: Vec<Id> = (0..6).map(|i| write(&s, NewMemory { source_kind: 3, trust: 0, provenance: format!(r#"{{"url":"https://x.example/{i}"}}"#), ..mem(&format!("the office plan rumor {i}"), [1.0, 0.1 * i as f32 + 0.05, 0.0, 0.0]) })).collect();
+    let cue = [1.0, 0.2, 0.0, 0.0];
+    let o = RecallOpts { k: 4, probe: None, meaning_weight: None };
+
+    let only_user = s.recall_with("office plan", &cue, o, &Filter { min_trust: 3, ..Default::default() }, None).unwrap();
+    assert_eq!(only_user.len(), 4, "still k, though half the candidates fail");
+    assert!(only_user.iter().all(|h| user.contains(&h.memory_id) && h.trust == 3));
+    let only_web = s.recall_with("office plan", &cue, o, &Filter { sources: Some(vec![3]), ..Default::default() }, None).unwrap();
+    assert!(only_web.len() == 4 && only_web.iter().all(|h| web.contains(&h.memory_id)));
+    assert!(only_web[0].provenance.as_deref().unwrap().starts_with(r#"{"url":"https://x.example/"#), "a citation: where it came from");
+    assert!(only_web.iter().all(|h| h.source_kind == 3 && h.created_at > 0 && h.version_id != [0; 16]));
+    let session = s.recall_with("office plan", &cue, o, &Filter { session: Some(1), ..Default::default() }, None).unwrap();
+    assert!(session.iter().all(|h| user.contains(&h.memory_id)));
+
+    // a reranker over the top 10 that prefers the highest-numbered text; only the 4 returned are used
+    let rank = |_: &str, hs: &[silt_core::Hit]| hs.iter().map(|h| h.text.chars().last().unwrap().to_digit(10).unwrap() as f64).collect();
+    s.flush().unwrap(); // the uses of the recalls above are counted by the writers, asynchronously
+    let before: u32 = (user.iter().chain(&web)).map(|id| s.current(*id).unwrap().unwrap().1.access_count).sum();
+    let hits = s.recall_with("office plan", &cue, o, &Filter::default(), Some((&rank, 10))).unwrap();
+    s.flush().unwrap();
+    assert_eq!(hits.len(), 4);
+    assert!(hits.windows(2).all(|w| w[0].text.ends_with(|c: char| c >= w[1].text.chars().last().unwrap())), "in the reranker's order");
+    let after: u32 = (user.iter().chain(&web)).map(|id| s.current(*id).unwrap().unwrap().1.access_count).sum();
+    assert_eq!(after - before, 4, "only the returned hits count as uses");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

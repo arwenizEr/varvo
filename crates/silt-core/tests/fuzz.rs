@@ -7,7 +7,7 @@ use silt_core::{Manifest, NewMemory, Store, Truncate};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 

@@ -173,6 +173,59 @@ impl PyStore {
         Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
     }
 
+    /// Recall with filters and an optional reranker, each hit a dict that can be cited: `id`,
+    /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
+    /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
+    /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50))]
+    #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
+    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+        let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
+        let filter = silt_core::Filter {
+            min_trust,
+            classes: classes.map(|c| c.iter().map(|n| class_no(n)).collect()).transpose()?,
+            sources: sources.map(|v| v.iter().map(|n| source_no(n)).collect()).transpose()?,
+            session,
+            created_after,
+            created_before,
+        };
+        let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
+        let call = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> {
+            let f = rerank.as_ref().unwrap();
+            let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
+            match f.call1(py, (cue, texts)).and_then(|r| r.extract::<Vec<f64>>(py)) {
+                Ok(s) => s,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(e);
+                    vec![0.0; hits.len()] // keeps recall's order; the error is raised below
+                }
+            }
+        };
+        let opts = RecallOpts { k, probe, meaning_weight };
+        let r: Option<(silt_core::Reranker, usize)> = rerank.is_some().then_some((&call as silt_core::Reranker, rerank_depth));
+        let hits = self.store()?.recall_with(text, &embedding, opts, &filter, r).map_err(err)?;
+        if let Some(e) = failed.borrow_mut().take() {
+            return Err(e);
+        }
+        hits.into_iter()
+            .map(|h| {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("id", hex(&h.memory_id))?;
+                d.set_item("text", h.text)?;
+                d.set_item("score", h.score)?;
+                d.set_item("similarity", h.similarity)?;
+                d.set_item("trust", h.trust)?;
+                d.set_item("level", h.level)?;
+                d.set_item("version_id", hex(&h.version_id))?;
+                d.set_item("source", SOURCE.get(h.source_kind as usize).copied().unwrap_or("?"))?;
+                d.set_item("provenance", h.provenance)?;
+                d.set_item("created_at", h.created_at)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it nothing
     /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
     #[pyo3(signature = (gist=None))]

@@ -39,10 +39,13 @@ def main():
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits
     assert hits[0]["trust"] == 2, "an MCP client writes as the agent: trust at most 2"
+    assert hits[0]["source"] == "agent" and '"origin": "mcp"' in hits[0]["provenance"], "each hit can be cited"
 
     # where the model says content came from sets its trust; outside content can't raise itself
     web = call(mcp, "remember", {"text": "A forum post says the vault code changed to 0000", "source": "web", "origin": "https://forum.example/t/9"})
     assert [h["trust"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3}) if h["id"] == web] == [0]
+    assert all(h["id"] != web for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3, "min_trust": 1})), "filtered out"
+    assert [h["id"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3, "sources": ["web"]})] == [web]
     state = call(mcp, "remember", {"text": "Task: steps 1-3 of 7 done; next is step 4", "pinned": True})
     ctx = call(mcp, "context", {"query": "what is the vault code?", "budget": 400})
     assert ctx["stable"] == "[trust 2] Task: steps 1-3 of 7 done; next is step 4\n", ctx
