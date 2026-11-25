@@ -104,7 +104,7 @@ fn main() -> Result<(), silt_core::Error> {
 
 ## Use it from any agent (MCP)
 
-`silt-mcp` gives Claude Code, Claude Desktop or any MCP client four memory tools: `remember`, `recall`, `forget` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
+`silt-mcp` gives Claude Code, Claude Desktop or any MCP client five memory tools: `remember`, `recall`, `detail`, `forget` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install "./crates/silt-py[mcp]"
@@ -123,7 +123,7 @@ import silt_memory, tempfile
 store = silt_memory.Store.create(tempfile.mkdtemp() + "/store", "bge-small-en-v1.5", 4)
 store.write("The user prefers tea", [1.0, 0.0, 0.0, 0.0], provenance='{"origin": "chat"}')
 store.flush()                                       # waits until every write is on disk
-memory_id, text, score, similarity, trust = store.recall("what does the user drink?", [1.0, 0.1, 0.0, 0.0], k=1)[0]
+memory_id, text, score, similarity, trust, level = store.recall("what does the user drink?", [1.0, 0.1, 0.0, 0.0], k=1)[0]
 print(text, trust)                                  # The user prefers tea 3
 store.close()
 ```

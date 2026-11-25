@@ -21,6 +21,9 @@ def main():
     s.sleep(gist=lambda text, level, keep: asked.append(level) or "Maya now lives in Porto")
     text, level, _ = s.current(home)
     assert level > 0 and asked and text == "Maya now lives in Porto", (level, asked, text)
+    hit = s.recall("where does Maya live", [0.8, 0.6, 0.0, 0.0], k=1)[0]
+    assert hit[0] == home and hit[5] == level, hit  # recall says the text is shortened
+    assert s.recall_detail(home) == ("Maya moved from Lisbon to Porto", 0, 3), "the full version, from the archive"
     s.close()
     print("ok")
 

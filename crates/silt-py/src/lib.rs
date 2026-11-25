@@ -141,11 +141,12 @@ impl PyStore {
         Ok(self.store()?.write_many(&ms).map_err(err)?.iter().map(hex).collect())
     }
 
-    /// Returns (id, text, score, similarity, trust) per hit, best first.
+    /// Returns (id, text, score, similarity, trust, level) per hit, best first. A level above 0 is a
+    /// shortened version; `recall_detail` returns a fuller one.
     #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None))]
-    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<(String, String, f64, f32, u8)>> {
+    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<(String, String, f64, f32, u8, u8)>> {
         let hits = self.store()?.recall(text, &embedding, RecallOpts { k, probe, meaning_weight }).map_err(err)?;
-        Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust)).collect())
+        Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
     }
 
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it, the
@@ -184,6 +185,14 @@ impl PyStore {
     fn current(&mut self, memory_id: &str) -> PyResult<Option<(String, u8, u8)>> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
         Ok(self.store()?.current(id).map_err(err)?.map(|(_, _, v)| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
+    /// An older, fuller version from the archive: the newest at `level`, or with `None` the most
+    /// detailed one, as `(text, level, trust)`; `None` if there is none. Counts as one use.
+    #[pyo3(signature = (memory_id, level=None))]
+    fn recall_detail(&mut self, memory_id: &str, level: Option<u8>) -> PyResult<Option<(String, u8, u8)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.recall_detail(id, level).map_err(err)?.map(|v| (v.body.text.unwrap_or_default(), v.level, v.trust)))
     }
 
     /// Moves the agent clock forward, as if the agent had worked that long (for demos and tests).

@@ -41,6 +41,8 @@ pub struct Hit {
     pub similarity: f32,
     /// Fused score the hits are ordered by.
     pub score: f64,
+    /// 0 verbatim, 1 trimmed, 2 gist, 3 merged: above 0, `recall_detail` has a fuller version.
+    pub level: u8,
 }
 
 /// `None` takes the value from `MANIFEST`. A meaning_weight of 1 ranks by meaning only, 0 by keywords only.
@@ -661,7 +663,7 @@ impl Store {
             }
             self.record_use(home_no, id, agent);
             homes.push(home_no);
-            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score });
+            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level });
         }
         self.focus_add(&hits.iter().map(|h| h.memory_id).zip(homes).collect::<Vec<_>>(), agent);
         Ok(hits)

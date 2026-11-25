@@ -2,6 +2,7 @@
 run with bench/.venv/bin/python bench/tests/test_mcp.py"""
 import asyncio
 import hashlib
+import json
 import tempfile
 
 from silt_memory.mcp_server import Memory, server
@@ -17,7 +18,10 @@ def embed(text):
 
 def call(mcp, name, args):
     """A tool's structured result, as an MCP client receives it."""
-    _, structured = asyncio.run(mcp.call_tool(name, args))
+    out = asyncio.run(mcp.call_tool(name, args))
+    if not isinstance(out, tuple):  # no output schema (a plain dict): the JSON text block
+        return json.loads(out[0].text) if out else None
+    structured = out[1]
     return structured["result"] if set(structured) == {"result"} else structured
 
 
@@ -25,7 +29,7 @@ def main():
     path = tempfile.mkdtemp() + "/s"
     memory = Memory(path, embed, embed, model="stand-in")
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "forget", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "detail", "forget", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -37,6 +41,15 @@ def main():
     call(mcp, "forget", {"memory_id": vault})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 3})
     assert all(h["id"] != vault for h in hits), "forgotten at once"
+    # a memory that fades comes back shortened, says so, and `detail` returns it whole
+    long = "The quarterly review is on March 14 in room 4B with the finance team and the two new auditors from Lisbon"
+    rid = call(mcp, "remember", {"text": long})
+    assert call(mcp, "recall", {"query": "quarterly review room", "k": 1})[0]["level"] == 0
+    memory.store.advance_agent_clock(300 * 3600)
+    call(mcp, "sleep", {})
+    hit = [h for h in call(mcp, "recall", {"query": "quarterly review room", "k": 3}) if h["id"] == rid][0]
+    assert hit["level"] > 0 and hit["text"] != long, hit
+    assert call(mcp, "detail", {"memory_id": rid}) == {"id": rid, "text": long, "level": 0, "trust": 2}
     memory.close()
 
     # a store made with one model is refused under another
