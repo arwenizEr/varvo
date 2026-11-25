@@ -51,7 +51,7 @@ A store records the model that made it. Opened with another model, the server st
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `remember` | `text`, `source` (`"agent"`, the default, `"tool"` or `"web"`), `origin` (the URL, tool or file), `importance` (0 normal, 1 important, 2 critical; agent only), `keep` (exact strings) | Stores a memory and returns its id once it is on disk. `source` sets its trust: agent 2, tool 1, web 0. There is no `"user"`: the model can't claim the user's trust. `keep` lists names, numbers or codes that every shorter version must still contain if the memory fades |
+| `remember` | `text`, `source` (`"agent"`, the default, `"tool"` or `"web"`), `origin` (the URL, tool or file), `importance` (0 normal, 1 important, 2 critical; agent only), `pinned` (never fades: the agent's own exact state, such as task progress; agent only), `keep` (exact strings) | Stores a memory and returns its id once it is on disk. `source` sets its trust: agent 2, tool 1, web 0. There is no `"user"`: the model can't claim the user's trust. `keep` lists names, numbers or codes that every shorter version must still contain if the memory fades |
 | `recall` | `query`, `k` (default 5, at most 100) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`. A `level` above 0 means the text was shortened as the memory faded |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |

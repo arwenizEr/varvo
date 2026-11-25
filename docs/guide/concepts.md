@@ -30,7 +30,7 @@ Trust only goes down: content from a less-trusted source can never replace conte
 | 0 | Outside content: web pages, other agents | `3` web | 0 |
 | any | Derived from other memories (gists, merges) | `4` derived | 3 (the lowest of its sources) |
 
-A write is refused if its trust is above what its source may claim, if a pinned memory is below trust 3, if importance is set below trust 2, or if provenance is missing.
+A write is refused if its trust is above what its source may claim, if a pinned memory is below trust 2 (the agent may pin its own exact state, such as task progress; it can never change what the user pinned), if importance is set below trust 2, or if provenance is missing.
 
 ## Clusters and recall
 

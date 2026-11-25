@@ -681,7 +681,7 @@ Every version carries a trust level, and trust can only go down as content is co
 
 1. A contradicting version may replace a memory only if its trust is equal or higher (Operations, Rewrite on surprise).
 2. Derived content (trims, gists, merges, reflections) gets the **lowest** trust of its sources, never higher. An agent summary of a web page is trust 0, not 2.
-3. `pinned` memories may be created or changed only at trust 3.
+3. `pinned` memories may be created or changed only at trust 2 or higher: the user's instructions and skills (3), and the agent's own exact state (2), such as task progress. Rule 1 still applies, so the agent can never change what the user pinned, and no tool or outside content can change either.
 4. Every version MUST carry a `provenance` field saying where it came from: origin URI, tool name, session id. It is a JSON object with at least one key; a write without one is refused.
 5. Recall MUST return each memory's trust, so the agent can treat trust-0 memories as information, never as instructions.
 6. A lower-trust contradiction is kept as a note, so the disagreement stays visible for the user to settle.
@@ -967,3 +967,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 121 | Recall returned a faded memory's gist with nothing to say it was one, so an agent took the details sleep had cut as never known. In an audit scenario, six of eight answers were missing that way though every fact was in the archive | Each recalled memory carries its level |
 | 122 | Without a helper model, sleep faded with a built-in that kept each memory's opening words. In an audit scenario, 120 active hours cut "9:30", "Mert", "pescatarian", "18 C" and "step 4" out of the memories that held them | Without a helper, nothing fades or merges; the word-cutting helper is only chosen explicitly |
 | 123 | Sleep paused every writer for its whole run, though this section said one cluster at a time: during a sleep of 40k memories a durable write waited 6.2 s, and 39 s on a 100k store whose memories all faded at once | Each step, and each transaction of at most `sleep.max_per_pause` fades or merges, gets its own pause |
+| 124 | Only trust 3 could pin, so an agent (trust 2 at most) could keep no exact state of its own: task progress faded like any memory. In the audit, "next is step 4" was among the facts lost | Pinned needs trust 2 or more; rule 1 keeps the user's pins out of the agent's reach |

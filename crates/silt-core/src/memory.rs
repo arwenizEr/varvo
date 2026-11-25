@@ -738,8 +738,8 @@ impl crate::store::Inner {
         if m.trust > TRUST_CAP[m.source_kind as usize] {
             return Err(Error::Trust("trust above what this source may claim"));
         }
-        if m.class == CLASS_PINNED && m.trust < 3 {
-            return Err(Error::Trust("pinned memories need trust 3"));
+        if m.class == CLASS_PINNED && m.trust < 2 {
+            return Err(Error::Trust("pinned memories need trust 2 or higher"));
         }
         if m.importance > 0 && m.trust < 2 {
             return Err(Error::Trust("importance needs trust 2 or higher"));

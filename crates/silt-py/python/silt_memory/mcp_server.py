@@ -39,17 +39,17 @@ class Memory:
         # gist(text, level, keep) writes faded versions; without one nothing fades (SPEC "Sleep", step 2)
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
 
-    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None) -> str:
+    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
         if source not in SOURCES:
             raise ValueError(f"source is one of {', '.join(SOURCES)}")
         kind, trust = SOURCES[source]
-        if importance and trust < 2:
-            raise ValueError("only the agent's own memories can be important; tool and web content can't raise itself")
+        if (importance or pinned) and trust < 2:
+            raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = json.dumps({"origin": origin or "mcp", "source": source})
         with self.lock:
-            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance)
+            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal")
             self.store.flush()  # durable before it is reported as remembered
         return id_
 
@@ -88,14 +88,15 @@ def server(memory: Memory):
     mcp = FastMCP("silt", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
 
     @mcp.tool()
-    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None) -> str:
+    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False) -> str:
         """Store something worth knowing later: a fact, a preference, a decision, a result.
         source: where it came from, "agent" (your own conclusion, the default), "tool" (a tool's
         output) or "web" (a web page, a file or a message from someone else); be honest, it sets
         how far the memory is trusted. origin: the URL, tool or file it came from. importance:
         0 normal, 1 important, 2 critical (agent only). keep: exact strings (names, numbers,
-        codes) that any shorter version must still contain. Returns the memory's id."""
-        return memory.remember(text, importance, keep, source, origin)
+        codes) that any shorter version must still contain. pinned: never fades, for your own
+        exact state (task progress, a plan); agent only. Returns the memory's id."""
+        return memory.remember(text, importance, keep, source, origin, pinned)
 
     @mcp.tool()
     def recall(query: str, k: int = 5) -> List[dict]:

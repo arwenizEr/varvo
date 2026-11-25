@@ -117,16 +117,22 @@ fn writes_that_break_a_trust_rule_are_refused() {
     let refused = |m: NewMemory| matches!(s.write(&m), Err(Error::Trust(_)));
     assert!(refused(mem("web page claims trust 3", PARIS, 3, 3)));
     assert!(refused(mem("tool claims trust 2", PARIS, 2, 2)));
-    assert!(refused(NewMemory { class: CLASS_PINNED, ..mem("agent pins", PARIS, 1, 2) }));
+    assert!(refused(NewMemory { class: CLASS_PINNED, ..mem("tool pins", PARIS, 2, 1) }));
     assert!(refused(NewMemory { importance: 1, ..mem("tool marks itself important", PARIS, 2, 1) }));
     assert!(refused(NewMemory { provenance: "{}".into(), ..mem("no provenance", PARIS, 0, 3) }));
     assert!(refused(NewMemory { provenance: "not json".into(), ..mem("bad provenance", PARIS, 0, 3) }));
     assert!(s.write(&NewMemory { class: CLASS_PINNED, importance: 2, ..mem("user pins", PARIS, 0, 3) }).is_ok());
     assert!(s.write(&NewMemory { importance: 1, ..mem("agent conclusion", PARIS, 1, 2) }).is_ok());
-    // a pinned memory can only be replaced at trust 3
+    // the user's pin is out of the agent's reach (trust only goes down)
     let (pinned, p) = s.write(&NewMemory { class: CLASS_PINNED, ..mem("never forget", BERLIN, 0, 3) }).unwrap();
     p.wait().unwrap();
     assert_eq!(s.rewrite_on_surprise(pinned, &mem("forget it", PARIS, 1, 2), &says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
+    // the agent pins its own state and updates it; a tool can't
+    let (state, p) = s.write(&NewMemory { class: CLASS_PINNED, ..mem("task: step 3 of 7 done", BERLIN, 1, 2) }).unwrap();
+    p.wait().unwrap();
+    assert_eq!(s.rewrite_on_surprise(state, &mem("task: step 9 done", PARIS, 2, 1), &says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
+    assert!(matches!(s.rewrite_on_surprise(state, &mem("task: step 4 of 7 done", PARIS, 1, 2), &says(Outcome::Contradicts)).unwrap(), Action::Rewritten { .. }));
+    assert_eq!(s.current(state).unwrap().unwrap().2.class, CLASS_PINNED, "still pinned");
     fs::remove_dir_all(&root).unwrap();
 }
 
