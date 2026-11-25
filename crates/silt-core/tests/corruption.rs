@@ -211,3 +211,58 @@ fn damaged_data_files_never_panic() {
         fs::remove_dir_all(d).unwrap();
     }
 }
+
+/// One cluster's memories, with a byte flipped inside the record at index `victim`: (store, ids, the
+/// damaged segment's path, its length before).
+fn damaged_store(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf, Vec<Id>, PathBuf, u64) {
+    let root = scratch(name);
+    let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
+    (m.segments.seal_bytes, m.clusters.split_at) = (seal_bytes, 10_000); // one cluster
+    let s = Store::create(&root, &m).unwrap();
+    let mem = |i: usize| NewMemory { text: format!("memory number {i} about topic{}", i % 7), embedding: v(i % 3), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() };
+    let mut ids = Vec::new();
+    for i in 0..60 {
+        ids.push(s.write(&mem(i)).unwrap().0);
+    }
+    s.flush().unwrap();
+    s.close().unwrap();
+    let seg = fs::read_dir(root.join("clusters/c00000001")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with('s')).min().unwrap();
+    let mut b = fs::read(&seg).unwrap();
+    let at = scan_segment(&b, EmbedSpec { dims: D as u16, encoding: ENC_I8 }, 1 << 20).unwrap().records[victim].0 as usize;
+    b[at + 20] ^= 0xff; // inside the record's header
+    let len = b.len() as u64;
+    fs::write(&seg, b).unwrap();
+    fs::remove_file(root.join("clusters/c00000001/cache.silt")).unwrap(); // so open reads the segment
+    (root, ids, seg, len)
+}
+
+#[test]
+fn a_damaged_record_loses_only_itself_and_is_kept_and_reported() {
+    let (root, ids, seg, len) = damaged_store("damage-open", 8 << 20, 10);
+    let s = Store::open(&root).unwrap();
+    let live: Vec<bool> = ids.iter().map(|id| s.current(*id).unwrap().is_some()).collect();
+    assert_eq!(live.iter().filter(|l| !**l).count(), 1, "only the damaged one is unreadable: {live:?}");
+    assert!(live[11..].iter().all(|l| *l), "every record after the damage is still read");
+    assert_eq!(fs::metadata(&seg).unwrap().len(), len, "nothing was truncated");
+    let d = s.damaged();
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert_eq!(fs::read_dir(root.join("damaged")).unwrap().count(), 1, "its bytes kept aside");
+    // more writes after it, then a reopen: all still there
+    let (later, p) = s.write(&NewMemory { text: "written after the damage".into(), embedding: v(1), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() }).unwrap();
+    p.wait().unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert!(s.current(later).unwrap().is_some() && ids[11..].iter().all(|id| s.current(*id).unwrap().is_some()));
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_sealed_segment_with_a_damaged_record_still_opens() {
+    let (root, ids, _, _) = damaged_store("damage-sealed", 4096, 2); // small segments: the first is sealed
+    let s = Store::open(&root).expect("opens instead of refusing the whole store");
+    assert_eq!(ids.iter().filter(|id| s.current(**id).unwrap().is_none()).count(), 1, "only the damaged one is lost");
+    assert_eq!(s.damaged().len(), 1);
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

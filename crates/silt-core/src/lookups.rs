@@ -89,6 +89,17 @@ impl Store {
         self.inner.focus.lock().unwrap().clone()
     }
 
+    /// Damage found in the segments since the store opened, as (cluster, segment, offset, length):
+    /// stretches reading skipped, each copied to `damaged/` (SPEC "Segment"). Empty when sound.
+    pub fn damaged(&self) -> Vec<(u32, u32, u64, u64)> {
+        let mut out = Vec::new();
+        for c in self.inner.clusters.read().unwrap().values() {
+            let g = c.read().unwrap();
+            out.extend(g.damaged.iter().map(|&(seg, at, len)| (g.no, seg, at, len)));
+        }
+        out
+    }
+
     /// Pinned memories, then recall's results for the cue packed into `budget` characters (about
     /// four per token in English). The stable part is never cut: over the budget, fresh is empty.
     pub fn assemble_context(&self, text: &str, embedding: &[f32], budget: usize) -> Result<Context> {

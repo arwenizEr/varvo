@@ -110,4 +110,5 @@ Open a store with `join` and any number of programs can use it at once. The firs
 
 - A write is on disk once its `Pending` resolves. Writes are grouped and synced every 100 ms by default; on macOS that sync is `F_FULLFSYNC`.
 - Changes that touch several files (rewrites, fades, merges, compaction, splits) go through a **journal**. After a crash, reopening the store finishes them or drops them; never half.
+- **Damage on disk** (a flipped bit, a bad sector) is not a crash. Silt tells them apart: a crash leaves nothing valid after its unfinished write, and that tail is cut; damage has good records after it. Then only the damaged record is lost: reading continues after it, its bytes are copied to the store's `damaged/` folder, and `store.damaged()` (and `silt verify`) report it. Compaction leaves a damaged segment alone.
 - Tests kill the process at random during writes, rewrites, sleep and the owner's draining of guest inboxes. No acknowledged memory has been lost, and no change was left half-done.
