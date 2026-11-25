@@ -91,36 +91,53 @@ impl Store {
 
     /// Adds memories recall returned; when focus is over `focus.max_entries`, drops the weakest
     /// entry that is not pinned.
-    pub(crate) fn focus_add(&self, ids: &[Id], agent: i64) {
+    /// Adds recall's hits (id, home) to focus, then drops the weakest past `focus.max_entries`.
+    pub(crate) fn focus_add(&self, hits: &[(Id, u32)], agent: i64) {
         let max = self.manifest().focus.max_entries as usize;
         let mut f = self.inner.focus.lock().unwrap();
-        for id in ids {
+        let mut homes = self.inner.focus_homes.lock().unwrap();
+        homes.extend(hits.iter().copied());
+        for (id, _) in hits {
             match f.iter_mut().find(|e| e.memory_id == *id) {
                 Some(e) => e.added_at = agent,
                 None => f.push(FocusEntry { memory_id: *id, added_at: agent, pinned_until: 0 }),
             }
         }
-        let s = &self.manifest().strength;
-        while f.len() > max {
-            let weakest = f
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| e.pinned_until <= agent)
-                .map(|(i, e)| (i, self.entry(e.memory_id).map_or(f64::MIN, |x| strength(agent, x.first_seen, x.last_access, x.access_count, s.decay) + s.importance_boost * x.importance as f64)))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            match weakest {
-                Some((i, _)) => drop(f.remove(i)),
-                None => break, // everything is pinned
+        if f.len() <= max {
+            return;
+        }
+        // each member's entry, read through one open per home cluster
+        let unpinned: Vec<(usize, Id)> = f.iter().enumerate().filter(|(_, e)| e.pinned_until <= agent).map(|(i, e)| (i, e.memory_id)).collect();
+        let mut by_home: std::collections::BTreeMap<u32, Vec<(usize, Id)>> = Default::default();
+        for &(i, id) in &unpinned {
+            let home = homes.get(&id).copied().or_else(|| self.inner.locator.read().unwrap().memory(&id).map(|m| m.home));
+            if let Some(h) = home {
+                by_home.entry(h).or_default().push((i, id));
             }
         }
-    }
-
-    /// A memory's merged index entry in its home cluster.
-    fn entry(&self, id: Id) -> Option<IndexEntry> {
-        let home = self.inner.locator.read().unwrap().memory(&id)?.home;
-        let c = self.inner.cluster(home)?;
-        let g = c.read().unwrap();
-        // focus ranking only: an entry that can't be read ranks weakest
-        g.entries.get(&id).ok().flatten().filter(|e| !e.deleted && !e.pointer)
+        let mut entry: std::collections::HashMap<usize, IndexEntry> = Default::default();
+        for (h, members) in by_home {
+            let Some(c) = self.inner.cluster(h) else { continue };
+            let ids: Vec<Id> = members.iter().map(|m| m.1).collect();
+            // focus ranking only: an entry that can't be read ranks weakest
+            let found = c.read().unwrap().entries.get_many(&ids).unwrap_or_default();
+            for ((i, _), e) in members.iter().zip(found) {
+                if let Some(e) = e.filter(|e| !e.deleted && !e.pointer) {
+                    entry.insert(*i, e);
+                }
+            }
+        }
+        // each unpinned entry scored once, then the weakest go (pinned ones never do); strength
+        // doesn't change while they go, so this drops what dropping one at a time would
+        let s = &self.manifest().strength;
+        let mut weak: Vec<(usize, f64)> = unpinned.iter().map(|(i, _)| (*i, entry.get(i).map_or(f64::MIN, |x| strength(agent, x.first_seen, x.last_access, x.access_count, s.decay) + s.importance_boost * x.importance as f64))).collect();
+        weak.sort_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0)));
+        let gone: std::collections::BTreeSet<usize> = weak.iter().take(f.len() - max).map(|(i, _)| *i).collect();
+        let mut i = 0;
+        f.retain(|_| {
+            i += 1;
+            !gone.contains(&(i - 1))
+        });
+        homes.retain(|id, _| f.iter().any(|e| e.memory_id == *id));
     }
 }

@@ -488,6 +488,16 @@ A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
 
 **The per-memory map on disk too** (SPEC #118, 2026-11-25, same store): the locator's per-memory map moved to `places.silt` (3.6 MB on disk). Heap at rest **6.9 → 0.9 MB**, 1.1 MB after 500 recalls. The physical footprint (17.6 MB) is now mostly code and thread stacks. Grouped writes are unchanged: 16,544 writes/s against 16,298 before (30,000 writes into the same store, four rounds alternating), since a new memory's id is later than every row in the file and reads none.
 
+**A recall regression from it, found and fixed** (2026-11-25). The run above measured RAM and writes, not recall, and recall on the same store had slowed from 3.7 ms to 13.0 ms. Ranking focus, after each recall, looked up every focus member's home in `places.silt` and its entry in that home's index, each an open and a binary search. It also scored every member again for each one it dropped, so a recall that added 10 hits to a full focus of 64 did about 740 of those lookups. It now scores each member once, keeps each member's home in a small map (at most the focus size), and reads the entries through one open per home cluster.
+
+| Recall, 100k memories, 3,000 cues, 5 rounds alternating | Median |
+| --- | --- |
+| Before `places.silt` (commit 4254e92) | 3.71 ms |
+| With it, before the fix (PR #68) | 12.96 ms |
+| **Now** | **3.80 ms** |
+
+On FiQA (57k long finance posts), recall with `k=100` went from 246 ms to 10 ms, and with `k=10` from 19.6 to 6.7 ms. Results are the same as before `places.silt`: 3,000 hits, ids and scores, on a store with strength off.
+
 Over two days, Silt's heap at rest went from 51.4 MB to 0.9 MB at 100k memories, with the same results. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
 
 **One cache file per cluster** (SPEC #117, 2026-11-25, macOS, same 100k store, machine busy with an embedding run). A recall read three cache files in each of its 16 clusters; opening and closing those 48 files alone took 0.59 ms. They are now sections of one `cache.silt`, opened once:

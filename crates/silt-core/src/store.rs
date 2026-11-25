@@ -817,6 +817,9 @@ pub(crate) struct Inner {
     /// The clusters the saved `centroids.silt` lists; None when it must be written.
     centroids_saved: Mutex<Option<BTreeSet<u32>>>,
     pub(crate) focus: Mutex<Vec<FocusEntry>>,
+    /// Each focus member's home as recall last saw it, so ranking focus reads no `places.silt` row;
+    /// at most the focus size.
+    pub(crate) focus_homes: Mutex<HashMap<Id, u32>>,
     /// Set when this program is a guest (SPEC "Several programs").
     pub(crate) guest: Option<crate::guest::Guest>,
 }
@@ -2036,6 +2039,7 @@ impl Store {
                     centroids_saved: Mutex::new(None),
                     locator: RwLock::new(locator),
                     focus: Mutex::new(focus),
+                    focus_homes: Mutex::default(),
                     guest: Some(guest),
                 });
                 Ok(Store { inner, shards: Vec::new(), drain: None, _lock: None })
@@ -2088,6 +2092,7 @@ impl Store {
             centroids_saved: Mutex::new(None),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
+            focus_homes: Mutex::default(),
             guest: None,
         });
         if dirty {

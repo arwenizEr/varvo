@@ -301,10 +301,17 @@ impl Inner {
     }
 
     fn catch_up(&self, on_disk: &BTreeMap<u32, Vec<u32>>) -> Result<()> {
+        let mut noted = false;
         for (no, c) in self.clusters.read().unwrap().iter() {
             let recs = c.write().unwrap().catch_up(&on_disk[no], &self.ctx)?;
             let mut loc = self.locator.write().unwrap();
             recs.iter().for_each(|(end, r)| loc.note(*no, *end, r));
+            noted |= !recs.is_empty();
+        }
+        if noted {
+            // replayed cluster by cluster, so home and pointer come from the indexes (SPEC "Locator")
+            let indexes = self.clusters.read().unwrap().iter().map(|(no, c)| Ok((*no, c.read().unwrap().entries.all()?))).collect::<Result<Vec<_>>>()?;
+            crate::locator::settle(&mut self.locator.write().unwrap(), indexes.into_iter().map(Ok))?;
         }
         crate::locator::catch_up_archive(&mut self.locator.write().unwrap(), &self.root, self.ctx.max_record, self.ctx.embed)?;
         Ok(())
