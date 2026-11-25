@@ -53,6 +53,25 @@ class Memory:
             self.store.flush()  # durable before it is reported as remembered
         return id_
 
+    def update(self, memory_id: str, text: str, kind: str = "correction", source: str = "agent", origin: Optional[str] = None) -> str:
+        """New information about a memory, judged by the caller: "correction" contradicts it,
+        "addition" adds to it. The store applies the trust rules (SPEC "Rewrite on surprise")."""
+        if kind not in ("correction", "addition"):
+            raise ValueError('kind is "correction" or "addition"')
+        if source not in SOURCES:
+            raise ValueError(f"source is one of {', '.join(SOURCES)}")
+        sk, trust = SOURCES[source]
+        verdict = "contradicts" if kind == "correction" else "adds"
+        with self.lock:
+            out = self.store.rewrite_on_surprise(memory_id, text, self.doc(text), lambda m, n: verdict, trust=trust, source_kind=sk, provenance=json.dumps({"origin": origin or "mcp", "source": source}))
+            self.store.flush()
+        return {
+            "rewritten": "updated: the old version is kept in the archive",
+            "conflict_noted": "not changed: the memory comes from a more trusted source; the disagreement is kept as a note",
+            "noted": "added as a note on the memory",
+            "accessed": "nothing new: it says the same as the memory",
+        }[out]
+
     def recall(self, query: str, k: int = 5) -> List[dict]:
         with self.lock:
             hits = self.store.recall(query, self.query(query), k=max(1, min(k, 100)))
@@ -124,6 +143,15 @@ def server(memory: Memory):
         """The full text of a memory that faded: its most detailed version kept, with its level
         and trust. Use it when recall returns a level above 0 and the detail matters."""
         return memory.detail(memory_id)
+
+    @mcp.tool()
+    def update(memory_id: str, text: str, kind: str = "correction", source: str = "agent", origin: Optional[str] = None) -> str:
+        """New information about a memory you recalled. kind "correction": it is wrong or out of
+        date, and `text` is the right version; "addition": `text` adds to it. source and origin as
+        in `remember`. A correction from a less trusted source (a web page against what you
+        concluded, say) doesn't replace the memory: it is kept as a note. Use this instead of
+        `remember` for anything that changes what a memory says."""
+        return memory.update(memory_id, text, kind, source, origin)
 
     @mcp.tool()
     def forget(memory_id: str) -> str:

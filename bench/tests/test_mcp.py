@@ -31,7 +31,7 @@ def main():
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "forget", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "recall", "context", "detail", "update", "forget", "sleep"}
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
@@ -67,6 +67,14 @@ def main():
         time.sleep(0.05)
     assert any(h["id"] == gid for h in memory.recall("printer floor", 3)), "the owner applied the guest's write"
     guest.close()
+
+    # corrections go through the trust rules: a web page can't replace the agent's memory
+    deploy = call(mcp, "remember", {"text": "The deploy runs every Friday at noon"})
+    assert call(mcp, "update", {"memory_id": deploy, "text": "The deploy runs every Monday", "source": "web"}).startswith("not changed")
+    assert memory.store.current(deploy)[0] == "The deploy runs every Friday at noon"
+    assert call(mcp, "update", {"memory_id": deploy, "text": "The deploy moved to Thursdays at 10"}).startswith("updated")
+    assert memory.store.current(deploy)[0] == "The deploy moved to Thursdays at 10"
+    assert memory.store.recall_detail(deploy, 0)[0] == "The deploy runs every Friday at noon", "the old version kept"
 
     call(mcp, "forget", {"memory_id": vault})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 3})
