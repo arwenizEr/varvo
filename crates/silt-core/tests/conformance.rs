@@ -159,6 +159,16 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     places.memories.insert(id(3), LocatorMemory { home: 4, pointer: 0, archived: vec![] });
     out.push(("places.silt".into(), places.encode(STORE), json!({"memories": places.memories.iter().map(|(i, m)| json!({"memory_id": hex(i), "home": m.home, "pointer": m.pointer,
         "archived": m.archived.iter().map(|a| json!({"version_id": hex(&a.version_id), "level": a.level, "archive_no": a.archive_no, "offset": a.offset})).collect::<Vec<_>>()})).collect::<Vec<_>>()})));
+    // enough words for three slot blocks and probing past collisions, some not ASCII, some the
+    // derived terms (entity:, session:) a store also keeps there
+    let mut words = WordsFile::default();
+    for i in 0..300u32 {
+        words.words.insert(format!("word{i:03}"), vec![1 + i % 7, 9 + i % 3]);
+    }
+    for (w, cs) in [("çay", vec![2]), ("日本", vec![3, 5]), ("entity:priya raman", vec![1]), ("session:7", vec![4, 6, 8])] {
+        words.words.insert(w.into(), cs);
+    }
+    out.push(("words.silt".into(), words.encode(STORE), json!({"words": words.words})));
     out
 }
 
@@ -182,6 +192,7 @@ fn the_small_files_match_their_bytes_and_decode() {
             "clock.silt" => ClockFile::decode(&bytes, STORE).is_ok(),
             "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
             "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
+            "words.silt" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
             _ => PlacesFile::decode(&bytes, STORE).is_ok(),
         };
         assert!(ok, "{name} decodes");

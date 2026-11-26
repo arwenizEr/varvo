@@ -215,7 +215,56 @@ def places(b):
     return {"memories": out}
 
 
-FILES = {"clock.silt": clock, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places}
+def fnv1a64(data):
+    h = 0xcbf29ce484222325
+    for byte in data:
+        h = ((h ^ byte) * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF
+    return h
+
+
+def words(b):
+    """SPEC "Words": the header, the terms file's slot blocks, then the lists back to back. Every
+    list is checked, and found again from its word the way a reader does: hash, then probe."""
+    common(b, 12)
+    if crc32c(b[0:48]) != u32(b, 48) or u32(b, 52):
+        raise Unreadable("words header")
+    blocks, count = u32(b, 40), u32(b, 44)
+    if blocks < 1 or 56 + 4096 * blocks > len(b):
+        raise Unreadable("words blocks")
+    slots = []
+    for k in range(blocks):
+        blk = b[56 + 4096 * k:56 + 4096 * (k + 1)]
+        if crc32c(blk[:4080]) != u32(blk, 4080) or any(blk[4084:]):
+            raise Unreadable("words slot block")
+        slots += [(u64(blk, 16 * j), u32(blk, 16 * j + 8), u32(blk, 16 * j + 12)) for j in range(255)]
+    out, o, prev = {}, 56 + 4096 * blocks, None
+    while o < len(b):
+        n = u32(b, o)
+        word = b[o + 4:o + 4 + n].decode("utf-8")
+        k = u32(b, o + 4 + n)
+        length = 12 + n + 4 * k
+        lst = b[o:o + length]
+        if len(lst) != length or crc32c(lst[:-4]) != u32(lst, length - 4):
+            raise Unreadable("words list")
+        clusters = [u32(lst, 8 + n + 4 * i) for i in range(k)]
+        if prev is not None and prev >= word.encode():
+            raise Unreadable("words not sorted")
+        out[word], prev, o = clusters, word.encode(), o + length
+    if len(out) != count or sum(1 for s in slots if s[1]) != count:
+        raise Unreadable("words count")
+    for word, clusters in out.items():
+        h, i = fnv1a64(word.encode()), fnv1a64(word.encode()) % len(slots)
+        while True:
+            sh, at, ln = slots[i]
+            if at == 0:
+                raise Unreadable(f"word {word!r} not found from its slot")
+            if sh == h and b[at + 4:at + 4 + u32(b, at)].decode() == word:
+                break
+            i = (i + 1) % len(slots)
+    return {"words": out}
+
+
+FILES = {"clock.silt": clock, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
 
 
 def main():
