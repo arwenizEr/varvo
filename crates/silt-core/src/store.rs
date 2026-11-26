@@ -168,7 +168,23 @@ pub fn terms_of(v: &VersionRecord) -> BTreeSet<String> {
     if v.session_no != 0 {
         t.insert(session_term(v.session_no));
     }
+    if let Some(x) = v.body.text.as_deref().filter(|x| !x.trim().is_empty()) {
+        t.insert(text_term(x));
+    }
     t
+}
+
+/// A text, lowercased with its whitespace collapsed: what makes two texts the same.
+pub fn normalized_text(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
+}
+
+/// A text's exact-match term (SPEC "Exact text"): `text:` and the first 16 bytes of SHA-256 of
+/// its normalized form, in hex. Derived, never stored; no cue produces it.
+pub fn text_term(text: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let h = Sha256::digest(normalized_text(text).as_bytes());
+    format!("text:{}", h[..16].iter().map(|b| format!("{b:02x}")).collect::<String>())
 }
 
 /// A session's term: `session:` and its number. No cue produces it: the tokenizer splits on `:`.
@@ -477,6 +493,9 @@ impl Cluster {
                         toks.into_iter().for_each(|t| *times.entry(t).or_default() += 1);
                         if v.session_no != 0 {
                             times.insert(session_term(v.session_no), 1); // not in `tokens`: BM25's lengths leave it out
+                        }
+                        if let Some(x) = v.body.text.as_deref().filter(|x| !x.trim().is_empty()) {
+                            times.insert(text_term(x), 1); // the same: derived, not a word of the text
                         }
                         held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }

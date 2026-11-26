@@ -29,6 +29,23 @@ impl Rotation {
 
     pub fn apply(&self, x: &[f32]) -> Vec<f32> {
         let mut u: Vec<f32> = self.perm.iter().map(|&p| self.signs[p] * x[p]).collect();
+        self.hadamard(&mut u);
+        u
+    }
+
+    /// The vector `apply` was given, from what it returned: the normalized Hadamard transform is
+    /// its own inverse, then the permutation and signs are undone.
+    pub fn invert(&self, y: &[f32]) -> Vec<f32> {
+        let mut u = y.to_vec();
+        self.hadamard(&mut u);
+        let mut x = vec![0.0; u.len()];
+        for (i, &p) in self.perm.iter().enumerate() {
+            x[p] = self.signs[p] * u[i];
+        }
+        x
+    }
+
+    fn hadamard(&self, u: &mut [f32]) {
         let scale = 1.0 / (self.block as f32).sqrt();
         for run in u.chunks_mut(self.block) {
             let mut h = 1;
@@ -41,13 +58,22 @@ impl Rotation {
             }
             run.iter_mut().for_each(|v| *v *= scale);
         }
-        u
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Rotation;
+
+    #[test]
+    fn invert_undoes_apply() {
+        for dims in [4, 6, 384, 768] {
+            let r = Rotation::new(7, dims);
+            let x: Vec<f32> = (0..dims).map(|i| ((i * 13) as f32 * 0.31).sin()).collect();
+            let back = r.invert(&r.apply(&x));
+            assert!(x.iter().zip(&back).all(|(a, b)| (a - b).abs() < 1e-5), "dims {dims}");
+        }
+    }
 
     fn norm(v: &[f32]) -> f32 {
         v.iter().map(|x| x * x).sum::<f32>().sqrt()

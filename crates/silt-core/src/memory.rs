@@ -418,6 +418,13 @@ impl Store {
 
     /// Writes one memory to its nearest cluster, plus a pointer if a second is within the margin.
     /// The memory is durable when the returned [`Pending`] resolves.
+    /// A stored embedding in the caller's space again: decoded, and rotated back if the store
+    /// rotates. What a caller gave on write, but for the store's quantization.
+    pub fn caller_embedding(&self, e: &Embedding) -> Vec<f32> {
+        let x = e.to_f32();
+        self.inner.ctx.rotation.as_ref().map_or(x.clone(), |r| r.invert(&x))
+    }
+
     /// An embedding as the store keeps it: rotated, if the store rotates (SPEC "Embedding rotation").
     pub(crate) fn stored_space<'a>(&self, v: &'a [f32]) -> std::borrow::Cow<'a, [f32]> {
         self.inner.ctx.rotation.as_ref().map_or(std::borrow::Cow::Borrowed(v), |r| std::borrow::Cow::Owned(r.apply(v)))

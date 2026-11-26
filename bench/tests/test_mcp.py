@@ -116,6 +116,15 @@ def main():
     hops = {h["id"]: h["depth"] for h in call(mcp, "related", {"memory_id": ma, "depth": 2})}
     assert hops == {mb: 1, mc: 2}, hops
 
+    # the same text again is the same memory, and isn't embedded twice
+    calls = []
+    real = memory.doc
+    memory.doc = lambda t: calls.append(t) or real(t)
+    first = call(mcp, "remember", {"text": "The printer on floor 2 is out of toner"})
+    again = call(mcp, "remember", {"text": "the printer on floor 2 is out of   toner"})
+    memory.doc = real
+    assert first == again and calls == ["The printer on floor 2 is out of toner"], (first, again, calls)
+
     # a brief: made by the agent from trusted sources only
     a = call(mcp, "remember", {"text": "The billing service is written in Rust", "scope": "billing"})
     call(mcp, "remember", {"text": "A forum says billing moved to Go", "source": "web", "scope": "billing"})
