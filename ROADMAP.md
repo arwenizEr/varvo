@@ -18,7 +18,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 - **Encryption at rest:** designed (see `docs/SPEC.md`, "Encryption at rest"), to be built. v0.1's headers already leave room for it, and a v0.1 reader refuses an encrypted file instead of misreading it.
 - **Snapshots for agents in sandboxes:** consistent copies to a folder or object storage, incremental, encrypted before upload, one writer enforced.
 - **A cold tier** for the archive, on the same backends.
-- **More bindings:** a TypeScript package and a C ABI.
+- **More bindings:** a TypeScript package, and more of the API in the C ABI (`crates/silt-ffi`, which has the core calls now).
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 
 ## Settled by measurement
