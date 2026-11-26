@@ -108,7 +108,7 @@ pub struct StrengthParams {
 
 // Defaults for fields added after the first stores were written (SPEC #55).
 fn default_strength_weight() -> f64 {
-    0.3
+    0.0 // SPEC #142: at every weight measured, strength in the score lowered retrieval
 }
 fn default_strength_offset() -> f64 {
     5.5

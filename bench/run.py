@@ -8,6 +8,7 @@
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
+    bench/.venv/bin/python bench/run.py strength [weights...]   # LoCoMo retrieval by recall.strength_weight, clock moving
     bench/.venv/bin/python bench/run.py all [--paid]   # every benchmark in order; --paid adds the ones that call Claude
 
 Results go to bench/results/<name>_<date>.json with the machine they ran on.
@@ -86,13 +87,14 @@ def benchmarks(name):
     import domains
     import lme_m
     import scale
+    import strength
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength}
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
-FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
+FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "strength", "grow", "scale", "lme_m", "domains", "demo"]
 PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
 
 

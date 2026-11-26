@@ -63,7 +63,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | `recall.meaning_weight` | 0.7 | Balance of meaning against exact words: 1 is meaning only, 0 is words only. Confirmed for bge-small-en-v1.5 on LoCoMo and LongMemEval; another embedding model may need another value |
-| `recall.strength_weight` | 0.3 *(provisional)* | How much a memory's strength adds to its meaning score; 0 ranks by similarity alone |
+| `recall.strength_weight` | 0 *(provisional)* | How much a memory's strength adds to its meaning score; 0 ranks by similarity alone. It was 0.3 until measured: on LoCoMo every weight above 0 found less of the evidence (0.62 at 0, 0.54 at 0.3), because uses from earlier questions pulled their answers into later ones. Strength still decides fading. Stores made before keep 0.3 until you `silt set <store> recall.strength_weight 0` |
 | `recall.strength_offset` | 5.5 *(provisional)* | Shifts strength before it is squashed into 0–1 |
 | `recall.exact_term_clusters` | 8 *(provisional)* | A cue word held by at most this many clusters (a name, a number, a code) adds those clusters to the ones read; 0 turns this off |
 
