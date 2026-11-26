@@ -121,3 +121,22 @@ fn export_then_import_restores_memories_and_their_connections() {
     drop(s);
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn snapshot_copies_a_store_that_opens() {
+    let base = std::env::temp_dir().join(format!("silt-cli-snap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (root, snap) = (base.join("store"), base.join("snap"));
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_many(&[NewMemory { text: "the vault code is zx4471".into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
+    s.close().unwrap();
+    let (ok, out) = silt(&["snapshot", root.to_str().unwrap(), snap.to_str().unwrap()]);
+    assert!(ok && out.starts_with("snapshot of "), "{out}");
+    let (ok, out) = silt(&["snapshot", root.to_str().unwrap(), snap.to_str().unwrap()]);
+    // each command opens and closes the store, which rewrites the small clock and focus files: only those
+    let written: u64 = out.trim().split(", ").find_map(|p| p.strip_suffix(" bytes written").and_then(|n| n.trim().parse().ok())).unwrap();
+    assert!(ok && written < 1000, "the second copies only the small files that changed: {out}");
+    let (_, found) = silt(&["search", snap.to_str().unwrap(), "zx4471"]);
+    assert!(found.contains("the vault code is zx4471"), "the snapshot opens as a store: {found}");
+    std::fs::remove_dir_all(&base).unwrap();
+}

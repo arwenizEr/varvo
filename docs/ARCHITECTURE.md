@@ -210,6 +210,10 @@ Input: memory M and new information C.
 
 `brief.rs`. Scopes and briefs are keyword terms (`scope:<s>`, `brief:<s>`), found through `with_term` like sessions and entities, so neither costs RAM. A regeneration is a journaled rewrite of the brief's memory, the way `put_state` rewrites a state. Staleness is read from the brief's `sources` versions and the scope members' `created_at`.
 
+### 12d. Snapshots
+
+`snapshot.rs`. The consistent point is a flush, a drain of the inboxes, then one pause (`pause_shards`) to read each source-of-truth file's length and inode. The writers resume but the pause's maintenance lock is kept for the copy, so no sleep step replaces or retires a listed file meanwhile. Copies use `os_io::uncached` reads a megabyte at a time; a file with the same inode and a longer length only gets its new bytes. `SNAPSHOT` is written last.
+
 ### 12b. The tool cache
 
 `toolcache.rs`, over the same `cache` memories and cache keys as `cache_get`. The key is a SHA-256 of the tool, its listed version, the normalized arguments and the environment. Validators (path, size, mtime) live in the provenance JSON and are `stat`ed on every hit. Tags are `tag:` keyword terms, found through `with_term` like entities and sessions. A put first notes the call's previous result, then deletes it once the new one is durable.

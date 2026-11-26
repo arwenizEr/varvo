@@ -190,6 +190,18 @@ if store.brief("billing")?.is_none_or(|b| b.stale) {
 }
 ```
 
+### `store.snapshot(&folder) -> Result<SnapshotReport>`
+
+A consistent copy of the store, taken while it runs, into a folder that is itself a store: open it (or a copy of it) with `Store::open` to restore. Writes go on during the copy; sleep waits until it ends.
+- The copy holds the store's real contents (`MANIFEST`, the segments, the archive) as they were at one point, plus `focus.silt` and `clock.silt`. Caches are rebuilt when the snapshot is opened, so the first open is slower.
+- Taken again into the same folder, it copies only what changed: new bytes of growing files, files that were replaced, and removes files the store no longer has. So a deleted memory leaves the snapshot at the first snapshot after the sleep that purged it.
+- The report says how many files it holds, copied whole, extended, removed, and the bytes written. Owner only (`Guest` otherwise). A folder inside the store, or holding another store's snapshot, is refused.
+
+```rust
+let r = store.snapshot(Path::new("/backups/agent-memory"))?;
+println!("{} files, {} bytes written", r.files, r.bytes_written);
+```
+
 ### `store.answer_put(question, model, answer, embedding, sources)` and `store.answer_get(question, model, recalled)`
 
 An answer cache, so the same question isn't paid for twice. `answer_put` keeps a model's answer with the exact versions of the memories it was made from, and returns its id. `answer_get` gives it back only while every one of those memories is unchanged; a rewrite, a fade, a merge or a delete of any of them makes it a miss (`None`).
@@ -567,6 +579,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.cluster_count()` | How many clusters the store has |
 | `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
+| `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |
 | `Store.set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"cache.tools.search"`, `"cost.input_per_million_tokens"`); value as JSON |
 | `store.meter()`, `store.set_tokenizer(count=None)` | The meter as a dict: every counter, `tokenizers`, `recall_cost` and `helper_cost` (None without prices); `count(text) -> int` counts tokens from now on |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |

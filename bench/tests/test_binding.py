@@ -99,7 +99,14 @@ def main():
     for _ in range(2):
         assert silt_memory.cached(s, "search", '{"q": "c"}', lambda: runs.append(1) or "ran", [1.0, 0.0, 0.0, 0.0]) == "ran"
     assert len(runs) == 1
+    snap = tempfile.mkdtemp() + "/snap"
+    r = s.snapshot(snap)
+    assert r["files"] >= 3 and r["copied"] == r["files"], r
+    assert s.snapshot(snap)["copied"] < r["copied"], "the second copies only what changed"
     s.close()
+    t = silt_memory.Store.open(snap)
+    assert t.stats()["memories"] >= 1, "the snapshot opens as a store"
+    t.close()
     print("ok")
 
 
