@@ -52,6 +52,12 @@ cargo test
 
 Runs the format, store, recall, writer, journal, sleep and maintenance tests (about a minute).
 
+```bash
+cd crates/silt-core && cargo test --features test-encrypt
+```
+
+Runs the same tests with every store they create encrypted, using a fixed test key. It checks that encryption changes no behavior. The feature is for tests only: never build a real program with it.
+
 ## Conformance kit
 
 ```bash

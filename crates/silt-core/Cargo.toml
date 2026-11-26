@@ -19,3 +19,7 @@ sha2 = "0.11.1"
 uuid = { version = "1.29.3", features = ["v7"] }
 zeroize = "1.9"
 zstd = "0.14.4"
+
+[features]
+# encrypts every store the tests create, with a fixed key: never for real use
+test-encrypt = []

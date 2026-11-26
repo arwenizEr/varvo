@@ -49,7 +49,7 @@ fn notes(root: &Path) -> Vec<(String, bool)> {
     for e in fs::read_dir(root.join("clusters/c00000001")).unwrap() {
         let p = e.unwrap().path();
         if p.file_name().unwrap().to_str().unwrap().starts_with('s') {
-            let scan = scan_segment(&fs::read(&p).unwrap(), m.embed_spec(), 1 << 20).unwrap();
+            let scan = scan_segment_with(&fs::read(&p).unwrap(), m.embed_spec(), 1 << 20, silt_core::store::test_keys(&m).as_deref()).unwrap();
             for (_, r) in scan.records {
                 if let Record::Small(SmallRecord { body: SmallBody::Note { text, conflict }, .. }) = r {
                     out.push((text, conflict));

@@ -21,6 +21,10 @@ use std::fmt;
 pub const MAGIC: [u8; 8] = [0x89, b'S', b'L', b'T', 0x0D, 0x0A, 0x1A, 0x0A];
 pub const FORMAT_MAJOR: u16 = 0;
 pub const FORMAT_MINOR: u16 = 1;
+/// The highest minor version this build reads and writes: 2 adds encryption at rest.
+pub const FORMAT_MINOR_MAX: u16 = 2;
+/// Common header flag: the file is encrypted (SPEC "Encryption at rest").
+pub const FLAG_ENCRYPTED: u8 = 0x80;
 pub const COMMON_HEADER_LEN: usize = 40;
 
 /// `file_type` byte of the common header.
@@ -56,6 +60,10 @@ pub enum FormatError {
     UnknownMajor(u16),
     UnknownCriticalTag(u16),
     Invalid(&'static str),
+    /// An encrypted record or block, read without the store's key.
+    Encrypted,
+    /// An encrypted record or block whose tag fails: damaged, or not this store's.
+    Forged,
 }
 
 impl fmt::Display for FormatError {
@@ -151,10 +159,10 @@ impl CommonHeader {
         if !(file_type::SEGMENT..=file_type::PLACES).contains(&b[12]) {
             return invalid("file_type");
         }
-        // No file type defines flags in v0.1, so every bit is unknown.
-        if b[13] != 0 {
+        // Only the encrypted bit is defined (SPEC "Encryption at rest"); any other is unknown.
+        if b[13] & !FLAG_ENCRYPTED != 0 {
             return invalid("flags");
         }
-        Ok(CommonHeader { format_minor: u16_at(b, 10), file_type: b[12], flags: 0, store_id: id_at(b, 16) })
+        Ok(CommonHeader { format_minor: u16_at(b, 10), file_type: b[12], flags: b[13], store_id: id_at(b, 16) })
     }
 }

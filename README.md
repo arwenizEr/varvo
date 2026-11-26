@@ -142,6 +142,7 @@ Recent stable Rust (developed on 1.100).
 cargo build --release
 cargo test                                      # unit, format and store tests
 cargo test --release --test crash -- --ignored  # kill -9 crash tests
+(cd crates/silt-core && cargo test --features test-encrypt)  # the same tests, every store encrypted
 ```
 
 On Linux the same commands work. To run them on Linux from a Mac, use Docker (start Colima first). The test files go on an ext4 volume:

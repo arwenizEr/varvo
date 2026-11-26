@@ -83,7 +83,7 @@ fn after_delete_and_sleep_the_text_is_in_no_file() {
     let spec = Manifest::load(&root).unwrap().embed_spec();
     for c in fs::read_dir(root.join("clusters")).unwrap() {
         for f in fs::read_dir(c.unwrap().path()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with('s')) {
-            for (_, r) in scan_segment(&fs::read(&f).unwrap(), spec, 1 << 20).unwrap().records {
+            for (_, r) in scan_segment_with(&fs::read(&f).unwrap(), spec, 1 << 20, silt_core::store::test_keys(&Manifest::load(&root).unwrap()).as_deref()).unwrap().records {
                 let tomb = matches!(r, Record::Small(SmallRecord { body: SmallBody::Tombstone { .. }, .. }));
                 assert!(tomb || ![secret, derived].contains(&r.memory_id()), "{r:?} left in {f:?}");
             }
@@ -159,7 +159,8 @@ fn files_holding_finds_text_in_compressed_archive_blocks_and_stays_fast() {
     s.sleep(&Truncate).unwrap();
     s.close().unwrap();
     let found = files_holding(&root, long.as_bytes());
-    assert!(found.iter().any(|p| p.starts_with(root.join("archive"))), "found only inside a compressed block: {found:?}");
+    // an encrypted store's archive holds no plain text (the test-encrypt feature): nothing to find
+    assert!(cfg!(feature = "test-encrypt") || found.iter().any(|p| p.starts_with(root.join("archive"))), "found only inside a compressed block: {found:?}");
     // a large file of junk: the walk follows layouts, so this takes milliseconds, not hours
     fs::write(root.join("tmp/junk.bin"), (0..16u32 << 20).map(|i| (i.wrapping_mul(2654435761) >> 13) as u8).collect::<Vec<u8>>()).unwrap();
     let t = std::time::Instant::now();

@@ -79,11 +79,11 @@ impl LocatorFile {
 }
 
 /// The records in an archive block's raw bytes.
-pub(crate) fn block_records(raw: &[u8], max_record: usize, spec: EmbedSpec) -> Result<Vec<Record>> {
+pub(crate) fn block_records(raw: &[u8], ctx: &crate::store::Ctx) -> Result<Vec<Record>> {
     let (mut out, mut o) = (Vec::new(), 0);
     while o < raw.len() {
-        let len = frame(&raw[o..], max_record).ok_or(FormatError::BadChecksum)?;
-        out.push(parse(&raw[o..o + len], spec)?);
+        let len = ctx.frame(&raw[o..]).ok_or(FormatError::BadChecksum)?;
+        out.push(ctx.parse(&raw[o..o + len])?);
         o += align8(len);
     }
     Ok(out)
@@ -91,7 +91,7 @@ pub(crate) fn block_records(raw: &[u8], max_record: usize, spec: EmbedSpec) -> R
 
 /// Loads `locator.silt` and catches it up from every record and archive block after the points it
 /// had covered. A missing or damaged file covers nothing, so it is rebuilt from everything.
-pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, max_record: usize, spec: EmbedSpec) -> Result<(LocatorFile, bool)> {
+pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, ctx: &crate::store::Ctx) -> Result<(LocatorFile, bool)> {
     let mut saved = fs::read(root.join("locator.silt")).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
     // its words are in words.silt, written first; without that file they must come from the records,
     // unless the locator still holds them itself (a store from before words.silt). Both files are
@@ -114,9 +114,9 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     let mut l = saved.unwrap_or(LocatorFile { words_all: true, ..Default::default() });
     l.covered.retain(|no, _| clusters.contains_key(no));
     for (no, c) in clusters {
-        changed |= catch_up_cluster(&mut l, *no, c, max_record, spec)?;
+        changed |= catch_up_cluster(&mut l, *no, c, ctx)?;
     }
-    changed |= catch_up_archive(&mut l, root, max_record, spec)?;
+    changed |= catch_up_archive(&mut l, root, ctx)?;
     settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.entries.all()?))))?;
     Ok((l, changed))
 }
@@ -250,12 +250,12 @@ pub(crate) fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(
 
 /// A locator built from nothing but the segments and the archive, as delete needs: it holds no
 /// word of a memory that is gone.
-pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared>, max_record: usize, spec: EmbedSpec) -> Result<LocatorFile> {
+pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared>, ctx: &crate::store::Ctx) -> Result<LocatorFile> {
     let mut l = LocatorFile { words_all: true, ..Default::default() };
     for (no, c) in clusters {
-        catch_up_cluster(&mut l, *no, &c.read().unwrap(), max_record, spec)?;
+        catch_up_cluster(&mut l, *no, &c.read().unwrap(), ctx)?;
     }
-    catch_up_archive(&mut l, root, max_record, spec)?;
+    catch_up_archive(&mut l, root, ctx)?;
     settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.read().unwrap().entries.all()?))))?;
     Ok(l)
 }
@@ -341,11 +341,11 @@ pub(crate) fn all_words(root: &Path, store_id: Id, l: &LocatorFile) -> Result<BT
 }
 
 /// Applies cluster `no`'s records after the point the locator covered; true if there were any.
-fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, max_record: usize, spec: EmbedSpec) -> Result<bool> {
+fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, ctx: &crate::store::Ctx) -> Result<bool> {
     let (from, mut changed) = (l.covered.get(&no).copied().unwrap_or((0, 0)), false);
     for &seg in c.segments().iter().filter(|s| **s >= from.0) {
         let bytes = crate::os_io::read_once(&c.seg_path(seg))?;
-        let scan = scan_segment(&bytes, spec, max_record)?;
+        let scan = ctx.scan(&bytes)?;
         for (off, rec) in scan.records.iter().filter(|(off, _)| (seg, *off) >= from) {
             let end = off + align8(u32_at(&bytes, *off as usize + 4) as usize) as u64;
             l.note(no, (seg, end), rec);
@@ -357,7 +357,7 @@ fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, max_record: usize
 }
 
 /// Applies the archive blocks written after the point the locator covered; true if there were any.
-pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, max_record: usize, spec: EmbedSpec) -> Result<bool> {
+pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, ctx: &crate::store::Ctx) -> Result<bool> {
     let mut changed = false;
     let mut files: Vec<(u32, std::path::PathBuf)> = Vec::new();
     for e in fs::read_dir(root.join("archive"))? {
@@ -376,8 +376,8 @@ pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, max_record: usi
         let mut b = vec![0u8; f.metadata()?.len().saturating_sub(from) as usize];
         std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, from)?;
         let mut o = 0;
-        while let Some((n, raw)) = b.get(o..).and_then(read_block) {
-            l.note_archive(no, from + o as u64, from + (o + n) as u64, &block_records(&raw, max_record, spec)?);
+        while let Some((n, raw)) = b.get(o..).and_then(|x| read_block_with(x, ctx.keys.as_deref())) {
+            l.note_archive(no, from + o as u64, from + (o + n) as u64, &block_records(&raw, ctx)?);
             o += n;
             changed = true;
         }

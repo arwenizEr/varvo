@@ -34,9 +34,9 @@ fn inside(root: &Path, p: &str) -> Result<PathBuf> {
 }
 
 /// Creates a file holding only a common header, durably.
-fn create_with_header(path: &Path, kind: u8, store_id: Id) -> Result<File> {
+fn create_with_header(path: &Path, kind: u8, store_id: Id, flags: u8) -> Result<File> {
     let f = OpenOptions::new().read(true).write(true).create_new(true).open(path)?;
-    f.write_all_at(&CommonHeader::new(kind, store_id).encode(), 0)?;
+    f.write_all_at(&CommonHeader { flags, ..CommonHeader::new(kind, store_id) }.encode(), 0)?;
     durable_sync(&f)?;
     sync_dir(path.parent().unwrap())?;
     Ok(f)
@@ -75,7 +75,7 @@ pub(crate) fn recover(root: &Path, store_id: Id) -> Result<()> {
             let committed = steps.contains(&Entry::Commit);
             if committed && !steps.contains(&Entry::Applied) {
                 for s in steps {
-                    redo(root, store_id, s)?;
+                    redo(root, store_id, s, b.get(13).copied().unwrap_or(0) & FLAG_ENCRYPTED)?; // an encrypted store's journal says so
                 }
             } else if !committed {
                 for s in steps {
@@ -96,7 +96,7 @@ pub(crate) fn recover(root: &Path, store_id: Id) -> Result<()> {
     Ok(())
 }
 
-fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
+fn redo(root: &Path, store_id: Id, step: &Entry, flags: u8) -> Result<()> {
     match step {
         Entry::Append { cluster_no, segment_no, offset, bytes, .. } => {
             redo_write(&root.join(format!("clusters/c{cluster_no:08x}/s{segment_no:08x}.silt")), *offset, bytes)
@@ -104,7 +104,7 @@ fn redo(root: &Path, store_id: Id, step: &Entry) -> Result<()> {
         Entry::Archive { archive_no, offset, block, .. } => {
             let path = root.join(format!("archive/a{archive_no:08x}.silt"));
             if !path.exists() {
-                create_with_header(&path, file_type::ARCHIVE, store_id)?;
+                create_with_header(&path, file_type::ARCHIVE, store_id, flags)?;
             }
             redo_write(&path, *offset, block)
         }
@@ -150,13 +150,15 @@ pub(crate) struct Journal {
     next_file: u64,
     next_tx: u64,
     archive: Option<(u32, File, u64)>,
+    /// The common header flags of the files it creates: encrypted or not.
+    flags: u8,
 }
 
 impl Journal {
     /// Opens after [`recover`]: finds the archive's valid end and cuts any torn tail. Blocks are
     /// checked by crc as they stream past, never decompressed, so memory use stays constant.
-    pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64) -> Result<Self> {
-        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive: open_archive(root)? })
+    pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64, flags: u8) -> Result<Self> {
+        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive: open_archive(root)?, flags })
     }
 
     /// Reopens the archive after its file was replaced.
@@ -228,7 +230,7 @@ fn open_archive(root: &Path) -> Result<Option<(u32, File, u64)>> {
 impl Journal {
     /// A journal that is never written, for a guest.
     pub(crate) fn idle(root: &Path, store_id: Id) -> Self {
-        Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None }
+        Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None, flags: 0 }
     }
 
     pub(crate) fn next_tx(&mut self) -> u64 {
@@ -241,7 +243,7 @@ impl Journal {
         if self.file.is_none() {
             let path = self.root.join(format!("journal/{:012}.silt", self.next_file));
             self.next_file += 1;
-            self.file = Some((create_with_header(&path, file_type::JOURNAL, self.store_id)?, 40));
+            self.file = Some((create_with_header(&path, file_type::JOURNAL, self.store_id, self.flags)?, 40));
         }
         let (f, len) = self.file.as_mut().unwrap();
         let bytes: Vec<u8> = entries.iter().flat_map(|e| e.encode(tx)).collect();
@@ -259,7 +261,7 @@ impl Journal {
     /// Where the next archive block goes, creating the first archive file if needed.
     pub(crate) fn archive_end(&mut self) -> Result<(u32, u64)> {
         if self.archive.is_none() {
-            let f = create_with_header(&self.root.join("archive/a00000001.silt"), file_type::ARCHIVE, self.store_id)?;
+            let f = create_with_header(&self.root.join("archive/a00000001.silt"), file_type::ARCHIVE, self.store_id, self.flags)?;
             self.archive = Some((1, f, 40));
         }
         let (no, _, len) = self.archive.as_ref().unwrap();
@@ -278,18 +280,18 @@ impl Journal {
 }
 
 /// The records in one archive block.
-pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, max_record: usize, spec: EmbedSpec) -> Result<Vec<Record>> {
+pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, ctx: &crate::store::Ctx) -> Result<Vec<Record>> {
     let f = File::open(root.join(format!("archive/a{archive_no:08x}.silt")))?;
     let mut head = [0u8; 12];
     f.read_exact_at(&mut head, offset)?;
     let mut b = vec![0u8; 12 + u32_at(&head, 0) as usize];
     f.read_exact_at(&mut b, offset)?;
-    let (_, raw) = read_block(&b).ok_or(FormatError::BadChecksum)?;
+    let (_, raw) = read_block_with(&b, ctx.keys.as_deref()).ok_or(FormatError::BadChecksum)?;
     let mut out = Vec::new();
     let mut o = 0;
     while o < raw.len() {
-        let len = frame(&raw[o..], max_record).ok_or(FormatError::BadChecksum)?;
-        out.push(parse(&raw[o..o + len], spec)?);
+        let len = ctx.frame(&raw[o..]).ok_or(FormatError::BadChecksum)?;
+        out.push(ctx.parse(&raw[o..o + len])?);
         o += align8(len);
     }
     Ok(out)
@@ -297,17 +299,17 @@ pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, max_record
 
 /// The archive files that hold a version of a memory in `gone`, each rebuilt without them:
 /// (store-relative path, new bytes). Blocks without such a version are kept byte for byte.
-pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>, max_record: usize, spec: EmbedSpec) -> Result<Vec<(String, Vec<u8>)>> {
+pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>, ctx: &crate::store::Ctx) -> Result<Vec<(String, Vec<u8>)>> {
     let mut out = Vec::new();
     for (no, path) in numbered(&root.join("archive"), "a", 8, 16)? {
         let b = fs::read(&path)?;
         let (mut new, mut o, mut changed) = (b[..40.min(b.len())].to_vec(), 40, false);
-        while let Some((n, raw)) = b.get(o..).and_then(read_block) {
+        while let Some((n, raw)) = b.get(o..).and_then(|x| read_block_with(x, ctx.keys.as_deref())) {
             let mut kept = Vec::new();
             let mut r = 0;
             while r < raw.len() {
-                let len = frame(&raw[r..], max_record).ok_or(FormatError::BadChecksum)?;
-                if gone.contains(&parse(&raw[r..r + len], spec)?.memory_id()) {
+                let len = ctx.frame(&raw[r..]).ok_or(FormatError::BadChecksum)?;
+                if gone.contains(&ctx.parse(&raw[r..r + len])?.memory_id()) {
                     changed = true;
                 } else {
                     kept.extend_from_slice(&raw[r..r + align8(len)]);
@@ -316,7 +318,7 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
             }
             match kept.len() == raw.len() {
                 true => new.extend_from_slice(&b[o..o + n]),
-                false if !kept.is_empty() => new.extend(archive_block(&kept)),
+                false if !kept.is_empty() => new.extend(archive_block_with(&kept, ctx.keys.as_deref())),
                 false => {}
             }
             o += n;

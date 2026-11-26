@@ -50,10 +50,12 @@ pub(crate) struct Guest {
     /// Versions queued here, with where each ends in the inbox, until the owner's mark passes them.
     pub(crate) mine: Mutex<Vec<(u64, VersionRecord)>>,
     refreshed: Mutex<Instant>,
+    /// An encrypted store's keys: the guest seals what it queues.
+    keys: Option<std::sync::Arc<crate::crypto::Keys>>,
 }
 
 impl Guest {
-    pub(crate) fn create(root: &Path, store_id: Id) -> Result<Guest> {
+    pub(crate) fn create(root: &Path, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Result<Guest> {
         let (id, dir) = (new_id(), root.join("inbox"));
         let new = dir.join(format!("{}.new", hex16(&id)));
         let f = OpenOptions::new().read(true).write(true).create_new(true).open(&new)?;
@@ -61,11 +63,12 @@ impl Guest {
         if !try_lock(&f)? {
             return Err(Error::Locked);
         }
-        f.write_all_at(&CommonHeader::new(file_type::INBOX, store_id).encode(), 0)?;
+        let flags = if keys.is_some() { FLAG_ENCRYPTED } else { 0 };
+        f.write_all_at(&CommonHeader { flags, ..CommonHeader::new(file_type::INBOX, store_id) }.encode(), 0)?;
         durable_sync(&f)?;
         fs::rename(&new, dir.join(format!("{}.silt", hex16(&id))))?;
         sync_dir(&dir)?;
-        Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()) })
+        Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
     }
 
     /// Removes the inbox of a guest that gave up before writing anything.
@@ -96,7 +99,7 @@ impl Guest {
             Record::Version(v) => Record::Version(VersionRecord { cluster_no: 0, ..v }),
             r => r,
         };
-        let b = rec.encode();
+        let b = crate::format::seal_with(rec.encode(), self.keys.as_deref());
         let mut g = self.inbox.lock().unwrap();
         let at = g.1;
         g.0.write_all_at(&b, at)?;
@@ -143,8 +146,8 @@ pub(crate) fn drain_all(inner: &Inner, txs: &[Sender<Job>]) -> Result<()> {
         }
         // the owner never cuts a guest's file: it stops at the first record that fails its checks
         let (mut recs, mut o) = (Vec::new(), from as usize);
-        while let Some(n) = bytes.get(o..).and_then(|b| frame(b, inner.ctx.max_record)) {
-            match parse(&bytes[o..o + n], inner.ctx.embed) {
+        while let Some(n) = bytes.get(o..).and_then(|b| inner.ctx.frame(b)) {
+            match inner.ctx.parse(&bytes[o..o + n]) {
                 Ok(r) => recs.push(r),
                 Err(_) => break,
             }
@@ -179,7 +182,7 @@ impl Inner {
         let g = c.read().unwrap();
         let Some(e) = g.entries.get(&id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok(None) };
         let raw = g.read_raw(e.segment_no, e.offset, &self.ctx)?;
-        Ok(Some((home, id_at(&raw, 32), raw, Some((e.segment_no, e.offset)))))
+        Ok(Some((home, id_at(&self.ctx.plain(&raw)?, 32), raw, Some((e.segment_no, e.offset)))))
     }
 
     /// Applies each inbox's new records, and moves its mark to where they end, all in one
@@ -229,7 +232,7 @@ impl Inner {
                                 (home, Record::Version(VersionRecord { cluster_no: home, ..v }))
                             }
                             // the trust rules again, on the owner's side: a guest's own check can't be relied on
-                            Some((home, current, raw, _)) if v.prev_version_id == current && !frame(&raw, self.ctx.max_record).and_then(|n| parse(&raw[..n], self.ctx.embed).ok()).is_some_and(|r| matches!(&r, Record::Version(cv) if crate::surprise::may_replace(v.trust, &m.provenance, cv))) => {
+                            Some((home, current, raw, _)) if v.prev_version_id == current && !self.ctx.frame(&raw).and_then(|n| self.ctx.parse(&raw[..n]).ok()).is_some_and(|r| matches!(&r, Record::Version(cv) if crate::surprise::may_replace(v.trust, &m.provenance, cv))) => {
                                 (home, Record::Small(SmallRecord { source_kind: v.source_kind, trust: v.trust, memory_id: id, time: agent, body: SmallBody::Note { text: m.text, conflict: true } }))
                             }
                             Some((home, current, raw, at)) if v.prev_version_id == current => {
@@ -322,7 +325,7 @@ impl Inner {
             let indexes = self.clusters.read().unwrap().iter().map(|(no, c)| Ok((*no, c.read().unwrap().entries.all()?))).collect::<Result<Vec<_>>>()?;
             crate::locator::settle(&mut self.locator.write().unwrap(), indexes.into_iter().map(Ok))?;
         }
-        crate::locator::catch_up_archive(&mut self.locator.write().unwrap(), &self.root, self.ctx.max_record, self.ctx.embed)?;
+        crate::locator::catch_up_archive(&mut self.locator.write().unwrap(), &self.root, &self.ctx)?;
         Ok(())
     }
 }

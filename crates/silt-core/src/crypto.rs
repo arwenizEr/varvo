@@ -13,6 +13,8 @@ pub const RCE1: &[u8; 4] = b"RCE1";
 pub const PAGE_PLAIN: usize = 4080;
 pub const PAGE_STORED: usize = 4096;
 const TAG: usize = 16;
+/// What an `RCE1` frame adds to the plain record it holds: sync, length, nonce, tag and CRC.
+pub const RCE1_OVERHEAD: usize = 8 + NONCE + TAG + 4;
 const NONCE: usize = 24;
 
 #[derive(Debug, Clone, PartialEq)]

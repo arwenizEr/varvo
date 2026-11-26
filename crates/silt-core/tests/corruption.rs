@@ -228,7 +228,7 @@ fn damaged_store(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf, Vec<Id
     s.close().unwrap();
     let seg = fs::read_dir(root.join("clusters/c00000001")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with('s')).min().unwrap();
     let mut b = fs::read(&seg).unwrap();
-    let at = scan_segment(&b, EmbedSpec { dims: D as u16, encoding: ENC_I8 }, 1 << 20).unwrap().records[victim].0 as usize;
+    let at = scan_segment_with(&b, EmbedSpec { dims: D as u16, encoding: ENC_I8 }, 1 << 20, silt_core::store::test_keys(&Manifest::load(&root).unwrap()).as_deref()).unwrap().records[victim].0 as usize;
     b[at + 20] ^= 0xff; // inside the record's header
     let len = b.len() as u64;
     fs::write(&seg, b).unwrap();

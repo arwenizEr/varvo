@@ -66,6 +66,7 @@ Put all platform calls in one small module (`platform` / `os_io`). Nothing else 
 cargo build --release
 cargo test                      # unit + format tests
 cargo test --test crash -- --ignored   # slow crash/kill tests
+(cd crates/silt-core && cargo test --features test-encrypt)  # same suite, encrypted stores
 python3 bench/run.py recall     # benchmarks, see docs/BENCHMARKS.md
 
 # Linux, through Docker (colima start first); test files go on an ext4 volume.

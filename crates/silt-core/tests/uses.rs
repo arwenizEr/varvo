@@ -32,7 +32,7 @@ fn access_records(root: &Path, id: Id) -> usize {
     let mut n = 0;
     for c in fs::read_dir(root.join("clusters")).unwrap() {
         for f in fs::read_dir(c.unwrap().path()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with('s')) {
-            n += scan_segment(&fs::read(&f).unwrap(), spec, 1 << 20).unwrap().records.iter().filter(|(_, r)| r.memory_id() == id && matches!(r, Record::Small(SmallRecord { body: SmallBody::Access | SmallBody::Uses { .. }, .. }))).count();
+            n += scan_segment_with(&fs::read(&f).unwrap(), spec, 1 << 20, silt_core::store::test_keys(&Manifest::load(root).unwrap()).as_deref()).unwrap().records.iter().filter(|(_, r)| r.memory_id() == id && matches!(r, Record::Small(SmallRecord { body: SmallBody::Access | SmallBody::Uses { .. }, .. }))).count();
         }
     }
     n
