@@ -410,7 +410,55 @@ def locator(b):
     return {"covered": covered, "archive_covered": archive, "memories": mems, "terms": terms, "cache_keys": keys, "sessions": sessions}
 
 
-FILES = {"clock.silt": clock, "cache.silt": cache, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
+def unzstd(data, size):
+    """A Zstandard frame's bytes, with whichever zstd this Python has; None if it has none."""
+    try:
+        from compression import zstd  # Python 3.14+
+        return zstd.decompress(data)
+    except ImportError:
+        pass
+    try:
+        import zstandard
+        return zstandard.ZstdDecompressor().decompress(data, max_output_size=size)
+    except ImportError:
+        return None
+
+
+class Skip(Exception):
+    pass
+
+
+def archive(b):
+    """SPEC "Archive": blocks back to back after the header, each a length pair, a CRC and a
+    Zstandard frame of whole records (versions without their embedding)."""
+    common(b, 6)
+    o, blocks = 40, []
+    while o < len(b):
+        clen, raw = u32(b, o), u32(b, o + 4)
+        if raw > 64 << 20 or o + 12 + clen > len(b):
+            raise Unreadable("archive block size")
+        if crc32c(b[o:o + 8], b[o + 12:o + 12 + clen]) != u32(b, o + 8):
+            raise Unreadable("archive block crc")
+        data = unzstd(b[o + 12:o + 12 + clen], raw)
+        if data is None:
+            raise Skip("no zstd module (Python 3.14+, or the zstandard package)")
+        if len(data) != raw:
+            raise Unreadable("archive block length")
+        recs, p = [], 0
+        while p < len(data):
+            n = frame(data, p, len(data))
+            if n is None:
+                raise Unreadable("archive record")
+            r = record(data[p:p + n])
+            r["offset"] = p
+            recs.append(r)
+            p += (n + 7) // 8 * 8
+        blocks.append({"records": recs})
+        o += 12 + clen
+    return {"blocks": blocks}
+
+
+FILES = {"clock.silt": clock, "cache.silt": cache, "archive.silt": archive, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
 
 
 def main():
@@ -421,6 +469,9 @@ def main():
             got = FILES[p.name](p.read_bytes())
         except Unreadable as e:
             got = {"refused": str(e)}
+        except Skip as e:
+            print("skip  files/" + p.name + f": {e}")
+            continue
         failed += got != want
         print(("ok    " if got == want else "FAIL  ") + "files/" + p.name + ("" if got == want else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
     root = pathlib.Path(__file__).parent / "segments"
