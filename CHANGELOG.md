@@ -22,6 +22,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **A stable API, marked:** the crate root's exports and the documented `Store` methods. The modules behind them and the low-level functions (`append_unchecked`, `read_record`, `cluster`, `advance_agent_clock`, …) are hidden from the crate docs and may change; `cache_key` and `ToolCache` are now at the root too. See "Stability" in the API guide.
 - `Store::append` is now `append_unchecked`, so its lack of trust checks shows at every call; programs storing memories use `write`.
 - **Lower RAM:**
   - opening a store no longer holds any store-wide structure (#106, #107): at 500k memories, 1 MB held after open and an 18 MB peak while opening, down from 13.7 MB and 125 MB;

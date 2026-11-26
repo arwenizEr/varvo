@@ -4,6 +4,14 @@ The Rust crate is `silt-core`. Everything most programs need is at the top level
 
 The examples assume `store` is an open `Store`, and `emb` is an embedding with the store's dimensions.
 
+## Stability
+
+Silt is a draft (format v0.1), so nothing is frozen yet, but this is what is meant to stay:
+- **The stable API** is what the crate root exports (`silt_core::Store`, `NewMemory`, `Filter`, `cache_key`, and so on) and `Store`'s methods documented on this page outside "Low-level use". Use those paths: the modules behind them (`store`, `memory`, `lookups`, …) are hidden from the crate docs and may move.
+- **`silt_core::format`** decodes and encodes the files. It follows the spec's format version, not the library's, and changes when the format does.
+- **`silt_core::manifest`** holds the settings types (`Manifest` and its groups).
+- **Low-level use** (the section near the end): functions for tests, benchmarks and tools that need an exact state or to move the clock. They work, but may change or go without notice.
+
 ## Store: opening and closing
 
 ### `Store::create(root, &manifest) -> Result<Store>`
@@ -254,14 +262,14 @@ let text = store.tool_cached(&call, &emb, || {
 })?;
 ```
 
-### `lookups::cache_key(tool, args) -> [u8; 32]` and `store.cache_get(tool, args) -> Result<Option<VersionRecord>>`
+### `cache_key(tool, args) -> [u8; 32]` and `store.cache_get(tool, args) -> Result<Option<VersionRecord>>`
 
 The low-level form of the tool cache, with no opt-in, versions, validators or tags.
 
 Stores and finds a tool result by its exact call. Write the result as a `cache` memory with `cache_key: Some(cache_key(tool, args))`; `cache_get` returns it until it expires (`cache.default_ttl_seconds`). Write `args` the same way every time, for example JSON with sorted keys.
 
 ```rust
-use silt_core::lookups::cache_key;
+use silt_core::cache_key;
 let args = r#"{"city":"Paris"}"#;
 if store.cache_get("weather", args)?.is_none() {
     let result = "sunny, 21 C"; // call the tool
@@ -315,11 +323,11 @@ for e in store.focus() {
 }
 ```
 
-### `store.read_record(cluster, segment, offset) -> Result<Record>`
+### `store.read_record(cluster, segment, offset) -> Result<Record>` (low level)
 
 Reads one record at a known position, for example one returned by `Pending::wait`.
 
-### `store.read_archive(archive_no, offset) -> Result<Vec<Record>>`
+### `store.read_archive(archive_no, offset) -> Result<Vec<Record>>` (low level)
 
 Reads the old versions in one archive block. They come back without embeddings: the archive drops them, since old versions are only looked up by id.
 
@@ -417,14 +425,21 @@ assert_eq!(report.faded, 0);
 
 `judge(memory, new) -> Outcome` returns `Consistent`, `Adds` or `Contradicts`. The store applies trust; the judge never does.
 
-## Store: inspection and low-level use
+## Store: inspection
 
 | Function | What it does |
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
-| `store.root() -> &Path` | The store's folder |
 | `store.memories() -> Result<Vec<(Id, u32, IndexEntry)>>` | Every live memory as (id, home cluster, index entry), sorted by id: for listing and export. Reads each cluster's index once; nothing counts as a use |
 | `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened: stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
+
+## Low-level use (not stable)
+
+For tests, benchmarks and tools. Hidden from the crate docs, and free to change.
+
+| Function | What it does |
+| --- | --- |
+| `store.root() -> &Path` | The store's folder |
 | `store.cluster_count() -> usize` | How many clusters the store has; cheap |
 | `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index` (with every term list, read from the terms files), `centroid`, `live` (live memories), `segments`. For tests and benchmarks: it reads every cluster's files, and panics if a record can't be read |
 | `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |
@@ -432,6 +447,7 @@ assert_eq!(report.faded, 0);
 | `store.append_unchecked(cluster, record) -> Pending` | Appends a raw record to a cluster **with none of `write`'s checks** (no trust rules, placement or provenance), for tests and tools that need an exact on-disk state. To store memories, use `write`, `rewrite_on_surprise` or `put_state`. A guest's records are still checked by the owner |
 | `store.agent_time() -> i64` | The agent clock now |
 | `store.advance_agent_clock(micros)` | Moves the agent clock forward, for simulations and tests. It never moves backward |
+| `store.read_record(cluster, segment, offset)`, `store.read_archive(archive_no, offset)` | One record, or one archive block's records, as stored (see below) |
 
 ## Manifest
 
