@@ -14,6 +14,7 @@ Files with known bytes and the values a reader must decode from them, so anyone 
 | `files/focus.silt` | The working-memory list: one ordinary entry, one pinned for good | each entry's id, `added_at`, `pinned_until` |
 | `files/centroids.silt` | Two clusters' centroids, one with no live memories (a zero vector) | each cluster's number, live count and centroid |
 | `files/places.silt` | Two memories' homes and pointers, one with two archived versions | each memory's row and its archived versions |
+| `files/archive.silt` | Two archive blocks: a version kept without its embedding, then the four small records | every record of each block, with its offset in the decompressed block. Needs a Zstandard decoder: `check.py` uses Python 3.14's `compression.zstd` or the `zstandard` package, and otherwise reports this case as skipped |
 | `files/cache.silt` | A cluster's cache: an index with a live entry, a pointer entry (its home is cluster 7) and a deleted one; their vector rows; a terms section with a word and a `session:` term | every index entry with its flags, every vector row (norm rounded to 6 decimals), the terms entries and lists; each term found again from its slot |
 | `files/locator.silt` | The locator as a store writes it now: covered points for two clusters and the archive, one cache key; its memories, words and sessions sections empty | every section |
 | `files/locator-older.silt` | One from an older store, whose memories, words and sessions sections still hold entries, which a reader must accept | every section |

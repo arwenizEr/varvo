@@ -193,6 +193,21 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     old.sessions.insert(7, [id(1), id(3)].into_iter().collect());
     out.push(("locator-older.silt".into(), old.encode(STORE), loc_json(&old)));
 
+    // the archive: two blocks, versions kept without their embedding (SPEC #66)
+    let archived: Vec<Record> = records().into_iter().map(|r| match r {
+        Record::Version(v) => Record::Version(VersionRecord { embedding: Embedding::F16(Vec::new()), ..v }),
+        r => r,
+    }).collect();
+    let raw = |rs: &[Record]| rs.iter().flat_map(|r| r.encode()).collect::<Vec<u8>>();
+    let mut archive = CommonHeader::new(file_type::ARCHIVE, STORE).encode().to_vec();
+    let mut blocks = Vec::new();
+    for part in [&archived[..1], &archived[1..]] {
+        archive.extend(silt_core::format::archive_block(&raw(part)));
+        let mut at = 0u64;
+        blocks.push(json!({"records": part.iter().map(|r| { let mut j = rec_json(r); j["offset"] = json!(at); at += r.encode().len() as u64; j }).collect::<Vec<_>>()}));
+    }
+    out.push(("archive.silt".into(), archive, json!({"blocks": blocks})));
+
     // a cluster's cache: an index of a live memory, a pointer to a memory homed elsewhere and a
     // deleted one; vectors for the first two; terms for the live one
     let entry = |segment_no, offset, class, level, trust, deleted, pointer, importance| IndexEntry { segment_no, offset, first_seen: 1_000, last_access: [5_000, 4_000, 0], access_count: 2, class, level, trust, deleted, pointer, importance, expires_at: 0 };
@@ -246,6 +261,13 @@ fn the_small_files_match_their_bytes_and_decode() {
             "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
             "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
             "locator.silt" | "locator-older.silt" => LocatorFile::decode(&bytes, STORE).is_ok(),
+            "archive.silt" => {
+                let (mut o, mut n) = (40, 0);
+                while let Some((len, _)) = bytes.get(o..).and_then(read_block) {
+                    (o, n) = (o + len, n + 1);
+                }
+                n == 2 && o == bytes.len()
+            }
             "words.silt" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
             "cache.silt" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
                 let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
