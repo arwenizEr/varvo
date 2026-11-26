@@ -24,6 +24,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **The first sleep after an open holds a bounded plan:** pointer repair works one cluster at a time, so at 500k memories its peak is 27 MB instead of 77, in the same time (#139).
 - **A C ABI** (`crates/silt-ffi`, `silt.h`): create, open, join, write, flush, recall, delete, sleep, close and a per-thread last error, for C and anything with a C interface. Its test compiles and runs a C program on macOS and Linux.
 - **Fixed:** `silt export` wrote embeddings in the store's rotated space, so `silt import` rotated them a second time and recall by meaning in the imported store was wrong. Export now writes them in the caller's space (`caller_embedding`), and the import test checks recall by meaning.
 - **A stable API, marked:** the crate root's exports and the documented `Store` methods. The modules behind them and the low-level functions (`append_unchecked`, `read_record`, `cluster`, `advance_agent_clock`, …) are hidden from the crate docs and may change; `cache_key` and `ToolCache` are now at the root too. See "Stability" in the API guide.

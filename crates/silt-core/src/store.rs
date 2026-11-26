@@ -1718,68 +1718,93 @@ impl Inner {
         let margin = self.manifest.clusters.boundary_margin as f32;
         let clusters: Vec<Shared> = self.clusters.read().unwrap().values().cloned().collect();
         let cents: Vec<(u32, Vec<f32>)> = clusters.iter().map(|c| c.read().unwrap()).filter(|g| g.live > 0).map(|g| (g.no, g.centroid.clone())).collect();
-        // sorted lists, not maps: about half the RAM, since the plan covers every memory after a reopen.
-        // want: (memory, pointer cluster) -> (home, where its version is); the embedding is read back
-        // only for a pointer to add, so the plan holds no vectors. have: the home each pointer names.
-        // shortcut: still grows with the store after a reopen (every memory is checked); planning one
-        // home cluster at a time would bound it, at a point lookup per pointer.
-        type Wanted = ((Id, u32), (u32, u32, u64));
-        let mut want: Vec<Wanted> = Vec::new();
-        let mut have: Vec<((Id, u32), u32)> = Vec::new();
-        let mut seen = Vec::new();
+        // the cluster a memory homed in `home`, with embedding `x`, wants a pointer in (Write, step 6)
+        let second_of = |home: u32, x: &[f32]| -> Option<u32> {
+            let mut near: Vec<(u32, f32)> = cents.iter().map(|(n, cen)| (*n, crate::memory::cosine(x, cen))).collect();
+            near.sort_by(|a, b| b.1.total_cmp(&a.1));
+            let best = near.iter().find(|n| n.0 == home).map_or(near.first()?.1, |n| n.1.max(near[0].1));
+            match self.manifest.clusters.spill_weight {
+                Some(w) => {
+                    let cand = |no: u32| cents.iter().find(|(n, _)| *n == no).map(|(_, c)| &c[..]);
+                    let others = near.iter().filter(|n| n.0 != home).take(crate::memory::SPILL_CANDIDATES).filter_map(|n| cand(n.0).map(|c| (n.0, c)));
+                    cand(home).and_then(|h| crate::memory::spill_pick(x, h, others, w as f32))
+                }
+                None => near.iter().find(|n| n.0 != home).filter(|n| n.1 >= best - margin).map(|n| n.0),
+            }
+        };
+        // whether a memory is live in its home, its version there (if its embedding is in the store's
+        // encoding), and whether it is checked
+        let home_version = |home: u32, id: &Id| -> Result<(bool, Option<VersionRecord>, bool)> {
+            let Some(h) = self.cluster(home) else { return Ok((false, None, false)) };
+            let hg = h.read().unwrap();
+            let checked = hg.fresh_all || hg.fresh.contains(id);
+            let Some(e) = hg.entries.get(id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok((false, None, checked)) };
+            if !checked {
+                return Ok((true, None, false)); // live is all that matters for an unchecked memory
+            }
+            Ok(match hg.read_record(e.segment_no, e.offset, &self.ctx)? {
+                Record::Version(v) if v.embedding.spec() == self.ctx.embed => (true, Some(v), checked),
+                _ => (true, None, checked),
+            })
+        };
+        // One cluster at a time, holding only that cluster's work: what the plan holds no longer
+        // grows with the store, though a checked memory's pointer is decided twice (once from its
+        // pointer, once from its home), at the cost of a second centroid ranking for it.
+        let (mut seen, mut retires, mut adds) = (Vec::new(), Vec::new(), Vec::new());
         for c in &clusters {
-            let g = c.read().unwrap();
-            seen.push((g.no, g.fresh_all, g.fresh.clone()));
-            for (id, e) in g.entries.all()?.iter().filter(|(id, e)| !e.deleted && (e.pointer || g.fresh_all || g.fresh.contains(*id))) {
-                match g.read_record(e.segment_no, e.offset, &self.ctx)? {
-                    Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) if e.pointer => {
-                        have.push(((*id, g.no), home_cluster));
+            let (no, pointers) = {
+                let g = c.read().unwrap();
+                seen.push((g.no, g.fresh_all, g.fresh.clone()));
+                let mut ps = Vec::new();
+                for (id, e) in g.entries.all()?.iter().filter(|(_, e)| !e.deleted && e.pointer) {
+                    if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record(e.segment_no, e.offset, &self.ctx)? {
+                        ps.push((*id, home_cluster));
                     }
-                    Record::Version(v) if !e.pointer && v.embedding.spec() == self.ctx.embed => {
-                        let x = v.embedding.to_f32();
-                        let mut near: Vec<(u32, f32)> = cents.iter().map(|(n, cen)| (*n, crate::memory::cosine(&x, cen))).collect();
-                        near.sort_by(|a, b| b.1.total_cmp(&a.1));
-                        let best = near.iter().find(|n| n.0 == g.no).map_or(near[0].1, |n| n.1.max(near[0].1));
-                        let second = match self.manifest.clusters.spill_weight {
-                            Some(w) => {
-                                let cand = |no: u32| cents.iter().find(|(n, _)| *n == no).map(|(_, c)| &c[..]);
-                                let others = near.iter().filter(|n| n.0 != g.no).take(crate::memory::SPILL_CANDIDATES).filter_map(|n| cand(n.0).map(|c| (n.0, c)));
-                                cand(g.no).and_then(|h| crate::memory::spill_pick(&x, h, others, w as f32))
-                            }
-                            None => near.iter().find(|n| n.0 != g.no).filter(|n| n.1 >= best - margin).map(|n| n.0),
-                        };
-                        if let Some(second) = second {
-                            want.push(((*id, second), (g.no, e.segment_no, e.offset)));
+                }
+                (g.no, ps)
+            };
+            // its pointers: retired once their memory is gone from the home they name, or, if that
+            // memory is checked, once it no longer wants a pointer here
+            for (id, home) in pointers {
+                let (live, v, checked) = home_version(home, &id)?;
+                let unwanted = !live || (checked && v.is_none_or(|v| second_of(home, &v.embedding.to_f32()) != Some(no)));
+                if unwanted {
+                    retires.push((no, Planned::Retire { id }));
+                }
+            }
+            // its checked memories: a pointer added where one is wanted and missing
+            let mine: Vec<(Id, u32, u64, Vec<f32>)> = {
+                let g = c.read().unwrap();
+                let mut out = Vec::new();
+                for (id, e) in g.entries.all()?.iter().filter(|(id, e)| !e.deleted && !e.pointer && (g.fresh_all || g.fresh.contains(*id))) {
+                    if let Record::Version(v) = g.read_record(e.segment_no, e.offset, &self.ctx)? {
+                        if v.embedding.spec() == self.ctx.embed {
+                            out.push((*id, e.segment_no, e.offset, v.embedding.to_f32()));
                         }
                     }
-                    _ => {}
+                }
+                out
+            };
+            for (id, seg, off, x) in mine {
+                let Some(pc) = second_of(no, &x) else { continue };
+                let has = self.cluster(pc).is_some_and(|p| {
+                    let pg = p.read().unwrap();
+                    pg.entries.get(&id).ok().flatten().filter(|e| !e.deleted && e.pointer).is_some_and(|e| {
+                        matches!(pg.read_record(e.segment_no, e.offset, &self.ctx), Ok(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) if home_cluster == no)
+                    })
+                });
+                if !has {
+                    adds.push((pc, Planned::Add { id, home: no, seg, off }));
                 }
             }
         }
-        // a memory is checked once, in its home, and a pointer listed once, in its cluster: no repeats
-        want.sort_unstable_by_key(|w| w.0);
-        have.sort_unstable_by_key(|h| h.0);
-        let find_want = |k: (Id, u32)| want.binary_search_by_key(&k, |w| w.0).ok().map(|i| want[i].1);
-        let find_have = |k: (Id, u32)| have.binary_search_by_key(&k, |h| h.0).ok().map(|i| have[i].1);
-        let mut changes = Vec::new();
-        for &((id, pc), home) in &have {
-            let (home_live, checked) = self.cluster(home).map_or((false, false), |h| {
-                let g = h.read().unwrap();
-                (g.entries.get(&id).ok().flatten().is_some_and(|e| !e.deleted && !e.pointer), g.fresh_all || g.fresh.contains(&id))
-            });
-            let unwanted = find_want((id, pc)).is_none_or(|w| w.0 != home);
-            if !home_live || (checked && unwanted) {
-                changes.push((pc, Planned::Retire { id }));
-            }
-        }
-        for &((id, pc), (home, seg, off)) in &want {
-            if find_have((id, pc)) != Some(home) {
-                changes.push((pc, Planned::Add { id, home, seg, off }));
-            }
-        }
+        // retires first: a pointer that changes home is retired, then added again
+        let mut changes = retires;
+        changes.extend(adds);
         changes.sort_by_key(|c| c.0); // stable: each cluster's changes keep their order
         Ok(PointerPlan { changes, seen })
     }
+
 
     /// Appends a pointer plan and syncs it, one cluster per pause of the writers, then clears the
     /// marks it checked; a memory written since keeps its mark for the next sleep.
