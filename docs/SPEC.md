@@ -650,6 +650,13 @@ A short summary of what is known in a scope (a project, a user, a task: any name
 - **Stale:** a brief is stale when one of its sources has changed or gone since, or when `brief.refresh_after` or more memories in the scope were written or changed after it. Silt has no model of its own, so it says so, and the caller writes a new one.
 - Deleting a source deletes the brief (Delete, step 2).
 
+### Exact text: reuse and duplicates
+
+- **The term:** a version with text holds the term `text:` and the first 16 bytes, in hex, of SHA-256 of its text lowercased with whitespace collapsed, in its cluster's terms and in `words.silt`, like the session term: derived from the text, never stored in the body, not counted in BM25's lengths, and never produced by a cue. A faded version holds its own shorter text's term.
+- **Finding a text:** the term's live memories whose current text, normalized the same way, equals the text's (a hash match alone is not enough). Nothing counts as a use.
+- **Reusing an embedding:** a caller about to embed a text may take the stored embedding of a memory holding exactly that text instead. It is the same model's embedding of the same text, quantized as the store keeps it.
+- **Writing without duplicates:** for a `normal` or `pinned` memory, a live memory of the same class with exactly that text (and the same scope terms, if any) is found first. At the same trust, the write records one access on it and returns its id. At higher trust (the user confirms what a tool said), it writes a new version of that memory at the new trust. At lower trust, it returns its id and writes nothing, so a less trusted source repeating a fact never makes it stronger. With no such memory, it is an ordinary write. `episode` memories are never deduplicated (replay needs every turn), nor `cache` ones (they have their keys). Text that is similar but not the same is the business of Rewrite on surprise.
+
 ### Answer cache
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
@@ -1081,3 +1088,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 143 | A new session started from nothing, or from a summary no rule kept clean, though the store knew what the project was about | Brief: a summary per scope, made by the caller's model only from trusted sources, kept as versions of one memory, stale when its sources change |
 | 144 | Encryption at rest was "planned for v0.2" with no design, so nothing showed whether v0.1's bytes leave room for it | A design: a wrapped data key in MANIFEST, per-record AEAD for append-only files (framing and CRC kept, so crash rules hold without the key), page encryption for caches with layouts unchanged, and the unused flags bit that makes v0.1 readers refuse an encrypted file |
 | 145 | A store could only be backed up closed, and an agent in a sandbox lost everything with its disk | Snapshot: a consistent point taken in one short pause, then an incremental copy of the source of truth into a folder that is itself a store, with deletes following at the next snapshot |
+| 146 | The same fact written again made a second memory, so recall returned copies and each cost its embedding call; finding a duplicate by recall would have counted uses and strengthened it | A `text:` term derived from the normalized text: an exact, use-free lookup that lets a write find its duplicate (same trust: an access; higher: a new version; lower: nothing) and lets a caller reuse a stored embedding |
