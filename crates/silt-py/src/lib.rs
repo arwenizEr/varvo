@@ -147,14 +147,22 @@ impl PyStore {
     /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
     /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
     /// memories for `replay`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None))]
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None, unique=false))]
     #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>) -> PyResult<String> {
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>, unique: bool) -> PyResult<String> {
         let cache_key = cache_key.map(|(tool, args)| silt_core::lookups::cache_key(&tool, &args));
         let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
         let terms = scope.iter().map(|s| silt_core::scope_term(s)).collect();
         let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, ..memory(text, embedding, trust, source_kind, provenance) };
-        let (id, p) = self.store()?.write(&m).map_err(err)?;
+        // unique: a memory already holding exactly this text is used instead (SPEC "Exact text")
+        let (id, p) = if unique {
+            match self.store()?.write_unique(&m).map_err(err)? {
+                (id, silt_core::Unique::Written(p)) => (id, p),
+                (id, _) => return Ok(hex(&id)),
+            }
+        } else {
+            self.store()?.write(&m).map_err(err)?
+        };
         let mut held = self.pending.lock().unwrap();
         held.push(p);
         // each resolves within one group commit: wait on them here, so the list stays short and a
@@ -462,6 +470,12 @@ impl PyStore {
     fn snapshot(&mut self, path: PathBuf) -> PyResult<std::collections::HashMap<&'static str, u64>> {
         let r = self.store()?.snapshot(&path).map_err(err)?;
         Ok([("files", r.files as u64), ("copied", r.copied as u64), ("extended", r.extended as u64), ("bytes_written", r.bytes_written), ("removed", r.removed as u64)].into())
+    }
+
+    /// The stored embedding of a memory holding exactly `text`, or None: reuse it instead of
+    /// calling your model again.
+    fn embedding_for(&mut self, text: &str) -> PyResult<Option<Vec<f32>>> {
+        self.store()?.embedding_for(text).map_err(err)
     }
 
     /// Deletes every cached result holding this tag; returns how many.

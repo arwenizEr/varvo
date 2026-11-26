@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Exact text** (SPEC #146): every version has a derived `text:` term, so a text is found exactly without counting a use. `write_unique` (Python `write(unique=True)`, and the MCP `remember`) doesn't make a second memory for the same text: same trust records an access (only for trust 2 or more), higher trust writes a new version, lower trust or a repeating tool or page writes nothing. `embedding_for` returns a stored embedding so a caller can skip its model. Stores from before get the term as their caches are rewritten; `silt repair` does it at once.
 - **Snapshots** (SPEC #145): a consistent copy taken while the store runs, in one short pause, into a folder that is itself a store; taken again, only what changed is copied, and files the store no longer has are removed. `store.snapshot`, Python `snapshot`, `silt snapshot`.
 - **Brief** (SPEC #143): a summary per scope, written by the caller's model from trusted sources only (trust 2 or more), cut to `brief.max_tokens`, kept as versions of one memory, stale when its sources change. MCP: `brief`, `brief_sources`, `brief_put`, and `remember(scope=)`.
 - **Strength no longer ranks recall by default** (SPEC #142): `recall.strength_weight` is 0 for new stores. On LoCoMo, with the agent clock moving and the questions asked in order, it lowered evidence in the top 10 from 0.621 to 0.543 at the old 0.3, in every question type. Strength still decides fading. Existing stores keep their 0.3: `silt set <store> recall.strength_weight 0`.
@@ -23,6 +24,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **Fixed:** `silt export` wrote embeddings in the store's rotated space, so `silt import` rotated them a second time and recall by meaning in the imported store was wrong. Export now writes them in the caller's space (`caller_embedding`), and the import test checks recall by meaning.
 - **A stable API, marked:** the crate root's exports and the documented `Store` methods. The modules behind them and the low-level functions (`append_unchecked`, `read_record`, `cluster`, `advance_agent_clock`, …) are hidden from the crate docs and may change; `cache_key` and `ToolCache` are now at the root too. See "Stability" in the API guide.
 - `Store::append` is now `append_unchecked`, so its lack of trust checks shows at every call; programs storing memories use `write`.
 - **Lower RAM:**

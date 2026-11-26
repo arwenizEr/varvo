@@ -27,6 +27,8 @@ pub mod store;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod toolcache;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
+pub mod unique;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod strength;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod surprise;
@@ -39,6 +41,7 @@ pub use lookups::{Context, Form};
 pub use toolcache::{ToolCall, ToolResult};
 pub use brief::{scope_term, Brief};
 pub use snapshot::SnapshotReport;
+pub use unique::Unique;
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};

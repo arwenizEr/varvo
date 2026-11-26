@@ -80,6 +80,23 @@ durable.wait()?;
 
 Optional `NewMemory` fields beyond the ones above: `class` and `importance`; `entities` and `links` (see `related`); `sources` (what it was made from, so deleting one deletes it); `cache_key`; `terms`, exact terms to index beside the text's own words, as given (`"tag:orders"`); and `ttl_seconds`, a `cache` memory's own lifetime instead of `cache.default_ttl_seconds`.
 
+### `store.write_unique(&memory) -> Result<(Id, Unique)>`, `store.find_text(text)`, `store.embedding_for(text)`
+
+The same fact written twice shouldn't make two memories. `write_unique` first looks for a live memory of the same class (and scope) holding exactly this text, ignoring case and spacing, without counting a use:
+- **none:** an ordinary write, `Unique::Written(pending)`;
+- **same trust, 2 or more** (the agent or the user saying it again): one access on that memory, `Unique::Seen`;
+- **higher trust** (the user confirming what a tool said): a new version of it at that trust, the old one archived, `Unique::Raised`;
+- **lower trust, or a tool or web page repeating itself:** nothing is written, `Unique::Kept`, so repetition never strengthens a claim.
+
+`episode` and `cache` memories are always written. A text that is similar but not the same is a different memory; use `rewrite_on_surprise` for corrections.
+
+`find_text(text)` returns the live memories holding exactly that text. `embedding_for(text)` returns the stored embedding of one, in your space (`caller_embedding` rotates a stored embedding back), so you can skip calling your model; the meter counts each reuse as `embeddings_reused`.
+
+```rust
+let emb = match store.embedding_for(text)? { Some(e) => e, None => my_model.embed(text) };
+let (id, _) = store.write_unique(&NewMemory { text: text.into(), embedding: emb, ..memory })?;
+```
+
 ### `store.write_many(&[memory]) -> Result<Vec<Id>>`
 
 Writes many memories and returns once all are on disk. Every memory is checked first, so a batch with one bad memory writes none. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
@@ -578,6 +595,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
 | `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
+| `store.write(..., unique=True)`, `store.embedding_for(text)` | A write that returns the existing memory's id when one already holds exactly this text (trust rules apply, see `write_unique`); the stored embedding of a text, or None |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
 | `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |
 | `Store.set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"cache.tools.search"`, `"cost.input_per_million_tokens"`); value as JSON |

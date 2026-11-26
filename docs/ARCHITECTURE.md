@@ -206,6 +206,10 @@ Input: memory M and new information C.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
 - **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
+### 12e. Exact text
+
+`unique.rs`. `store::terms_of` and the terms section give every version with text the derived term `text:` + 16 bytes of SHA-256 of its normalized text, so `find_text` is an exact-term lookup through `with_term` that counts no use. `write_unique` applies the trust rules to what it finds; `embedding_for` returns the found embedding rotated back into the caller's space (`Rotation::invert`).
+
 ### 12a. The brief
 
 `brief.rs`. Scopes and briefs are keyword terms (`scope:<s>`, `brief:<s>`), found through `with_term` like sessions and entities, so neither costs RAM. A regeneration is a journaled rewrite of the brief's memory, the way `put_state` rewrites a state. Staleness is read from the brief's `sources` versions and the scope members' `created_at`.

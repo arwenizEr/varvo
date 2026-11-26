@@ -106,6 +106,11 @@ fn export_then_import_restores_memories_and_their_connections() {
     assert_eq!((b.text.as_str(), b.sources.clone(), b.stale), ("Billing is Priya's.", vec![first], false));
     assert_eq!(s.get_state("deploy").unwrap().unwrap().0, "step 2 of 5", "named state by its key");
     assert_eq!(s.cache_get("weather", "{}").unwrap().unwrap().body.text.as_deref(), Some("sunny"));
+    // the embeddings came back in the caller's space: recall by meaning finds each memory again
+    for (cue, text) in [([1.0f32, 0.0, 0.0, 0.0], "Priya runs billing"), ([0.0, 1.0, 0.0, 0.0], "step 2 of 5")] {
+        let hit = &s.recall("", &cue, silt_core::RecallOpts { k: 1, probe: None, meaning_weight: Some(1.0) }).unwrap()[0];
+        assert_eq!(hit.text, text, "recall by meaning after import");
+    }
     s.close().unwrap();
 
     // another model's embeddings are refused; a cap on trust is applied

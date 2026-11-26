@@ -74,7 +74,9 @@ class Memory:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = self.prov({"origin": origin or "mcp", "source": source})
         with self.lock:
-            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []), scope=scope)
+            # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
+            emb = self.store.embedding_for(text) or self.doc(text)
+            id_ = self.store.write(text, emb, trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []), scope=scope, unique=True)
             self.store.flush()  # durable before it is reported as remembered
         return id_
 

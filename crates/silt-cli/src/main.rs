@@ -299,7 +299,7 @@ fn export(root: &Path) -> Res {
             "links": v.body.links.map(|l| l.iter().map(hex).collect::<Vec<_>>()),
             "sources": v.body.sources.map(|l| l.iter().map(|(m, ver)| (hex(m), hex(ver))).collect::<Vec<_>>()),
             "terms": terms, "cache_key": v.body.cache_key.map(|k| k.iter().map(|b| format!("{b:02x}")).collect::<String>()),
-            "expires_at": v.expires_at, "model": model, "embedding": v.embedding.to_f32(),
+            "expires_at": v.expires_at, "model": model, "embedding": s.caller_embedding(&v.embedding),
         });
         if !out(format_args!("{line}")) {
             break;
