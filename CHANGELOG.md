@@ -1,0 +1,39 @@
+# Changelog
+
+Silt has no releases yet. The format is a draft (v0.1) and changes between versions; changes to the bytes on disk or to required behavior are listed under **Format**, with their number in the spec's "Review findings" (`docs/SPEC.md`). Numbers like (#106) are pull requests.
+
+## Unreleased
+
+### Format
+- **Sessions are index terms** (SPEC #137, #107). A version with a session holds the term `session:<n>`, derived from its header, and the locator's sessions section is written empty. A store from before this rebuilds its caches once, on its first open.
+- **Opening checks `words.silt` and `places.silt` streamed** (SPEC #136, #106), with the same checks as before. A save that finds damage arising later rebuilds instead of failing.
+- **Shared stores** (SPEC #135, #104): an `agent` key in provenance. One named agent's contradiction of another's memory becomes a conflict note; recall can filter by agent.
+- **Answer cache** (SPEC #134, #102): a model's answer is kept with its sources' versions and reused only while all of them are unchanged.
+- **Entities and Related** (SPEC #133, #101): entities as `entity:` keyword terms, links on write, and a breadth-first walk over both.
+- **Named state** (SPEC #132, #96): a pinned memory found by name, updated by compare-and-swap.
+- **Recall filters and citations** (SPEC #131, #95): filter by trust, class, source, session and time; a reranker hook; citation fields on every hit.
+- **Owner-only folders** (SPEC #130, #94): the owner narrows the store folder to 0700 on every open.
+- **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
+
+### Library
+- **Lower RAM:**
+  - opening a store no longer holds any store-wide structure (#106, #107): at 500k memories, 1 MB held after open and an 18 MB peak while opening, down from 13.7 MB and 125 MB;
+  - the first sleep after an open peaks at 77 MB instead of 147 MB (#108).
+- Rust and Python: `answer_put` and `answer_get` (#102); `related` and `with_entity`, and `links` and `entities` on write (#101); `get_state` and `put_state` (#96); `recall_with`, the `Filter` and `search` (#95); `assemble_context_with`, a budget in your own units such as tokens (#97).
+- **Security fix** (#104): the owner now rechecks a guest's queued rewrite against the trust rules. Before, a guest that bypassed its own checks could replace a more trusted memory.
+
+### MCP server
+- `--agent NAME` stamps writes for a shared store, and `recall` takes `agents` (#104).
+- New tools: `related` (#101), `state_get` and `state_put` (#96), `remember_document`, which splits long documents into parts (#99).
+- `--read-only` keeps only the tools that read; `--rerank` turns on a cross-encoder, off by default (#95, #97).
+
+### Command line
+- `silt log`: an audit trail of every write and delete (#97).
+
+### Tests and benchmarks
+- A fuzzer for every parser (#94); conformance kit part 2 (#98); a test that the docs' examples run (#109).
+- `bench/run.py all` reruns every benchmark (#103); `bench/run.py ram` measures RAM on open and during sleep (#106, #108).
+- Results: reranking on FiQA (#105); the domains benchmark times recall with its caches written (#100).
+
+### Docs
+- Guide pages: running a store, troubleshooting, security (#110).
