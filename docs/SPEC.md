@@ -197,6 +197,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
+| `cache.tools` | The tools whose results may be cached (see "Tool cache"), each with `version`, `ttl_seconds` and `empty_ttl_seconds` | none |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
 | recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.7 (confirmed for bge-small-en-v1.5: on LoCoMo 0.6–0.8 found 62% of answer turns against 52% for exact words alone and 59% for meaning alone; on LongMemEval-S 0.5–0.7 put 94.6–95.0% of answer sessions in the top 10, against 92.7% for meaning alone. Another model may need another value) |
 
@@ -627,6 +628,17 @@ The stable part is never cut to fit: pinned memories are what the agent must alw
 
 The memories connected to one: through its `links` (the memory ids it names), and through its entities, every live memory holding the same `entity:` term, found through the words file and each cluster's terms like any exact word. Walked breadth first to a given depth, each memory reported once with the depth it was first reached at, up to a limit. A version written from another one (a rewrite, a fade, a merge) carries its links and entity terms over, with the keyword tokens of its own text, so the connections outlive the text that made them.
 
+### Tool cache
+
+A tool's result kept so the same call isn't made twice, and dropped as soon as what it depends on changes.
+
+- **Opt in:** only tools listed in `cache.tools` are cached. A put or lookup for any other tool is refused. A tool with effects (sending, writing, paying, deploying) must never be listed: its "result" is not a fact to reuse.
+- **Key:** SHA-256 of `silt.tool`, one zero byte, the tool name, one zero byte, its listed `version`, one zero byte, the arguments normalized, one zero byte, and an environment string the caller may give (a working folder, a commit), empty if none. Arguments that parse as JSON are written back compactly with every object's keys sorted; other arguments have their whitespace collapsed. So `{"b":1, "a":2}` and `{"a":2,"b":1}` are one call.
+- **Put:** a `cache` memory at trust 1 and source_kind 2 (tool), with `cache_key` set, expiring after the tool's `ttl_seconds` of wall time. A call that returned nothing is cached as an empty text with `"empty": true` in its provenance, for `empty_ttl_seconds` (shorter, since the thing may appear). Its provenance also names the tool, and holds its validators and tags.
+- **Validators:** files the result depends on, each as path, size and modification time (µs). A lookup checks each with `stat`. A file that changed or is gone makes the result a miss, without any action from the caller.
+- **Tags:** names for what the result depends on that `stat` can't see, a database table for example. Each is the keyword term `tag:` and the name in lowercase, beside the text's own words. Invalidating a tag deletes every live result holding it (Delete).
+- **Lookup:** the key's memory, if it is a live, unexpired `cache` memory with that key, and every validator still matches. Closeness never counts: only the same call, version and environment find a result.
+
 ### Answer cache
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
@@ -1029,3 +1041,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 137 | The locator held every session's memory ids in RAM (about 25 bytes per memory) and wrote them all to `locator.silt` at each save (16 bytes per memory): the last part of the locator that grew with the store | A session is a term derived from the header, found through `words.silt` and the clusters' terms like an exact word; the locator's sessions section is written empty |
 | 138 | There was no way to see what Silt saved or spent, so no cost claim could be checked | A meter: per-program counter files (one writer each), summed by readers, folded by the owner once their program has gone; prices only from the user |
 | 139 | A memory that didn't fit the context budget was dropped, though half of it would have fit, and the caller couldn't tell a faded memory from a full one | One that doesn't fit is cut at a word boundary when 8 or more words fit; each fresh memory says whether it is full, short (faded) or cut |
+| 140 | The tool cache took any call for any tool, at one lifetime, and kept a result after the file or table it came from had changed | Tool cache: tools opt in with a version and lifetimes, keys normalize their arguments, empty results expire sooner, and validators and tags drop a result once what it depends on changes |
