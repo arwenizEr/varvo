@@ -67,3 +67,57 @@ fn meter_sums_the_counts_and_prices_them_only_when_asked() {
     assert!(out.contains("estimate, at the prices in MANIFEST"), "{out}");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn export_then_import_restores_memories_and_their_connections() {
+    use silt_core::format::CLASS_CACHE;
+    let base = std::env::temp_dir().join(format!("silt-cli-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let (from, to, other) = (base.join("from"), base.join("to"), base.join("other"));
+    let s = Store::create(&from, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let mem = |t: &str, e: [f32; 4]| NewMemory { text: t.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() };
+    let w = |m: NewMemory| {
+        let (id, p) = s.write(&m).unwrap();
+        p.wait().unwrap();
+        id
+    };
+    let a = w(NewMemory { entities: vec!["Priya".into()], terms: vec![silt_core::scope_term("billing")], ..mem("Priya runs billing", [1.0, 0.0, 0.0, 0.0]) });
+    w(NewMemory { links: vec![a], entities: vec!["Priya".into()], ..mem("Priya's team ships Friday", [0.9, 0.1, 0.0, 0.0]) });
+    s.brief_put("billing", "Billing is Priya's.", &[1.0, 0.0, 0.0, 0.0], &[a]).unwrap();
+    s.put_state("deploy", &NewMemory { source_kind: 1, trust: 2, ..mem("step 2 of 5", [0.0, 1.0, 0.0, 0.0]) }, None).unwrap();
+    w(NewMemory { class: CLASS_CACHE, cache_key: Some(silt_core::lookups::cache_key("weather", "{}")), ..mem("sunny", [0.0, 0.0, 1.0, 0.0]) });
+    w(NewMemory { class: CLASS_CACHE, cache_key: Some(silt_core::lookups::cache_key("old", "{}")), ttl_seconds: Some(1), ..mem("stale", [0.0, 0.0, 0.0, 1.0]) });
+    s.close().unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let (ok, dump) = silt(&["export", from.to_str().unwrap()]);
+    assert!(ok && dump.lines().count() == 6, "{dump}");
+    let file = base.join("dump.jsonl");
+    std::fs::write(&file, &dump).unwrap();
+
+    Store::create(&to, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap().close().unwrap();
+    let (ok, out) = silt(&["import", to.to_str().unwrap(), file.to_str().unwrap()]);
+    assert!(ok && out.contains("imported 5 memories; 1 expired cache results skipped"), "{out}");
+    let s = Store::open(&to).unwrap();
+    let priya = s.with_entity("priya").unwrap();
+    assert_eq!(priya.len(), 2, "entities came along");
+    let first = priya.iter().copied().find(|id| s.current(*id).unwrap().unwrap().2.body.text.as_deref() == Some("Priya runs billing")).unwrap();
+    assert!(s.related(first, 1, 10).unwrap().len() == 1, "and the connection");
+    let b = s.brief("billing").unwrap().expect("the brief, with its source mapped to the new id");
+    assert_eq!((b.text.as_str(), b.sources.clone(), b.stale), ("Billing is Priya's.", vec![first], false));
+    assert_eq!(s.get_state("deploy").unwrap().unwrap().0, "step 2 of 5", "named state by its key");
+    assert_eq!(s.cache_get("weather", "{}").unwrap().unwrap().body.text.as_deref(), Some("sunny"));
+    s.close().unwrap();
+
+    // another model's embeddings are refused; a cap on trust is applied
+    Store::create(&other, &Manifest::new("another-model", 4, new_id(), 0)).unwrap().close().unwrap();
+    let (ok, _) = silt(&["import", other.to_str().unwrap(), file.to_str().unwrap()]);
+    assert!(!ok, "another model");
+    let capped = base.join("capped");
+    Store::create(&capped, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap().close().unwrap();
+    let (ok, out) = silt(&["import", capped.to_str().unwrap(), file.to_str().unwrap(), "--max-trust", "0"]);
+    assert!(ok, "{out}");
+    let s = Store::open(&capped).unwrap();
+    assert!(s.memories().unwrap().iter().all(|(id, _, _)| s.current(*id).unwrap().unwrap().2.trust == 0), "every memory at trust 0");
+    drop(s);
+    std::fs::remove_dir_all(&base).unwrap();
+}

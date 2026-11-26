@@ -12,11 +12,14 @@ cp -R ~/.silt/memory ~/backups/silt-memory-2026-11-26
 silt verify ~/backups/silt-memory-2026-11-26     # "66 files checked, 0 damaged"
 ```
 
-For a plain-text copy you can read with any tool, export every live memory as JSON lines. Importing such a file back is not built yet, so keep the folder copy as your real backup.
+For a plain-text copy you can read with any tool, export every live memory as JSON lines, embeddings included. `silt import` writes such a file into a store made with the same embedding model:
 
 ```bash
 silt export ~/.silt/memory > memory.jsonl
+silt import ~/restored memory.jsonl
 ```
+
+An import gives memories new ids, and keeps their links, entities, scopes, briefs, named state and cached results. It does not keep the archive (older versions), access history or the agent clock, so a folder copy is still the complete backup. A file from someone else is outside content: import it with `--max-trust 0`.
 
 To restore, copy the folder back. When a store opens, Silt narrows the folder to owner-only (mode 0700) again, whatever modes the copy came with.
 

@@ -17,7 +17,8 @@ const USAGE: &str = "usage:
   silt forget <store> <id>
   silt repair <store>
   silt meter <store>
-  silt set <store> <setting> <value>";
+  silt set <store> <setting> <value>
+  silt import <store> <file.jsonl> [--max-trust N]";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -49,6 +50,10 @@ fn main() -> ExitCode {
         },
         "repair" => repair(&root),
         "meter" => meter(&root),
+        "import" => match args.get(2) {
+            Some(f) => import(&root, Path::new(f), flag("--max-trust").map(|t| t.min(3) as u8).unwrap_or(3)),
+            None => Err("import needs a file".into()),
+        },
         "set" => match (args.get(2), args.get(3)) {
             (Some(k), Some(v)) => Store::set_setting(&root, k, v).map(|_| println!("{k} = {v}")).map_err(|e| format!("{e:?}")),
             _ => Err("set needs a setting and a value".into()),
@@ -125,6 +130,88 @@ fn meter(root: &Path) -> Res {
     Ok(())
 }
 
+/// Writes every memory of a `silt export` file into the store: new ids, with links and sources
+/// between imported memories mapped to them. Lines whose embedding came from another model, or
+/// with none, are refused: this command has no model to embed them with.
+fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
+    use std::collections::HashMap;
+    use std::io::BufRead;
+    let s = open(root)?;
+    let (model, dims) = (s.manifest().embedding.model_id.clone(), s.manifest().embedding.dims as usize);
+    let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let (mut ids, mut pending, mut skipped) = (HashMap::<String, Id>::new(), Vec::<silt_core::Pending>::new(), (0usize, 0usize));
+    let now = silt_core::store::now_micros();
+    for (n, line) in std::io::BufReader::new(f).lines().enumerate() {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let j: serde_json::Value = serde_json::from_str(&line).map_err(|e| format!("line {}: {e}", n + 1))?;
+        let get = |k: &str| j.get(k).filter(|v| !v.is_null());
+        if get("model").and_then(|m| m.as_str()) != Some(model.as_str()) {
+            return Err(format!("line {}: made with {:?}, this store uses {model}: its embedding would mean nothing here", n + 1, get("model")));
+        }
+        let embedding: Vec<f32> = get("embedding").and_then(|e| serde_json::from_value(e.clone()).ok()).filter(|e: &Vec<f32>| e.len() == dims).ok_or(format!("line {}: no embedding of {dims} numbers", n + 1))?;
+        let pos = |names: &[&str], k: &str| get(k).and_then(|v| v.as_str()).and_then(|v| names.iter().position(|x| *x == v)).map(|i| i as u8);
+        let class = pos(&CLASSES, "class").ok_or(format!("line {}: unknown class", n + 1))?;
+        let expires_at = get("expires_at").and_then(|v| v.as_i64()).unwrap_or(0);
+        if class == CLASS_CACHE && expires_at != 0 && expires_at <= now {
+            skipped.0 += 1; // an expired cache result
+            continue;
+        }
+        let map = |id: &str| ids.get(id).copied();
+        let strs = |k: &str| get(k).and_then(|v| serde_json::from_value::<Vec<String>>(v.clone()).ok()).unwrap_or_default();
+        if get("sources").is_some() {
+            // a source's version is read below: the writes before this line must be applied first
+            for p in pending.drain(..) {
+                p.wait().map_err(|e| format!("{e:?}"))?;
+            }
+        }
+        let sources: Vec<(Id, Id)> = get("sources")
+            .and_then(|v| serde_json::from_value::<Vec<(String, String)>>(v.clone()).ok())
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|(m, _)| map(m))
+            .filter_map(|m| s.current(m).ok().flatten().map(|(_, _, v)| (m, v.version_id)))
+            .collect();
+        let m = silt_core::NewMemory {
+            text: get("text").and_then(|v| v.as_str()).unwrap_or("").into(),
+            embedding,
+            class,
+            source_kind: pos(&SOURCES, "source").ok_or(format!("line {}: unknown source", n + 1))?,
+            trust: (get("trust").and_then(|v| v.as_u64()).unwrap_or(0) as u8).min(max_trust),
+            importance: get("importance").and_then(|v| v.as_u64()).unwrap_or(0) as u8,
+            provenance: get("provenance").and_then(|v| v.as_str()).unwrap_or(r#"{"origin":"import"}"#).into(),
+            session_no: get("session").and_then(|v| v.as_u64()).unwrap_or(0),
+            keep: strs("keep"),
+            links: strs("links").iter().filter_map(|l| map(l)).collect(),
+            sources,
+            terms: strs("terms"),
+            cache_key: get("cache_key").and_then(|v| v.as_str()).and_then(|h| (0..32).map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).and_then(|v| v.try_into().ok()),
+            ttl_seconds: (class == CLASS_CACHE && expires_at > now).then(|| ((expires_at - now) / 1_000_000).max(1) as u64),
+            ..Default::default()
+        };
+        match s.write(&m) {
+            Ok((id, p)) => {
+                pending.push(p);
+                if let Some(old) = get("id").and_then(|v| v.as_str()) {
+                    ids.insert(old.into(), id);
+                }
+            }
+            Err(e) => {
+                eprintln!("silt: line {} not imported: {e:?}", n + 1); // a trust rule, for example
+                skipped.1 += 1;
+            }
+        }
+    }
+    for p in pending {
+        p.wait().map_err(|e| format!("{e:?}"))?;
+    }
+    s.close().map_err(|e| format!("{e:?}"))?;
+    println!("imported {} memories{}{}", ids.len(), if skipped.0 > 0 { format!("; {} expired cache results skipped", skipped.0) } else { String::new() }, if skipped.1 > 0 { format!("; {} refused", skipped.1) } else { String::new() });
+    Ok(())
+}
+
 fn info(root: &Path) -> Res {
     let m = Manifest::load(root)?;
     let s = open(root)?;
@@ -190,8 +277,11 @@ fn show(root: &Path, id: &str) -> Res {
 
 fn export(root: &Path) -> Res {
     let s = open(root)?;
+    let model = s.manifest().embedding.model_id.clone();
     for (id, home, _) in s.memories().map_err(|e| format!("{e:?}"))? {
         let Some((_, e, v)) = s.current(id).map_err(|e| format!("{e:?}"))? else { continue };
+        // the exact terms that carry connections (entity:, scope:, tag:, brief:), not the text's own words
+        let terms: Vec<&String> = v.body.keywords.iter().flatten().filter(|k| k.contains(':')).collect();
         let line = json!({
             "id": hex(&id), "home": home, "class": name(&CLASSES, v.class), "level": v.level, "trust": v.trust,
             "source": name(&SOURCES, v.source_kind), "importance": v.importance, "session": v.session_no,
@@ -199,6 +289,8 @@ fn export(root: &Path) -> Res {
             "provenance": v.body.provenance, "keep": v.body.keep, "text": v.body.text,
             "links": v.body.links.map(|l| l.iter().map(hex).collect::<Vec<_>>()),
             "sources": v.body.sources.map(|l| l.iter().map(|(m, ver)| (hex(m), hex(ver))).collect::<Vec<_>>()),
+            "terms": terms, "cache_key": v.body.cache_key.map(|k| k.iter().map(|b| format!("{b:02x}")).collect::<String>()),
+            "expires_at": v.expires_at, "model": model, "embedding": v.embedding.to_f32(),
         });
         if !out(format_args!("{line}")) {
             break;

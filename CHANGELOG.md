@@ -35,6 +35,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - `--read-only` keeps only the tools that read; `--rerank` turns on a cross-encoder, off by default (#95, #97).
 
 ### Command line
+- `silt import`: writes a `silt export` file into a store made with the same model, with new ids and the links, entities, scopes, briefs, state and cached results kept; `--max-trust` caps trust for a file from someone else. `silt export` now includes each memory's embedding, model, terms, cache key and expiry.
 - `silt set`: changes one setting of a closed store, with the checksum kept right. Editing MANIFEST by hand breaks it.
 - `silt meter`: the usage counters, with amounts only at your prices.
 - `silt log`: an audit trail of every write and delete (#97).
