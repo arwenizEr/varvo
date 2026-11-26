@@ -168,6 +168,7 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | [`conformance/`](conformance/README.md) | Files with known bytes for checking other implementations of the format |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
+| [`ROADMAP.md`](ROADMAP.md) | What comes next |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How to take part |
 | [`PROVENANCE.md`](PROVENANCE.md) | Where dependencies, data and models come from, and their licences |
 
