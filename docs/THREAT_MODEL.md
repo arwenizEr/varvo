@@ -52,7 +52,7 @@ Not defended yet:
 
 *Another program opens the same store as a guest and queues writes.*
 
-Defended: the owner applies the same trust rules to a guest's queued writes as to its own, and drops a record that fails them. Guests can't run maintenance, and they read files without locks, so they can't block the owner.
+Defended: the owner applies the same trust rules to a guest's queued writes as to its own, and drops a record that fails them. That includes rewrites: a queued new version must pass the same replace test as the owner's own, against the version current at drain time, or it is kept as a conflict note (before PR #104 the owner skipped this for rewrites, so a guest that bypassed its own checks could replace a more trusted memory). Guests can't run maintenance, and they read files without locks, so they can't block the owner.
 
 Not defended: a guest is a local program with access to the store folder, so it is trusted like the owner (see "Who is trusted"). It can claim any source its writes are allowed to claim, and it could also write the files directly.
 

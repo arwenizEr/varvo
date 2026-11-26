@@ -1,0 +1,65 @@
+# Running a store
+
+How to back up, move, size, check, repair and clean a Silt store. The commands are described in full in [Command line](cli.md).
+
+## Backing up and copying
+
+A store is one folder. To back it up, copy the folder **while no program has it open**: close your program or stop the MCP server first. A copy taken while a program is writing is not guaranteed to be consistent, because its files would be copied at different moments.
+
+```bash
+# stop whatever uses the store, then:
+cp -R ~/.silt/memory ~/backups/silt-memory-2026-11-26
+silt verify ~/backups/silt-memory-2026-11-26     # "66 files checked, 0 damaged"
+```
+
+For a plain-text copy you can read with any tool, export every live memory as JSON lines. Importing such a file back is not built yet, so keep the folder copy as your real backup.
+
+```bash
+silt export ~/.silt/memory > memory.jsonl
+```
+
+To restore, copy the folder back. When a store opens, Silt narrows the folder to owner-only (mode 0700) again, whatever modes the copy came with.
+
+## Moving between machines
+
+The file format is the same everywhere: little-endian, with no machine-specific fields. Copy the closed folder to the new machine. Silt runs on macOS and Linux. Copying one store between the two hasn't been tested yet; each platform passes the same tests on its own.
+
+## How much disk and RAM
+
+Measured on an Apple M1 ([Benchmarks](../BENCHMARKS.md)):
+
+- **Disk:** about 2.3 KB per memory with nothing fading, and about 2.7 KB with fading on. That's with 384-dimension float16 embeddings and 600-byte texts, over a simulated year. Disk grows in a straight line with the number of memories, never faster. Replaced versions are kept in the archive: nothing is lost without your say.
+- **RAM after opening:** about 1 MB at 500,000 memories. Opening briefly needs about 18 MB.
+- **RAM during sleep:** the first sleep after an open checks every memory's pointers and needs about 77 MB at 500,000 memories (16-dimension test vectors); later sleeps check only new memories.
+- **The page cache:** recall reads small per-cluster files (`cache.silt`), and the operating system keeps the busy ones in memory. That memory is the OS's to manage, not Silt's: it gives it back when other programs need it.
+
+## Upgrading Silt
+
+The format is a draft (v0.1) and may change between versions. A newer Silt may rebuild a store's caches the first time it opens it; for example, stores written before sessions became index terms rebuild them once. Your memories are not changed: caches are always rebuilt from the segments and the archive, which are the store's real contents. The first open after such an upgrade, and the first recalls, are slower while that happens.
+
+## Deleting for good
+
+- `store.delete(id)` (or the MCP `forget` tool) hides a memory at once. The next sleep removes its bytes from every file, along with anything made from it: summaries, merged memories, cached answers.
+- `silt forget <store> <id>` deletes and purges at once, then checks that the text is in no file of the store:
+
+```bash
+silt forget ~/.silt/memory 01a2131c87287ad2b4cd8d50bc91ca95
+# "deleted and purged (1 removed): its text is in no file of the store"
+```
+
+Copies you made yourself, such as backups or exports, are yours to delete.
+
+## Checking and repairing
+
+- `silt verify <store>` reads every file and changes nothing. A torn tail, the unfinished last write of a crash, is reported but isn't damage: the next open trims it. A bad record with good ones after it *is* damage.
+- When a store opens and finds damage, it keeps reading past the bad record. It copies the bad bytes into the store's `damaged/` folder and reports them through `store.damaged()`. Only the damaged memories are affected.
+- `silt repair <store>` rebuilds every cache from the segments and the archive. Use it if a cache file was lost or edited. It refuses while another program has the store open.
+
+```bash
+silt verify ~/.silt/memory
+silt repair ~/.silt/memory          # "rebuilt 34 cache files from the segments: 1203 memories"
+```
+
+## Crashes
+
+A write is safe on disk once its `wait()` returns (in Python, after `flush()`). After a crash or a power cut, the next open finishes or undoes any half-done change, and trims the unfinished last write. Nothing that was reported as written is lost. See [Concepts: durability and crashes](concepts.md#durability-and-crashes).
