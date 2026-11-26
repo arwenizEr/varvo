@@ -6,7 +6,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 - **Measure at 3 million memories.** Recall quality and time, and RAM during sleep. Today's numbers go up to 1 million.
 - **Bound the first sleep after an open.** It checks every memory's pointers, and its plan still grows with the store (about 150 bytes per memory).
-- **Finish the conformance kit:** the journal, and a whole store, with an unapplied transaction and a guest inbox, plus its expected state after open.
+- **Finish the conformance kit:** every file type has a case now; still to come is a whole store, with an unapplied transaction and a guest inbox, and its expected state after open.
 
 ## Next: ready to use from other programs
 
