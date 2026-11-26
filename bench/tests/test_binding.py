@@ -4,7 +4,10 @@ import silt_memory
 
 
 def main():
-    s = silt_memory.Store.create(tempfile.mkdtemp() + "/s", "m", 4)
+    first = tempfile.mkdtemp() + "/s"
+    silt_memory.Store.create(first, "m", 4).close()
+    silt_memory.Store.set_setting(first, "helper_model.min_tokens", "0")  # a Python helper counts as a model
+    s = silt_memory.Store.open(first)
     home = s.write("Maya lives in Lisbon near the river", [0.0, 1.0, 0.0, 0.0], keep=["Lisbon"])
     s.flush()
     assert s.current(home) == ("Maya lives in Lisbon near the river", 0, 3)

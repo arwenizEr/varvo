@@ -6,6 +6,7 @@ import json
 import tempfile
 import time
 
+import silt_memory
 from silt_memory.mcp_server import Memory, server
 
 
@@ -29,6 +30,9 @@ def call(mcp, name, args):
 def main():
     path = tempfile.mkdtemp() + "/s"
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
+    # the stand-in counts as a model, and these memories are under helper_model.min_tokens
+    silt_memory.Store.create(path, "stand-in", len(embed("x"))).close()
+    silt_memory.Store.set_setting(path, "helper_model.min_tokens", "0")
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
     assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "status", "sleep"}
