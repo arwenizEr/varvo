@@ -309,19 +309,25 @@ impl PyStore {
         Ok(self.store()?.current(id).map_err(err)?.map(|(_, _, v)| (v.body.text.unwrap_or_default(), v.level, v.trust)))
     }
 
-    /// A turn's context: `(stable, stable_hash, fresh)`. `stable` is every pinned memory, one per
-    /// line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's
-    /// rows that fit the rest of `budget` characters, best first.
+    /// A turn's context: `(stable, stable_hash, fresh, forms)`. `stable` is every pinned memory, one
+    /// per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's
+    /// rows that fit the rest of `budget` characters, best first; `forms` says for each whether it
+    /// is "full", "short" (a faded version) or "cut" (cut at a word boundary to fit).
     /// `count(text) -> int` measures the budget in your units, for example with the model's tokenizer.
     #[pyo3(signature = (text, embedding, budget=4000, count=None))]
-    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>)> {
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>)> {
         let c = match count {
             None => self.store()?.assemble_context(text, &embedding, budget),
             // a count that fails is taken as the text's length in characters
             Some(f) => self.store()?.assemble_context_with(text, &embedding, budget, &|t: &str| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
         }
         .map_err(err)?;
-        Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect()))
+        let forms = c.forms.iter().map(|f| match f {
+            silt_core::Form::Full => "full",
+            silt_core::Form::Short => "short",
+            silt_core::Form::Cut => "cut",
+        });
+        Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect(), forms.collect()))
     }
 
     /// A cached tool result by its exact call, as `(id, text, trust)`, until it expires.

@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Context forms** (SPEC #139): a memory that doesn't fit the context budget is cut at a word boundary, when 8 or more words fit, instead of dropped; each fresh memory says whether it is full, short (faded) or cut. Python's `assemble_context` now returns a fourth item, `forms`.
 - **Meter** (SPEC #138): per-program counter files in `meter/`, summed by readers and folded by the owner once their program has gone; prices only from `MANIFEST`.
 - **Sessions are index terms** (SPEC #137, #107). A version with a session holds the term `session:<n>`, derived from its header, and the locator's sessions section is written empty. A store from before this rebuilds its caches once, on its first open.
 - **Opening checks `words.silt` and `places.silt` streamed** (SPEC #136, #106), with the same checks as before. A save that finds damage arising later rebuilds instead of failing.
