@@ -133,6 +133,8 @@ def segment(b):
     """SPEC "Segment": the torn-write rule, and damage read past."""
     if b[:8] != b"\x89SLT\r\n\x1a\n" or crc32c(b[0:32]) != u32(b, 32) or crc32c(b[0:56]) != u32(b, 56):
         raise Unreadable("header")
+    if b[13] or any(b[14:16]) or any(b[36:40]):
+        raise Unreadable("header flags or reserved bytes")
     f = b[-32:]
     sealed = len(b) >= 96 and f[:4] == b"SEAL" and crc32c(f[:24]) == u32(f, 24) and u64(f, 8) == len(b) - 96
     limit = len(b) - 32 if sealed else len(b)
@@ -159,6 +161,10 @@ def common(b, file_type):
     """The 40-byte common header (SPEC "Encoding basics"), and a whole-file CRC32C at the end."""
     if b[:8] != b"\x89SLT\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
         raise Unreadable("common header")
+    # no flag is defined in v0.1, so any set bit is unknown: refused, never read past (an
+    # encrypted v0.2 file sets bit 7)
+    if b[13] or any(b[14:16]) or any(b[36:40]):
+        raise Unreadable("common header flags or reserved bytes")
 
 
 def file_crc(b):

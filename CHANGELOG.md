@@ -47,4 +47,5 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - Results: reranking on FiQA (#105); the domains benchmark times recall with its caches written (#100).
 
 ### Docs
+- A design for encryption at rest in v0.2, fitting v0.1's bytes (SPEC #144); the reference reader now refuses a header with unknown flags or nonzero reserved bytes, as the spec requires.
 - Guide pages: running a store, troubleshooting, security (#110).
