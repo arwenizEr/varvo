@@ -8,7 +8,7 @@ This spec defines how an agent's memory is stored on an ordinary filesystem and 
 
 **Covered:** working memory (focus, pinned memories, context assembly), long-term, episodic and procedural memory; document retrieval (RAG), for content the caller has split and embedded; tool-result caches; one store per agent, which several programs may use at once (shared stores across agents are planned for a later version).
 
-**Not yet covered:** an embedding cache (looking up an embedding already made for a text), splitting documents, reranking, reflections that cite their sources, and checkpoints of task state beyond pinned memories.
+**Covered since the first draft:** reusing an embedding already made for a text (Exact text), a reranking hook (Recall), derived content that cites its sources (Answer cache, Brief), and task state kept exactly (State). **Not yet covered:** splitting documents (the MCP server does it before writing).
 
 **Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (designed for v0.2, see "Encryption at rest", not built), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
 
@@ -875,6 +875,15 @@ The clock and focus files are written at most once per group commit and on clean
 - A reader MUST read any minor version of its major version.
 - A writer MUST refuse to write to a store with a higher minor version than it knows, because compaction could drop optional data it doesn't understand.
 - A store is upgraded by rewriting `MANIFEST` with the new version after every file has been converted.
+- **An opt-in feature that changes how bytes are stored** (encryption at rest) may come in a minor version on one condition: a store that doesn't use it stays readable by older readers, and one that does is refused by them with a clear reason, an unknown `flags` bit in the common header, never misread.
+
+### Versioning policy
+
+- **Draft (0.x, now):** anything may change between versions. Every change to bytes or required behavior is listed in Review findings and in `CHANGELOG.md`, with how existing stores are carried over: caches rebuilt on open where that is enough (they always can be: Design rules), otherwise `silt export` and `silt import` into a new store.
+- **1.0** comes once the public benchmarks have set the provisional values and the conformance kit covers every file. From then on, within one major version: a 1.x reader reads every 1.x store under the minor-version rules above, a writer never drops data it doesn't understand, and the conformance kit of 1.0 keeps passing.
+- **A new major version** comes with a way across: a tool that converts a store, keeping every memory and version, or a reader for the old version. Readers of the old version refuse the new one by its `format_major`.
+- **Deprecated** parts stay readable for the rest of their major version; writers stop producing them at the next minor version, and the CHANGELOG says so.
+- **The library's own version** (crates, Python package) follows semantic versioning separately from the format's: a library release names the format versions it reads and writes.
 
 ## Decisions
 
@@ -1089,3 +1098,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 144 | Encryption at rest was "planned for v0.2" with no design, so nothing showed whether v0.1's bytes leave room for it | A design: a wrapped data key in MANIFEST, per-record AEAD for append-only files (framing and CRC kept, so crash rules hold without the key), page encryption for caches with layouts unchanged, and the unused flags bit that makes v0.1 readers refuse an encrypted file |
 | 145 | A store could only be backed up closed, and an agent in a sandbox lost everything with its disk | Snapshot: a consistent point taken in one short pause, then an incremental copy of the source of truth into a folder that is itself a store, with deletes following at the next snapshot |
 | 146 | The same fact written again made a second memory, so recall returned copies and each cost its embedding call; finding a duplicate by recall would have counted uses and strengthened it | A `text:` term derived from the normalized text: an exact, use-free lookup that lets a write find its duplicate (same trust: an access; higher: a new version; lower: nothing) and lets a caller reuse a stored embedding |
+| 147 | The spec said what minor and major versions may change but not what "draft" and "1.0" promise, and the encryption design (an older reader refuses an encrypted store) broke "a reader reads any minor version" | A versioning policy: what draft, 1.0, a new major and deprecation promise; and the rule for opt-in features that older readers must refuse, not misread |
