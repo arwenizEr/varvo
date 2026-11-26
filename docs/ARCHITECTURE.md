@@ -226,12 +226,13 @@ Input: memory M and new information C.
 
 `meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.
 
-### 12g. Encryption (being built)
+### 12g. Encryption
 
-`crypto.rs` holds what SPEC "Encryption at rest" needs. Records, archive blocks and cache files are wired in; the public way to create or open an encrypted store is the next stage:
+`crypto.rs` holds what SPEC "Encryption at rest" needs, wired into every file a store writes. `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key` are the public way in; the Python binding, MCP server and CLI are the next stage:
 - **Keys:** `Keys::create`, `open` and `rewrap` wrap and unwrap the data key (Argon2id from a passphrase, or an outside key), and HKDF derives the record key and per-file page keys.
 - **Sealing:** `seal_record` and `open_record` handle `RCE1` records, `seal_block` and `open_block` archive blocks, and `PageCipher` cache files, whole or one read at a time.
-- **Key hygiene:** the data key is zeroed when the keys are dropped.
+- **Key hygiene:** the data key is zeroed when the keys are dropped. `Key` and `Keys` print as `Key(..)` and `Keys(..)`, never the secret.
+- **Opening:** `unlock` turns the manifest's `encryption` and the caller's `Key` into the store's `Keys` once, before recovery, so a wrong key changes nothing. A guest taking over and the reopen after a model change reuse the keys they hold, so a passphrase is stretched once per open. `create_encrypted` opens with the keys it just made.
 
 - **The store's context:** `Ctx` holds the keys of an encrypted store. Every read goes through `ctx.frame`, `ctx.parse`, `ctx.scan` or `ctx.plain`, and every write through `ctx.encode` or `ctx.seal` (`format::seal_with`, which seals the plain record unpadded). A guest gets a copy of the keys and seals what it queues. Code that needs a field straight from stored bytes (a kind, a version id) reads it from `ctx.plain`, never from the raw bytes.
 - **Headers:** segments, inboxes, journals and archives an encrypted store creates set flag bit 7. Recovery takes the flag from the journal's own header for the archive it recreates.

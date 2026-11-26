@@ -45,6 +45,30 @@ let store = Store::join(Path::new("/tmp/my-store"))?;
 println!("owner: {}", store.is_owner());
 ```
 
+### Encrypted stores: `Store::create_encrypted`, `open_with_key`, `join_with_key`, `change_key`
+
+An encrypted store seals every file it writes, so a lost disk, a backup or a copied folder can't be read without its key. Give the key as a `Key`:
+
+- `Key::Passphrase(bytes)`: a passphrase. It is stretched with Argon2id (64 MiB, 3 passes), so opening takes a fraction of a second on purpose.
+- `Key::External { id, key }`: 32 bytes from your keychain or KMS. `id` is stored in `MANIFEST` to remind you which key it is; it is only a name.
+
+```rust
+use silt_core::{Key, Manifest, Store};
+let key = Key::Passphrase(b"correct horse battery staple");
+let store = Store::create_encrypted(path, &Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0), key)?;
+store.close()?;
+
+let store = Store::open_with_key(path, key)?;    // as the owner
+let guest = Store::join_with_key(path, key)?;    // owner or guest, like `join`
+Store::change_key(path, key, Key::Passphrase(b"a new phrase"))?; // store closed; only MANIFEST changes
+```
+
+- `Store::open` or `join` on an encrypted store fails with `KeyNeeded`. A wrong key fails with `WrongKey`, before anything is read or changed.
+- A key for a store that is not encrypted fails with `BadInput`. An existing plain store can't be encrypted yet; make a new encrypted store and `export`/`import` into it.
+- `change_key` wraps the same data key with the new secret: no memory is rewritten, and the old key stops working at once. Like `set_setting`, it needs the store closed (`Locked` otherwise).
+- **If you lose the key, the memories are gone.** Silt keeps no copy of it.
+- It protects files at rest. A program that has the store open holds the key in memory, and what recall returns is plain text.
+
 ### `store.is_owner()` and `store.take_over() -> Result<bool>`
 
 `take_over` makes a guest the owner if the owner has exited or died: it runs recovery and applies every inbox, its own included. It returns whether this program owns the store now; while the owner is alive it returns `false` and changes nothing.
@@ -564,6 +588,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `NeedsRecovery` | A change failed halfway; writes are refused | Close and reopen the store; recovery finishes it |
 | `TooLarge` | A record is over `max_record_bytes` | Split the content into several memories |
 | `Guest` | `sleep` or `create_cluster` from a guest | Let the owner do it, or `take_over` once it has gone |
+| `KeyNeeded` | `open` or `join` on an encrypted store | Use `open_with_key` or `join_with_key` |
+| `WrongKey` | The key doesn't open this store | Use the store's passphrase or outside key; nothing was changed |
 
 ## Python binding (`silt_memory`)
 

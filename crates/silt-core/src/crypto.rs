@@ -49,6 +49,39 @@ pub enum Secret<'a> {
     External(&'a [u8; 32]),
 }
 
+/// How a caller gives an encrypted store's key (SPEC "Encryption at rest").
+#[derive(Clone, Copy)]
+pub enum Key<'a> {
+    /// A passphrase, stretched with Argon2id.
+    Passphrase(&'a [u8]),
+    /// 32 bytes from a keychain or KMS. `id` is written into `MANIFEST` to say which key it is;
+    /// it is a name, never the key.
+    External { id: &'a str, key: &'a [u8; 32] },
+}
+
+impl<'a> Key<'a> {
+    pub(crate) fn secret(&self) -> Secret<'a> {
+        match *self {
+            Key::Passphrase(p) => Secret::Passphrase(p),
+            Key::External { key, .. } => Secret::External(key),
+        }
+    }
+
+    /// How a new wrap of the data key is made: RFC 9106's second option for a passphrase.
+    pub(crate) fn kdf(&self) -> Kdf {
+        match self {
+            Key::Passphrase(_) => Kdf::Argon2id { m_kib: 65_536, t: 3, p: 4, salt: String::new() },
+            Key::External { id, .. } => Kdf::External { key_id: (*id).into() },
+        }
+    }
+}
+
+impl std::fmt::Debug for Key<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Key(..)") // never the secret
+    }
+}
+
 /// The keys of an open store. Zeroed when dropped.
 pub struct Keys {
     data: Zeroizing<[u8; 32]>,

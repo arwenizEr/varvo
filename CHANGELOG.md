@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Encryption at rest, usable from Rust** (SPEC #151): `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key`, with a passphrase (Argon2id, 64 MiB, 3 passes, 4 lanes) or an outside 32-byte key (`Key`). New errors `KeyNeeded` and `WrongKey`. `set_setting` refuses `encryption.*`.
 - **Encryption at rest, stage 3:** an encrypted store also seals its cache files (`cache.silt`, `centroids.silt`, `words.silt`, `places.silt`, `locator.silt`, `focus.silt`, `clock.silt`) in 4 KiB pages, read a page at a time, so no file of an encrypted store holds plain text (SPEC #150). Still no public way to create one.
 - **Encryption at rest, stage 2:** an encrypted store seals every record (`RCE1`) in segments, inboxes and journal entries, and every archive block, and sets the encrypted flag in those files' headers; reads open them. Records inside a sealed archive block are plain (SPEC #149). Not usable yet: there is no public way to create an encrypted store, and cache files are still plain. The whole test suite also runs against encrypted stores (`cargo test --features test-encrypt`).
 - **Encryption at rest, exact layouts** (SPEC #148), and its first stage in code: key wrapping (Argon2id or an outside key), key derivation, and the record, block and page ciphers, tested on their own; the store doesn't use them yet. `MANIFEST` gains an optional `encryption` object.

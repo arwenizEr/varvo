@@ -36,6 +36,7 @@ pub mod strength;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod surprise;
 
+pub use crypto::Key;
 pub use delete::files_holding;
 pub use manifest::{BriefParams, CostParams, Manifest, ToolCache};
 pub use lookups::cache_key;
@@ -77,6 +78,10 @@ pub enum Error {
     TooLarge,
     /// Only the owner program can do this (sleep, creating clusters); this one is a guest.
     Guest,
+    /// The store is encrypted: open it with its key (`Store::open_with_key`).
+    KeyNeeded,
+    /// That key doesn't open this store.
+    WrongKey,
 }
 
 impl fmt::Display for Error {

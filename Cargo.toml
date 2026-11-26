@@ -8,3 +8,11 @@ default-members = ["crates/silt-core", "crates/silt-cli", "crates/silt-ffi"]
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
+
+# Argon2id stretches a passphrase over 64 MiB on purpose; unoptimised, a test that opens an
+# encrypted store would take many seconds for it
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

@@ -2201,7 +2201,7 @@ impl Store {
     pub fn set_setting(root: &Path, key: &str, value: &str) -> Result<(), Error> {
         let _lock = owner_lock(root)?.ok_or(Error::Locked)?;
         let parts: Vec<&str> = key.split('.').collect();
-        if parts.iter().any(|p| p.is_empty()) || matches!(parts[0], "format" | "format_major" | "format_minor" | "store_id" | "created_at" | "embedding") {
+        if parts.iter().any(|p| p.is_empty()) || matches!(parts[0], "format" | "format_major" | "format_minor" | "store_id" | "created_at" | "embedding" | "encryption") {
             return Err(Error::BadInput("not a setting that can be changed here"));
         }
         let mut v = serde_json::to_value(Manifest::load(root).map_err(Error::Manifest)?).map_err(|e| Error::Manifest(e.to_string()))?;
@@ -2227,8 +2227,9 @@ fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
     Ok(try_lock(&f)?.then_some(f))
 }
 
-/// Stage 2 of encryption: stores are encrypted only by the hidden `test-encrypt` feature, with
-/// this fixed key, so the whole test suite runs against encrypted stores. Stage 4 adds the API.
+/// Under the hidden `test-encrypt` feature, every store a test creates is encrypted with this
+/// fixed key, and opens with it when no key is given, so the whole suite runs against encrypted
+/// stores. Never for real use.
 // shortcut: a fixed test key, never a real one; replaced when stores take a key from the caller
 fn test_secret() -> Option<crate::crypto::Secret<'static>> {
     #[cfg(feature = "test-encrypt")]
@@ -2258,7 +2259,27 @@ pub fn test_read_cache(path: &Path) -> std::io::Result<Vec<u8>> {
     crate::cachefile::read(path, test_keys(&m).as_deref())
 }
 
-fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
+/// The keys that open the store `m` describes: `have`, already opened (a guest taking over), or
+/// unwrapped from `key`. Refused without one for an encrypted store, or with one for a plain store.
+fn unlock(m: &Manifest, have: Option<Arc<crate::crypto::Keys>>, key: Option<&crate::Key>) -> Result<Option<Arc<crate::crypto::Keys>>, Error> {
+    let Some(enc) = &m.encryption else {
+        return if key.is_some() { Err(Error::BadInput("that store is not encrypted")) } else { Ok(None) };
+    };
+    if have.is_some() {
+        return Ok(have);
+    }
+    let secret = match key {
+        Some(k) => k.secret(),
+        None => test_secret().ok_or(Error::KeyNeeded)?,
+    };
+    match crate::crypto::Keys::open(m.store_id(), &secret, enc) {
+        Ok(k) => Ok(Some(Arc::new(k))),
+        Err(crate::crypto::CryptoError::WrongKey) => Err(Error::WrongKey),
+        Err(e) => Err(Error::Manifest(format!("encryption: {e:?}"))),
+    }
+}
+
+fn load_manifest(root: &Path, have: Option<Arc<crate::crypto::Keys>>, key: Option<&crate::Key>) -> Result<(Manifest, Ctx), Error> {
     let manifest = Manifest::load(root).map_err(Error::Manifest)?;
     if !manifest.writable() {
         return Err(Error::Manifest("store has a newer minor version".into()));
@@ -2270,10 +2291,7 @@ fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
         seal_bytes: manifest.segments.seal_bytes,
         tmp: root.join("tmp"),
         rotation: manifest.embedding.rotation.map(|seed| Rotation::new(seed, manifest.embedding.dims as usize)),
-        keys: match &manifest.encryption {
-            None => None,
-            Some(enc) => Some(Arc::new(crate::crypto::Keys::open(manifest.store_id(), &test_secret().ok_or(Error::Manifest("an encrypted store needs its key".into()))?, enc).map_err(|e| Error::Manifest(format!("{e:?}")))?)),
-        },
+        keys: unlock(&manifest, have, key)?,
     };
     Ok((manifest, ctx))
 }
@@ -2348,6 +2366,17 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
 impl Store {
     /// Creates an empty store (mode 0700) and opens it.
     pub fn create(root: &Path, manifest: &Manifest) -> Result<Self, Error> {
+        Store::create_with(root, manifest, None)
+    }
+
+    /// Creates an empty encrypted store and opens it (SPEC "Encryption at rest"): every file it
+    /// writes is sealed with a new data key, which `key` wraps. Without that key, the store can't
+    /// be opened again: keep it safe.
+    pub fn create_encrypted(root: &Path, manifest: &Manifest, key: crate::Key) -> Result<Self, Error> {
+        Store::create_with(root, manifest, Some(key))
+    }
+
+    fn create_with(root: &Path, manifest: &Manifest, key: Option<crate::Key>) -> Result<Self, Error> {
         if root.exists() && fs::read_dir(root)?.next().is_some() {
             return Err(Error::Exists);
         }
@@ -2355,9 +2384,17 @@ impl Store {
             return Err(Error::BadInput("max_record_bytes above 64 MiB: a record must fit one archive block"));
         }
         let mut manifest = manifest.clone();
-        if let Some(secret) = test_secret().filter(|_| manifest.encryption.is_none()) {
-            let (_, enc) = crate::crypto::Keys::create(manifest.store_id(), &secret, crate::crypto::Kdf::External { key_id: "test".into() }).map_err(|e| Error::Manifest(format!("{e:?}")))?;
-            (manifest.encryption, manifest.format_minor) = (Some(enc), 2);
+        if manifest.encryption.is_some() {
+            return Err(Error::BadInput("a new store's encryption comes from create_encrypted, not the manifest"));
+        }
+        let (secret, kdf) = match &key {
+            Some(k) => (Some(k.secret()), k.kdf()),
+            None => (test_secret(), crate::crypto::Kdf::External { key_id: "test".into() }),
+        };
+        let mut keys = None;
+        if let Some(secret) = secret {
+            let (k, enc) = crate::crypto::Keys::create(manifest.store_id(), &secret, kdf).map_err(|e| Error::Manifest(format!("encryption: {e:?}")))?;
+            (manifest.encryption, manifest.format_minor, keys) = (Some(enc), manifest.format_minor.max(2), Some(Arc::new(k)));
         }
         let manifest = &manifest;
         fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
@@ -2367,7 +2404,8 @@ impl Store {
         }
         manifest.save(root)?;
         sync_dir(root)?;
-        Store::open(root)
+        let lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        Store::open_owner(root, lock, keys, None) // the keys just made: no second stretch of the passphrase
     }
 
     /// Opens a store as its owner and runs recovery: clean `tmp/`, recover open segments, rebuild
@@ -2375,16 +2413,53 @@ impl Store {
     /// inbox drain. `Locked` if another program owns the store; use [`Store::join`] to share it.
     pub fn open(root: &Path) -> Result<Self, Error> {
         let lock = owner_lock(root)?.ok_or(Error::Locked)?;
-        Store::open_owner(root, lock)
+        Store::open_owner(root, lock, None, None)
+    }
+
+    /// [`Store::open`] for an encrypted store, with its passphrase or outside key. `WrongKey` if
+    /// it doesn't open the store.
+    pub fn open_with_key(root: &Path, key: crate::Key) -> Result<Self, Error> {
+        let lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        Store::open_owner(root, lock, None, Some(&key))
+    }
+
+    /// [`Store::join`] for an encrypted store, with its passphrase or outside key.
+    pub fn join_with_key(root: &Path, key: crate::Key) -> Result<Self, Error> {
+        Store::join_as(root, Some(&key))
+    }
+
+    /// Opens the store again as its owner, with the keys it already held.
+    pub(crate) fn reopen(root: &Path, keys: Option<Arc<crate::crypto::Keys>>) -> Result<Self, Error> {
+        let lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        Store::open_owner(root, lock, keys, None)
+    }
+
+    /// Wraps an encrypted store's data key with a new passphrase or outside key (SPEC "Encryption
+    /// at rest", Changing the key). The store must be closed, like for [`Store::set_setting`]; no
+    /// file but `MANIFEST` and its copy changes. `WrongKey` if `old` doesn't open it.
+    pub fn change_key(root: &Path, old: crate::Key, new: crate::Key) -> Result<(), Error> {
+        let _lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        let mut m = Manifest::load(root).map_err(Error::Manifest)?;
+        if m.encryption.is_none() {
+            return Err(Error::BadInput("that store is not encrypted"));
+        }
+        let keys = unlock(&m, None, Some(&old))?.expect("an encrypted store");
+        m.encryption = Some(keys.rewrap(&new.secret(), new.kdf()).map_err(|e| Error::Manifest(format!("encryption: {e:?}")))?);
+        m.save(root)?;
+        Ok(())
     }
 
     /// Opens a store as its owner if no other program does, otherwise as a guest that reads the
     /// files directly and queues its writes for the owner (SPEC "Several programs").
     pub fn join(root: &Path) -> Result<Self, Error> {
+        Store::join_as(root, None)
+    }
+
+    fn join_as(root: &Path, key: Option<&crate::Key>) -> Result<Self, Error> {
         match owner_lock(root)? {
-            Some(lock) => Store::open_owner(root, lock),
+            Some(lock) => Store::open_owner(root, lock, None, key),
             None => {
-                let (manifest, ctx) = load_manifest(root)?;
+                let (manifest, ctx) = load_manifest(root, None, key)?;
                 let guest = crate::guest::Guest::create(root, ctx.store_id, ctx.keys.clone())?;
                 // the inbox exists before this check, so a model change either sees it or we see the change
                 if Manifest::load(root).map_err(Error::Manifest)?.embedding.next.is_some() {
@@ -2428,11 +2503,11 @@ impl Store {
         }
         let root = self.inner.root.clone();
         let Some(lock) = owner_lock(&root)? else { return Ok(false) };
-        *self = Store::open_owner(&root, lock)?;
+        *self = Store::open_owner(&root, lock, self.inner.ctx.keys.clone(), None)?; // the keys it holds
         Ok(true)
     }
 
-    fn open_owner(root: &Path, lock: File) -> Result<Self, Error> {
+    fn open_owner(root: &Path, lock: File, have: Option<Arc<crate::crypto::Keys>>, key: Option<&crate::Key>) -> Result<Self, Error> {
         // only the owner may read or write it (SPEC "Trust and provenance", on disk): a copy or an
         // unpacked archive can arrive with wider modes
         if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
@@ -2442,9 +2517,11 @@ impl Store {
         if !root.join("tmp").is_dir() && (root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists()) {
             fs::create_dir(root.join("tmp"))?;
         }
-        journal::recover(root, load_manifest(root)?.1.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
+        // the key is checked first, so a wrong one changes nothing
+        let (_, ctx) = load_manifest(root, have, key)?;
+        journal::recover(root, ctx.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         crate::model::abandon(root)?; // a model change that did not commit
-        let (manifest, ctx) = load_manifest(root)?; // recovery may have replaced it
+        let (manifest, ctx) = load_manifest(root, ctx.keys, None)?; // recovery may have replaced it
         let flags = ctx.flags();
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
