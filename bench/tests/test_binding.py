@@ -27,7 +27,8 @@ def main():
     s.close()
 
     # sessions, classes, the tool cache and focus, as the Rust API has them
-    s = silt_memory.Store.create(tempfile.mkdtemp() + "/p", "m", 4)
+    path = tempfile.mkdtemp() + "/p"
+    s = silt_memory.Store.create(path, "m", 4)
     turns = [s.write(t, [0.0, 0.0, 1.0, 0.1 * i], session_no=7) for i, t in enumerate(["user asks for a flight to Oslo", "agent searches", "agent books SK 4123"])]
     s.write("weather Paris: sunny, 21 C", [1.0, 0.0, 0.0, 0.0], trust=1, source_kind=2, provenance='{"tool":"weather"}', memory_class="cache", cache_key=("weather", '{"city":"Paris"}'))
     rule = s.write("Always answer in Turkish", [0.0, 0.0, 0.0, 1.0], memory_class="pinned")
@@ -73,6 +74,28 @@ def main():
     before = s.meter()["tokens_returned"]
     n = len(s.recall("flight", [0.0, 0.0, 1.0, 0.0], k=1))
     assert s.meter()["tokens_returned"] == before + 1000 * n and "caller" in s.meter()["tokenizers"]
+    s.close()
+    # the tool cache: opt the tool in, then a hit, a changed file, a tag, and cached()
+    silt_memory.Store.set_setting(path, "cache.tools.search", '{"version": "1", "ttl_seconds": 3600}')
+    s = silt_memory.Store.open(path)
+    try:
+        s.tool_put("send_email", "{}", "sent", [1.0, 0.0, 0.0, 0.0])
+        raise AssertionError("a tool not listed was cached")
+    except RuntimeError as e:
+        assert "cache.tools" in str(e)
+    src = path + "/../tool-input.txt"
+    open(src, "w").write("v1")
+    s.tool_put("search", '{"q": "a", "n": 1}', "found a", [1.0, 0.0, 0.0, 0.0], depends_on=[src], tags=["docs"])
+    assert s.tool_get("search", '{"n":1,"q":"a"}')["text"] == "found a"
+    open(src, "w").write("version 2")
+    assert s.tool_get("search", '{"n":1,"q":"a"}') is None
+    s.tool_put("search", '{"q": "b"}', None, [1.0, 0.0, 0.0, 0.0], tags=["docs"])
+    assert s.tool_get("search", '{"q": "b"}') == {"text": None, "id": s.tool_get("search", '{"q": "b"}')["id"]}
+    assert s.tool_invalidate("docs") >= 1 and s.tool_get("search", '{"q": "b"}') is None
+    runs = []
+    for _ in range(2):
+        assert silt_memory.cached(s, "search", '{"q": "c"}', lambda: runs.append(1) or "ran", [1.0, 0.0, 0.0, 0.0]) == "ran"
+    assert len(runs) == 1
     s.close()
     print("ok")
 

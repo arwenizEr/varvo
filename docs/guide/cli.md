@@ -18,6 +18,7 @@ Every command but `verify` and `repair` opens the store with `Store::join`: as a
 | `silt verify <store>` | Checks every segment, cache, locator, archive and the `MANIFEST` without opening the store, so it changes nothing. A torn tail (a crash's unfinished write) is reported and is not damage; a bad record with good ones after it is. Exits with 1 if anything is damaged |
 | `silt log <store> [--limit N]` | An audit trail, oldest first: every write (memory, source, trust, level, provenance, the start of its text) and every delete the segments hold. Read-only, like `verify`. Compaction drops replaced records (their old versions stay in the archive), so it shows what the store holds now, not every write it ever took; notes and uses, which carry the agent clock, are left out |
 | `silt forget <store> <id>` | Deletes a memory and purges it at once (a sleep that fades nothing), then checks that its text is in no file of the store, and says so. If another program owns the store, the delete is queued and the owner's next sleep purges it |
+| `silt set <store> <setting> <value>` | Changes one setting in `MANIFEST` by its dotted path, for example `cost.input_per_million_tokens 3.0` or `cache.tools.search '{"version":"1","ttl_seconds":3600}'`. Refuses while another program has the store open, refuses the store's identity (format, id, embedding model) and unknown settings, and checks the new manifest before writing it |
 | `silt meter <store>` | The store's usage counters, summed over every program that used it: recalls and the tokens they returned, cache hits and misses, contexts and stable-prefix reuse, helper-model calls and tokens; with amounts only if `MANIFEST` sets prices. Reads the meter files without opening the store |
 | `silt repair <store>` | Rebuilds every cache (each cluster's `cache.silt`, the centroids, the locator, `words.silt`, `places.silt`) from the segments and the archive. Refuses while another program has the store open |
 
@@ -28,6 +29,7 @@ silt export ~/.silt/memory > memory.jsonl
 silt verify ~/.silt/memory          # "66 files checked, 0 damaged"
 silt forget ~/.silt/memory 01a2131c87287ad2b4cd8d50bc91ca95   # "deleted and purged (1 removed): its text is in no file of the store"
 silt repair ~/.silt/memory          # "rebuilt 34 cache files from the segments: 1203 memories"
+silt set ~/.silt/memory recall.meaning_weight 0.5   # "recall.meaning_weight = 0.5"
 silt meter ~/.silt/memory           # "recalls  412 ... tokens_returned  51230 ... recall cost  no price set"
 ```
 

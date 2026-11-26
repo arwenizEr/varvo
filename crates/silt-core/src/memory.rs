@@ -36,6 +36,11 @@ pub struct NewMemory {
     /// The memories, at their versions, this was made from (a summary, a reflection, an answer):
     /// it cites them, and deleting one of them deletes this too (SPEC "Delete", step 2).
     pub sources: Vec<(Id, Id)>,
+    /// Exact terms to index beside the text's own words, as they are (a tag, `tag:orders`):
+    /// found by `with_term`-style lookups, never produced by a cue.
+    pub terms: Vec<String>,
+    /// A `cache` memory's lifetime in seconds of wall time, instead of `cache.default_ttl_seconds`.
+    pub ttl_seconds: Option<u64>,
     /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
     pub cache_key: Option<[u8; 32]>,
 }
@@ -498,7 +503,7 @@ impl Store {
             last_access: [0; 3],
             access_count: 0,
             strength: 0.0,
-            expires_at: if m.class == CLASS_CACHE { now + manifest.cache.default_ttl_seconds as i64 * 1_000_000 } else { 0 },
+            expires_at: if m.class == CLASS_CACHE { now + m.ttl_seconds.unwrap_or(manifest.cache.default_ttl_seconds) as i64 * 1_000_000 } else { 0 },
             model_hash: manifest.model_hash(),
             cluster_no: home.0,
             importance: m.importance,
@@ -511,7 +516,7 @@ impl Store {
                 cache_key: m.cache_key,
                 links: (!m.links.is_empty()).then(|| m.links.clone()),
                 sources: (!m.sources.is_empty()).then(|| m.sources.clone()),
-                keywords: crate::store::keywords_with(&m.text, &m.entities.iter().map(|e| crate::store::entity_term(e)).collect::<Vec<_>>()),
+                keywords: crate::store::keywords_with(&m.text, &m.entities.iter().map(|e| crate::store::entity_term(e)).chain(m.terms.iter().cloned()).collect::<Vec<_>>()),
                 ..Default::default()
             },
         });

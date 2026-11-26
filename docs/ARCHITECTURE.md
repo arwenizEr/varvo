@@ -206,6 +206,10 @@ Input: memory M and new information C.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
 - **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
+### 12a. The tool cache
+
+`toolcache.rs`, over the same `cache` memories and cache keys as `cache_get`. The key is a SHA-256 of the tool, its listed version, the normalized arguments and the environment. Validators (path, size, mtime) live in the provenance JSON and are `stat`ed on every hit. Tags are `tag:` keyword terms, found through `with_term` like entities and sessions. A put first notes the call's previous result, then deletes it once the new one is durable.
+
 ### 12b. The meter
 
 `meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.

@@ -23,7 +23,7 @@ fn parse_hex(s: &str) -> Option<Id> {
 }
 
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
-    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new() }
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None }
 }
 
 /// (id, text, score, similarity, trust, level) of one recalled memory.
@@ -112,6 +112,13 @@ impl PyStore {
             m.recall.strength_weight = w;
         }
         Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?), pending: Default::default() })
+    }
+
+    /// Changes one setting of a closed store, by its dotted path in MANIFEST
+    /// (`cost.input_per_million_tokens`, `cache.tools.search`); `value` is JSON or a plain string.
+    #[staticmethod]
+    fn set_setting(path: PathBuf, key: &str, value: &str) -> PyResult<()> {
+        silt_core::Store::set_setting(&path, key, value).map_err(err)
     }
 
     #[staticmethod]
@@ -401,6 +408,32 @@ impl PyStore {
         let s = self.store()?;
         let memories = s.memories().map_err(err)?.len() as f64;
         Ok([("memories", memories), ("clusters", s.cluster_count() as f64), ("owner", s.is_owner() as u8 as f64), ("damaged", s.damaged().len() as f64), ("agent_hours", s.agent_time() as f64 / 3.6e9)].into())
+    }
+
+    /// A cached tool result for this call (SPEC "Tool cache"): None on a miss, else a dict with
+    /// `text` (None if the call returned nothing) and `id`. The tool must be in cache.tools.
+    #[pyo3(signature = (tool, args, env=""))]
+    fn tool_get<'py>(&mut self, py: Python<'py>, tool: &str, args: &str, env: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        let Some(r) = self.store()?.tool_get(&silt_core::ToolCall { tool, args, env }).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("text", r.text)?;
+        d.set_item("id", hex(&r.memory_id))?;
+        Ok(Some(d))
+    }
+
+    /// Caches a tool's result (None: it returned nothing), valid while the files in `depends_on`
+    /// are unchanged and no tag in `tags` is invalidated. Returns its id.
+    #[pyo3(signature = (tool, args, result, embedding, env="", depends_on=Vec::new(), tags=Vec::new()))]
+    #[allow(clippy::too_many_arguments)]
+    fn tool_put(&mut self, tool: &str, args: &str, result: Option<&str>, embedding: Vec<f32>, env: &str, depends_on: Vec<PathBuf>, tags: Vec<String>) -> PyResult<String> {
+        let files: Vec<&std::path::Path> = depends_on.iter().map(|p| p.as_path()).collect();
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        Ok(hex(&self.store()?.tool_put(&silt_core::ToolCall { tool, args, env }, result, &embedding, &files, &tags).map_err(err)?))
+    }
+
+    /// Deletes every cached result holding this tag; returns how many.
+    fn tool_invalidate(&mut self, tag: &str) -> PyResult<usize> {
+        self.store()?.tool_invalidate(tag).map_err(err)
     }
 
     /// What the store saved and spent (SPEC "Meter"): every counter summed over every program,

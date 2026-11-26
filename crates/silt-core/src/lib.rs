@@ -14,6 +14,7 @@ pub mod os_io;
 pub mod sleep;
 pub mod meter;
 pub mod store;
+pub mod toolcache;
 pub mod strength;
 pub mod surprise;
 
@@ -21,6 +22,7 @@ pub use delete::files_holding;
 pub use manifest::{CostParams, Manifest};
 pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::{Context, Form};
+pub use toolcache::{ToolCall, ToolResult};
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};

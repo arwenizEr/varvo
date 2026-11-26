@@ -3,6 +3,7 @@
 use crate::format::{crc, EmbedSpec, Id, ENC_F16, ENC_I8, FORMAT_MAJOR, FORMAT_MINOR};
 use crate::os_io::atomic_replace;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
@@ -134,6 +135,24 @@ pub struct SurpriseParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CacheParams {
     pub default_ttl_seconds: u64,
+    /// The tools whose results may be cached (SPEC "Tool cache"); none by default.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, ToolCache>,
+}
+
+/// One tool that may be cached: its version (part of the key, so a new version misses) and how
+/// long a result, and an empty result, stay valid.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ToolCache {
+    #[serde(default)]
+    pub version: String,
+    pub ttl_seconds: u64,
+    #[serde(default = "default_empty_ttl")]
+    pub empty_ttl_seconds: u64,
+}
+
+fn default_empty_ttl() -> u64 {
+    300
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DurabilityParams {
@@ -193,7 +212,7 @@ impl Manifest {
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share() },
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
-            cache: CacheParams { default_ttl_seconds: 604_800 },
+            cache: CacheParams { default_ttl_seconds: 604_800, tools: BTreeMap::new() },
             durability: DurabilityParams { group_commit_ms: 100 },
             helper_model: HelperModelParams { default: "local".into() },
             focus: FocusParams { max_entries: 64 },

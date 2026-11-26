@@ -199,7 +199,7 @@ impl Store {
 
     /// Every live memory holding this exact term, sorted: the clusters the words file lists for
     /// it, then each cluster's own term list.
-    fn with_term(&self, term: &str) -> Result<Vec<Id>> {
+    pub(crate) fn with_term(&self, term: &str) -> Result<Vec<Id>> {
         self.inner.refresh()?;
         let (term, ctx) = (term.to_owned(), &self.inner.ctx);
         let mut clusters = {
