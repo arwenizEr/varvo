@@ -65,7 +65,7 @@ Defended:
 - `delete` hides a memory at once. The next sleep removes its text from the segments, the archive, the journal and the indexes, and deletes every memory made from it, such as a merge that included it. `files_holding` checks that the text is gone, compressed archive blocks included.
 
 Not defended:
-- **Stores are not encrypted** (planned for format v0.2). Anyone who can read the folder can read every memory.
+- **Stores are not encrypted.** Anyone who can read the folder can read every memory. Encryption at rest is designed for format v0.2 (SPEC "Encryption at rest") but not built. Once built, it would protect a lost disk or copied folder, but not a running program that holds the key, and file sizes, record lengths and counts would stay visible.
 - Copies outside Silt's control keep what they hold: backups (Time Machine and similar), file-sync services, swap, and the operating system's page cache until it is evicted. A guest's inbox that was drained but is still held open may keep deleted text until that guest exits.
 - `damaged/` keeps copies of damaged stretches; they may hold memory text, including that of memories deleted later.
 

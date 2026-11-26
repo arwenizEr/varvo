@@ -17,7 +17,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Later
 
-- **Encryption at rest,** with room for it designed into the headers first.
+- **Encryption at rest:** designed (see `docs/SPEC.md`, "Encryption at rest"), to be built. v0.1's headers already leave room for it, and a v0.1 reader refuses an encrypted file instead of misreading it.
 - **Snapshots for agents in sandboxes:** consistent copies to a folder or object storage, incremental, encrypted before upload, one writer enforced.
 - **A cold tier** for the archive, on the same backends.
 - **More bindings:** a TypeScript package and a C ABI.

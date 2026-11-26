@@ -10,7 +10,7 @@ This spec defines how an agent's memory is stored on an ordinary filesystem and 
 
 **Not yet covered:** an embedding cache (looking up an embedding already made for a text), splitting documents, reranking, reflections that cite their sources, and checkpoints of task state beyond pinned memories.
 
-**Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (planned for v0.2), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
+**Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (designed for v0.2, see "Encryption at rest", not built), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
 
 **Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Silt: memories settle in layers, like silt in a river.
 
@@ -760,6 +760,19 @@ Every version carries a trust level, and trust can only go down as content is co
 
 **On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). An owner that opens a store whose folder allows more (a copy, an archive unpacked with other modes, a `chmod`) narrows it back to 0700 before reading anything. Encryption at rest is planned for v0.2.
 
+## Encryption at rest (design for v0.2, not built)
+
+Written now so v0.1 leaves room for it: nothing below changes a v0.1 byte. A v0.1 reader meets an encrypted file as a header with an unknown `flags` bit, which it MUST refuse (Common file header), so an encrypted store can never be misread as plain.
+
+- **Keys.** Each store has one data key (256 random bits), never stored in the clear. `MANIFEST` gains an `encryption` section: the cipher, how the data key is wrapped (by a key derived from a passphrase with Argon2id, salt and parameters given, or by a key held outside the store, such as a system keychain or a cloud KMS, named by an id), and the wrapped key. Changing the passphrase or the outside key rewraps the data key and touches nothing else. From the data key, HKDF-SHA-256 derives one key per file, with the file's path and store id as context.
+- **Segments, inboxes, the journal and the archive** are append-only, so they are encrypted record by record (or block by block, for the archive): each record's body, embedding and header fields after its framing become an XChaCha20-Poly1305 ciphertext with a fresh random 24-byte nonce, and the record's memory id and version id as associated data, so a record moved to another memory fails to decrypt. The framing (magic, kind, length) and the CRC32C over the stored bytes stay as they are, so the torn-write rule and damage detection work unchanged and without the key. Compaction and splits decrypt and encrypt again when they copy.
+- **Caches** (`cache.silt`, `centroids.silt`, `words.silt`, `places.silt`, `locator.silt`, `focus.silt`, `clock.silt`) are written whole by atomic replace, and read in pieces. After the plain common header, each is stored as pages of 4,056 bytes of the plain file, each page encrypted with XChaCha20-Poly1305 under a nonce made from the file's random 16-byte salt (stored after the header) and the page number, and stored as 4,096 bytes with its tag. Offsets inside every layout above stay those of the plain file: a reader maps them to pages. A file written again gets a new salt.
+- **The header bit:** bit 7 of `flags`, set in every encrypted file.
+- **What it protects:** a lost disk, a backup or a copied folder, read without the key. Not a running program that holds the key, and not what leaves Silt in recall results or prompts.
+- **What it leaves visible:** file sizes and names, the number of clusters, segments and records, record lengths, store ids, and when files change. Padding records to fixed sizes would hide lengths at a cost in disk; it is left out.
+- **Delete** stays as it is: the purge removes the ciphertext. Destroying a memory's key instead (crypto-shredding) would need one key per memory; it is left out.
+- **Turning it on** for an existing store rewrites every file through compaction and cache writes, behind the same journal as any rewrite; until every file is done, both kinds coexist, each telling which it is by its header bit.
+
 ## Concurrency and versioning
 
 Writers take locks; readers never do. A store MUST be on a local filesystem in v0.1, because file locks on network filesystems are unreliable.
@@ -1056,3 +1069,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 141 | Fading and merging called the helper model for every due memory, so a paid helper could eat what fading saves, and a short memory cost a call to save a few tokens | A token budget per sleep, spent on the most-used memories first; what doesn't fit waits for the next sleep, never cut blindly; memories under `helper_model.min_tokens` don't fade |
 | 142 | Strength in the recall score, at 0.3, lowered retrieval: on LoCoMo, with the agent clock moving as an agent's would and the questions asked in order, evidence in the top 10 was 0.621 at weight 0, 0.602 at 0.1, 0.544 at 0.3 and 0.400 at 0.6, in every question type. Uses from earlier questions pulled their answers into later ones | The default weight is 0. Strength still decides fading, which is what it is for; a store can still set a weight |
 | 143 | A new session started from nothing, or from a summary no rule kept clean, though the store knew what the project was about | Brief: a summary per scope, made by the caller's model only from trusted sources, kept as versions of one memory, stale when its sources change |
+| 144 | Encryption at rest was "planned for v0.2" with no design, so nothing showed whether v0.1's bytes leave room for it | A design: a wrapped data key in MANIFEST, per-record AEAD for append-only files (framing and CRC kept, so crash rules hold without the key), page encryption for caches with layouts unchanged, and the unused flags bit that makes v0.1 readers refuse an encrypted file |
