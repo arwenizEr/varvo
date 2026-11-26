@@ -68,7 +68,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   centroids.silt             all cluster centroids
   focus.silt                 working-memory list
   clock.silt                 the agent clock
-  locator.silt              covered points, cache keys and sessions
+  locator.silt              covered points and cache keys
   words.silt                each word and the clusters holding it
   places.silt               each memory's home, pointer and archived versions
   journal/
@@ -81,6 +81,8 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   archive/
     a00000001.silt           compressed old versions
   damaged/                  copies of damaged stretches of segments, found at open
+  meter/
+    <program id>.json        one program's usage counters (see "Meter")
   tmp/                      temp files for atomic replace
 ```
 
@@ -640,6 +642,17 @@ Named state an agent must keep exactly and update safely: a workflow's step, a c
 - **Put:** by name, a new text, and the version\_id the caller last read (none for a new state). If the state's current version is not that one, the put is refused as stale and nothing changes, so of two writers racing, one wins and the other learns it lost (compare-and-swap). Otherwise a new version is written by the journal, as a rewrite is, with the old version archived: every value a state held stays retrievable. The trust rules apply: a lower-trust put to a state is refused.
 - A state is not a cache: cache lookup ignores it, and it never expires.
 
+### Meter
+
+What a store has saved and spent, counted so a user can check the claim. Not a source of truth: losing it loses only the counts.
+
+- **Files:** each program that opens the store (owner or guest) has an id of its own (UUIDv7, new at each open) and writes only `meter/<program id>.json`, by atomic replace, at each flush, sleep and close. Nobody else writes that file, so it has one writer.
+- **Contents:** a JSON object: `program` (the id), `opened_at` (µs), `tokenizer` (`"caller"` if the caller gave a token counter, else `"chars/4"`: the character count divided by 4, rounded up), `counters` (an object of unsigned integers, below), and `crc32c` (CRC32C, as an unsigned integer, of the `counters` object written as compact JSON with its keys in ascending order). A file whose CRC doesn't match, or that doesn't parse, is skipped by readers.
+- **Counters:** `recalls`; `hits_returned`; `tokens_returned` (in the returned texts); `faded_hits_returned` (level above 0); `tool_cache_hits` and `tool_cache_misses`; `answer_cache_hits` and `answer_cache_misses`; `contexts`, and `stable_prefix_reused` (a context whose stable part's hash equals this program's previous one); `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (gisting and judging). An unknown counter is kept and summed like the rest, so a newer writer's counters survive an older reader.
+- **Reading:** the store's meter is the sum, counter by counter, of every valid file.
+- **Folding:** a program holds an `flock` on its meter file while it is open. The owner, at sleep, adds each other file it can lock (its program has gone) into `meter/folded.json`, which has the same layout with `program` set to `folded` and a `folded` list of the ids it holds, then deletes the file. A file whose id is already in that list is deleted without being added again, so a crash between the two steps counts nothing twice. Ids whose files are gone are dropped from the list at the next fold.
+- **Prices:** `cost.input_per_million_tokens`, `cost.helper_input_per_million_tokens` and `cost.helper_output_per_million_tokens` in `MANIFEST`, absent by default. When set, a reader may turn counters into amounts. Silt never ships a price.
+
 ### Rewrite on surprise
 
 Input: a recalled memory M and new information C about the same thing, from the agent's current context.
@@ -1013,3 +1026,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 135 | Agents sharing a store (a planner and a coder, a team of assistants) had no identity: one agent could write over another's conclusions at equal trust, and recall couldn't ask for one agent's memories | An `agent` key in provenance; another named agent's contradiction becomes a conflict note; recall can filter by agent |
 | 136 | Opening a store checked `words.silt` and `places.silt` by decoding every word and row into RAM: at 500k memories, a 112 MB peak on every open, growing with the store | Both are still checked whole on open, so a damaged cache still changes no result, but streamed: RAM holds `words.silt`'s slot table and one list, and a 1 MiB buffer of `places.silt`'s rows. A save that finds damage arising later rebuilds instead of failing |
 | 137 | The locator held every session's memory ids in RAM (about 25 bytes per memory) and wrote them all to `locator.silt` at each save (16 bytes per memory): the last part of the locator that grew with the store | A session is a term derived from the header, found through `words.silt` and the clusters' terms like an exact word; the locator's sessions section is written empty |
+| 138 | There was no way to see what Silt saved or spent, so no cost claim could be checked | A meter: per-program counter files (one writer each), summed by readers, folded by the owner once their program has gone; prices only from the user |
