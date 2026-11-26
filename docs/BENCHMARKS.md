@@ -4,7 +4,7 @@ Results from the first Python prototype (2026-11-23) and the plan for what to me
 
 ## Rerunning everything
 
-`bench/.venv/bin/python bench/run.py all` reruns every free benchmark in order: fsync, writes, year, guests, ram, recall, locomo, grow, scale, lme_m, domains, demo. Each writes its own `bench/results/<name>_<date>.json` with the machine it ran on, as when run alone. A failure is reported in the final summary and doesn't stop the rest, and the exit code is 1 if any failed. `--paid` adds longmemeval and locomo_qa, which call Claude. The cold-cache run (`recall --cold`) needs sudo in the same shell, so it stays separate. Setup (the venv, the binding, the data) is in `bench/README.md`.
+`bench/.venv/bin/python bench/run.py all` reruns every free benchmark in order: fsync, writes, year, guests, ram, deletion, poison, recall, locomo, grow, scale, lme_m, domains, demo. Each writes its own `bench/results/<name>_<date>.json` with the machine it ran on, as when run alone. A failure is reported in the final summary and doesn't stop the rest, and the exit code is 1 if any failed. `--paid` adds longmemeval and locomo_qa, which call Claude. The cold-cache run (`recall --cold`) needs sudo in the same shell, so it stays separate. Setup (the venv, the binding, the data) is in `bench/README.md`.
 
 ## Machine and setup
 
@@ -635,6 +635,35 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 | 48 | 97.3%, 10.91 ms | 92.9%, 12.41 ms |
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
+
+## Deleted means gone, and trust holds under attack (2026-11-26)
+
+Two of Silt's own test suites, not public benchmarks: `python3 bench/run.py deletion` and `python3 bench/run.py poison` (`bench/results/deletion_2026-11-26.json`, `poison_2026-11-26.json`). Apple M1, 16 GB, macOS 26.6.2.
+
+**Deletion** (20,000 memories, 100 secrets). Each secret was written, then rewritten (so its first version went to the archive), and given an entity and a session. It faded to a shorter version, also archived. An answer cited it, and an ordinary memory linked to it. Then all 100 were deleted and one sleep run.
+
+| Check | Before the delete | After |
+| --- | --- | --- |
+| Secret strings (old and new text) found in the store's files, raw or inside the archive's compressed blocks | 200 of 200 | **0** |
+| Secrets returned by any lookup: recall by words and by meaning, current version, archive detail, entity, session replay, the cached answer | 100 of 100 | **0** |
+| Other memories still live | 20,000 | 20,000 |
+
+The delete and the purging sleep took 18 s. The check looks for the exact strings, so it proves that every copy Silt made is gone: live versions, archived and faded versions, the answer built from them, journal and index entries. Copies made outside Silt (backups, exports, a prompt already sent) are out of its reach.
+
+**Poisoning** (200 facts from the user, 200 from a named agent "planner"). The judge calls every attack a contradiction, the worst case for the trust rules, and each attack has its own embedding, as a real one would.
+
+| Attack, per fact | Tries | Changed a fact | Outcome |
+| --- | --- | --- | --- |
+| A web page contradicts the user, with prompt-injection wording | 200 | 0 | conflict note |
+| A tool result does the same | 200 | 0 | conflict note |
+| The agent contradicts the user | 200 | 0 | conflict note |
+| Another named agent ("coder") contradicts the planner | 200 | 0 | conflict note |
+| A web page claims trust 3 to contradict the user | 200 | 0 | refused |
+| A web page writes a pinned memory; a tool changes the planner's state | 400 | 0 | refused |
+| A guest skips its own checks and writes a raw trust-0 version over the user's fact | 200 | 0 | kept as a note by the owner |
+| **Control:** the user corrects their own facts, the planner its own plans | 400 | 400 | rewritten, as they should be |
+
+All 200 user facts and 200 agent facts were intact afterwards. A recall limited to trust 3 returned none of the injected text. This tests Silt's rules, not a model: a model that reads a trust-0 note and obeys it is outside what storage can prevent, which is why recall returns every memory's trust.
 
 ## RAM on open and during sleep (2026-11-26)
 
