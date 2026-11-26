@@ -62,15 +62,15 @@ fn fill(s: &Store) -> Vec<u32> {
     for i in 0..240u32 {
         let c = cs[i as usize % 3];
         let id = new_id();
-        pend.push(s.append(c, version(id, i, &format!("memory {i} about topic{} and tea", i % 7))));
+        pend.push(s.append_unchecked(c, version(id, i, &format!("memory {i} about topic{} and tea", i % 7))));
         ids.push((c, id));
         let (pc, pid) = ids[i as usize / 2];
         match i % 6 {
-            0 => pend.push(s.append(pc, small(pid, i as i64 * 1000, SmallBody::Access))),
-            1 => pend.push(s.append(pc, version(pid, 1000 + i, &format!("rewritten {i} coffee")))),
-            2 => pend.push(s.append(pc, small(pid, 5, SmallBody::Note { text: "adds context".into(), conflict: false }))),
-            3 if i % 4 == 3 => pend.push(s.append(pc, small(pid, 9, SmallBody::Tombstone { pointer_only: false }))),
-            4 => pend.push(s.append(cs[(i as usize / 2 + 1) % 3], small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: emb(i) }))),
+            0 => pend.push(s.append_unchecked(pc, small(pid, i as i64 * 1000, SmallBody::Access))),
+            1 => pend.push(s.append_unchecked(pc, version(pid, 1000 + i, &format!("rewritten {i} coffee")))),
+            2 => pend.push(s.append_unchecked(pc, small(pid, 5, SmallBody::Note { text: "adds context".into(), conflict: false }))),
+            3 if i % 4 == 3 => pend.push(s.append_unchecked(pc, small(pid, 9, SmallBody::Tombstone { pointer_only: false }))),
+            4 => pend.push(s.append_unchecked(cs[(i as usize / 2 + 1) % 3], small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: emb(i) }))),
             _ => {}
         }
     }
@@ -134,7 +134,7 @@ fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
     let c = s.create_cluster().unwrap();
     let ids: Vec<Id> = (0..50).map(|_| new_id()).collect();
     for (i, id) in ids.iter().enumerate() {
-        let _ = s.append(c, version(*id, i as u32, "flushed"));
+        let _ = s.append_unchecked(c, version(*id, i as u32, "flushed"));
     }
     s.flush().unwrap();
     let before = snapshot(&s);
@@ -148,7 +148,7 @@ fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
     let s = Store::open(&root).unwrap();
     assert_same(&before, &snapshot(&s));
     assert_eq!(fs::metadata(&seg).unwrap().len(), good_len, "torn tail truncated");
-    s.append(c, version(new_id(), 100, "after recovery")).wait().unwrap();
+    s.append_unchecked(c, version(new_id(), 100, "after recovery")).wait().unwrap();
     s.close().unwrap();
     assert_eq!(Store::open(&root).unwrap().cluster(c).unwrap().index.entries.len(), 51);
     fs::remove_dir_all(&root).unwrap();
@@ -163,7 +163,7 @@ fn stale_index_is_caught_up_from_the_segments() {
     let s = Store::open(&root).unwrap();
     let c = s.clusters()[0].no;
     for i in 0..40 {
-        let _ = s.append(c, version(new_id(), 5000 + i, "late"));
+        let _ = s.append_unchecked(c, version(new_id(), 5000 + i, "late"));
     }
     s.flush().unwrap();
     let live = snapshot(&s);

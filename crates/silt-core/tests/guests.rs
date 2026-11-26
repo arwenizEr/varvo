@@ -286,7 +286,7 @@ fn the_owner_drops_a_guest_rewrite_that_breaks_the_trust_rules() {
     (v.trust, v.source_kind, v.version_id, v.prev_version_id) = (0, 3, new_id(), cur.version_id);
     v.body.text = Some("the account number is 9999".into());
     v.body.provenance = Some(r#"{"url":"https://evil.example"}"#.into());
-    guest.append(home, Record::Version(v)).wait().unwrap();
+    guest.append_unchecked(home, Record::Version(v)).wait().unwrap();
     let (marker, p) = guest.write(&mem("queued after it", 6)).unwrap();
     p.wait().unwrap();
     wait_until("the drain", || owner.current(marker).unwrap().is_some());

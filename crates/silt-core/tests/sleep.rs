@@ -76,7 +76,7 @@ fn importance_use_and_pinning_keep_memories_detailed() {
     for _ in 0..10 {
         s.advance_agent_clock(HOUR);
         let t = s.agent_time();
-        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: used, time: t, body: SmallBody::Access })).wait().unwrap();
+        s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: used, time: t, body: SmallBody::Access })).wait().unwrap();
     }
     s.sleep(&Truncate).unwrap();
     assert_eq!(current(&s, plain).level, 1, "10 h unused");
@@ -111,7 +111,7 @@ fn recall_prefers_the_stronger_of_two_equally_similar_memories() {
     let strong = write(&s, mem("second", [1.0, 0.0, 0.0, 0.0]));
     for _ in 0..5 {
         let t = s.agent_time();
-        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: strong, time: t, body: SmallBody::Access })).wait().unwrap();
+        s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: strong, time: t, body: SmallBody::Access })).wait().unwrap();
     }
     s.advance_agent_clock(5 * HOUR);
     let hits = s.recall("", &[1.0, 0.0, 0.0, 0.0], RecallOpts { k: 2, probe: None, meaning_weight: Some(1.0) }).unwrap();
@@ -155,7 +155,7 @@ fn old_similar_gists_of_the_same_trust_merge_and_recall_returns_the_merged_memor
     let other = write(&s, mem(LONG, [0.0, 0.0, 1.0, 0.0])); // trust 3, but unrelated
     for (i, id) in members.iter().enumerate() {
         for t in 0..=i {
-            s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
+            s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
         }
     }
     s.advance_agent_clock(5000 * HOUR); // below every threshold, even with member 2's three uses

@@ -118,7 +118,7 @@ fn deleted_memories_are_not_returned_and_recall_survives_reopen() {
     let (s, root) = store("delete", 512, 0.0);
     let ids: Vec<Id> = (0..50).map(|i| s.write(&mem(i, format!("fact {i}"))).unwrap().0).collect();
     let tomb = SmallRecord { source_kind: 0, trust: 3, memory_id: ids[0], time: 0, body: SmallBody::Tombstone { pointer_only: false } };
-    s.append(1, Record::Small(tomb)).wait().unwrap();
+    s.append_unchecked(1, Record::Small(tomb)).wait().unwrap();
     let before = s.recall("fact", &vector(0), opts(50, 12, 0.5)).unwrap();
     assert_eq!(before.len(), 49);
     assert!(before.iter().all(|h| h.memory_id != ids[0] && h.trust == 3));

@@ -2391,9 +2391,17 @@ impl Store {
     }
 
 
-    /// Queues a record for its cluster's shard. Readers see it as soon as the shard has appended it;
-    /// it is durable when the returned [`Pending`] resolves.
-    pub fn append(&self, cluster_no: u32, rec: Record) -> Pending {
+    /// Writes a raw record as given, **with none of `write`'s checks**: no trust rules, no
+    /// placement, no provenance check. For tests and tools that need an exact on-disk state; a
+    /// program storing memories uses `write`, `rewrite_on_surprise` or `put_state`. (A guest's
+    /// records are still checked by the owner when it drains them.) Readers see it as soon as the
+    /// shard has appended it; it is durable when the returned [`Pending`] resolves.
+    pub fn append_unchecked(&self, cluster_no: u32, rec: Record) -> Pending {
+        self.append(cluster_no, rec)
+    }
+
+    /// Queues a record for its cluster's shard: the checked operations' way in.
+    pub(crate) fn append(&self, cluster_no: u32, rec: Record) -> Pending {
         let (tx, rx) = channel();
         self.send(cluster_no, Job::Append(cluster_no, rec, Some(tx)));
         Pending(rx)

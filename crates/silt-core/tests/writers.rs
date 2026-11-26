@@ -136,7 +136,7 @@ fn a_failed_append_leaves_no_record_behind() {
 
     v.version_id = new_id();
     v.body = Body::text("rewritten");
-    assert!(s.append(1, Record::Version(v)).wait().is_err());
+    assert!(s.append_unchecked(1, Record::Version(v)).wait().is_err());
     assert_eq!(fs::metadata(&path).unwrap().len(), b.len() as u64, "the failed record was cut off again");
     let e = s.cluster(1).unwrap().index.entries[&id];
     assert_eq!((e.segment_no, e.offset), (seg, off), "index unchanged");
