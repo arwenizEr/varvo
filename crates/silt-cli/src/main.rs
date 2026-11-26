@@ -16,7 +16,8 @@ const USAGE: &str = "usage:
   silt log <store> [--limit N]
   silt forget <store> <id>
   silt repair <store>
-  silt meter <store>";
+  silt meter <store>
+  silt set <store> <setting> <value>";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -48,6 +49,10 @@ fn main() -> ExitCode {
         },
         "repair" => repair(&root),
         "meter" => meter(&root),
+        "set" => match (args.get(2), args.get(3)) {
+            (Some(k), Some(v)) => Store::set_setting(&root, k, v).map(|_| println!("{k} = {v}")).map_err(|e| format!("{e:?}")),
+            _ => Err("set needs a setting and a value".into()),
+        },
         "verify" => return verify(&root),
         _ => {
             eprintln!("{USAGE}");
@@ -113,7 +118,7 @@ fn meter(root: &Path) -> Res {
     println!("tokens counted by     {}", u.tokenizers.join(", "));
     let money = |label: &str, x: Option<f64>| match x {
         Some(x) => println!("{label:<22}{x:.4} (estimate, at the prices in MANIFEST)"),
-        None => println!("{label:<22}no price set (cost.* in MANIFEST)"),
+        None => println!("{label:<22}no price set (silt set <store> cost.input_per_million_tokens <price>)"),
     };
     money("recall cost", u.recall_cost);
     money("helper cost", u.helper_cost);

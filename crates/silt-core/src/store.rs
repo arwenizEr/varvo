@@ -2086,6 +2086,37 @@ pub struct Store {
 }
 
 /// The `OWNER` lock if no other program holds it.
+impl Store {
+    /// Changes one setting of a store no program has open: `key` is a dotted path into
+    /// `MANIFEST` (`cost.input_per_million_tokens`, `cache.tools.search`), `value` JSON, or a plain
+    /// string. The store's identity (format, id, creation time, embedding model) can't be set here:
+    /// changing the model has its own path (`change_model`). The new manifest is checked whole
+    /// before it replaces the old one. Holds the owner lock throughout, so no program opens the
+    /// store meanwhile.
+    pub fn set_setting(root: &Path, key: &str, value: &str) -> Result<(), Error> {
+        let _lock = owner_lock(root)?.ok_or(Error::Locked)?;
+        let parts: Vec<&str> = key.split('.').collect();
+        if parts.iter().any(|p| p.is_empty()) || matches!(parts[0], "format" | "format_major" | "format_minor" | "store_id" | "created_at" | "embedding") {
+            return Err(Error::BadInput("not a setting that can be changed here"));
+        }
+        let mut v = serde_json::to_value(Manifest::load(root).map_err(Error::Manifest)?).map_err(|e| Error::Manifest(e.to_string()))?;
+        let new: serde_json::Value = serde_json::from_str(value).unwrap_or_else(|_| serde_json::Value::String(value.into()));
+        let mut at = &mut v;
+        for p in &parts[..parts.len() - 1] {
+            at = at.as_object_mut().ok_or(Error::BadInput("that path goes through a value, not a group"))?.entry(p.to_string()).or_insert_with(|| serde_json::json!({}));
+        }
+        at.as_object_mut().ok_or(Error::BadInput("that path goes through a value, not a group"))?.insert(parts[parts.len() - 1].into(), new);
+        let m: Manifest = serde_json::from_value(v).map_err(|e| Error::Manifest(format!("not a valid setting: {e}")))?;
+        // a key the manifest doesn't know would be dropped silently on save: refuse it instead
+        let back = serde_json::to_value(&m).map_err(|e| Error::Manifest(e.to_string()))?;
+        if parts.iter().try_fold(&back, |x, p| x.get(*p)).is_none() {
+            return Err(Error::BadInput("no such setting"));
+        }
+        m.save(root)?;
+        Ok(())
+    }
+}
+
 fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
     let f = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("OWNER"))?;
     Ok(try_lock(&f)?.then_some(f))

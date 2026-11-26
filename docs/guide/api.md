@@ -70,6 +70,8 @@ let (id, durable) = store.write(&NewMemory {
 durable.wait()?;
 ```
 
+Optional `NewMemory` fields beyond the ones above: `class` and `importance`; `entities` and `links` (see `related`); `sources` (what it was made from, so deleting one deletes it); `cache_key`; `terms`, exact terms to index beside the text's own words, as given (`"tag:orders"`); and `ttl_seconds`, a `cache` memory's own lifetime instead of `cache.default_ttl_seconds`.
+
 ### `store.write_many(&[memory]) -> Result<Vec<Id>>`
 
 Writes many memories and returns once all are on disk. Every memory is checked first, so a batch with one bad memory writes none. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
@@ -155,7 +157,7 @@ What the store saved and spent, so a cost claim can be checked. Every program th
   - `contexts`, and `stable_prefix_reused` (a context whose stable part matched this program's previous one, so a model's prompt cache could reuse it);
   - `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (fading, merging and the surprise judge).
 - **Tokens** are counted by your tokenizer once you set one: `store.set_tokenizer(Some(Box::new(|t: &str| my_tokenizer.count(t))))`. Without one, characters ÷ 4, rounded up, which is rough for non-English text. `Usage::tokenizers` says which was used.
-- **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices in `MANIFEST` (`cost.*`, see Settings). Silt never ships a price, and every amount is an estimate from its own counts.
+- **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices: `silt set <store> cost.input_per_million_tokens 3.0` (see Settings). Silt never ships a price, and every amount is an estimate from its own counts.
 - `silt_core::meter::usage(root)` reads the same totals from the files alone, without opening the store (what `silt meter` prints).
 
 ```rust
@@ -218,7 +220,28 @@ if let Some(original) = store.recall_detail(id, None)? {
 }
 ```
 
+### The tool cache: `store.tool_get(&call)`, `store.tool_put(...)`, `store.tool_invalidate(tag)`, `store.tool_cached(...)`
+
+Reuses a tool's result for the same call, and drops it as soon as what it depends on changes.
+- **Opt in:** only tools listed in `cache.tools` are cached; any other is refused with `BadInput`. List a tool with `silt set <store> cache.tools.<name> '{"version":"1","ttl_seconds":3600,"empty_ttl_seconds":300}'`. **Never list a tool with effects:** sending, writing, paying, deploying.
+- **The call:** `ToolCall { tool, args, env }`. JSON arguments are compared with their keys sorted, other arguments with whitespace collapsed. `env` is anything else that changes the answer, such as the working folder or a commit (`""` if nothing). A new `version` of the tool misses.
+- **`tool_put(&call, result, &embedding, depends_on, tags)`:** caches the result, or `None` for "found nothing", which expires after the shorter `empty_ttl_seconds`. `depends_on` lists files: each one's size and modification time are checked on every hit, so editing a file drops the results that read it. `tags` name things a `stat` can't see, a database table for example; `tool_invalidate("orders")` deletes every result tagged with it. A new result for the same call replaces the old one.
+- **`tool_get(&call)`:** `Some(ToolResult { text, memory_id })` (with `text: None` for a cached "nothing"), or `None` on a miss.
+- **`tool_cached(&call, &embedding, run)`:** the hit, or `run()`'s result, which is then cached. `run` returns `(result, files, tags)`.
+
+Results are stored at trust 1, like any tool output. Hits and misses are counted by the meter.
+
+```rust
+let call = ToolCall { tool: "read_file", args: r#"{"path":"src/lib.rs"}"#, env: repo_dir };
+let text = store.tool_cached(&call, &emb, || {
+    let text = std::fs::read_to_string("src/lib.rs")?;
+    Ok((Some(text), vec!["src/lib.rs".into()], vec![]))
+})?;
+```
+
 ### `lookups::cache_key(tool, args) -> [u8; 32]` and `store.cache_get(tool, args) -> Result<Option<VersionRecord>>`
+
+The low-level form of the tool cache, with no opt-in, versions, validators or tags.
 
 Stores and finds a tool result by its exact call. Write the result as a `cache` memory with `cache_key: Some(cache_key(tool, args))`; `cache_get` returns it until it expires (`cache.default_ttl_seconds`). Write `args` the same way every time, for example JSON with sorted keys.
 
@@ -511,6 +534,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
+| `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
+| `Store.set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"cache.tools.search"`, `"cost.input_per_million_tokens"`); value as JSON |
 | `store.meter()`, `store.set_tokenizer(count=None)` | The meter as a dict: every counter, `tokenizers`, `recall_cost` and `helper_cost` (None without prices); `count(text) -> int` counts tokens from now on |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |

@@ -51,8 +51,7 @@ fn export_ls_and_verify_read_a_store_and_find_damage() {
 fn meter_sums_the_counts_and_prices_them_only_when_asked() {
     let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-meter-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    let mut m = Manifest::new("test-embed", 4, new_id(), 0);
-    let s = Store::create(&root, &m).unwrap();
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
     s.write_many(&[NewMemory { text: "the vault code is zx4471".into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
     s.close().unwrap();
     let r = root.to_str().unwrap();
@@ -62,9 +61,8 @@ fn meter_sums_the_counts_and_prices_them_only_when_asked() {
     let (ok, out) = silt(&["meter", r]);
     assert!(ok && out.lines().any(|l| l.starts_with("recalls") && l.trim_end().ends_with(" 1")), "{out}");
     assert!(out.contains("no price set"), "no price unless the user sets one: {out}");
-    m = Manifest::load(&root).unwrap();
-    m.cost.input_per_million_tokens = Some(3.0);
-    m.save(&root).unwrap();
+    let (ok, out) = silt(&["set", r, "cost.input_per_million_tokens", "3.0"]);
+    assert!(ok && out.contains("= 3.0"), "{out}");
     let (_, out) = silt(&["meter", r]);
     assert!(out.contains("estimate, at the prices in MANIFEST"), "{out}");
     std::fs::remove_dir_all(&root).unwrap();

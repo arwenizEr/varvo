@@ -13,7 +13,15 @@ m.durability.group_commit_ms = 10;     // acknowledge writes sooner
 let store = Store::create(path, &m)?;
 ```
 
-For an existing store, change them while the store is closed:
+For an existing store, use `silt set` while no program has it open. It changes one setting by its dotted path, checks that the result is a valid manifest, and rewrites `MANIFEST` and its checksum. (Editing `MANIFEST` by hand breaks the checksum, and the store won't open.)
+
+```bash
+silt set ~/.silt/memory recall.meaning_weight 0.5
+silt set ~/.silt/memory cost.input_per_million_tokens 3.0
+silt set ~/.silt/memory cache.tools.search '{"version": "1", "ttl_seconds": 3600}'
+```
+
+The same from code: `Store::set_setting(path, "recall.meaning_weight", "0.5")` in Rust, `silt_memory.Store.set_setting(path, ...)` in Python. Or load, change and save the manifest yourself:
 
 ```rust
 let mut m = Manifest::load(path).map_err(silt_core::Error::Manifest)?;
@@ -89,8 +97,9 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | --- | --- | --- |
 | `surprise.fast_threshold` | 0.02 *(provisional)* | Cosine distance below which new information counts as a near-copy, without asking the judge |
 | `cache.default_ttl_seconds` | 604800 (7 days) | Lifetime of `cache` memories, on the wall clock |
+| `cache.tools.<name>` | none | A tool whose results the tool cache may keep: `version` (part of the key, so a new version misses), `ttl_seconds`, and `empty_ttl_seconds` (default 300) for a call that found nothing. Never list a tool with effects |
 | `durability.group_commit_ms` | 100 | Writes are synced and acknowledged at most this often. 0 syncs each write, which is much slower on macOS |
 | `helper_model.default` | `local` | Recorded for helper models; not used by the code yet (you pass the helper to `sleep`) |
-| `cost.input_per_million_tokens` | none | Your price for prompt input tokens. With it, the meter turns `tokens_returned` into an estimate of what recall's results cost in prompts. Silt never ships a price |
+| `cost.input_per_million_tokens` | none | Your price for prompt input tokens (set it with `silt set`). With it, the meter turns `tokens_returned` into an estimate of what recall's results cost in prompts. Silt never ships a price |
 | `cost.helper_input_per_million_tokens`, `cost.helper_output_per_million_tokens` | none | Your helper model's prices, for the meter's `helper_cost` |
 | `focus.max_entries` | 64 *(provisional)* | Size of the working-memory list; above it, the weakest entry that is not pinned is dropped |
