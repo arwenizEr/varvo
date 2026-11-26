@@ -100,6 +100,8 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `cache.tools.<name>` | none | A tool whose results the tool cache may keep: `version` (part of the key, so a new version misses), `ttl_seconds`, and `empty_ttl_seconds` (default 300) for a call that found nothing. Never list a tool with effects |
 | `durability.group_commit_ms` | 100 | Writes are synced and acknowledged at most this often. 0 syncs each write, which is much slower on macOS |
 | `helper_model.default` | `local` | Recorded for helper models; not used by the code yet (you pass the helper to `sleep`) |
+| `helper_model.max_tokens_per_sleep` | none (no limit) | Tokens (input and output) one sleep may spend on helper-model calls. Fades are planned with the most-used memories first; once the budget is spent, the remaining fades and the merges wait for the next sleep. Nothing is cut without the model. Set it when the helper is a paid model |
+| `helper_model.min_tokens` | 50 | A memory shorter than this is never sent to the helper model, so it doesn't fade: a call would cost more than it saves. Doesn't apply to a helper that is plain code |
 | `cost.input_per_million_tokens` | none | Your price for prompt input tokens (set it with `silt set`). With it, the meter turns `tokens_returned` into an estimate of what recall's results cost in prompts. Silt never ships a price |
 | `cost.helper_input_per_million_tokens`, `cost.helper_output_per_million_tokens` | none | Your helper model's prices, for the meter's `helper_cost` |
 | `focus.max_entries` | 64 *(provisional)* | Size of the working-memory list; above it, the weakest entry that is not pinned is dropped |

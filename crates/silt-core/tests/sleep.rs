@@ -14,6 +14,7 @@ fn store(name: &str, f: impl FnOnce(&mut Manifest)) -> (Store, PathBuf) {
     let _ = fs::remove_dir_all(&root);
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
     m.sleep.fade_batch = 1; // these tests check what a fade does; batching has its own test
+    m.helper_model.min_tokens = 0; // and the helpers here are models with short texts; the minimum has its own test
     f(&mut m);
     (Store::create(&root, &m).unwrap(), root)
 }
@@ -246,6 +247,42 @@ fn without_a_helper_nothing_fades_and_truncate_must_be_chosen() {
     assert!(ids.iter().all(|id| { let v = current(&s, *id); v.level == 0 && v.body.text.as_deref().unwrap().starts_with(LONG) }), "full text, level 0");
     let r = s.sleep(&Truncate).unwrap();
     assert_eq!(r.faded, ids.len(), "the same memories fade once a cutting helper is chosen");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// A model helper that counts its calls.
+struct Counting(std::cell::Cell<usize>);
+impl silt_core::Gister for Counting {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.0.set(self.0.get() + 1);
+        silt_core::Gister::shorten(&Truncate, text, level, keep)
+    }
+}
+
+#[test]
+fn a_helper_budget_limits_model_calls_and_the_rest_waits() {
+    // each memory: 60 words = 15 tokens at characters / 4 each... counted as the meter counts
+    let text = |i: usize| format!("memory {i} {}", "alpha beta gamma delta ".repeat(15));
+    let (s, root) = store("budget", |m| (m.helper_model.min_tokens, m.helper_model.max_tokens_per_sleep) = (50, Some(700)));
+    let ids: Vec<_> = (0..6).map(|i| write(&s, mem(&text(i), [1.0, i as f32 * 0.01, 0.0, 0.0]))).collect();
+    let short = write(&s, mem("a short memory of a few words", [0.0, 1.0, 0.0, 0.0]));
+    s.advance_agent_clock(10 * HOUR);
+    let helper = Counting(std::cell::Cell::new(0));
+    let r = s.sleep(&helper).unwrap();
+    let per_call = 85 + 43; // input and output tokens of one fade at characters / 4, about
+    assert!(r.faded >= 1 && r.faded < 6, "the budget let some fade, not all: {}", r.faded);
+    assert!(helper.0.get() * per_call / 2 <= 700 + per_call, "stayed near the budget: {} calls", helper.0.get());
+    assert_eq!(ids.iter().filter(|id| s.current(**id).unwrap().unwrap().2.level > 0).count(), r.faded);
+    assert_eq!(s.current(short).unwrap().unwrap().2.level, 0, "under min_tokens: never sent to the model");
+    // the next sleep spends a new budget on the rest
+    let before = r.faded;
+    let r2 = s.sleep(&helper).unwrap();
+    assert!(r2.faded >= 1, "the rest waited, then faded: {before} then {}", r2.faded);
+    // plain code isn't limited: the built-in cutter fades the short one too
+    s.advance_agent_clock(10 * HOUR);
+    s.sleep(&Truncate).unwrap();
+    assert!(s.current(short).unwrap().unwrap().2.level > 0);
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }

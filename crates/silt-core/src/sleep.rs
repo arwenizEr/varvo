@@ -24,6 +24,12 @@ pub trait Gister {
     fn fades(&self) -> bool {
         true
     }
+
+    /// False for a helper that is plain code and costs nothing: the token budget and the meter's
+    /// helper counts are for model calls only.
+    fn is_model(&self) -> bool {
+        true
+    }
 }
 
 /// The default where no helper model is set up: every memory keeps its full text and level.
@@ -35,6 +41,10 @@ impl Gister for Keep {
     }
 
     fn fades(&self) -> bool {
+        false
+    }
+
+    fn is_model(&self) -> bool {
         false
     }
 }
@@ -68,6 +78,10 @@ impl Gister for Truncate {
         let n = if level <= 1 { words.len().div_ceil(2) } else { words.len().div_ceil(4).min(12) };
         words[..n.max(1).min(words.len())].join(" ")
     }
+
+    fn is_model(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +94,41 @@ pub struct SleepReport {
     pub pointers_retired: usize,
     /// Deleted memories (and what was made from them) whose content was removed from every file.
     pub purged: usize,
+}
+
+/// The helper model's token budget for one sleep (SPEC "Sleep", step 2).
+struct Budget {
+    left: std::cell::Cell<Option<u64>>,
+    min: u64,
+    model: bool,
+    /// A call was turned away for lack of budget: this sleep's merges wait too.
+    short: std::cell::Cell<bool>,
+}
+
+impl Budget {
+    /// Whether a call on `input` may be made: not for a short memory, nor past the budget.
+    fn admit(&self, store: &Store, input: &str) -> bool {
+        if !self.model {
+            return true;
+        }
+        let t = store.inner.meter.tokens(input);
+        if t < self.min {
+            return false;
+        }
+        if self.left.get().is_some_and(|l| t > l) {
+            self.short.set(true);
+            return false;
+        }
+        true
+    }
+
+    fn spend(&self, store: &Store, input: &str, output: &str) {
+        if self.model {
+            store.helper_used(input, output);
+            let t = store.inner.meter.tokens(input) + store.inner.meter.tokens(output);
+            self.left.set(self.left.get().map(|l| l.saturating_sub(t)));
+        }
+    }
 }
 
 const CLASS_NORMAL: u8 = 0;
@@ -95,7 +144,7 @@ impl Store {
         let (agent, wall) = (self.agent_time(), now_micros());
         let s = &self.manifest().strength;
         let mut report = SleepReport::default();
-        let (mut expiring, mut fades) = (Vec::new(), Vec::new());
+        let (mut expiring, mut fades, mut todo) = (Vec::new(), Vec::new(), Vec::new());
         let (batch, slack) = (self.manifest().sleep.fade_batch as usize, self.manifest().sleep.fade_slack);
         for (no, entries) in self.live_entries() {
             let mut due = Vec::new();
@@ -121,17 +170,25 @@ impl Store {
             // measured from the first threshold past its level: how long it has been due at all
             let late = due.iter().any(|(_, e, _, b)| *b < s.level_thresholds[e.level as usize] - slack);
             if due.len() >= batch || late {
-                for (id, e, level, b) in &due {
-                    fades.extend(self.plan_fade(no, *id, e, *level, *b, gister)?);
-                }
+                todo.extend(due.into_iter().map(|(id, e, level, b)| (no, id, e, level, b)));
             }
+        }
+        // with a model, its budget goes to the most-used memories first, then the oldest
+        let h = &self.manifest().helper_model;
+        let budget = Budget { left: std::cell::Cell::new(h.max_tokens_per_sleep), min: h.min_tokens, model: gister.is_model(), short: std::cell::Cell::new(false) };
+        if budget.model {
+            todo.sort_by_key(|(_, id, e, ..)| (std::cmp::Reverse(e.access_count), e.first_seen, *id));
+        }
+        for (no, id, e, level, b) in &todo {
+            fades.extend(self.plan_fade(*no, *id, e, *level, *b, gister, &budget)?);
         }
         report.expired = expiring.len();
         for p in expiring {
             p.wait()?; // one group commit for all of them
         }
         report.faded = self.apply_fades(&fades)?; // before merge planning, so new gists can merge now
-        let plans = if gister.fades() { self.plan_merges(agent, gister)? } else { Vec::new() };
+        // a budget that turned a fade away leaves the merges for the next sleep too
+        let plans = if gister.fades() && !budget.short.get() { self.plan_merges(agent, gister, &budget)? } else { Vec::new() };
         (report.merged, report.compacted, report.pointers_added, report.pointers_retired, report.purged) = self.maintain(&plans)?;
         crate::meter::fold(&self.inner.root, &self.inner.meter.id);
         self.inner.meter.save();
@@ -148,7 +205,7 @@ impl Store {
 
     /// Step 3, planning: groups gists below the third threshold by trust and similarity and has
     /// the helper write each group's merged text.
-    fn plan_merges(&self, agent: i64, gister: &dyn Gister) -> Result<Vec<MergePlan>> {
+    fn plan_merges(&self, agent: i64, gister: &dyn Gister, budget: &Budget) -> Result<Vec<MergePlan>> {
         let (s, sim) = (&self.manifest().strength, self.manifest().sleep.merge_similarity as f32);
         let mut plans = Vec::new();
         for (no, entries) in self.live_entries() {
@@ -183,8 +240,11 @@ impl Store {
                     }
                 }
                 let plain = texts.join("; ");
+                if !budget.admit(self, &plain) {
+                    continue;
+                }
                 let mut text = gister.merge(&texts, &keep);
-                self.helper_used(&plain, &text);
+                budget.spend(self, &plain, &text);
                 if text.trim().is_empty() || text.len() > plain.len() {
                     text = plain; // untrusted helper output, as in fade
                 }
@@ -202,14 +262,18 @@ impl Store {
 
     /// Step 2, planning: the shorter version at `level` that will replace the memory's current
     /// one, the old one going to the archive.
-    fn plan_fade(&self, home: u32, id: Id, e: &IndexEntry, level: u8, b: f64, gister: &dyn Gister) -> Result<Option<FadePlan>, Error> {
+    #[allow(clippy::too_many_arguments)]
+    fn plan_fade(&self, home: u32, id: Id, e: &IndexEntry, level: u8, b: f64, gister: &dyn Gister, budget: &Budget) -> Result<Option<FadePlan>, Error> {
         let Record::Version(old) = self.read_record(home, e.segment_no, e.offset)? else { return Ok(None) };
         let keep = old.body.keep.clone().unwrap_or_default();
         // a gist is made from the verbatim original when the archive has it, not from the trimmed text
         let verbatim = if level >= 2 && old.level > 0 { self.archived_version(id, Some(0))?.and_then(|v| v.body.text) } else { None };
         let original = verbatim.as_deref().or(old.body.text.as_deref()).unwrap_or("");
+        if !budget.admit(self, original) {
+            return Ok(None); // too short to be worth a call, or past the budget: it waits
+        }
         let mut text = gister.shorten(original, level, &keep);
-        self.helper_used(original, &text);
+        budget.spend(self, original, &text);
         // Helper output is untrusted: an empty or longer "shortening" would lose the memory or, past
         // max_record_bytes, stop the whole sleep. Fall back to plain truncation.
         if text.trim().is_empty() || text.len() >= original.len() {

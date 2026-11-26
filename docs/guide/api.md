@@ -391,7 +391,7 @@ Two gisters are built in:
 - **`Keep`**: writes no summaries, so nothing fades or merges; every memory keeps its full text. Use it when you have no model to summarize with. The Python binding and the MCP server use it unless you pass a `gist` function.
 - **`Truncate`**: keeps the opening words. It cuts facts it can't see (a time, a name, a number later in the text), so choose it only on purpose, for tests or text you never need in full.
 
-A gister that writes no summaries says so by returning `false` from `fades()` (the default is `true`).
+A gister that writes no summaries says so by returning `false` from `fades()` (the default is `true`). One that is plain code and costs nothing returns `false` from `is_model()` (the default is `true`; `Keep` and `Truncate` return `false`). A model's calls are limited by `helper_model.max_tokens_per_sleep` and `helper_model.min_tokens` (see Settings), and counted by the meter.
 
 ```rust
 let report = store.sleep(&silt_core::Keep)?; // housekeeping without fading

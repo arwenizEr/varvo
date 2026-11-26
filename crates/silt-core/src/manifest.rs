@@ -161,6 +161,16 @@ pub struct DurabilityParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HelperModelParams {
     pub default: String,
+    /// Tokens a sleep may spend on helper-model calls, input and output; none: no limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens_per_sleep: Option<u64>,
+    /// A memory shorter than this doesn't fade: a model call would cost more than it saves.
+    #[serde(default = "default_min_tokens")]
+    pub min_tokens: u64,
+}
+
+fn default_min_tokens() -> u64 {
+    50
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SleepParams {
@@ -214,7 +224,7 @@ impl Manifest {
             surprise: SurpriseParams { fast_threshold: 0.02 },
             cache: CacheParams { default_ttl_seconds: 604_800, tools: BTreeMap::new() },
             durability: DurabilityParams { group_commit_ms: 100 },
-            helper_model: HelperModelParams { default: "local".into() },
+            helper_model: HelperModelParams { default: "local".into(), max_tokens_per_sleep: None, min_tokens: default_min_tokens() },
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
             cost: CostParams::default(),
