@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Encrypted stores keep decrypted pages** (SPEC #152, #153): up to `recall.decrypted_pages_mb` (256 by default) of decrypted cache pages, so recall no longer decrypts the same pages every time. Encrypted recall went from 2.4 times as slow as plain to 1.36 times, and an open from 7.6 s to 3.6 s at 221k memories (BENCHMARKS, "What encryption costs"). A new benchmark, `bench/run.py encryption`.
 - **Encryption at rest from Python, MCP and the `silt` command:** `Store.create`, `open` and `join` take `passphrase=` or `key=`, and `Store.change_key` rekeys. `silt-mcp` and `silt` read `SILT_PASSPHRASE` or `SILT_KEY_FILE`; `silt change-key` rekeys from `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`; `silt verify` and `log` decode an encrypted store's files; `silt info` says whether a store is encrypted.
 - **Encryption at rest, usable from Rust** (SPEC #151): `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key`, with a passphrase (Argon2id, 64 MiB, 3 passes, 4 lanes) or an outside 32-byte key (`Key`). New errors `KeyNeeded` and `WrongKey`. `set_setting` refuses `encryption.*`.
 - **Encryption at rest, stage 3:** an encrypted store also seals its cache files (`cache.silt`, `centroids.silt`, `words.silt`, `places.silt`, `locator.silt`, `focus.silt`, `clock.silt`) in 4 KiB pages, read a page at a time, so no file of an encrypted store holds plain text (SPEC #150). Still no public way to create one.

@@ -727,6 +727,23 @@ All 200 user facts and 200 agent facts were intact afterwards. A recall limited 
 - **A first run of this benchmark used embeddings made by a smooth function of the memory's number.** Every vector then lay on one plane, so one cluster held most of the store and could not split, and the sleep peaked at 895 MB. Real embeddings don't behave like that; the benchmark now uses pseudo-random ones.
 - **What stays in RAM:** the centroids, the cache keys (one per cached tool result, state or answer, 48 bytes each), and what was written since the last save.
 
+## What encryption costs (2026-11-27)
+
+`bench/.venv/bin/python bench/run.py encryption` (`bench/results/encryption_2026-11-27.json`). The same 221k real sentences (bge-small embeddings) are loaded into a plain store and an encrypted one (a passphrase, Argon2id at the default cost), in batches of 50,000 with a sleep after each. Then 500 real queries are run, meaning only, warm, scored against the exact top 10. Apple M1, the machine otherwise lightly loaded.
+
+| | Plain | Encrypted |
+| --- | --- | --- |
+| Recall@10, 12 clusters read | 87.8%, 3.20 ms | 88.0%, 4.34 ms |
+| Recall@10, 24 clusters read | 94.3%, 5.71 ms | 94.5%, 7.49 ms |
+| Slowest 1% of recalls, 24 clusters | 6.63 ms | 9.62 ms |
+| Open (typical of 5) | 1.26 s | 3.56 s |
+| Load, 221k memories | 255 s | 271 s |
+| Disk | 657 MB | 698 MB |
+
+(typical recall time; recall@10 differs only by each store's own rotation seed.) Encryption keeps recall quality and costs about a third more time per recall, 6% more load time and 6% more disk.
+
+The OS page cache holds only ciphertext for an encrypted store, so a first version decrypted the same pages on every read. Recall then took 7.7 ms at 12 clusters (2.4 times as long) and an open 7.6 s. Most of the open went to binary searches in each cluster's index, each step decrypting a 4 KiB page again. The store now keeps decrypted pages itself, `recall.decrypted_pages_mb` (SPEC #152). At 64 MiB, less than this store's 85 MB of vectors, pages were evicted before their next use and recall stayed at 7.2 ms; at 256 MiB, the default now (SPEC #153), it is the 4.3 ms above. What remains is the bookkeeping per 4 KiB page and XChaCha20-Poly1305 itself, at about 0.45 GB/s on one M1 core. An open still costs the passphrase's stretching (about 0.3 s) and the first decryption of the pages it reads.
+
 ## Reranking with a cross-encoder (2026-11-26)
 
 FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, the top 50 of Silt's recall reordered by a fastembed cross-encoder on the CPU of an M1 that was also running the domains benchmark on its GPU. nDCG@10:

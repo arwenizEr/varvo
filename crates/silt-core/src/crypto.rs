@@ -87,6 +87,8 @@ pub struct Keys {
     data: Zeroizing<[u8; 32]>,
     record: XChaCha20Poly1305,
     store_id: Id,
+    /// The store's decrypted cache pages (SPEC "Encryption at rest", Decrypted pages).
+    pub(crate) pages: std::sync::Arc<crate::cachefile::Pages>,
 }
 
 impl std::fmt::Debug for Keys {
@@ -186,7 +188,7 @@ impl Keys {
 
     fn from_data(data: Zeroizing<[u8; 32]>, store_id: Id) -> Keys {
         let record = XChaCha20Poly1305::new(&(*derive(&data, &store_id, b"silt.record")).into());
-        Keys { data, record, store_id }
+        Keys { data, record, store_id, pages: Default::default() }
     }
 
     /// The cipher for one cache file, by its path relative to the store.
@@ -298,22 +300,11 @@ impl PageCipher {
         Ok(out)
     }
 
-    /// `len` plain bytes at plain offset `at` (at least 40), reading only the pages that hold
-    /// them through `read(stored_offset, stored_len)`. `salt` is the file's, from bytes 40..56.
-    pub fn read_at(&self, salt: &[u8; 16], at: u64, len: usize, read: &dyn Fn(u64, usize) -> std::io::Result<Vec<u8>>) -> Result<Vec<u8>, CryptoError> {
-        if at < 40 {
-            return Err(CryptoError::Malformed("a plain offset inside the header"));
-        }
-        let (first, last) = ((at - 40) / PAGE_PLAIN as u64, (at - 40 + len.max(1) as u64 - 1) / PAGE_PLAIN as u64);
-        let mut plain = Vec::with_capacity(((last - first + 1) as usize) * PAGE_PLAIN);
-        // one read for every page the range touches
-        let stored = read(56 + first * PAGE_STORED as u64, (last - first + 1) as usize * PAGE_STORED).map_err(|_| CryptoError::Malformed("short read"))?;
-        for (p, page) in (first..=last).zip(stored.chunks(PAGE_STORED)) {
-            let ad = aad("silt.page", &self.store_id, &p.to_le_bytes());
-            plain.extend(self.aead.decrypt(&Self::nonce(salt, p), Payload { msg: page, aad: &ad }).map_err(|_| CryptoError::Forged)?);
-        }
-        let skip = ((at - 40) % PAGE_PLAIN as u64) as usize;
-        plain.get(skip..skip + len).map(<[u8]>::to_vec).ok_or(CryptoError::Malformed("read past the end"))
+    /// Page `p` of a file whose salt is `salt`, from its stored bytes (`PAGE_STORED`, or fewer for
+    /// the last page).
+    pub fn open_page(&self, salt: &[u8; 16], p: u64, stored: &[u8]) -> Result<Vec<u8>, CryptoError> {
+        let ad = aad("silt.page", &self.store_id, &p.to_le_bytes());
+        self.aead.decrypt(&Self::nonce(salt, p), Payload { msg: stored, aad: &ad }).map_err(|_| CryptoError::Forged)
     }
 }
 
@@ -382,9 +373,11 @@ mod tests {
         assert_eq!(stored.len(), 40 + 16 + 3 * PAGE_STORED + 123 + 16);
         assert_eq!(pc.open_file(&stored).unwrap(), plain);
         let salt: [u8; 16] = stored[40..56].try_into().unwrap();
-        let read = |o: u64, n: usize| Ok(stored.get(o as usize..(o as usize + n).min(stored.len())).unwrap_or(&[]).to_vec());
-        for (at, len) in [(40, 10), (40 + PAGE_PLAIN as u64 - 5, 20), (100, 2 * PAGE_PLAIN), (plain.len() as u64 - 7, 7)] {
-            assert_eq!(pc.read_at(&salt, at, len, &read).unwrap(), &plain[at as usize..at as usize + len], "at {at}");
+        for p in 0..4u64 {
+            let page = &stored[56 + p as usize * PAGE_STORED..(56 + (p as usize + 1) * PAGE_STORED).min(stored.len())];
+            let want = &plain[40 + p as usize * PAGE_PLAIN..(40 + (p as usize + 1) * PAGE_PLAIN).min(plain.len())];
+            assert_eq!(pc.open_page(&salt, p, page).unwrap(), want, "page {p}");
+            assert!(pc.open_page(&salt, p + 1, page).is_err(), "a page is bound to its number");
         }
         assert!(keys.page_key("words.silt").open_file(&stored).is_err(), "another file's key");
         let mut swapped = stored.clone();

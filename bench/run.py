@@ -85,16 +85,17 @@ def benchmarks(name):
     import answer
     import demo
     import domains
+    import encryption
     import lme_m
     import scale
     import strength
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption}
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
-FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "strength", "grow", "scale", "lme_m", "domains", "demo"]
+FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "strength", "grow", "encryption", "scale", "lme_m", "domains", "demo"]
 PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
 
 
