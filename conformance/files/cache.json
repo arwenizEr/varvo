@@ -1,0 +1,140 @@
+{
+  "cluster_no": 3,
+  "index": {
+    "covered_through": [
+      2,
+      4096
+    ],
+    "entries": [
+      {
+        "access_count": 2,
+        "class": 0,
+        "deleted": false,
+        "expires_at": 0,
+        "first_seen": 1000,
+        "importance": 2,
+        "last_access": [
+          5000,
+          4000,
+          0
+        ],
+        "level": 1,
+        "memory_id": "01000000000000000000000000000001",
+        "offset": 64,
+        "pointer": false,
+        "segment_no": 1,
+        "trust": 3
+      },
+      {
+        "access_count": 2,
+        "class": 0,
+        "deleted": false,
+        "expires_at": 0,
+        "first_seen": 1000,
+        "importance": 0,
+        "last_access": [
+          5000,
+          4000,
+          0
+        ],
+        "level": 0,
+        "memory_id": "01000000000000000000000000000002",
+        "offset": 512,
+        "pointer": true,
+        "segment_no": 2,
+        "trust": 2
+      },
+      {
+        "access_count": 2,
+        "class": 2,
+        "deleted": true,
+        "expires_at": 0,
+        "first_seen": 1000,
+        "importance": 0,
+        "last_access": [
+          5000,
+          4000,
+          0
+        ],
+        "level": 0,
+        "memory_id": "01000000000000000000000000000004",
+        "offset": 1024,
+        "pointer": false,
+        "segment_no": 1,
+        "trust": 1
+      }
+    ]
+  },
+  "terms": {
+    "covered": [
+      2,
+      4096
+    ],
+    "entries": [
+      {
+        "memory_id": "01000000000000000000000000000001",
+        "offset": 64,
+        "segment_no": 1,
+        "tokens": 5
+      }
+    ],
+    "terms": {
+      "session:7": [
+        [
+          0,
+          1
+        ]
+      ],
+      "tea": [
+        [
+          0,
+          2
+        ]
+      ]
+    }
+  },
+  "vectors": {
+    "covered": [
+      2,
+      4096
+    ],
+    "dims": 4,
+    "encoding": "int8",
+    "rows": [
+      {
+        "embedding": {
+          "encoding": "int8",
+          "scale": 0.5,
+          "values": [
+            1,
+            -2,
+            3,
+            -4
+          ]
+        },
+        "home": 0,
+        "memory_id": "01000000000000000000000000000001",
+        "norm": 2.738613,
+        "offset": 64,
+        "segment_no": 1
+      },
+      {
+        "embedding": {
+          "encoding": "int8",
+          "scale": 0.5,
+          "values": [
+            1,
+            -2,
+            3,
+            -4
+          ]
+        },
+        "home": 7,
+        "memory_id": "01000000000000000000000000000002",
+        "norm": 2.738613,
+        "offset": 512,
+        "segment_no": 2
+      }
+    ]
+  }
+}

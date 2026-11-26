@@ -169,6 +169,36 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
         words.words.insert(w.into(), cs);
     }
     out.push(("words.silt".into(), words.encode(STORE), json!({"words": words.words})));
+
+    // a cluster's cache: an index of a live memory, a pointer to a memory homed elsewhere and a
+    // deleted one; vectors for the first two; terms for the live one
+    let entry = |segment_no, offset, class, level, trust, deleted, pointer, importance| IndexEntry { segment_no, offset, first_seen: 1_000, last_access: [5_000, 4_000, 0], access_count: 2, class, level, trust, deleted, pointer, importance, expires_at: 0 };
+    let mut index = IndexFile { cluster_no: 3, covered_through: (2, 4096), ..Default::default() };
+    index.entries.insert(id(1), entry(1, 64, 0, 1, 3, false, false, 2));
+    index.entries.insert(id(2), entry(2, 512, 0, 0, 2, false, true, 0));
+    index.entries.insert(id(4), entry(1, 1024, 2, 0, 1, true, false, 0));
+    let row = |m: Id, segment_no, offset, home| {
+        let e = emb();
+        let mut embedding = Vec::new();
+        e.encode(&mut embedding);
+        let x = e.to_f32();
+        VectorRow { memory_id: m, segment_no, offset, home, norm: x.iter().map(|v| v * v).sum::<f32>().sqrt().max(1e-12), embedding }
+    };
+    let vectors = VectorsFile { cluster_no: 3, covered: (2, 4096), spec: SPEC, rows: vec![row(id(1), 1, 64, 0), row(id(2), 2, 512, 7)] };
+    let mut terms = TermsFile { cluster_no: 3, covered: (2, 4096), ..Default::default() };
+    terms.entries.push(TermsEntry { memory_id: id(1), segment_no: 1, offset: 64, tokens: 5 });
+    terms.terms.insert("tea".into(), vec![(0, 2)]);
+    terms.terms.insert("session:7".into(), vec![(0, 1)]);
+    let bytes = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode(STORE), STORE);
+    let e_json = |m: &Id, e: &IndexEntry| json!({"memory_id": hex(m), "segment_no": e.segment_no, "offset": e.offset, "first_seen": e.first_seen, "last_access": e.last_access,
+        "access_count": e.access_count, "class": e.class, "level": e.level, "trust": e.trust, "deleted": e.deleted, "pointer": e.pointer, "importance": e.importance, "expires_at": e.expires_at});
+    out.push(("cache.silt".into(), bytes, json!({
+        "cluster_no": 3,
+        "index": {"covered_through": [2, 4096], "entries": index.entries.iter().map(|(m, e)| e_json(m, e)).collect::<Vec<_>>()},
+        "vectors": {"covered": [2, 4096], "dims": 4, "encoding": "int8", "rows": vectors.rows.iter().map(|r| json!({"memory_id": hex(&r.memory_id), "segment_no": r.segment_no, "offset": r.offset, "home": r.home,
+            "norm": (r.norm as f64 * 1e6).round() / 1e6, "embedding": emb_json(&emb())})).collect::<Vec<_>>()},
+        "terms": {"covered": [2, 4096], "entries": [{"memory_id": hex(&id(1)), "segment_no": 1, "offset": 64, "tokens": 5}], "terms": {"session:7": [[0, 1]], "tea": [[0, 2]]}},
+    })));
     out
 }
 
@@ -193,6 +223,10 @@ fn the_small_files_match_their_bytes_and_decode() {
             "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
             "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
             "words.silt" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
+            "cache.silt" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
+                let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
+                IndexFile::decode(part(h.index), STORE).is_ok() && VectorsFile::decode(part(h.vectors), STORE).is_ok() && TermsFile::decode(part(h.terms), STORE).is_ok_and(|t| t.terms.len() == 2)
+            }),
             _ => PlacesFile::decode(&bytes, STORE).is_ok(),
         };
         assert!(ok, "{name} decodes");

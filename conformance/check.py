@@ -264,7 +264,107 @@ def words(b):
     return {"words": out}
 
 
-FILES = {"clock.silt": clock, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
+def probe(b, slots, word, base=0):
+    """Finds `word` from its slot as a reader does: FNV-1a hash, then the next slots until an
+    empty one. Offsets in the slots are from `base`, the start of the file or section."""
+    h = fnv1a64(word.encode())
+    i = h % len(slots)
+    while True:
+        sh, at, _ = slots[i]
+        if at == 0:
+            raise Unreadable(f"{word!r} not found from its slot")
+        if sh == h and b[base + at + 4:base + at + 4 + u32(b, base + at)].decode() == word:
+            return
+        i = (i + 1) % len(slots)
+
+
+def slot_blocks(b, at, n):
+    slots = []
+    for k in range(n):
+        blk = b[at + 4096 * k:at + 4096 * (k + 1)]
+        if len(blk) != 4096 or crc32c(blk[:4080]) != u32(blk, 4080) or any(blk[4084:]):
+            raise Unreadable("slot block")
+        slots += [(u64(blk, 16 * j), u32(blk, 16 * j + 8), u32(blk, 16 * j + 12)) for j in range(255)]
+    return slots
+
+
+def index(b):
+    """SPEC "Index": 80-byte entries sorted by memory_id, then a file CRC."""
+    common(b, 2)
+    file_crc(b)
+    n = u32(b, 44)
+    if u32(b, 52) or len(b) != 64 + 80 * n + 4:
+        raise Unreadable("index layout")
+    out = []
+    for i in range(n):
+        e = b[64 + 80 * i:64 + 80 * (i + 1)]
+        f = e[71]
+        out.append({"memory_id": hx(e[:16]), "segment_no": u32(e, 16), "offset": u64(e, 24), "first_seen": i64(e, 32),
+                    "last_access": [i64(e, 40), i64(e, 48), i64(e, 56)], "access_count": u32(e, 64), "class": e[68], "level": e[69],
+                    "trust": e[70], "deleted": bool(f & 1), "pointer": bool(f & 2), "importance": (f >> 2) & 3, "expires_at": i64(e, 72)})
+    return {"covered_through": [u32(b, 48), u64(b, 56)], "entries": out}
+
+
+def vectors(b):
+    """SPEC "Vectors": rows of memory_id, segment, home, offset, norm and the embedding, padded to 8."""
+    common(b, 10)
+    file_crc(b)
+    rows, dims, enc = u32(b, 44), struct.unpack_from("<H", b, 52)[0], b[54]
+    elen = 4 + dims if enc == 2 else 2 * dims
+    stride = (36 + elen + 7) // 8 * 8
+    if b[55] or len(b) != 64 + stride * rows + 4:
+        raise Unreadable("vectors layout")
+    out = []
+    for i in range(rows):
+        o = 64 + stride * i
+        emb, _ = embedding(b, o + 36, dims, enc)
+        if any(b[o + 36 + elen:o + stride]):
+            raise Unreadable("vectors padding")
+        out.append({"memory_id": hx(b[o:o + 16]), "segment_no": u32(b, o + 16), "home": u32(b, o + 20), "offset": u64(b, o + 24),
+                    "norm": round(f32(b, o + 32), 6), "embedding": emb})
+    return {"covered": [u32(b, 48), u64(b, 56)], "dims": dims, "encoding": "int8" if enc == 2 else "float16", "rows": out}
+
+
+def terms(b):
+    """SPEC "Terms": entries, slot blocks, then each term's list of (entry, times); each term is
+    found again from its slot."""
+    common(b, 11)
+    if crc32c(b[0:68]) != u32(b, 68):
+        raise Unreadable("terms header")
+    n, blocks, count = u32(b, 44), u32(b, 52), u32(b, 64)
+    ents = b[72:72 + 32 * n]
+    if crc32c(ents) != u32(b, 72 + 32 * n) or u32(b, 76 + 32 * n):
+        raise Unreadable("terms entries")
+    entries = [{"memory_id": hx(ents[32 * i:32 * i + 16]), "segment_no": u32(ents, 32 * i + 16), "tokens": u32(ents, 32 * i + 20), "offset": u64(ents, 32 * i + 24)} for i in range(n)]
+    at = 80 + 32 * n
+    slots = slot_blocks(b, at, blocks)
+    out, o = {}, at + 4096 * blocks
+    while o < len(b):
+        ln = u32(b, o)
+        term = b[o + 4:o + 4 + ln].decode()
+        k = u32(b, o + 4 + ln)
+        size = 12 + ln + 8 * k
+        if crc32c(b[o:o + size - 4]) != u32(b, o + size - 4):
+            raise Unreadable("terms list")
+        out[term] = [[u32(b, o + 8 + ln + 8 * j), u32(b, o + 12 + ln + 8 * j)] for j in range(k)]
+        o += size
+    if len(out) != count:
+        raise Unreadable("terms count")
+    for t in out:
+        probe(b, slots, t)
+    return {"covered": [u32(b, 48), u64(b, 56)], "entries": entries, "terms": out}
+
+
+def cache(b):
+    """SPEC "Cluster cache": a header naming the index, vectors and terms sections."""
+    common(b, 13)
+    if crc32c(b[0:96]) != u32(b, 96) or u32(b, 44) or u32(b, 100):
+        raise Unreadable("cache header")
+    part = lambda k: b[u64(b, 48 + 16 * k):u64(b, 48 + 16 * k) + u64(b, 56 + 16 * k)]
+    return {"cluster_no": u32(b, 40), "index": index(part(0)), "vectors": vectors(part(1)), "terms": terms(part(2))}
+
+
+FILES = {"clock.silt": clock, "cache.silt": cache, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
 
 
 def main():
