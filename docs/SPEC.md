@@ -159,7 +159,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine", "rotation": 1311768467294899695 },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 16, "boundary_margin": 0.01, "spill_weight": 1.0, "next_no": 1 },
-  "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 64 },
+  "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 256 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
@@ -187,7 +187,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
-| `recall.decrypted_pages_mb` | An encrypted store's RAM for decrypted cache pages, its stand-in for the page cache; 0 keeps none | 64 *(provisional)* |
+| `recall.decrypted_pages_mb` | An encrypted store's RAM for decrypted cache pages, its stand-in for the page cache; 0 keeps none | 256 *(provisional)* |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0 / 5.5 *(provisional; 0 since #142: strength lowered retrieval at every weight measured)* |
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
@@ -252,6 +252,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 140 | 4 | body\_crc | CRC32C of embedding + body |
 | 144 | 8 | session\_no | Session this version was written in; zero if none |
 | 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156 up to header\_len |
+| 153 | Measured: at 64 MiB the decrypted pages of a 221k-memory store (85 MB of vectors alone) were evicted before their next use, and encrypted recall stayed 2.4 times as slow; at 256 MiB it was 1.4 times | The default is 256 MiB |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
