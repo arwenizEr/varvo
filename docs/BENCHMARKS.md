@@ -636,20 +636,21 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
-## RAM on open (2026-11-26)
+## RAM on open and during sleep (2026-11-26)
 
-`python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim embeddings), slept and closed, then reopened. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
+`python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim pseudo-random embeddings, 986 clusters), slept and closed, then reopened; then a quarter more written and one sleep run. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
 
-| | Held after open | Peak while opening |
-| --- | --- | --- |
-| Before (#136): sessions of 50 | 13.7 MB | 125.3 MB |
-| Before: no sessions | 1.2 MB | 112.0 MB |
-| After #136: sessions of 50 | 13.5 MB | 30.5 MB |
-| After #136: no sessions | 1.0 MB | 18.0 MB |
-| After #137 (sessions as terms): sessions of 50 | 1.0 MB | 18.0 MB |
+| | Held after open | Peak while opening | Peak of the sleep after |
+| --- | --- | --- | --- |
+| Before #136, sessions of 50 | 13.7 MB | 125.3 MB | |
+| After #136 (open streams its checks) | 13.5 MB | 30.5 MB | |
+| After #137 (sessions as terms) | 1.0 MB | 18.0 MB | 146.7 MB |
+| After the lean pointer plan (PR #108) | 1.0 MB | 18.0 MB | 77.4 MB |
 
-- **The peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.silt` and `places.silt` whole, just to check them. It now takes one cluster's index at a time and streams both checks, so the peak is about a sixth of what it was, and no longer grows with the whole store.
-- **Sessions (#137):** the locator's session map held about 25 bytes per memory in RAM, and `locator.silt` rewrote all of it (16 bytes per memory, 8.1 MB here) at every save. A session is now a term found through `words.silt` and the clusters' terms: RAM after open is about 2 bytes per memory with or without sessions, and `locator.silt` is 16 KB. The cost is replay: 7.2 ms for the first session after open and 7.6 ms for others, against 2.7 ms from RAM, since each of the clusters a session's 50 memories went to has its term list read through the page cache.
+- **The open peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.silt` and `places.silt` whole, only to check them. It now takes one cluster's index at a time and streams both checks.
+- **Sessions:** the locator's session map held about 25 bytes per memory in RAM, and `locator.silt` rewrote all of it (16 bytes per memory, 8.1 MB here) at every save. A session is now a term found through `words.silt` and the clusters' terms. RAM after open is about 2 bytes per memory, and `locator.silt` is 16 KB. Replay of a session of 50 takes 6.5 to 6.9 ms on a quiet machine, against 2.7 ms from RAM, since the clusters its memories went to each have their term list read through the page cache. (17 to 25 ms while the domains benchmark held the GPU.)
+- **The sleep peak** is pointer repair's plan. After a reopen it checks every memory, and it kept each planned pointer as a finished record with its embedding. It now keeps only where each memory's version is, in sorted lists, and builds the records one pointer cluster at a time. At 16 dimensions the embeddings were small, so most of the gain here came from no longer holding records; with 384-dim embeddings each held pointer also carried about 390 bytes of vector, which is gone too. What remains still grows with the store after a reopen (about 150 bytes per memory here); planning one home cluster at a time would bound it.
+- **A first run of this benchmark used embeddings made by a smooth function of the memory's number.** Every vector then lay on one plane, so one cluster held most of the store and could not split, and the sleep peaked at 895 MB. Real embeddings don't behave like that; the benchmark now uses pseudo-random ones.
 - **What stays in RAM:** the centroids, the cache keys (one per cached tool result, state or answer, 48 bytes each), and what was written since the last save.
 
 ## Reranking with a cross-encoder (2026-11-26)
