@@ -25,6 +25,12 @@ For a segment, each `.json` gives the outcome, whether the segment is sealed, `e
 
 The kit's store: store id `11` × 16 bytes, embeddings of 4 dimensions in int8 (pointer records use the store's encoding). Times are microseconds; ids are 32 hex digits.
 
+## A whole store
+
+`store/` is a complete store as a crash and a dead guest leave it: three memories, a journal holding a committed transaction (a rewrite) that was never applied, and a guest's inbox with one queued memory that was never drained. Opening it MUST redo the transaction (Recovery on open) and drain the inbox, reaching the state in `store.json`: four memories with those texts, trust and levels, the rewritten one with one version in the archive, and the journal and the inbox gone. Open a copy, since opening changes it.
+
+Its files hold random ids and times, so it is not rebuilt on each run like the others: `SILT_WRITE_KIT_STORE=1 cargo test --test conformance` writes a new one. `check.py` doesn't open it, because doing so means implementing recovery: check it with your own implementation's open.
+
 ## Checking an implementation
 
 `check.py` is a second, minimal reader written from the spec alone, in plain Python with no dependencies. It is also an example of what your own checker can do:

@@ -42,7 +42,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - `silt log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
-- Conformance kit: `journal.silt` (every entry kind but ARCHIVE, an uncommitted transaction, a torn entry), `archive.silt` (two Zstandard blocks; `check.py` skips it without a zstd module), `cache.silt` (index, vectors and terms sections), `locator.silt` (as written now and from an older store) and `words.silt`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
+- Conformance kit: a whole store left mid-transaction with an undrained guest inbox, and the state open must reach; `journal.silt` (every entry kind but ARCHIVE, an uncommitted transaction, a torn entry), `archive.silt` (two Zstandard blocks; `check.py` skips it without a zstd module), `cache.silt` (index, vectors and terms sections), `locator.silt` (as written now and from an older store) and `words.silt`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
 - A fuzzer for every parser (#94); conformance kit part 2 (#98); a test that the docs' examples run (#109).
 - `bench/run.py all` reruns every benchmark (#103); `bench/run.py ram` measures RAM on open and during sleep (#106, #108).
 - Results: reranking on FiQA (#105); the domains benchmark times recall with its caches written (#100).
