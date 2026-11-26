@@ -636,6 +636,35 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## Four domains and four embedding models (2026-11-26)
+
+`bench/.venv/bin/python bench/run.py domains` (`bench/results/domains_2026-11-26.json`). Four BEIR test sets from different fields: FiQA (finance forum answers), NFCorpus (medical), SciFact (science claims), TREC-COVID (COVID-19 papers, 171k documents but only 50 queries). Four embedding models: bge-small-en-v1.5, bge-large-en-v1.5, e5-base-v2, all-mpnet-base-v2. Each pair is one store built from the whole corpus, slept once (so each cluster has its cache file), and searched with `strength_weight` 0. Apple M1, 16 GB, quiet machine; embeddings on its GPU, recall on its CPU. nDCG@10:
+
+| Dataset | Model | Documents | Clusters | Exact search | Silt, meaning only | Same, 64 clusters read | Silt, meaning + keywords | Recall, median ms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fiqa | bge-large-en-v1.5 | 57,638 | 116 | 0.450 | 0.450 | 0.451 | 0.417 | 6.7 |
+| fiqa | bge-small-en-v1.5 | 57,638 | 122 | 0.404 | 0.401 | 0.403 | 0.386 | 5.5 |
+| fiqa | e5-base-v2 | 57,638 | 114 | 0.399 | 0.399 | 0.400 | 0.405 | 6.1 |
+| fiqa | all-mpnet-base-v2 | 57,638 | 113 | 0.500 | 0.500 | 0.499 | 0.470 | 6.7 |
+| nfcorpus | bge-large-en-v1.5 | 3,633 | 8 | 0.381 | 0.383 | 0.383 | 0.380 | 2.7 |
+| nfcorpus | bge-small-en-v1.5 | 3,633 | 8 | 0.344 | 0.343 | 0.343 | 0.356 | 2.0 |
+| nfcorpus | e5-base-v2 | 3,633 | 8 | 0.355 | 0.354 | 0.354 | 0.361 | 2.4 |
+| nfcorpus | all-mpnet-base-v2 | 3,633 | 8 | 0.334 | 0.334 | 0.334 | 0.353 | 2.4 |
+| scifact | bge-large-en-v1.5 | 5,183 | 11 | 0.746 | 0.746 | 0.746 | 0.742 | 4.2 |
+| scifact | bge-small-en-v1.5 | 5,183 | 11 | 0.713 | 0.713 | 0.713 | 0.709 | 3.4 |
+| scifact | e5-base-v2 | 5,183 | 11 | 0.719 | 0.718 | 0.718 | 0.724 | 3.9 |
+| scifact | all-mpnet-base-v2 | 5,183 | 11 | 0.656 | 0.656 | 0.656 | 0.676 | 3.8 |
+| trec-covid | bge-large-en-v1.5 | 171,332 | 336 | 0.748 | 0.737 | 0.748 | 0.745 | 8.6 |
+| trec-covid | bge-small-en-v1.5 | 171,332 | 345 | 0.756 | 0.755 | 0.758 | 0.774 | 7.2 |
+| trec-covid | e5-base-v2 | 171,332 | 338 | 0.696 | 0.695 | 0.697 | 0.702 | 8.2 |
+| trec-covid | all-mpnet-base-v2 | 171,332 | 353 | 0.513 | 0.513 | 0.513 | 0.618 | 8.4 |
+
+- **Meaning only, with the default 16 clusters read,** Silt is within 0.3 points of exact search in 15 of the 16 pairs, and above it in some. The exception is bge-large on TREC-COVID, 1.1 points behind; reading 64 clusters closes it (0.748 against 0.748), at about 3× the recall time.
+- **Adding exact words** helps three of the four models on NFCorpus and on TREC-COVID, by up to 10.5 points (mpnet on TREC-COVID), and two of the four on SciFact. It costs 1.7 to 3.3 points on FiQA for three of the four models; e5-base gains 0.7 there. The best mix depends on the data and the model, which is why `recall.meaning_weight` is set per store.
+- **Recall time** is 2 to 9 ms per query, with `k` = 100.
+- **A first run was wrong.** It left `strength_weight` at its default, so every recall's uses raised the strength of what it returned. Each query was then partly ranked by what the queries before it had found, and the fused search by the meaning search run just before it on the same query. That run reported e5-base on TREC-COVID 8.6 points behind exact search; without strength, it's 0.1 behind. Its recall times (5 to 89 ms) were also measured while the GPU was embedding, mostly before the clusters had cache files. The retrieval and scale benchmarks already set `strength_weight` to 0.
+- **Open question this raises:** with the default 0.3, past use moves rankings. For a run of unrelated questions that clearly hurts. Whether it helps an agent that keeps coming back to the same things is not measured yet, so the default stays provisional.
+
 ## Deleted means gone, and trust holds under attack (2026-11-26)
 
 Two of Silt's own test suites, not public benchmarks: `python3 bench/run.py deletion` and `python3 bench/run.py poison` (`bench/results/deletion_2026-11-26.json`, `poison_2026-11-26.json`). Apple M1, 16 GB, macOS 26.6.2.
