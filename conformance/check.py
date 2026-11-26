@@ -364,7 +364,53 @@ def cache(b):
     return {"cluster_no": u32(b, 40), "index": index(part(0)), "vectors": vectors(part(1)), "terms": terms(part(2))}
 
 
-FILES = {"clock.silt": clock, "cache.silt": cache, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
+def locator(b):
+    """SPEC "Locator": covered points, then four counted sections, then a file CRC. A file from an
+    older store still holds memories, words and sessions; one written now leaves them empty."""
+    common(b, 8)
+    file_crc(b)
+    o = 40
+
+    def take(n):
+        nonlocal o
+        if o + n > len(b) - 4:
+            raise Unreadable("locator truncated")
+        o += n
+        return o - n
+
+    covered = []
+    for _ in range(u32(b, take(4))):
+        p = take(16)
+        covered.append([u32(b, p), u32(b, p + 4), u64(b, p + 8)])
+    p = take(12)
+    archive = [u32(b, p), u64(b, p + 4)]
+    mems = []
+    for _ in range(u32(b, take(4))):
+        p = take(28)
+        arch = []
+        for _ in range(u32(b, p + 24)):
+            a = take(32)
+            arch.append({"version_id": hx(b[a:a + 16]), "level": b[a + 16], "archive_no": u32(b, a + 20), "offset": u64(b, a + 24)})
+        mems.append({"memory_id": hx(b[p:p + 16]), "home": u32(b, p + 16), "pointer": u32(b, p + 20), "archived": arch})
+    terms = {}
+    for _ in range(u32(b, take(4))):
+        n = u32(b, take(4))
+        t = b[take(n):o].decode()
+        terms[t] = [u32(b, take(4)) for _ in range(u32(b, take(4)))]
+    keys = []
+    for _ in range(u32(b, take(4))):
+        p = take(48)
+        keys.append([hx(b[p:p + 32]), hx(b[p + 32:p + 48])])
+    sessions = []
+    for _ in range(u32(b, take(4))):
+        p = take(12)
+        sessions.append([u64(b, p), [hx(b[q:q + 16]) for q in (take(16) for _ in range(u32(b, p + 8)))]])
+    if o != len(b) - 4:
+        raise Unreadable("locator: bytes after the last section")
+    return {"covered": covered, "archive_covered": archive, "memories": mems, "terms": terms, "cache_keys": keys, "sessions": sessions}
+
+
+FILES = {"clock.silt": clock, "cache.silt": cache, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
 
 
 def main():

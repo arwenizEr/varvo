@@ -170,6 +170,29 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     }
     out.push(("words.silt".into(), words.encode(STORE), json!({"words": words.words})));
 
+    // the locator as written now (memories, words and sessions empty: they live elsewhere), and one
+    // from an older store that still holds them, which a reader must accept
+    let loc_json = |l: &LocatorFile| json!({
+        "covered": l.covered.iter().map(|(no, (s, o))| json!([no, s, o])).collect::<Vec<_>>(),
+        "archive_covered": [l.archive_covered.0, l.archive_covered.1],
+        "memories": l.memories.iter().map(|(i, m)| json!({"memory_id": hex(i), "home": m.home, "pointer": m.pointer,
+            "archived": m.archived.iter().map(|a| json!({"version_id": hex(&a.version_id), "level": a.level, "archive_no": a.archive_no, "offset": a.offset})).collect::<Vec<_>>()})).collect::<Vec<_>>(),
+        "terms": l.terms,
+        "cache_keys": l.cache_keys.iter().map(|(k, i)| json!([hex(k), hex(i)])).collect::<Vec<_>>(),
+        "sessions": l.sessions.iter().map(|(s, ids)| json!([s, ids.iter().map(|i| hex(i)).collect::<Vec<_>>()])).collect::<Vec<_>>(),
+    });
+    let mut now = LocatorFile::default();
+    now.covered.insert(1, (2, 4096));
+    now.covered.insert(4, (1, 64));
+    now.archive_covered = (1, 4026);
+    now.cache_keys.insert([0xaa; 32], id(2));
+    out.push(("locator.silt".into(), now.encode(STORE), loc_json(&now)));
+    let mut old = now.clone();
+    old.memories.insert(id(1), LocatorMemory { home: 1, pointer: 4, archived: vec![ArchivedAt { version_id: id(5), level: 0, archive_no: 1, offset: 40 }] });
+    old.terms.insert("tea".into(), vec![1, 4]);
+    old.sessions.insert(7, [id(1), id(3)].into_iter().collect());
+    out.push(("locator-older.silt".into(), old.encode(STORE), loc_json(&old)));
+
     // a cluster's cache: an index of a live memory, a pointer to a memory homed elsewhere and a
     // deleted one; vectors for the first two; terms for the live one
     let entry = |segment_no, offset, class, level, trust, deleted, pointer, importance| IndexEntry { segment_no, offset, first_seen: 1_000, last_access: [5_000, 4_000, 0], access_count: 2, class, level, trust, deleted, pointer, importance, expires_at: 0 };
@@ -222,6 +245,7 @@ fn the_small_files_match_their_bytes_and_decode() {
             "clock.silt" => ClockFile::decode(&bytes, STORE).is_ok(),
             "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
             "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
+            "locator.silt" | "locator-older.silt" => LocatorFile::decode(&bytes, STORE).is_ok(),
             "words.silt" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
             "cache.silt" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
                 let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
