@@ -97,6 +97,8 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | --- | --- | --- |
 | `surprise.fast_threshold` | 0.02 *(provisional)* | Cosine distance below which new information counts as a near-copy, without asking the judge |
 | `cache.default_ttl_seconds` | 604800 (7 days) | Lifetime of `cache` memories, on the wall clock |
+| `brief.min_trust` | 2 *(provisional)* | The lowest trust a brief's source may have, so no web page or tool output reaches the summary every session opens with |
+| `brief.max_tokens`, `brief.max_sources`, `brief.refresh_after` | 800, 50, 20 *(provisional)* | A brief's length; how many memories it is made from; how many new or changed memories in its scope make it stale |
 | `cache.tools.<name>` | none | A tool whose results the tool cache may keep: `version` (part of the key, so a new version misses), `ttl_seconds`, and `empty_ttl_seconds` (default 300) for a call that found nothing. Never list a tool with effects |
 | `durability.group_commit_ms` | 100 | Writes are synced and acknowledged at most this often. 0 syncs each write, which is much slower on macOS |
 | `helper_model.default` | `local` | Recorded for helper models; not used by the code yet (you pass the helper to `sleep`) |

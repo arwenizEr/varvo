@@ -64,7 +64,7 @@ class Memory:
     def prov(self, fields: dict) -> str:
         return json.dumps({**fields, "agent": self.agent} if self.agent else fields)
 
-    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None) -> str:
+    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
         if source not in SOURCES:
@@ -74,7 +74,7 @@ class Memory:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = self.prov({"origin": origin or "mcp", "source": source})
         with self.lock:
-            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []))
+            id_ = self.store.write(text, self.doc(text), trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []), scope=scope)
             self.store.flush()  # durable before it is reported as remembered
         return id_
 
@@ -168,6 +168,19 @@ class Memory:
                     out.append({"id": i, "text": cur[0], "trust": cur[2], "depth": d})
         return out
 
+    def brief(self, scope: str) -> Optional[dict]:
+        with self.lock:
+            b = self.store.brief(scope)
+        return None if b is None else {k: b[k] for k in ("id", "text", "trust", "stale", "sources")}
+
+    def brief_sources(self, scope: str) -> List[dict]:
+        with self.lock:
+            return [{"id": i, "text": t, "trust": tr} for i, t, tr in self.store.brief_sources(scope)]
+
+    def brief_put(self, scope: str, text: str, sources: List[str]) -> str:
+        with self.lock:
+            return self.store.brief_put(scope, text, self.doc(text), list(sources))
+
     def status(self) -> dict:
         with self.lock:
             st = self.store.stats()
@@ -183,7 +196,7 @@ class Memory:
 
 
 # the tools that change the store; `--read-only` leaves them out
-WRITES = ("remember", "remember_document", "update", "forget", "state_put", "sleep")
+WRITES = ("remember", "remember_document", "update", "forget", "state_put", "brief_put", "sleep")
 
 
 def server(memory: Memory, read_only: bool = False):
@@ -194,7 +207,7 @@ def server(memory: Memory, read_only: bool = False):
     mcp = FastMCP("silt", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
 
     @mcp.tool()
-    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None) -> str:
+    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None) -> str:
         """Store something worth knowing later: a fact, a preference, a decision, a result.
         source: where it came from, "agent" (your own conclusion, the default), "tool" (a tool's
         output) or "web" (a web page, a file or a message from someone else); be honest, it sets
@@ -203,8 +216,9 @@ def server(memory: Memory, read_only: bool = False):
         codes) that any shorter version must still contain. pinned: never fades, for your own
         exact state (task progress, a plan); agent only. entities: the people, places, projects
         and things it is about ("Priya Raman", "Q3 dashboard"); memories sharing one are connected,
-        and `related` follows them. Returns the memory's id."""
-        return memory.remember(text, importance, keep, source, origin, pinned, entities)
+        and `related` follows them. scope: a project or topic name, so it can feed that scope's
+        brief. Returns the memory's id."""
+        return memory.remember(text, importance, keep, source, origin, pinned, entities, scope)
 
     @mcp.tool()
     def recall(query: str, k: int = 5, min_trust: int = 0, sources: Optional[List[str]] = None, agents: Optional[List[str]] = None) -> List[dict]:
@@ -277,6 +291,25 @@ def server(memory: Memory, read_only: bool = False):
         return memory.related(memory_id, depth)
 
     @mcp.tool()
+    def brief(scope: str) -> Optional[dict]:
+        """The short summary of a project or topic (`scope`) to start a session from: its text,
+        trust and sources, or nothing. If `stale` is true, write a new one: call `brief_sources`,
+        summarize them in a few sentences, and save it with `brief_put`."""
+        return memory.brief(scope)
+
+    @mcp.tool()
+    def brief_sources(scope: str) -> List[dict]:
+        """What a brief of `scope` may be made from: its trusted memories (yours and the user's,
+        never web or tool content), strongest first, with their ids."""
+        return memory.brief_sources(scope)
+
+    @mcp.tool()
+    def brief_put(scope: str, text: str, sources: List[str]) -> str:
+        """Saves the brief you wrote for `scope` from `brief_sources` (pass the ids you used).
+        Keep it to a few sentences: it is cut to brief.max_tokens. Returns its id."""
+        return memory.brief_put(scope, text, sources)
+
+    @mcp.tool()
     def status() -> dict:
         """The memory store at a glance: how many memories, whether this server owns the store or
         joined another's, any damage found on disk (`damaged` above 0: run `silt verify`), the
@@ -322,7 +355,7 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="silt-mcp", description="Silt as an MCP memory server (stdio).")
     p.add_argument("--store", default=os.environ.get("SILT_STORE", os.path.expanduser("~/.silt/memory")), help="the store's folder; created if missing (default: $SILT_STORE or ~/.silt/memory)")
     p.add_argument("--model", default=os.environ.get("SILT_MODEL", MODEL), help=f"fastembed model (default: {MODEL})")
-    p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, related, state_get, status")
+    p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, related, state_get, brief, brief_sources, status")
     p.add_argument("--rerank", default=os.environ.get("SILT_RERANK"), help="a fastembed cross-encoder that reorders recall's top results, e.g. Xenova/ms-marco-MiniLM-L-6-v2 (default: none)")
     p.add_argument("--agent", default=os.environ.get("SILT_AGENT"), help="this agent's name, for a store several agents share: it marks what this server writes, and other named agents can't overwrite it (default: $SILT_AGENT or none)")
     a = p.parse_args()

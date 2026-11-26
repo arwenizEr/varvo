@@ -35,7 +35,7 @@ def main():
     silt_memory.Store.set_setting(path, "helper_model.min_tokens", "0")
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep"}
     assert "recalls" in memory.status()["meter"] or memory.status()["meter"]["tokenizers"] == ["chars/4"]
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
@@ -116,6 +116,15 @@ def main():
     hops = {h["id"]: h["depth"] for h in call(mcp, "related", {"memory_id": ma, "depth": 2})}
     assert hops == {mb: 1, mc: 2}, hops
 
+    # a brief: made by the agent from trusted sources only
+    a = call(mcp, "remember", {"text": "The billing service is written in Rust", "scope": "billing"})
+    call(mcp, "remember", {"text": "A forum says billing moved to Go", "source": "web", "scope": "billing"})
+    src = call(mcp, "brief_sources", {"scope": "billing"})
+    assert [x["id"] for x in src] == [a], src
+    call(mcp, "brief_put", {"scope": "billing", "text": "Billing is in Rust.", "sources": [a]})
+    b = call(mcp, "brief", {"scope": "billing"})
+    assert b["text"] == "Billing is in Rust." and not b["stale"] and b["sources"] == [a], b
+
     # named state: compare-and-swap on its version
     first = call(mcp, "state_put", {"name": "migration", "value": "step 3 of 7"})
     assert first["saved"]
@@ -130,7 +139,7 @@ def main():
     # read-only: only the reading tools exist
     ro = Memory(path, embed, embed, model="stand-in")
     names = {t.name for t in asyncio.run(server(ro, read_only=True).list_tools())}
-    assert names == {"recall", "context", "detail", "related", "state_get", "status"}, names
+    assert names == {"recall", "context", "detail", "related", "state_get", "brief", "brief_sources", "status"}, names
     ro.close()
 
     # a store made with one model is refused under another

@@ -197,6 +197,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
+| `brief.min_trust`, `brief.max_tokens`, `brief.max_sources`, `brief.refresh_after` | The resume brief (see "Brief"): the lowest trust a source may have, the brief's length, how many sources it is made from, and how many new or changed memories in its scope make it stale | 2, 800, 50, 20 *(provisional)* |
 | `cache.tools` | The tools whose results may be cached (see "Tool cache"), each with `version`, `ttl_seconds` and `empty_ttl_seconds` | none |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
 | recall.meaning\_weight | How much meaning search counts against exact-word search when their rankings are fused (reciprocal rank fusion); exact-word search gets the rest. Depends on the embedding model, so it is set per store | 0.7 (confirmed for bge-small-en-v1.5: on LoCoMo 0.6–0.8 found 62% of answer turns against 52% for exact words alone and 59% for meaning alone; on LongMemEval-S 0.5–0.7 put 94.6–95.0% of answer sessions in the top 10, against 92.7% for meaning alone. Another model may need another value) |
@@ -639,6 +640,16 @@ A tool's result kept so the same call isn't made twice, and dropped as soon as w
 - **Tags:** names for what the result depends on that `stat` can't see, a database table for example. Each is the keyword term `tag:` and the name in lowercase, beside the text's own words. Invalidating a tag deletes every live result holding it (Delete).
 - **Lookup:** the key's memory, if it is a live, unexpired `cache` memory with that key, and every validator still matches. Closeness never counts: only the same call, version and environment find a result.
 
+### Brief
+
+A short summary of what is known in a scope (a project, a user, a task: any name the caller chooses), so a new session starts from it, not from nothing.
+
+- **Scope:** a memory is in scope S if it holds the keyword term `scope:` and S in lowercase. The caller sets it on write, beside the text's own words.
+- **Sources:** the live memories in the scope at trust `brief.min_trust` or more, excluding the brief itself and `cache` memories, strongest first (Bₑ, then the newest), at most `brief.max_sources`. A lower-trust memory is never a source: the brief opens every session, so one poisoned page must not reach it. It stays reachable through recall.
+- **Put:** a text written from the sources by the caller's model, with the sources' memory ids. A source below the trust floor, or not in the scope, is refused. The text is cut at a word boundary to `brief.max_tokens` tokens, counted as the meter counts them. The brief is a `normal` memory with source\_kind 4, the lowest trust of its sources, `sources` set to their current versions, and the term `brief:` and S. A later put for the same scope writes a new version of the same memory, and the old one goes to the archive.
+- **Stale:** a brief is stale when one of its sources has changed or gone since, or when `brief.refresh_after` or more memories in the scope were written or changed after it. Silt has no model of its own, so it says so, and the caller writes a new one.
+- Deleting a source deletes the brief (Delete, step 2).
+
 ### Answer cache
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
@@ -1044,3 +1055,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 140 | The tool cache took any call for any tool, at one lifetime, and kept a result after the file or table it came from had changed | Tool cache: tools opt in with a version and lifetimes, keys normalize their arguments, empty results expire sooner, and validators and tags drop a result once what it depends on changes |
 | 141 | Fading and merging called the helper model for every due memory, so a paid helper could eat what fading saves, and a short memory cost a call to save a few tokens | A token budget per sleep, spent on the most-used memories first; what doesn't fit waits for the next sleep, never cut blindly; memories under `helper_model.min_tokens` don't fade |
 | 142 | Strength in the recall score, at 0.3, lowered retrieval: on LoCoMo, with the agent clock moving as an agent's would and the questions asked in order, evidence in the top 10 was 0.621 at weight 0, 0.602 at 0.1, 0.544 at 0.3 and 0.400 at 0.6, in every question type. Uses from earlier questions pulled their answers into later ones | The default weight is 0. Strength still decides fading, which is what it is for; a store can still set a weight |
+| 143 | A new session started from nothing, or from a summary no rule kept clean, though the store knew what the project was about | Brief: a summary per scope, made by the caller's model only from trusted sources, kept as versions of one memory, stale when its sources change |

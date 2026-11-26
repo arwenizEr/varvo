@@ -147,12 +147,13 @@ impl PyStore {
     /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
     /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
     /// memories for `replay`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new()))]
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None))]
     #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>) -> PyResult<String> {
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>) -> PyResult<String> {
         let cache_key = cache_key.map(|(tool, args)| silt_core::lookups::cache_key(&tool, &args));
         let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
-        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, ..memory(text, embedding, trust, source_kind, provenance) };
+        let terms = scope.iter().map(|s| silt_core::scope_term(s)).collect();
+        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, ..memory(text, embedding, trust, source_kind, provenance) };
         let (id, p) = self.store()?.write(&m).map_err(err)?;
         let mut held = self.pending.lock().unwrap();
         held.push(p);
@@ -429,6 +430,31 @@ impl PyStore {
         let files: Vec<&std::path::Path> = depends_on.iter().map(|p| p.as_path()).collect();
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
         Ok(hex(&self.store()?.tool_put(&silt_core::ToolCall { tool, args, env }, result, &embedding, &files, &tags).map_err(err)?))
+    }
+
+    /// What a brief of `scope` may be made from: `(id, text, trust)`, strongest first, trusted
+    /// memories only (SPEC "Brief").
+    fn brief_sources(&mut self, scope: &str) -> PyResult<Vec<(String, String, u8)>> {
+        Ok(self.store()?.brief_sources(scope).map_err(err)?.into_iter().map(|(id, v)| (hex(&id), v.body.text.unwrap_or_default(), v.trust)).collect())
+    }
+
+    /// Keeps the brief your model wrote from `sources` (ids from `brief_sources`); returns its id.
+    fn brief_put(&mut self, scope: &str, text: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+        let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        Ok(hex(&self.store()?.brief_put(scope, text, &embedding, &ids).map_err(err)?))
+    }
+
+    /// The scope's brief: a dict with `id`, `text`, `trust`, `created_at`, `sources`, `stale`; or None.
+    fn brief<'py>(&mut self, py: Python<'py>, scope: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        let Some(b) = self.store()?.brief(scope).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("id", hex(&b.memory_id))?;
+        d.set_item("text", b.text)?;
+        d.set_item("trust", b.trust)?;
+        d.set_item("created_at", b.created_at)?;
+        d.set_item("sources", b.sources.iter().map(hex).collect::<Vec<_>>())?;
+        d.set_item("stale", b.stale)?;
+        Ok(Some(d))
     }
 
     /// Deletes every cached result holding this tag; returns how many.
