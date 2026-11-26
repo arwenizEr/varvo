@@ -400,6 +400,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "silt-ffi"
+version = "0.1.0"
+dependencies = [
+ "silt-core",
+]
+
+[[package]]
 name = "silt-py"
 version = "0.1.0"
 dependencies = [

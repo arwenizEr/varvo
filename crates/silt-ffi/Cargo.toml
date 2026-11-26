@@ -1,0 +1,13 @@
+[package]
+name = "silt-ffi"
+description = "A C ABI for Silt, so any language with a C foreign-function interface can use a store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+silt-core = { version = "0.1.0", path = "../silt-core" }

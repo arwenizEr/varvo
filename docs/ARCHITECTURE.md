@@ -226,6 +226,10 @@ Input: memory M and new information C.
 
 `meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.
 
+### 12f. The C ABI
+
+`crates/silt-ffi`, built as a static library, a shared library and an rlib. A `SiltStore` boxes a `Store`; each `extern "C"` function checks every pointer for NULL and every string for UTF-8, maps errors to -1 or NULL and a per-thread message, and hands out recall results it owns until `silt_hits_free`. Its test compiles `examples/basic.c` against the static library with the system C compiler and runs it.
+
 ### 13. The `silt` command
 
 `crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. It reports a segment's torn tail (a crash's unfinished write) as harmless and its damaged stretches (`Scan.damaged`, a bad record with good ones after it) as damage.
