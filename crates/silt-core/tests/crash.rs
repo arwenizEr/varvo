@@ -85,9 +85,23 @@ fn kill_9_never_loses_an_acknowledged_write() {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = seen.clone();
         let reader = std::thread::spawn(move || {
-            BufReader::new(stdout).lines().map_while(|l| l.ok()).filter_map(|l| l.strip_prefix("ack ").map(str::to_owned)).collect::<Vec<_>>()
+            BufReader::new(stdout)
+                .lines()
+                .map_while(|l| l.ok())
+                .inspect(|_| { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })
+                .filter_map(|l| l.strip_prefix("ack ").map(str::to_owned))
+                .collect::<Vec<_>>()
         });
+        if run == 0 {
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            let t = std::time::Instant::now();
+            while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         std::thread::sleep(Duration::from_millis(if run == 0 { 1000 } else { 50 + new_id()[15] as u64 * 2 }));
         child.kill().unwrap(); // SIGKILL on Unix
         child.wait().unwrap();
@@ -179,7 +193,22 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
-        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = seen.clone();
+        let reader = std::thread::spawn(move || {
+            BufReader::new(stdout)
+                .lines()
+                .map_while(|l| l.ok())
+                .inspect(|_| { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })
+                .collect::<Vec<_>>()
+        });
+        if run == 0 {
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            let t = std::time::Instant::now();
+            while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         std::thread::sleep(Duration::from_millis(if run == 0 { 600 } else { 50 + new_id()[15] as u64 * 2 }));
         child.kill().unwrap();
         child.wait().unwrap();
@@ -301,7 +330,24 @@ fn kill_9_during_sleep_loses_nothing() {
             .spawn()
             .unwrap();
         let stdout = child.stdout.take().unwrap();
-        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        let seen = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = seen.clone();
+        let reader = std::thread::spawn(move || {
+            BufReader::new(stdout)
+                .lines()
+                .map_while(|l| l.ok())
+                .inspect(|_| {
+                    counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                })
+                .collect::<Vec<_>>()
+        });
+        if run == 0 {
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            let t = std::time::Instant::now();
+            while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
         std::thread::sleep(Duration::from_millis(if run == 0 { 1500 } else { 100 + new_id()[15] as u64 * 3 }));
         child.kill().unwrap();
         child.wait().unwrap();
