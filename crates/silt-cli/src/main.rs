@@ -15,7 +15,8 @@ const USAGE: &str = "usage:
   silt verify <store>
   silt log <store> [--limit N]
   silt forget <store> <id>
-  silt repair <store>";
+  silt repair <store>
+  silt meter <store>";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
             None => Err("forget needs an id".into()),
         },
         "repair" => repair(&root),
+        "meter" => meter(&root),
         "verify" => return verify(&root),
         _ => {
             eprintln!("{USAGE}");
@@ -94,6 +96,28 @@ fn parse_id(s: &str) -> std::result::Result<Id, String> {
 
 fn name<'a>(names: &'a [&'a str], i: u8) -> &'a str {
     names.get(i as usize).copied().unwrap_or("?")
+}
+
+/// The store's usage counters, summed over every program, with amounts if MANIFEST sets prices.
+/// Reads the meter files only: it doesn't open the store.
+fn meter(root: &Path) -> Res {
+    Manifest::load(root)?;
+    let u = silt_core::meter::usage(root);
+    if u.counters.is_empty() {
+        println!("nothing counted yet");
+        return Ok(());
+    }
+    for (k, v) in &u.counters {
+        println!("{k:<22}{v}");
+    }
+    println!("tokens counted by     {}", u.tokenizers.join(", "));
+    let money = |label: &str, x: Option<f64>| match x {
+        Some(x) => println!("{label:<22}{x:.4} (estimate, at the prices in MANIFEST)"),
+        None => println!("{label:<22}no price set (cost.* in MANIFEST)"),
+    };
+    money("recall cost", u.recall_cost);
+    money("helper cost", u.helper_cost);
+    Ok(())
 }
 
 fn info(root: &Path) -> Res {

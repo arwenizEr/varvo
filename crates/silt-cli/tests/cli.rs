@@ -46,3 +46,26 @@ fn export_ls_and_verify_read_a_store_and_find_damage() {
     assert!(!ok && out.contains("DAMAGED"), "{out}");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn meter_sums_the_counts_and_prices_them_only_when_asked() {
+    let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-meter-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mut m = Manifest::new("test-embed", 4, new_id(), 0);
+    let s = Store::create(&root, &m).unwrap();
+    s.write_many(&[NewMemory { text: "the vault code is zx4471".into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
+    s.close().unwrap();
+    let r = root.to_str().unwrap();
+    let first = silt(&["meter", r]).1;
+    assert!(first.contains("nothing counted yet"), "{first}");
+    silt(&["search", r, "zx4471"]); // a recall, in the command's own program
+    let (ok, out) = silt(&["meter", r]);
+    assert!(ok && out.lines().any(|l| l.starts_with("recalls") && l.trim_end().ends_with(" 1")), "{out}");
+    assert!(out.contains("no price set"), "no price unless the user sets one: {out}");
+    m = Manifest::load(&root).unwrap();
+    m.cost.input_per_million_tokens = Some(3.0);
+    m.save(&root).unwrap();
+    let (_, out) = silt(&["meter", r]);
+    assert!(out.contains("estimate, at the prices in MANIFEST"), "{out}");
+    std::fs::remove_dir_all(&root).unwrap();
+}

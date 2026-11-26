@@ -888,6 +888,7 @@ pub(crate) struct Inner {
     pub(crate) focus_homes: Mutex<HashMap<Id, u32>>,
     /// Set when this program is a guest (SPEC "Several programs").
     pub(crate) guest: Option<crate::guest::Guest>,
+    pub(crate) meter: crate::meter::Meter,
 }
 
 impl Inner {
@@ -2230,6 +2231,7 @@ impl Store {
                     focus: Mutex::new(focus),
                     focus_homes: Mutex::default(),
                     guest: Some(guest),
+                    meter: crate::meter::Meter::start(root),
                 });
                 Ok(Store { inner, shards: Vec::new(), drain: None, _lock: None })
             }
@@ -2288,6 +2290,7 @@ impl Store {
             focus: Mutex::new(focus),
             focus_homes: Mutex::default(),
             guest: None,
+            meter: crate::meter::Meter::start(root),
         });
         if dirty {
             inner.write_caches(None)?;
@@ -2501,6 +2504,7 @@ impl Store {
 
     /// Makes every record queued so far durable.
     pub fn flush(&self) -> Result<(), Error> {
+        self.inner.meter.save();
         if let Some(g) = &self.inner.guest {
             return g.sync();
         }
@@ -2555,6 +2559,7 @@ impl Store {
 
 impl Drop for Store {
     fn drop(&mut self) {
+        self.inner.meter.save(); // a program that just exits keeps its counts
         self.stop();
     }
 }

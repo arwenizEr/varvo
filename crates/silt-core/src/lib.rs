@@ -12,12 +12,14 @@ pub mod manifest;
 pub mod memory;
 pub mod os_io;
 pub mod sleep;
+pub mod meter;
 pub mod store;
 pub mod strength;
 pub mod surprise;
 
 pub use delete::files_holding;
-pub use manifest::Manifest;
+pub use manifest::{CostParams, Manifest};
+pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::Context;
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};

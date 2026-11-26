@@ -57,7 +57,14 @@ impl Store {
         let m_text = m.body.text.clone().unwrap_or_default();
         // Only near-copies skip the judge: a changed city or number barely moves an embedding.
         let near_copy = normalized(&c.text) == normalized(&m_text) || 1.0 - cosine(&ce, &m.embedding.to_f32()) < self.manifest().surprise.fast_threshold as f32;
-        let outcome = if near_copy { Outcome::Consistent } else { judge.judge(&m_text, &c.text) };
+        let outcome = if near_copy {
+            Outcome::Consistent
+        } else {
+            let m = &self.inner.meter;
+            m.add("helper_calls", 1);
+            m.add("helper_tokens_in", m.tokens(&m_text) + m.tokens(&c.text));
+            judge.judge(&m_text, &c.text)
+        };
         let agent = self.agent_time();
         let note = |conflict| Record::Small(SmallRecord { source_kind: c.source_kind, trust: c.trust, memory_id, time: agent, body: SmallBody::Note { text: c.text.clone(), conflict } });
         Ok(match outcome {

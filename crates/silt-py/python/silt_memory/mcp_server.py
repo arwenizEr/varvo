@@ -171,8 +171,10 @@ class Memory:
         with self.lock:
             st = self.store.stats()
             model, dims = self.store.model()
+            meter = self.store.meter()
         return {"memories": int(st["memories"]), "clusters": int(st["clusters"]), "owner": bool(st["owner"]),
-                "damaged": int(st["damaged"]), "agent_hours": round(st["agent_hours"], 1), "model": model, "dims": dims}
+                "damaged": int(st["damaged"]), "agent_hours": round(st["agent_hours"], 1), "model": model, "dims": dims,
+                "meter": meter}
 
     def close(self) -> None:
         with self.lock:
