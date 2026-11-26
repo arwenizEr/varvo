@@ -229,6 +229,14 @@ bench/.venv/bin/python bench/run.py scale 220910 1000000 3000000
 
 Recall@10 against exact search, and recall time, at each store size and 1, 12, 24 and 48 clusters read. The 221k real sentence embeddings are grown by blending each with one of its 50 nearest real neighbours plus slight noise, with a sleep after every 50,000 writes, as a growing store would have. No GPU: the embeddings are already cached.
 
+### `encryption`: what encryption at rest costs
+
+```bash
+bench/.venv/bin/python bench/run.py encryption
+```
+
+Loads the 221k real sentences into a plain store and an encrypted one (a passphrase), then compares load time, disk, open time, and recall@10 and recall time at 12 and 24 clusters read. About 10 minutes on an M1; no GPU.
+
 ### `locomo`: finding the turns that answer a question
 
 ```bash

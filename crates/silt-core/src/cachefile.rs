@@ -4,10 +4,13 @@
 
 use crate::crypto::{Keys, PageCipher, PAGE_PLAIN, PAGE_STORED};
 use crate::format::{crc, FLAG_ENCRYPTED};
+use std::collections::HashMap;
 use std::fs::File;
 use std::io;
 use std::os::unix::fs::FileExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, RwLock};
 
 const HEAD: usize = crate::format::COMMON_HEADER_LEN;
 const BODY: u64 = HEAD as u64 + 16; // the header, then the salt
@@ -71,11 +74,75 @@ pub(crate) fn read(path: &Path, keys: Option<&Keys>) -> io::Result<Vec<u8>> {
     unseal(path, std::fs::read(path)?, keys)
 }
 
+type PageId = ([u8; 16], u64);
+
+/// An encrypted store's decrypted cache pages, at most `cap` bytes. Eviction is CLOCK, close to
+/// least recently used: a hit only marks its page under a read lock, so recall's threads don't
+/// queue for each page. A page is known by its file's salt and its number: a file written again
+/// has a new salt, so an old version's page is never served, and pages of files gone age out.
+#[derive(Default)]
+pub(crate) struct Pages {
+    cap: AtomicUsize,
+    held: RwLock<Held>,
+}
+
+struct Slot {
+    page: Arc<[u8]>,
+    used: AtomicBool,
+}
+
+#[derive(Default)]
+struct Held {
+    pages: HashMap<PageId, Slot>,
+    ring: Vec<PageId>,
+    hand: usize,
+    bytes: usize,
+}
+
+impl Pages {
+    pub(crate) fn set_cap(&self, bytes: usize) {
+        self.cap.store(bytes, Ordering::Relaxed);
+    }
+
+    fn get(&self, id: &PageId) -> Option<Arc<[u8]>> {
+        let h = self.held.read().unwrap();
+        let s = h.pages.get(id)?;
+        s.used.store(true, Ordering::Relaxed);
+        Some(s.page.clone())
+    }
+
+    fn put(&self, id: PageId, page: Arc<[u8]>) {
+        let cap = self.cap.load(Ordering::Relaxed);
+        if page.len() > cap {
+            return;
+        }
+        let mut h = self.held.write().unwrap();
+        h.bytes += page.len();
+        match h.pages.insert(id, Slot { page, used: AtomicBool::new(false) }) {
+            Some(old) => h.bytes -= old.page.len(),
+            None => h.ring.push(id),
+        }
+        while h.bytes > cap && !h.ring.is_empty() {
+            let at = h.hand % h.ring.len();
+            let victim = h.ring[at];
+            if h.pages[&victim].used.swap(false, Ordering::Relaxed) {
+                h.hand = at + 1; // used since the hand last passed: a second chance
+                continue;
+            }
+            let gone = h.pages.remove(&victim).unwrap();
+            h.bytes -= gone.page.len();
+            h.ring.swap_remove(at);
+            h.hand = at;
+        }
+    }
+}
+
 /// An open cache file, read at plain offsets.
 pub(crate) struct CacheFile {
     file: File,
-    /// An encrypted file's page cipher, salt, plain header, plain length and stored length.
-    sealed: Option<(PageCipher, [u8; 16], [u8; HEAD], u64, u64)>,
+    /// An encrypted file's page cipher, salt, plain header, plain length, stored length, and the
+    /// store's decrypted pages.
+    sealed: Option<(PageCipher, [u8; 16], [u8; HEAD], u64, u64, Arc<Pages>)>,
 }
 
 impl CacheFile {
@@ -99,19 +166,19 @@ impl CacheFile {
             return Err(bad("encrypted cache file torn"));
         }
         let len = stored - 16 - pages * TAG;
-        Ok(CacheFile { file, sealed: Some((k.page_key(&rel(path)), salt, with_flag(&h, false), len, stored)) })
+        Ok(CacheFile { file, sealed: Some((k.page_key(&rel(path)), salt, with_flag(&h, false), len, stored, k.pages.clone())) })
     }
 
     /// The plain file's length.
     pub(crate) fn len(&self) -> io::Result<u64> {
         match &self.sealed {
-            Some((.., len, _)) => Ok(*len),
+            Some((_, _, _, len, ..)) => Ok(*len),
             None => Ok(self.file.metadata()?.len()),
         }
     }
 
     pub(crate) fn read_exact_at(&self, b: &mut [u8], at: u64) -> io::Result<()> {
-        let Some((pages, salt, head, len, stored)) = &self.sealed else { return self.file.read_exact_at(b, at) };
+        let Some((cipher, salt, head, len, stored, cache)) = &self.sealed else { return self.file.read_exact_at(b, at) };
         if at + b.len() as u64 > *len {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
@@ -122,14 +189,39 @@ impl CacheFile {
         if n == b.len() {
             return Ok(());
         }
-        let (at, rest) = (at + n as u64, &mut b[n..]);
-        let read = |o: u64, len: usize| -> io::Result<Vec<u8>> {
-            let mut x = vec![0u8; len.min(stored.saturating_sub(o) as usize)]; // the last page is shorter
-            self.file.read_exact_at(&mut x, o)?;
-            Ok(x)
+        let (at, rest) = (at + n as u64 - HEAD as u64, &mut b[n..]);
+        let (first, last) = (at / PAGE_PLAIN as u64, (at + rest.len() as u64 - 1) / PAGE_PLAIN as u64);
+        let forged = || bad("encrypted cache file damaged or forged");
+        // each page's part of the range goes straight into `rest`
+        let mut place = |p: u64, page: &[u8]| -> io::Result<()> {
+            let start = p * PAGE_PLAIN as u64;
+            let (from, to) = (at.max(start), (at + rest.len() as u64).min(start + PAGE_PLAIN as u64));
+            let src = page.get((from - start) as usize..(to - start) as usize).ok_or_else(forged)?;
+            rest[(from - at) as usize..(to - at) as usize].copy_from_slice(src);
+            Ok(())
         };
-        let plain = pages.read_at(salt, at, rest.len(), &read).map_err(|_| bad("encrypted cache file damaged or forged"))?;
-        rest.copy_from_slice(&plain);
+        let mut p = first;
+        while p <= last {
+            if let Some(page) = cache.get(&(*salt, p)) {
+                place(p, &page)?;
+                p += 1;
+                continue;
+            }
+            // the run of pages not held, in one read
+            let mut q = p;
+            while q < last && cache.get(&(*salt, q + 1)).is_none() {
+                q += 1;
+            }
+            let from = BODY + p * PAGE_STORED as u64;
+            let mut raw = vec![0u8; (((q - p + 1) * PAGE_STORED as u64).min(stored.saturating_sub(from))) as usize]; // the last page is shorter
+            self.file.read_exact_at(&mut raw, from)?;
+            for (i, s) in raw.chunks(PAGE_STORED).enumerate() {
+                let page: Arc<[u8]> = cipher.open_page(salt, p + i as u64, s).map_err(|_| forged())?.into();
+                place(p + i as u64, &page)?;
+                cache.put((*salt, p + i as u64), page);
+            }
+            p = q + 1;
+        }
         Ok(())
     }
 }
@@ -150,6 +242,28 @@ impl io::Read for Stream<'_> {
 mod tests {
     use super::*;
     use crate::format::{file_type, CommonHeader};
+
+    #[test]
+    fn the_page_cache_keeps_to_its_cap_and_spares_pages_in_use() {
+        let c = Pages::default();
+        c.set_cap(3 * 100);
+        let page = |b: u8| -> Arc<[u8]> { vec![b; 100].into() };
+        for i in 0..3 {
+            c.put(([0; 16], i), page(i as u8));
+        }
+        assert!(c.get(&([0; 16], 0)).is_some()); // used: spared once
+        c.put(([0; 16], 3), page(3));
+        assert!(c.get(&([0; 16], 0)).is_some() && c.get(&([0; 16], 1)).is_none(), "the unused one goes");
+        assert_eq!(c.held.read().unwrap().bytes, 300);
+        for i in 4..40 {
+            c.put(([1; 16], i), page(1));
+        }
+        assert!(c.held.read().unwrap().bytes <= 300, "never over the cap");
+        assert!(c.get(&([9; 16], 0)).is_none(), "another salt, another file");
+        c.set_cap(0);
+        c.put(([2; 16], 0), page(2));
+        assert!(c.get(&([2; 16], 0)).is_none(), "a cap of 0 keeps none");
+    }
 
     #[test]
     fn every_plain_range_reads_back_from_pages_and_a_flip_is_caught() {
@@ -179,6 +293,14 @@ mod tests {
                 assert_eq!(b, plain[40 + PAGE_PLAIN - 4..40 + PAGE_PLAIN + 4]);
             }
             assert!(f.read_exact_at(&mut [0u8; 2], size as u64 - 1).is_err(), "past the end");
+            keys.pages.set_cap(1 << 20); // the same reads again, now from and into the decrypted pages
+            for _ in 0..2 {
+                let f = CacheFile::open(&path, Some(&keys)).unwrap();
+                let mut b = vec![0u8; size - 40];
+                f.read_exact_at(&mut b, 40).unwrap();
+                assert_eq!(b, plain[40..]);
+            }
+            keys.pages.set_cap(0);
             let mut d = std::fs::read(&path).unwrap();
             if d.len() > 60 {
                 d[60] ^= 1;

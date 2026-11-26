@@ -2286,7 +2286,10 @@ fn unlock(m: &Manifest, have: Option<Arc<crate::crypto::Keys>>, key: Option<&cra
         None => test_secret().ok_or(Error::KeyNeeded)?,
     };
     match crate::crypto::Keys::open(m.store_id(), &secret, enc) {
-        Ok(k) => Ok(Some(Arc::new(k))),
+        Ok(k) => {
+            k.pages.set_cap((m.recall.decrypted_pages_mb as usize).saturating_mul(1 << 20));
+            Ok(Some(Arc::new(k)))
+        }
         Err(crate::crypto::CryptoError::WrongKey) => Err(Error::WrongKey),
         Err(e) => Err(Error::Manifest(format!("encryption: {e:?}"))),
     }
@@ -2407,6 +2410,7 @@ impl Store {
         let mut keys = None;
         if let Some(secret) = secret {
             let (k, enc) = crate::crypto::Keys::create(manifest.store_id(), &secret, kdf).map_err(|e| Error::Manifest(format!("encryption: {e:?}")))?;
+            k.pages.set_cap((manifest.recall.decrypted_pages_mb as usize).saturating_mul(1 << 20));
             (manifest.encryption, manifest.format_minor, keys) = (Some(enc), manifest.format_minor.max(2), Some(Arc::new(k)));
         }
         let manifest = &manifest;

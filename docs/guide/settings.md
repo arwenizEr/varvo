@@ -66,6 +66,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `recall.strength_weight` | 0 *(provisional)* | How much a memory's strength adds to its meaning score; 0 ranks by similarity alone. It was 0.3 until measured: on LoCoMo every weight above 0 found less of the evidence (0.62 at 0, 0.54 at 0.3), because uses from earlier questions pulled their answers into later ones. Strength still decides fading. Stores made before keep 0.3 until you `silt set <store> recall.strength_weight 0` |
 | `recall.strength_offset` | 5.5 *(provisional)* | Shifts strength before it is squashed into 0–1 |
 | `recall.exact_term_clusters` | 8 *(provisional)* | A cue word held by at most this many clusters (a name, a number, a code) adds those clusters to the ones read; 0 turns this off |
+| `recall.decrypted_pages_mb` | 256 *(provisional)* | Encrypted stores only: how much RAM holds decrypted pages of the cache files, the least recently used going first. The OS page cache holds only ciphertext, so without it every read decrypts again. Raise it to keep more of a large store fast; 0 keeps none |
 
 ## Files
 

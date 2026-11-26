@@ -1,0 +1,52 @@
+{
+  "benchmark": "encryption",
+  "date": "2026-11-27",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "memories": 220910,
+    "queries": 500,
+    "stores": {
+      "plain": {
+        "load_seconds": 254.6,
+        "disk_mb": 657.3,
+        "open_ms": 1257.6,
+        "by_probe": {
+          "12": {
+            "recall_at_10": 0.878,
+            "typical_ms": 3.2,
+            "slowest_1pct_ms": 4.06
+          },
+          "24": {
+            "recall_at_10": 0.9428,
+            "typical_ms": 5.71,
+            "slowest_1pct_ms": 6.63
+          }
+        }
+      },
+      "encrypted": {
+        "load_seconds": 270.6,
+        "disk_mb": 698.3,
+        "open_ms": 3556.4,
+        "by_probe": {
+          "12": {
+            "recall_at_10": 0.8796,
+            "typical_ms": 4.34,
+            "slowest_1pct_ms": 6.13
+          },
+          "24": {
+            "recall_at_10": 0.945,
+            "typical_ms": 7.49,
+            "slowest_1pct_ms": 9.62
+          }
+        }
+      }
+    }
+  }
+}
