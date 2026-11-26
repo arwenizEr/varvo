@@ -1,6 +1,8 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
+pub mod crypto;
 pub mod brief;
 pub mod format;
 mod delete;

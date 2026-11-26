@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Encryption at rest, exact layouts** (SPEC #148), and its first stage in code: key wrapping (Argon2id or an outside key), key derivation, and the record, block and page ciphers, tested on their own; the store doesn't use them yet. `MANIFEST` gains an optional `encryption` object.
 - **Exact text** (SPEC #146): every version has a derived `text:` term, so a text is found exactly without counting a use. `write_unique` (Python `write(unique=True)`, and the MCP `remember`) doesn't make a second memory for the same text: same trust records an access (only for trust 2 or more), higher trust writes a new version, lower trust or a repeating tool or page writes nothing. `embedding_for` returns a stored embedding so a caller can skip its model. Stores from before get the term as their caches are rewritten; `silt repair` does it at once.
 - **Snapshots** (SPEC #145): a consistent copy taken while the store runs, in one short pause, into a folder that is itself a store; taken again, only what changed is copied, and files the store no longer has are removed. `store.snapshot`, Python `snapshot`, `silt snapshot`.
 - **Brief** (SPEC #143): a summary per scope, written by the caller's model from trusted sources only (trust 2 or more), cut to `brief.max_tokens`, kept as versions of one memory, stale when its sources change. MCP: `brief`, `brief_sources`, `brief_put`, and `remember(scope=)`.

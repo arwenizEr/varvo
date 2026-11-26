@@ -26,6 +26,9 @@ pub struct Manifest {
     pub focus: FocusParams,
     #[serde(default)]
     pub sleep: SleepParams,
+    /// Encryption at rest (SPEC "Encryption at rest"): the wrapped data key; none for a plain store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encryption: Option<crate::crypto::Encryption>,
     /// The resume brief (SPEC "Brief").
     #[serde(default)]
     pub brief: BriefParams,
@@ -247,6 +250,7 @@ impl Manifest {
             helper_model: HelperModelParams { default: "local".into(), max_tokens_per_sleep: None, min_tokens: default_min_tokens() },
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
+            encryption: None,
             brief: BriefParams::default(),
             cost: CostParams::default(),
         }

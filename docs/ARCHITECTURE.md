@@ -226,6 +226,15 @@ Input: memory M and new information C.
 
 `meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.
 
+### 12g. Encryption (being built)
+
+`crypto.rs` holds what SPEC "Encryption at rest" needs, not yet wired into the store:
+- **Keys:** `Keys::create`, `open` and `rewrap` wrap and unwrap the data key (Argon2id from a passphrase, or an outside key), and HKDF derives the record key and per-file page keys.
+- **Sealing:** `seal_record` and `open_record` handle `RCE1` records, `seal_block` and `open_block` archive blocks, and `PageCipher` cache files, whole or one read at a time.
+- **Key hygiene:** the data key is zeroed when the keys are dropped.
+
+The next stages call these where records, blocks and cache files are written and read.
+
 ### 12f. The C ABI
 
 `crates/silt-ffi`, built as a static library, a shared library and an rlib. A `SiltStore` boxes a `Store`; each `extern "C"` function checks every pointer for NULL and every string for UTF-8, maps errors to -1 or NULL and a per-thread message, and hands out recall results it owns until `silt_hits_free`. Its test compiles `examples/basic.c` against the static library with the system C compiler and runs it.

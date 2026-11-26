@@ -6,8 +6,8 @@ Where everything in this repository that wasn't written for it comes from.
 
 No code was copied from other projects. Silt's code depends on these crates, fetched by Cargo and not stored here:
 
-- **Direct:** `crc32c`, `half`, `libc`, `pyo3`, `serde`, `serde_json`, `sha2`, `uuid`, `zstd`.
-- **With their dependencies,** 61 crates, under these licences (from `cargo metadata`, 2026-11-26): MIT or Apache-2.0 (49), MIT (3), BSD-2-Clause, Apache-2.0 or MIT (2), BSD-3-Clause (2), Unlicense or MIT (1), MIT, Apache-2.0 or LGPL-2.1-or-later (1), Apache-2.0 with the LLVM exception (1), MIT or Apache-2.0 and Unicode-3.0 (1), BSD-3-Clause and BSD-2-Clause (1).
+- **Direct:** `argon2`, `chacha20poly1305`, `crc32c`, `getrandom`, `half`, `hkdf`, `libc`, `pyo3`, `serde`, `serde_json`, `sha2`, `uuid`, `zeroize`, `zstd`. The five cryptography crates (Argon2, XChaCha20-Poly1305, HKDF, the random source, key zeroing) are from the RustCrypto project and rust-random.
+- **With their dependencies,** 83 crates, under these licences (from `cargo metadata`, 2026-11-26): MIT or Apache-2.0 (68), MIT (3), MIT, Apache-2.0 or LGPL-2.1-or-later (2), Apache-2.0 with the LLVM exception, Apache-2.0 or MIT (2), BSD-2-Clause, Apache-2.0 or MIT (2), BSD-3-Clause (2), Unlicense or MIT (1), Apache-2.0 with the LLVM exception (1), MIT or Apache-2.0 and Unicode-3.0 (1), BSD-3-Clause and BSD-2-Clause (1).
 
 All allow use in Apache-2.0 software, Silt's licence. Run `cargo metadata --format-version 1` for the current list.
 
