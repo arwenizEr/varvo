@@ -83,6 +83,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   damaged/                  copies of damaged stretches of segments, found at open
   meter/
     <program id>.json        one program's usage counters (see "Meter")
+    <program id>.lock        held by that program while it runs
   tmp/                      temp files for atomic replace
 ```
 
@@ -650,7 +651,7 @@ What a store has saved and spent, counted so a user can check the claim. Not a s
 - **Contents:** a JSON object: `program` (the id), `opened_at` (µs), `tokenizer` (`"caller"` if the caller gave a token counter, else `"chars/4"`: the character count divided by 4, rounded up), `counters` (an object of unsigned integers, below), and `crc32c` (CRC32C, as an unsigned integer, of the `counters` object written as compact JSON with its keys in ascending order). A file whose CRC doesn't match, or that doesn't parse, is skipped by readers.
 - **Counters:** `recalls`; `hits_returned`; `tokens_returned` (in the returned texts); `faded_hits_returned` (level above 0); `tool_cache_hits` and `tool_cache_misses`; `answer_cache_hits` and `answer_cache_misses`; `contexts`, and `stable_prefix_reused` (a context whose stable part's hash equals this program's previous one); `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (gisting and judging). An unknown counter is kept and summed like the rest, so a newer writer's counters survive an older reader.
 - **Reading:** the store's meter is the sum, counter by counter, of every valid file.
-- **Folding:** a program holds an `flock` on its meter file while it is open. The owner, at sleep, adds each other file it can lock (its program has gone) into `meter/folded.json`, which has the same layout with `program` set to `folded` and a `folded` list of the ids it holds, then deletes the file. A file whose id is already in that list is deleted without being added again, so a crash between the two steps counts nothing twice. Ids whose files are gone are dropped from the list at the next fold.
+- **Folding:** a program holds an `flock` on `meter/<program id>.lock` while it is open (not on the counter file, which atomic replace swaps for a new one). Its replace's temporary file is made in `meter/` itself, named `<program id>.json.` and a random suffix: `tmp/` is emptied by the owner on open, which would race a guest's write. The owner, at sleep, adds each other file it can lock (its program has gone) into `meter/folded.json`, which has the same layout with `program` set to `folded` and a `folded` list of the ids it holds, then deletes the program's files (its `.json`, `.lock` and any leftover temporary file). A file whose id is already in that list is deleted without being added again, so a crash between the two steps counts nothing twice. Ids whose files are gone are dropped from the list at the next fold.
 - **Prices:** `cost.input_per_million_tokens`, `cost.helper_input_per_million_tokens` and `cost.helper_output_per_million_tokens` in `MANIFEST`, absent by default. When set, a reader may turn counters into amounts. Silt never ships a price.
 
 ### Rewrite on surprise
