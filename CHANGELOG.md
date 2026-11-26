@@ -21,6 +21,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- `Store::append` is now `append_unchecked`, so its lack of trust checks shows at every call; programs storing memories use `write`.
 - **Lower RAM:**
   - opening a store no longer holds any store-wide structure (#106, #107): at 500k memories, 1 MB held after open and an 18 MB peak while opening, down from 13.7 MB and 125 MB;
   - the first sleep after an open peaks at 77 MB instead of 147 MB (#108).

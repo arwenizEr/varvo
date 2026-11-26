@@ -64,7 +64,7 @@ fn busy_store(root: &Path, delete: bool) -> (Store, Vec<Id>) {
     let mut pend = Vec::new();
     for round in 0..30 {
         for id in &ids {
-            pend.push(s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + round, body: SmallBody::Access })));
+            pend.push(s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + round, body: SmallBody::Access })));
         }
     }
     for p in pend {
@@ -74,7 +74,7 @@ fn busy_store(root: &Path, delete: bool) -> (Store, Vec<Id>) {
     assert_eq!(s.rewrite_on_surprise(ids[1], &mem("web disagrees", dir(8), 3, 0), &Says(Outcome::Contradicts)).unwrap(), Action::ConflictNoted);
     assert!(matches!(s.rewrite_on_surprise(ids[2], &mem("memory 2, corrected", dir(9), 0, 3), &Says(Outcome::Contradicts)).unwrap(), Action::Rewritten { .. }));
     if delete {
-        s.append(1, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: ids[3], time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
+        s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: ids[3], time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
     }
     (s, ids)
 }
@@ -279,7 +279,7 @@ fn a_big_open_segment_is_compacted_too() {
     m.segments.compact_open_bytes = 4096;
     let s = Store::create(&root, &m).unwrap();
     let ids: Vec<Id> = (0..20).map(|i| { let (id, p) = s.write(&mem(&format!("memory {i}"), dir(i), 0, 3)).unwrap(); p.wait().unwrap(); id }).collect();
-    let pend: Vec<_> = (0..30).flat_map(|t| ids.iter().map(move |id| (t, *id))).map(|(t, id)| s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: 1 + t, body: SmallBody::Access }))).collect();
+    let pend: Vec<_> = (0..30).flat_map(|t| ids.iter().map(move |id| (t, *id))).map(|(t, id)| s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: 1 + t, body: SmallBody::Access }))).collect();
     for p in pend {
         p.wait().unwrap();
     }

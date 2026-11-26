@@ -414,7 +414,7 @@ assert_eq!(report.faded, 0);
 | `store.clusters() -> Vec<ClusterInfo>` | A copy of every cluster's state: `no`, `index` (with every term list, read from the terms files), `centroid`, `live` (live memories), `segments`. For tests and benchmarks: it reads every cluster's files, and panics if a record can't be read |
 | `store.cluster(no) -> Option<ClusterInfo>` | The same for one cluster |
 | `store.create_cluster() -> Result<u32>` | Makes an empty cluster and returns its number |
-| `store.append(cluster, record) -> Pending` | Appends a raw record to a cluster. Most programs use `write` instead |
+| `store.append_unchecked(cluster, record) -> Pending` | Appends a raw record to a cluster **with none of `write`'s checks** (no trust rules, placement or provenance), for tests and tools that need an exact on-disk state. To store memories, use `write`, `rewrite_on_surprise` or `put_state`. A guest's records are still checked by the owner |
 | `store.agent_time() -> i64` | The agent clock now |
 | `store.advance_agent_clock(micros)` | Moves the agent clock forward, for simulations and tests. It never moves backward |
 

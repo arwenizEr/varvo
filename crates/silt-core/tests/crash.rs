@@ -59,7 +59,7 @@ fn child_writer() {
     let mut out = std::io::stdout().lock();
     loop {
         let batch: Vec<Id> = (0..500).map(|_| new_id()).collect();
-        let pending: Vec<_> = batch.iter().map(|id| s.append(1 + id[15] as u32 % 4, version(*id))).collect();
+        let pending: Vec<_> = batch.iter().map(|id| s.append_unchecked(1 + id[15] as u32 % 4, version(*id))).collect();
         for p in pending {
             p.wait().unwrap(); // acknowledged only after its group commit
         }

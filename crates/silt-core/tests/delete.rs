@@ -60,11 +60,11 @@ fn after_delete_and_sleep_the_text_is_in_no_file() {
         body: Body { text: Some(format!("summary: code {SECRET}")), sources: Some(vec![(secret, v.version_id)]), ..Body::default() },
         ..v.clone()
     };
-    s.append(home, Record::Version(summary)).wait().unwrap();
+    s.append_unchecked(home, Record::Version(summary)).wait().unwrap();
     // a pointer in another cluster carries its embedding
     let other = s.create_cluster().unwrap();
     let ptr = SmallRecord { source_kind: 0, trust: 3, memory_id: secret, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding: v.embedding.clone() } };
-    s.append(other, Record::Small(ptr)).wait().unwrap();
+    s.append_unchecked(other, Record::Small(ptr)).wait().unwrap();
     s.sleep(&Truncate).unwrap(); // a sleep with the memory still there: caches, archive, journal
     s.flush().unwrap();
     assert!(!files_holding(&root, SECRET.as_bytes()).is_empty(), "the test must start with the text on disk");

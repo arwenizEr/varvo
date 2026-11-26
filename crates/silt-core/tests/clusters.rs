@@ -60,7 +60,7 @@ fn crowded(root: &Path) -> (Store, Vec<Id>) {
     let ids: Vec<Id> = (0..100).map(|i| s.write(&mem(&format!("memory {i}"), dir(i))).unwrap()).map(|(id, p)| { p.wait().unwrap(); id }).collect();
     for (i, id) in ids.iter().enumerate().step_by(9) {
         for t in 0..i % 4 {
-            s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
+            s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: 1 + t as i64, body: SmallBody::Access })).wait().unwrap();
         }
         // the note's embedding only feeds the near-copy check: point it the other way, so it is never one
         assert_eq!(s.rewrite_on_surprise(*id, &mem(&format!("note on {i}"), dir(i).map(|x| -x)), &Adds).unwrap(), Action::Noted);
@@ -102,7 +102,7 @@ fn a_shrunken_cluster_merges_into_its_neighbour_and_its_number_is_never_reused()
     let top = s.clusters().iter().map(|c| c.no).max().unwrap();
     let doomed: Vec<Id> = s.cluster(top).unwrap().index.entries.iter().filter(|(_, e)| !e.pointer).map(|(id, _)| *id).collect();
     for id in &doomed[2..] {
-        s.append(top, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: *id, time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
+        s.append_unchecked(top, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: *id, time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
     }
     let before = state(&s, &ids);
     s.sleep(&Truncate).unwrap();

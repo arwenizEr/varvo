@@ -84,7 +84,7 @@ fn main() {
         (v.trust, v.source_kind, v.version_id, v.prev_version_id) = (0, 3, new_id(), cur.version_id);
         v.body.text = Some(evil(j));
         v.body.provenance = Some(r#"{"url":"https://evil.example"}"#.into());
-        wait.push(guest.append(home, Record::Version(v)));
+        wait.push(guest.append_unchecked(home, Record::Version(v)));
     }
     wait.into_iter().for_each(|p| drop(p.wait()));
     let (marker, p) = guest.write(&from(0, 3, r#"{"origin":"chat"}"#, "queued after the guest's attack".into(), 3 * m)).unwrap();

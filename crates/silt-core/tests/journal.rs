@@ -79,7 +79,7 @@ fn an_equally_trusted_contradiction_rewrites_and_archives_the_old_version() {
     let (id, p) = s.write(&mem("user lives in Paris", PARIS, 0, 3)).unwrap();
     let (seg, off) = p.wait().unwrap();
     for t in 1..=2 {
-        s.append(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: t, body: SmallBody::Access })).wait().unwrap();
+        s.append_unchecked(1, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: t, body: SmallBody::Access })).wait().unwrap();
     }
     let Record::Version(old) = s.read_record(1, seg, off).unwrap() else { panic!() };
     let action = s.rewrite_on_surprise(id, &mem("user lives in Berlin", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
