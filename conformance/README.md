@@ -14,6 +14,7 @@ Files with known bytes and the values a reader must decode from them, so anyone 
 | `files/focus.silt` | The working-memory list: one ordinary entry, one pinned for good | each entry's id, `added_at`, `pinned_until` |
 | `files/centroids.silt` | Two clusters' centroids, one with no live memories (a zero vector) | each cluster's number, live count and centroid |
 | `files/places.silt` | Two memories' homes and pointers, one with two archived versions | each memory's row and its archived versions |
+| `files/words.silt` | 304 words over three slot blocks, some not ASCII, some derived terms (`entity:`, `session:`) | every word and its clusters; a reader must also find each word again from its slot by FNV-1a hash and probing, as recall does |
 
 For a segment, each `.json` gives the outcome, whether the segment is sealed, `end` (where the last good record ends), the damaged stretches as `[offset, length]`, and every record read with its offset and fields.
 
