@@ -181,7 +181,7 @@ fn a_damaged_terms_file_is_written_again_at_the_next_close() {
     let got = recall_all(&s); // falls back to the current versions, and notes the file is bad
     s.close().unwrap(); // no new data: only the failure makes it rewrite
     let terms = section(&f, store_id, 2);
-    assert!(TermsFile::decode(&fs::read(&f).unwrap()[terms], store_id).is_ok(), "written again");
+    assert!(TermsFile::decode(&silt_core::store::test_read_cache(&f).unwrap()[terms], store_id).is_ok(), "written again");
     let s = Store::open(&root).unwrap();
     assert_eq!(recall_all(&s), got);
     drop(s);
@@ -192,18 +192,18 @@ fn a_damaged_terms_file_is_written_again_at_the_next_close() {
 fn caches(root: &Path) -> Vec<Vec<u8>> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path()).collect();
     dirs.sort();
-    dirs.iter().map(|d| fs::read(d.join("cache.silt")).unwrap()).collect()
+    dirs.iter().map(|d| silt_core::store::test_read_cache(&d.join("cache.silt")).unwrap()).collect()
 }
 
 /// Section `i` (0 index, 1 vectors, 2 terms) of a cluster's `cache.silt`, as a byte range.
 fn section(path: &Path, store_id: Id, i: usize) -> std::ops::Range<usize> {
-    let h = CacheHeader::decode(&fs::read(path).unwrap(), store_id).unwrap();
+    let h = CacheHeader::decode(&silt_core::store::test_read_cache(path).unwrap(), store_id).unwrap();
     let (at, len) = [h.index, h.vectors, h.terms][i];
     at as usize..(at + len) as usize
 }
 
 fn flip(path: &Path, at: usize) {
-    let mut b = fs::read(path).unwrap();
+    let mut b = silt_core::store::test_read_cache(path).unwrap(); // plain, damaged, written back plain
     b[at] ^= 0xff;
     fs::write(path, b).unwrap();
 }

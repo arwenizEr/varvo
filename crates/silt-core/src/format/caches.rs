@@ -771,9 +771,9 @@ pub struct LocatorFile {
     /// In RAM, only the memories noted since `places.silt` was written (SPEC "Places"), unless
     /// `places` is `None`. Written to this file empty.
     pub memories: super::IdTable<LocatorMemory>,
-    /// Not stored: `places.silt` and the store id, whose rows are the memories not in `memories`;
-    /// `None` when `memories` holds them all (after a rebuild, or a store from before it).
-    pub places: Option<(std::path::PathBuf, Id)>,
+    /// Not stored: `places.silt`, the store id and its keys, whose rows are the memories not in
+    /// `memories`; `None` when `memories` holds them all (after a rebuild, or a store from before it).
+    pub places: Option<(std::path::PathBuf, Id, Option<std::sync::Arc<crate::crypto::Keys>>)>,
     /// Not stored: the last memory id in `places.silt` when it was opened or written. A later id
     /// is not in it, so a new memory reads nothing (a newer file's rows reach a guest as records).
     pub places_last: Id,

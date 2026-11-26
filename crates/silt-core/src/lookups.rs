@@ -204,7 +204,7 @@ impl Store {
         let (term, ctx) = (term.to_owned(), &self.inner.ctx);
         let mut clusters = {
             let loc = self.inner.locator.read().unwrap();
-            let mut cs = if loc.words_all { Vec::new() } else { crate::locator::file_words(&self.inner.root, ctx.store_id, std::slice::from_ref(&term)).pop().unwrap_or_default() };
+            let mut cs = if loc.words_all { Vec::new() } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), std::slice::from_ref(&term)).pop().unwrap_or_default() };
             for c in loc.terms.get(&term).into_iter().flatten() {
                 crate::store::insert_sorted(&mut cs, *c);
             }

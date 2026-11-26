@@ -83,7 +83,7 @@ enum Planned {
 
 /// An open `cache.silt` and its header: one open per cluster for every section a reader needs.
 pub(crate) struct ClusterCache {
-    pub(crate) file: File,
+    pub(crate) file: crate::cachefile::CacheFile,
     pub(crate) h: CacheHeader,
 }
 
@@ -248,6 +248,16 @@ impl Ctx {
     }
 
     /// The common header flags this store's append-only files carry.
+    /// Writes a cache file whole by atomic replace, sealed in pages if the store is encrypted.
+    pub(crate) fn replace_cache(&self, path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
+        atomic_replace(&self.tmp, path, &crate::cachefile::seal(path, plain, self.keys.as_deref()))
+    }
+
+    /// The store's keys, for reading cache files.
+    pub(crate) fn keys(&self) -> Option<&crate::crypto::Keys> {
+        self.keys.as_deref()
+    }
+
     pub(crate) fn flags(&self) -> u8 {
         if self.keys.is_some() { FLAG_ENCRYPTED } else { 0 }
     }
@@ -419,7 +429,7 @@ impl Cluster {
     /// The cluster's `cache.silt`, opened once for a reader to take every section from; `None`
     /// if there is none or its header fails its checks.
     pub(crate) fn open_cache(&self, ctx: &Ctx) -> Option<ClusterCache> {
-        let file = File::open(self.cache_path()).ok()?;
+        let file = crate::cachefile::CacheFile::open(&self.cache_path(), ctx.keys()).ok()?;
         let mut h = [0u8; CACHE_HEADER_LEN];
         file.read_exact_at(&mut h, 0).ok()?;
         let h = CacheHeader::decode(&h, ctx.store_id).ok().filter(|h| h.cluster_no == self.no)?;
@@ -584,13 +594,13 @@ impl Cluster {
         let loaded = centroid.and_then(|cen| {
             // the three sections, written together (SPEC "Cluster cache"); older separate files count as none.
             // Only the index section and the terms header are read: the vectors are checked when recall reads them.
-            let f = File::open(c.cache_path()).ok()?;
+            let f = crate::cachefile::CacheFile::open(&c.cache_path(), ctx.keys()).ok()?;
             let read = |at: u64, len: usize| -> Option<Vec<u8>> {
                 let mut b = vec![0u8; len];
                 f.read_exact_at(&mut b, at).ok().map(|_| b)
             };
             let h = CacheHeader::decode(&read(0, CACHE_HEADER_LEN)?, ctx.store_id).ok();
-            let h = h.filter(|h| h.cluster_no == no && f.metadata().is_ok_and(|m| m.len() == h.len()))?;
+            let h = h.filter(|h| h.cluster_no == no && f.len().is_ok_and(|n| n == h.len()))?;
             let idx = IndexFile::decode(&read(h.index.0, h.index.1 as usize)?, ctx.store_id).ok()?;
             let (seg, _) = idx.covered_through;
             // an entry in a retired segment means a compaction finished after this index was written
@@ -606,7 +616,7 @@ impl Cluster {
             // checked whole above; from here on its entries are read from the file, not held
             let mut idx = idx;
             idx.entries = IdTable::new();
-            c.entries = crate::entries::Entries::on_file(c.cache_path(), ctx.store_id);
+            c.entries = crate::entries::Entries::on_file(c.cache_path(), ctx.store_id, ctx.keys.clone());
             (c.index, c.live, c.centroid, c.index_dirty) = (idx, live, cen, false);
         }
         let last = c.segments.last().copied();
@@ -1945,12 +1955,12 @@ impl Inner {
                 let id = self.ctx.store_id;
                 // the three sections in one atomic replace (SPEC "Cluster cache")
                 let joined = CacheHeader::join(c.no, &index.encode(id), &vectors.encode(id), &terms.encode(id), id);
-                atomic_replace(&self.ctx.tmp, &c.cache_path(), &joined)?;
+                self.ctx.replace_cache(&c.cache_path(), joined)?;
                 for old in ["index.silt", "vectors.silt", "terms.silt"] {
                     let _ = fs::remove_file(c.dir.join(old)); // a store from before cache.silt
                 }
                 let path = c.cache_path();
-                c.entries.saved(path, id); // RAM keeps none of them now
+                c.entries.saved(path, id, self.ctx.keys.clone()); // RAM keeps none of them now
                 c.index.terms.clear(); // in the terms file now
                 (c.saved, c.caches_stale, c.index_dirty) = (Some((c.index.covered_through, c.live, c.centroid.clone())), false, false);
                 any = true;
@@ -1968,7 +1978,7 @@ impl Inner {
         let mut saved_nos = self.centroids_saved.lock().unwrap();
         if any || saved_nos.as_ref() != Some(&nos) {
             let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
-            atomic_replace(&self.ctx.tmp, &self.root.join("centroids.silt"), &file.encode(self.ctx.store_id))?;
+            self.ctx.replace_cache(&self.root.join("centroids.silt"), file.encode(self.ctx.store_id))?;
             *saved_nos = Some(nos);
         }
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
@@ -1980,7 +1990,7 @@ impl Inner {
                 *l = f; // shortcut: records noted between the rebuild and here are back at the next open; rare (a failed read)
             }
             // places.silt and words.silt first, so neither is older than the locator beside them
-            let merge = |l: &LocatorFile| -> Result<(PlacesFile, WordsFile)> { Ok((crate::locator::all_places(l)?, WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, l)? })) };
+            let merge = |l: &LocatorFile| -> Result<(PlacesFile, WordsFile)> { Ok((crate::locator::all_places(l)?, WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, self.ctx.keys(), l)? })) };
             let (places, words) = match merge(&l) {
                 Ok(m) => m,
                 // a damaged row or list, found only now that open checks headers alone (SPEC #136)
@@ -1992,20 +2002,20 @@ impl Inner {
                     merge(&l)?
                 }
             };
-            atomic_replace(&self.ctx.tmp, &self.root.join("places.silt"), &places.encode(self.ctx.store_id))?;
-            atomic_replace(&self.ctx.tmp, &self.root.join("words.silt"), &words.encode(self.ctx.store_id))?;
+            self.ctx.replace_cache(&self.root.join("places.silt"), places.encode(self.ctx.store_id))?;
+            self.ctx.replace_cache(&self.root.join("words.silt"), words.encode(self.ctx.store_id))?;
             let (noted, rows) = (std::mem::take(&mut l.terms), std::mem::take(&mut l.memories));
-            if let Err(e) = atomic_replace(&self.ctx.tmp, &self.root.join("locator.silt"), &l.encode(self.ctx.store_id)) {
+            if let Err(e) = self.ctx.replace_cache(&self.root.join("locator.silt"), l.encode(self.ctx.store_id)) {
                 (l.terms, l.memories) = (noted, rows); // still in RAM; the files hold them too, which is harmless
                 return Err(e.into());
             }
             l.words_all = false;
-            l.places = Some((self.root.join("places.silt"), self.ctx.store_id));
+            l.places = Some((self.root.join("places.silt"), self.ctx.store_id, self.ctx.keys.clone()));
             l.places_last = places.memories.last_key_value().map(|(id, _)| *id).unwrap_or_default();
             *self.locator_saved.lock().unwrap() = Some(l.covered.clone());
         }
         let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
-        atomic_replace(&self.ctx.tmp, &self.root.join("focus.silt"), &focus)?;
+        self.ctx.replace_cache(&self.root.join("focus.silt"), focus)?;
         Ok(())
     }
 }
@@ -2238,6 +2248,16 @@ pub fn test_keys(m: &Manifest) -> Option<Arc<crate::crypto::Keys>> {
     crate::crypto::Keys::open(m.store_id(), &test_secret()?, enc).ok().map(Arc::new)
 }
 
+/// A cache file's plain bytes, for tests that read one directly: opened with the test key of
+/// the store above it if it is encrypted. Written back plain, such a file is still read (SPEC
+/// "Encryption at rest": both kinds coexist).
+#[doc(hidden)]
+pub fn test_read_cache(path: &Path) -> std::io::Result<Vec<u8>> {
+    let root = path.ancestors().skip(1).find(|d| d.join("MANIFEST").exists()).ok_or(std::io::ErrorKind::NotFound)?;
+    let m = Manifest::load(root).map_err(|e| std::io::Error::other(e.to_string()))?;
+    crate::cachefile::read(path, test_keys(&m).as_deref())
+}
+
 fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
     let manifest = Manifest::load(root).map_err(Error::Manifest)?;
     if !manifest.writable() {
@@ -2267,7 +2287,7 @@ type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool
 /// Every cluster, the locator, focus and the clock, from the files; `writable` is false for a
 /// guest, which changes nothing on disk. The flag returned says whether a cache needs writing.
 pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) -> Result<Loaded, Error> {
-    let mut centroids: BTreeMap<u32, (u32, Vec<f32>)> = fs::read(root.join("centroids.silt"))
+    let mut centroids: BTreeMap<u32, (u32, Vec<f32>)> = crate::cachefile::read(&root.join("centroids.silt"), ctx.keys())
         .ok()
         .and_then(|b| CentroidsFile::decode(&b, ctx.store_id).ok())
         .filter(|f| f.model_hash == manifest.model_hash() && f.spec == ctx.embed)
@@ -2275,7 +2295,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         .unwrap_or_default();
     // a store from before session terms: its caches lack them, so they go and are rebuilt from the
     // records; the locator last, so a crash part-way does this again on the next open (SPEC #137)
-    let old_sessions = fs::read(root.join("locator.silt")).ok().and_then(|b| LocatorFile::decode(&b, ctx.store_id).ok()).is_some_and(|l| !l.sessions.is_empty());
+    let old_sessions = crate::cachefile::read(&root.join("locator.silt"), ctx.keys()).ok().and_then(|b| LocatorFile::decode(&b, ctx.store_id).ok()).is_some_and(|l| !l.sessions.is_empty());
     if writable && old_sessions {
         for e in fs::read_dir(root.join("clusters"))?.flatten() {
             if fs::remove_file(e.path().join("cache.silt")).is_ok() {
@@ -2301,7 +2321,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
     let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
     // losing the focus file never loses pinned memories (SPEC "Focus")
-    let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
+    let mut focus = crate::cachefile::read(&root.join("focus.silt"), ctx.keys()).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
     // one cluster's index at a time, so RAM never holds the whole store's (SPEC #136)
     let mut newest = 0;
     for c in clusters.values() {
@@ -2314,7 +2334,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         // The clock file is written only on close; after a crash, no record may be newer than the clock.
         newest = entries.values().map(|e| e.first_seen.max(e.last_access[0])).fold(newest, i64::max);
     }
-    let saved = fs::read(root.join("clock.silt")).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
+    let saved = crate::cachefile::read(&root.join("clock.silt"), ctx.keys()).ok().and_then(|b| ClockFile::decode(&b, ctx.store_id).ok());
     let now = now_micros();
     let mut clock = Clock {
         agent_time: saved.map_or(0, |c| c.agent_time).max(newest).max(1), // zero means "no access" in headers
@@ -2728,7 +2748,7 @@ impl Store {
         self.inner.write_caches(None)?;
         let c = *self.inner.clock.lock().unwrap();
         let file = ClockFile { agent_time: c.agent_time, last_wall_time: c.last_wall_time };
-        atomic_replace(&self.inner.ctx.tmp, &self.inner.root.join("clock.silt"), &file.encode(self.inner.ctx.store_id))?;
+        self.inner.ctx.replace_cache(&self.inner.root.join("clock.silt"), file.encode(self.inner.ctx.store_id))?;
         Ok(())
     }
 }

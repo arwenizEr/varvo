@@ -1,6 +1,7 @@
 //! The locator (SPEC "Locator"): where each memory, exact word, cache key and session lives.
 //! Kept in RAM, saved with the other caches, caught up from what it had not covered on open.
 
+use crate::cachefile::CacheFile;
 use crate::format::*;
 use crate::store::{terms_of, Cluster};
 use crate::Error;
@@ -17,7 +18,7 @@ impl LocatorFile {
         match (self.memories.get(id), &self.places) {
             (Some(m), _) => Some(m.clone()),
             (None, Some(_)) if *id > self.places_last => None,
-            (None, Some((path, store_id))) => file_place(path, *store_id, id).ok().flatten(),
+            (None, Some((path, store_id, keys))) => file_place(path, *store_id, keys.as_deref(), id).ok().flatten(),
             (None, None) => None,
         }
     }
@@ -25,8 +26,8 @@ impl LocatorFile {
     /// Memory `id`'s entry to change, brought into RAM from `places.silt` first.
     fn memory_mut(&mut self, id: Id) -> &mut LocatorMemory {
         if self.memories.get(&id).is_none() && id <= self.places_last {
-            if let Some((path, store_id)) = &self.places {
-                match file_place(path, *store_id, &id) {
+            if let Some((path, store_id, keys)) = &self.places {
+                match file_place(path, *store_id, keys.as_deref(), &id) {
                     Ok(Some(m)) => drop(self.memories.insert(id, m)),
                     Ok(None) => {}
                     Err(_) => self.places_failed = true, // the next save rebuilds, so nothing wrong is written
@@ -92,19 +93,19 @@ pub(crate) fn block_records(raw: &[u8], ctx: &crate::store::Ctx) -> Result<Vec<R
 /// Loads `locator.silt` and catches it up from every record and archive block after the points it
 /// had covered. A missing or damaged file covers nothing, so it is rebuilt from everything.
 pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, ctx: &crate::store::Ctx) -> Result<(LocatorFile, bool)> {
-    let mut saved = fs::read(root.join("locator.silt")).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
+    let mut saved = crate::cachefile::read(&root.join("locator.silt"), ctx.keys()).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
     // its words are in words.silt, written first; without that file they must come from the records,
     // unless the locator still holds them itself (a store from before words.silt). Both files are
     // checked whole, streamed: RAM holds neither (SPEC #136).
-    let words_ok = words_check(&root.join("words.silt"), store_id).is_ok();
+    let words_ok = words_check(&root.join("words.silt"), store_id, ctx.keys()).is_ok();
     let places = root.join("places.silt");
-    let (places_ok, places_last) = match places_head(&places, store_id) {
+    let (places_ok, places_last) = match places_head(&places, store_id, ctx.keys()) {
         Ok(last) => (true, last),
         Err(_) => (false, Id::default()),
     };
     if let Some(s) = saved.as_mut() {
         s.words_all = !words_ok && !s.terms.is_empty();
-        s.places = (places_ok && s.memories.is_empty()).then(|| (places.clone(), store_id));
+        s.places = (places_ok && s.memories.is_empty()).then(|| (places.clone(), store_id, ctx.keys.clone()));
         s.places_last = places_last;
     }
     if saved.as_ref().is_some_and(|s| (!words_ok && !s.words_all) || (!places_ok && s.memories.is_empty())) {
@@ -124,12 +125,12 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
 /// `words.silt` checked as `WordsFile::decode` checks it (every list's CRC, words sorted, each
 /// in its slot, every slot accounted for), reading the lists in order through a buffer: RAM holds
 /// the slot table and one list, not the words (SPEC "Words").
-fn words_check(path: &Path, store_id: Id) -> Result<()> {
+fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) -> Result<()> {
     use std::io::{BufReader, Read};
     let bad = |why| -> Error { FormatError::Invalid(why).into() };
-    let f = fs::File::open(path)?;
-    let len = f.metadata()?.len() as usize;
-    let mut r = BufReader::with_capacity(1 << 20, f);
+    let f = CacheFile::open(path, keys)?;
+    let len = f.len()? as usize;
+    let mut r = BufReader::with_capacity(1 << 20, crate::cachefile::Stream(&f, 0, len as u64));
     let mut h = [0u8; WORDS_HEADER_LEN];
     r.read_exact(&mut h)?;
     let (blocks, count) = decode_words_header(&h, store_id)?;
@@ -188,13 +189,13 @@ fn words_check(path: &Path, store_id: Id) -> Result<()> {
 /// `places.silt` checked as `PlacesFile::decode` checks it (every row and archived version, rows
 /// ascending, ranges covering every archived entry), through a fixed buffer instead of decoded:
 /// the last memory id it holds (SPEC "Places").
-fn places_head(path: &Path, store_id: Id) -> Result<Id> {
-    let f = fs::File::open(path)?;
+fn places_head(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) -> Result<Id> {
+    let f = CacheFile::open(path, keys)?;
     let mut h = [0u8; PLACES_HEADER_LEN];
-    std::os::unix::fs::FileExt::read_exact_at(&f, &mut h, 0)?;
+    f.read_exact_at(&mut h, 0)?;
     let (rows, archived) = decode_places_header(&h, store_id)?;
     let (rows, archived) = (rows as usize, archived as usize);
-    if f.metadata()?.len() != (PLACES_HEADER_LEN + (rows + archived) * PLACES_ROW_LEN) as u64 {
+    if f.len()? != (PLACES_HEADER_LEN + (rows + archived) * PLACES_ROW_LEN) as u64 {
         return Err(FormatError::Truncated.into());
     }
     let bad = || -> Error { FormatError::Invalid("places row order").into() };
@@ -204,7 +205,7 @@ fn places_head(path: &Path, store_id: Id) -> Result<Id> {
     while i < rows + archived {
         let n = (buf.len() / PLACES_ROW_LEN).min(rows + archived - i);
         let b = &mut buf[..n * PLACES_ROW_LEN];
-        std::os::unix::fs::FileExt::read_exact_at(&f, b, (PLACES_HEADER_LEN + i * PLACES_ROW_LEN) as u64)?;
+        f.read_exact_at(b, (PLACES_HEADER_LEN + i * PLACES_ROW_LEN) as u64)?;
         for (k, r) in b.chunks(PLACES_ROW_LEN).enumerate() {
             if i + k < rows {
                 let (id, _, _, first, count) = decode_places_row(r)?;
@@ -263,15 +264,15 @@ pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared
 /// Memory `id`'s row in `places.silt` (SPEC "Places"): the last row first, since a new id is
 /// later than every one written, then a binary search. The header is read each time: the
 /// owner may have replaced the file since.
-fn file_place(path: &Path, store_id: Id, id: &Id) -> Result<Option<LocatorMemory>> {
-    let f = fs::File::open(path)?;
+fn file_place(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, id: &Id) -> Result<Option<LocatorMemory>> {
+    let f = CacheFile::open(path, keys)?;
     let read = |i: u64, len: usize| -> Result<Vec<u8>> {
         let mut b = vec![0u8; len];
-        std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, PLACES_HEADER_LEN as u64 + i * PLACES_ROW_LEN as u64)?;
+        f.read_exact_at(&mut b, PLACES_HEADER_LEN as u64 + i * PLACES_ROW_LEN as u64)?;
         Ok(b)
     };
     let mut h = [0u8; PLACES_HEADER_LEN];
-    std::os::unix::fs::FileExt::read_exact_at(&f, &mut h, 0)?;
+    f.read_exact_at(&mut h, 0)?;
     let (rows, _) = decode_places_header(&h, store_id)?;
     let row = |i: u64| -> Result<(Id, u32, u32, u32, u32)> { Ok(decode_places_row(&read(i, PLACES_ROW_LEN)?)?) };
     if rows == 0 || row(rows as u64 - 1)?.0 < *id {
@@ -298,7 +299,7 @@ fn file_place(path: &Path, store_id: Id, id: &Id) -> Result<Option<LocatorMemory
 /// the noted ones alone. What a save writes as the new `places.silt`.
 pub(crate) fn all_places(l: &LocatorFile) -> Result<PlacesFile> {
     let mut p = match &l.places {
-        Some((path, store_id)) => PlacesFile::decode(&crate::os_io::read_once(path)?, *store_id)?,
+        Some((path, store_id, keys)) => PlacesFile::decode(&crate::cachefile::read_once(path, keys.as_deref())?, *store_id)?,
         None => PlacesFile::default(),
     };
     for (id, m) in &l.memories {
@@ -309,11 +310,11 @@ pub(crate) fn all_places(l: &LocatorFile) -> Result<PlacesFile> {
 
 /// The clusters `words.silt` lists for each of `words` (SPEC "Words"), with one open of the file;
 /// none for a word it lacks, or one that fails to read (it only loses its exact-word clusters).
-pub(crate) fn file_words(root: &Path, store_id: Id, words: &[String]) -> Vec<Vec<u32>> {
-    let one = |f: &fs::File, word: &str| -> Result<Vec<u32>> {
+pub(crate) fn file_words(root: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, words: &[String]) -> Vec<Vec<u32>> {
+    let one = |f: &CacheFile, word: &str| -> Result<Vec<u32>> {
         let read = |at: u64, len: usize| -> Result<Vec<u8>> {
             let mut b = vec![0u8; len];
-            std::os::unix::fs::FileExt::read_exact_at(f, &mut b, at)?;
+            f.read_exact_at(&mut b, at)?;
             Ok(b)
         };
         let (blocks, _) = decode_words_header(&read(0, WORDS_HEADER_LEN)?, store_id)?;
@@ -323,7 +324,7 @@ pub(crate) fn file_words(root: &Path, store_id: Id, words: &[String]) -> Vec<Vec
             None => Vec::new(),
         })
     };
-    match fs::File::open(root.join("words.silt")) {
+    match CacheFile::open(&root.join("words.silt"), keys) {
         Ok(f) => words.iter().map(|w| one(&f, w).unwrap_or_default()).collect(),
         Err(_) => vec![Vec::new(); words.len()],
     }
@@ -331,8 +332,8 @@ pub(crate) fn file_words(root: &Path, store_id: Id, words: &[String]) -> Vec<Vec
 
 /// Every word and its clusters: `words.silt`'s and those noted since, or (`words_all`) the
 /// noted ones alone. What a save writes as the new `words.silt`.
-pub(crate) fn all_words(root: &Path, store_id: Id, l: &LocatorFile) -> Result<BTreeMap<String, Vec<u32>>> {
-    let mut words = if l.words_all { BTreeMap::new() } else { WordsFile::decode(&crate::os_io::read_once(&root.join("words.silt"))?, store_id)?.words };
+pub(crate) fn all_words(root: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, l: &LocatorFile) -> Result<BTreeMap<String, Vec<u32>>> {
+    let mut words = if l.words_all { BTreeMap::new() } else { WordsFile::decode(&crate::cachefile::read_once(&root.join("words.silt"), keys)?, store_id)?.words };
     for (w, cs) in &l.terms {
         let have = words.entry(w.clone()).or_default();
         cs.iter().for_each(|c| crate::store::insert_sorted(have, *c));
@@ -398,7 +399,7 @@ mod tests {
         let mut m = crate::Manifest::new("t", 8, new_id(), 0);
         m.clusters.target_records = 40;
         let s = crate::Store::create(&root, &m).unwrap();
-        let store_id = s.manifest().store_id();
+        let (store_id, m2) = (s.manifest().store_id(), s.manifest().clone());
         let ms: Vec<crate::NewMemory> = (0..600)
             .map(|i| crate::NewMemory { text: format!("note {i} about topic{} word{}", i % 13, i % 97), embedding: (0..8).map(|j| ((i * 7 + j * 3) as f32 * 0.37).sin()).collect(), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() })
             .collect();
@@ -415,9 +416,10 @@ mod tests {
         };
         let tmp = root.join("mutated");
         for (name, full) in [("words.silt", true), ("places.silt", false)] {
-            let good = fs::read(root.join(name)).unwrap();
+            // the plain bytes, damaged and checked as a plain file: the layout is what is tested
+            let good = crate::cachefile::read(&root.join(name), crate::store::test_keys(&m2).as_deref()).unwrap();
             let decodes = |b: &[u8]| if full { WordsFile::decode(b, store_id).is_ok() } else { PlacesFile::decode(b, store_id).is_ok() };
-            let streams = |p: &Path| if full { words_check(p, store_id).is_ok() } else { places_head(p, store_id).is_ok() };
+            let streams = |p: &Path| if full { words_check(p, store_id, None).is_ok() } else { places_head(p, store_id, None).is_ok() };
             fs::write(&tmp, &good).unwrap();
             assert!(decodes(&good) && streams(&tmp), "{name} as written");
             let mut refused = 0;

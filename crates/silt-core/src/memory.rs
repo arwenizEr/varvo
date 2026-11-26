@@ -568,7 +568,7 @@ impl Store {
         {
             let loc = self.inner.locator.read().unwrap();
             // words.silt, opened once for the whole cue, then the words noted since (SPEC "Words")
-            let from_file = if loc.words_all { vec![Vec::new(); sorted.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, sorted) };
+            let from_file = if loc.words_all { vec![Vec::new(); sorted.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), sorted) };
             for (t, mut cs) in sorted.iter().zip(from_file) {
                 for c in loc.terms.get(t).into_iter().flatten() {
                     crate::store::insert_sorted(&mut cs, *c);
