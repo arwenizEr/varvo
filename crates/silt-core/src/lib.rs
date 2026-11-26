@@ -21,6 +21,8 @@ pub mod sleep;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod meter;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
+pub mod snapshot;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod store;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod toolcache;
@@ -36,6 +38,7 @@ pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::{Context, Form};
 pub use toolcache::{ToolCall, ToolResult};
 pub use brief::{scope_term, Brief};
+pub use snapshot::SnapshotReport;
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};

@@ -18,7 +18,8 @@ const USAGE: &str = "usage:
   silt repair <store>
   silt meter <store>
   silt set <store> <setting> <value>
-  silt import <store> <file.jsonl> [--max-trust N]";
+  silt import <store> <file.jsonl> [--max-trust N]
+  silt snapshot <store> <folder>";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -50,6 +51,14 @@ fn main() -> ExitCode {
         },
         "repair" => repair(&root),
         "meter" => meter(&root),
+        "snapshot" => match args.get(2) {
+            Some(t) => open(&root).and_then(|s| {
+                let r = s.snapshot(Path::new(t)).map_err(|e| format!("{e:?}"))?;
+                println!("snapshot of {} files: {} copied, {} extended, {} removed, {} bytes written", r.files, r.copied, r.extended, r.removed, r.bytes_written);
+                s.close().map_err(|e| format!("{e:?}"))
+            }),
+            None => Err("snapshot needs a folder".into()),
+        },
         "import" => match args.get(2) {
             Some(f) => import(&root, Path::new(f), flag("--max-trust").map(|t| t.min(3) as u8).unwrap_or(3)),
             None => Err("import needs a file".into()),

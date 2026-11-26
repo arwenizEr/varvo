@@ -2075,7 +2075,7 @@ pub(crate) fn pause_shards<'a>(inner: &'a Inner, txs: &[Sender<Job>]) -> Paused<
 /// While alive, every shard writer is parked; dropping it lets them run again (the senders drop
 /// first, then the lock).
 #[allow(dead_code)]
-pub(crate) struct Paused<'a>(Vec<Sender<()>>, std::sync::MutexGuard<'a, ()>);
+pub(crate) struct Paused<'a>(pub(crate) Vec<Sender<()>>, pub(crate) std::sync::MutexGuard<'a, ()>);
 
 pub struct Store {
     pub(crate) inner: Arc<Inner>,

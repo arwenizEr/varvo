@@ -4,12 +4,15 @@ How to back up, move, size, check, repair and clean a Silt store. The commands a
 
 ## Backing up and copying
 
-A store is one folder. To back it up, copy the folder **while no program has it open**: close your program or stop the MCP server first. A copy taken while a program is writing is not guaranteed to be consistent, because its files would be copied at different moments.
+A store is one folder. Two ways to back it up:
+
+- **A snapshot, while it runs:** `store.snapshot(folder)` in the program that owns it, or `silt snapshot <store> <folder>` when nothing else has it open. It copies the store as it was at one moment, and taken again into the same folder it copies only what changed. The folder is itself a store: open it to restore. Its caches are rebuilt on that first open.
+- **A plain copy, closed:** copy the folder **while no program has it open**. A plain copy of a store that is being written isn't consistent, because its files are copied at different moments.
 
 ```bash
-# stop whatever uses the store, then:
-cp -R ~/.silt/memory ~/backups/silt-memory-2026-11-26
-silt verify ~/backups/silt-memory-2026-11-26     # "66 files checked, 0 damaged"
+silt snapshot ~/.silt/memory ~/backups/silt-memory   # "snapshot of 14 files: 14 copied, ..."
+silt snapshot ~/.silt/memory ~/backups/silt-memory   # later: only what changed
+silt verify ~/backups/silt-memory
 ```
 
 For a plain-text copy you can read with any tool, export every live memory as JSON lines, embeddings included. `silt import` writes such a file into a store made with the same embedding model:

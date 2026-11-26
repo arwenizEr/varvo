@@ -457,6 +457,13 @@ impl PyStore {
         Ok(Some(d))
     }
 
+    /// Takes a snapshot into `path`, a folder that becomes a store of its own; again into the same
+    /// folder, it copies only what changed. Writes go on meanwhile. Returns what it did.
+    fn snapshot(&mut self, path: PathBuf) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        let r = self.store()?.snapshot(&path).map_err(err)?;
+        Ok([("files", r.files as u64), ("copied", r.copied as u64), ("extended", r.extended as u64), ("bytes_written", r.bytes_written), ("removed", r.removed as u64)].into())
+    }
+
     /// Deletes every cached result holding this tag; returns how many.
     fn tool_invalidate(&mut self, tag: &str) -> PyResult<usize> {
         self.store()?.tool_invalidate(tag).map_err(err)
