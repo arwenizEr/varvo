@@ -42,7 +42,7 @@ fn state(s: &Store, ids: &[Id]) -> State {
     for c in s.clusters() {
         for seg in &c.segments {
             let b = fs::read(s.root().join(format!("clusters/c{:08x}/s{seg:08x}.silt", c.no))).unwrap();
-            for (_, r) in scan_segment(&b, s.manifest().embed_spec(), 1 << 20).unwrap().records {
+            for (_, r) in scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, silt_core::store::test_keys(s.manifest()).as_deref()).unwrap().records {
                 if let Record::Small(SmallRecord { memory_id, body: SmallBody::Note { text, .. }, .. }) = r {
                     notes.insert((memory_id, text));
                 }

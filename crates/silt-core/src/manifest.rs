@@ -330,6 +330,6 @@ impl Manifest {
 
     /// A writer must not touch a store from a newer minor version (compaction could drop its data).
     pub fn writable(&self) -> bool {
-        self.format_minor <= FORMAT_MINOR
+        self.format_minor <= crate::format::FORMAT_MINOR_MAX
     }
 }

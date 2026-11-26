@@ -1,6 +1,6 @@
 //! Records in a segment: the version record and the 48-byte small records (SPEC "Record format").
 
-use super::{align8, crc, f32_at, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, Body, Id, Result};
+use super::{align8, crc, f32_at, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, Body, FormatError, Id, Result};
 
 pub const SYNC: [u8; 4] = *b"RCD1";
 pub const VERSION_HEADER_LEN: usize = 160;
@@ -351,6 +351,11 @@ impl SmallRecord {
 /// Checks the sync, length, checksums and zero padding of the record at the start of `b`.
 /// Returns its `record_len`, or `None` for a torn or damaged record.
 pub fn frame(b: &[u8], max_record_bytes: usize) -> Option<usize> {
+    // an encrypted record frames without the key: its sync, length, CRC and zero padding
+    if b.len() >= 4 && &b[..4] == crate::crypto::RCE1 {
+        let len = crate::crypto::rce1_len(b).filter(|l| *l <= max_record_bytes.saturating_add(crate::crypto::RCE1_OVERHEAD) && align8(*l) <= b.len())?;
+        return b[len..align8(len)].iter().all(|x| *x == 0).then_some(len);
+    }
     if b.len() < SMALL_LEN || b[..4] != SYNC {
         return None;
     }
@@ -377,6 +382,9 @@ pub fn frame(b: &[u8], max_record_bytes: usize) -> Option<usize> {
 
 /// The embedding of a version or pointer record that passed [`frame`], without decoding the body.
 pub fn embedding_of(b: &[u8], pointer_embed: EmbedSpec) -> Result<Option<Embedding>> {
+    if b.len() >= 4 && &b[..4] == crate::crypto::RCE1 {
+        return Err(FormatError::Encrypted); // its fields are sealed: open it first
+    }
     match b[8] {
         KIND_POINTER => Embedding::decode(&b[SMALL_LEN..], pointer_embed).map(Some),
         KIND_ACCESS..=KIND_TOMBSTONE => Ok(None),
@@ -390,8 +398,39 @@ pub fn embedding_of(b: &[u8], pointer_embed: EmbedSpec) -> Result<Option<Embeddi
 
 /// Decodes a record that passed [`frame`]; `b` is exactly `record_len` bytes.
 pub fn parse(b: &[u8], pointer_embed: EmbedSpec) -> Result<Record> {
+    if b.len() >= 4 && &b[..4] == crate::crypto::RCE1 {
+        return Err(FormatError::Encrypted);
+    }
     match b[8] {
         KIND_ACCESS..=KIND_POINTER => SmallRecord::parse(b, pointer_embed).map(Record::Small),
         _ => VersionRecord::parse(b).map(Record::Version),
     }
+}
+
+/// `parse`, for a store that may be encrypted: an `RCE1` record is opened with `keys` first.
+pub fn parse_with(b: &[u8], pointer_embed: EmbedSpec, keys: Option<&crate::crypto::Keys>) -> Result<Record> {
+    if b.len() >= 4 && &b[..4] == crate::crypto::RCE1 {
+        let mut plain = keys.ok_or(FormatError::Encrypted)?.open_record(b).map_err(|_| FormatError::Forged)?;
+        plain.resize(align8(plain.len()), 0); // sealed unpadded; `frame` checks the zero padding
+        let n = frame(&plain, usize::MAX).ok_or(FormatError::BadChecksum)?;
+        return parse(&plain[..n], pointer_embed);
+    }
+    parse(b, pointer_embed)
+}
+
+/// The bytes to store for an encoded record: itself, or with `keys` its plain record, unpadded,
+/// sealed as `RCE1` (SPEC "Encryption at rest").
+pub fn seal_with(b: Vec<u8>, keys: Option<&crate::crypto::Keys>) -> Vec<u8> {
+    match keys {
+        Some(k) => k.seal_record(&b[..u32_at(&b, 4) as usize]),
+        None => b,
+    }
+}
+
+/// The plain bytes of a stored record (unpadded): itself, or opened with `keys` if it is `RCE1`.
+pub fn plain_with<'a>(b: &'a [u8], keys: Option<&crate::crypto::Keys>) -> Result<std::borrow::Cow<'a, [u8]>> {
+    if b.len() >= 4 && &b[..4] == crate::crypto::RCE1 {
+        return Ok(std::borrow::Cow::Owned(keys.ok_or(FormatError::Encrypted)?.open_record(b).map_err(|_| FormatError::Forged)?));
+    }
+    Ok(std::borrow::Cow::Borrowed(b))
 }

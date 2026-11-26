@@ -228,12 +228,15 @@ Input: memory M and new information C.
 
 ### 12g. Encryption (being built)
 
-`crypto.rs` holds what SPEC "Encryption at rest" needs, not yet wired into the store:
+`crypto.rs` holds what SPEC "Encryption at rest" needs. Records and archive blocks are wired in; cache files and the public way to create or open an encrypted store are the next stages:
 - **Keys:** `Keys::create`, `open` and `rewrap` wrap and unwrap the data key (Argon2id from a passphrase, or an outside key), and HKDF derives the record key and per-file page keys.
 - **Sealing:** `seal_record` and `open_record` handle `RCE1` records, `seal_block` and `open_block` archive blocks, and `PageCipher` cache files, whole or one read at a time.
 - **Key hygiene:** the data key is zeroed when the keys are dropped.
 
-The next stages call these where records, blocks and cache files are written and read.
+- **The store's context:** `Ctx` holds the keys of an encrypted store. Every read goes through `ctx.frame`, `ctx.parse`, `ctx.scan` or `ctx.plain`, and every write through `ctx.encode` or `ctx.seal` (`format::seal_with`, which seals the plain record unpadded). A guest gets a copy of the keys and seals what it queues. Code that needs a field straight from stored bytes (a kind, a version id) reads it from `ctx.plain`, never from the raw bytes.
+- **Headers:** segments, inboxes, journals and archives an encrypted store creates set flag bit 7. Recovery takes the flag from the journal's own header for the archive it recreates.
+- **The archive:** a moved version is opened, its embedding stripped, and its plain record put in a block; the whole block is sealed once.
+- **Tests:** the hidden `test-encrypt` feature makes every store a test creates encrypted with a fixed key, so the whole suite, crash tests included, runs against encrypted stores. Tests that read files themselves use `store::test_keys`. Never for real use.
 
 ### 12f. The C ABI
 

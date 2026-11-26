@@ -43,7 +43,7 @@ fn versions_on_disk(root: &Path) -> BTreeMap<Id, (Id, usize)> {
             if !p.file_name().unwrap().to_str().unwrap().starts_with('s') {
                 continue;
             }
-            let scan = scan_segment(&fs::read(&p).unwrap(), m.embed_spec(), 1 << 20).unwrap();
+            let scan = scan_segment_with(&fs::read(&p).unwrap(), m.embed_spec(), 1 << 20, silt_core::store::test_keys(&m).as_deref()).unwrap();
             for (_, r) in scan.records {
                 if let Record::Version(v) = r {
                     out.entry(v.version_id).or_insert((v.memory_id, 0)).1 += 1;

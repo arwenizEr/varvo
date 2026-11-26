@@ -272,10 +272,10 @@ struct Loaded {
 fn candidate(segs: &HashMap<u32, (u64, Vec<u8>)>, e: &IndexEntry, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<Option<(f32, Option<u32>)>> {
     let (base, seg) = &segs[&e.segment_no];
     let b = &seg[(e.offset - base) as usize..];
-    let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-    let Some((x, n)) = embedding_of(&b[..len], ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
+    let len = ctx.frame(b).ok_or(FormatError::BadChecksum)?;
+    let Some((x, n)) = embedding_of(&ctx.plain(&b[..len])?, ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
     // only a pointer needs a full parse, for its home cluster
-    let home = match e.pointer.then(|| parse(&b[..len], ctx.embed)).transpose()? {
+    let home = match e.pointer.then(|| ctx.parse(&b[..len])).transpose()? {
         Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
         _ => None,
     };
@@ -367,8 +367,8 @@ impl Loaded {
         let rec = match (self.segs.get(&e.segment_no).filter(|(base, _)| e.offset >= *base), &self.cluster) {
             (Some((base, seg)), _) => {
                 let b = &seg[(e.offset - base) as usize..];
-                let len = frame(b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-                parse(&b[..len], ctx.embed)?
+                let len = ctx.frame(b).ok_or(FormatError::BadChecksum)?;
+                ctx.parse(&b[..len])?
             }
             (None, Some(c)) => {
                 let g = c.read().unwrap();
@@ -378,8 +378,8 @@ impl Loaded {
                     std::collections::hash_map::Entry::Vacant(v) => fs::File::open(g.seg_path(e.segment_no)).map(|f| v.insert(f)).map_err(Error::Io),
                 };
                 let read = opened.and_then(|f| crate::store::read_raw_at(f, e.offset, ctx)).and_then(|b| {
-                    let n = frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-                    Ok(parse(&b[..n], ctx.embed)?)
+                    let n = ctx.frame(&b).ok_or(FormatError::BadChecksum)?;
+                    Ok(ctx.parse(&b[..n])?)
                 });
                 match read {
                     // compaction moved it after the index was copied: read it where it is now

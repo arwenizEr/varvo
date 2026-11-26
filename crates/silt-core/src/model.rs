@@ -101,7 +101,7 @@ impl Store {
             for mems in groups.into_iter().filter(|g| !g.is_empty()) {
                 let no = first + used; // numbered after empty groups are dropped
                 let recs: Vec<Record> = mems.into_iter().flat_map(|(v, notes)| std::iter::once(Record::Version(VersionRecord { cluster_no: no, ..v })).chain(notes)).collect();
-                write_cluster(&next_dir, no, &recs, self.inner.ctx.store_id)?;
+                write_cluster(&next_dir, no, &recs, &self.inner.ctx)?;
                 used += 1;
             }
             sync_dir(&next_dir)?;
@@ -130,13 +130,13 @@ fn checked(x: Vec<f32>, dims: u16) -> Result<Vec<f32>> {
 
 /// A new cluster folder holding `recs` in one segment, made durable.
 // shortcut: one segment however large; the first append after the switch seals it if it is full.
-fn write_cluster(parent: &Path, no: u32, recs: &[Record], store_id: Id) -> Result<()> {
+fn write_cluster(parent: &Path, no: u32, recs: &[Record], ctx: &crate::store::Ctx) -> Result<()> {
     let dir = parent.join(format!("c{no:08x}"));
     fs::create_dir(&dir)?;
-    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, store_id), cluster_no: no, segment_no: 1, created_at: crate::store::now_micros() };
+    let h = SegmentHeader { common: CommonHeader { flags: ctx.flags(), ..CommonHeader::new(file_type::SEGMENT, ctx.store_id) }, cluster_no: no, segment_no: 1, created_at: crate::store::now_micros() };
     let f = File::create(dir.join(format!("s{:08x}.silt", 1)))?;
     let mut b = h.encode().to_vec();
-    recs.iter().for_each(|r| b.extend(r.encode()));
+    recs.iter().for_each(|r| b.extend(ctx.encode(r)));
     f.write_all_at(&b, 0)?;
     durable_sync(&f)?;
     sync_dir(&dir)?;

@@ -63,7 +63,8 @@ fn a_snapshot_is_consistent_incremental_and_follows_deletes() {
     // a delete, purged by sleep, leaves the next snapshot too
     s.delete(secret).unwrap();
     s.sleep(&Keep).unwrap();
-    assert!(!files_holding(&snap, b"zx9931").unwrap().is_empty(), "still in the old snapshot");
+    // an encrypted store's files never hold the plain text (the test-encrypt feature): nothing to find
+    assert!(cfg!(feature = "test-encrypt") || !files_holding(&snap, b"zx9931").unwrap().is_empty(), "still in the old snapshot");
     s.snapshot(&snap).unwrap();
     assert!(files_holding(&snap, b"zx9931").unwrap().is_empty(), "gone from the snapshot after the next one");
 

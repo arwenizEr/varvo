@@ -237,8 +237,8 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
         assert_eq!(std::fs::read_dir(dir.join("journal")).unwrap().count(), 0, "run {run}: journal not cleared");
         let mut archived = HashSet::new();
         if let Ok(b) = std::fs::read(dir.join("archive/a00000001.silt")) {
-            let mut o = 40;
-            while let Some((n, raw)) = read_block(&b[o..]) {
+            let (mut o, keys) = (40, silt_core::store::test_keys(s.manifest()));
+            while let Some((n, raw)) = read_block_with(&b[o..], keys.as_deref()) {
                 archived.insert(<Id>::try_from(&raw[32..48]).unwrap()); // rewrites archive one version per block
                 o += n;
             }

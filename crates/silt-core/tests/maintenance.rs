@@ -44,7 +44,7 @@ fn state(s: &Store, ids: &[Id]) -> State {
     for c in s.clusters() {
         for seg in &c.segments {
             let b = fs::read(s.root().join(format!("clusters/c{:08x}/s{seg:08x}.silt", c.no))).unwrap();
-            for (_, r) in scan_segment(&b, m.embed_spec(), 1 << 20).unwrap().records {
+            for (_, r) in scan_segment_with(&b, m.embed_spec(), 1 << 20, silt_core::store::test_keys(&m).as_deref()).unwrap().records {
                 if let Record::Small(SmallRecord { memory_id, body: SmallBody::Note { text, conflict }, .. }) = r {
                     notes.insert((memory_id, text, conflict));
                 }
@@ -96,7 +96,7 @@ fn compaction_keeps_texts_access_counts_notes_and_deletions() {
         // every access record is either still in a segment or merged into a header
         let in_segments = s.clusters()[0].segments.iter().map(|seg| {
             let b = fs::read(root.join(format!("clusters/c00000001/s{seg:08x}.silt"))).unwrap();
-            scan_segment(&b, s.manifest().embed_spec(), 1 << 20).unwrap().records.iter().filter(|(_, r)| matches!(r, Record::Small(SmallRecord { memory_id, body: SmallBody::Access, .. }) if memory_id == id)).count() as u32
+            scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, silt_core::store::test_keys(s.manifest()).as_deref()).unwrap().records.iter().filter(|(_, r)| matches!(r, Record::Small(SmallRecord { memory_id, body: SmallBody::Access, .. }) if memory_id == id)).count() as u32
         }).sum::<u32>();
         assert!(v.access_count + in_segments >= e.access_count, "access counts for {id:?} would live only in the index");
     }

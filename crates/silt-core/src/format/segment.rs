@@ -1,6 +1,6 @@
 //! Segment file: header, records, optional seal footer, and the torn-write rule (SPEC "Segment").
 
-use super::{align8, crc, file_type, frame, i64_at, invalid, parse, put, u32_at, u64_at, CommonHeader, EmbedSpec, FormatError, Record, Result};
+use super::{align8, crc, file_type, frame, i64_at, invalid, put, u32_at, u64_at, CommonHeader, EmbedSpec, FormatError, Record, Result};
 
 pub const SEGMENT_HEADER_LEN: usize = 64;
 pub const SEAL_LEN: usize = 32;
@@ -87,6 +87,11 @@ pub struct Scan {
 /// valid follows (a torn write), and skips to the next valid record if one does (damage, listed in
 /// `damaged`). A record whose checksums pass but whose content is invalid is an error.
 pub fn scan_segment(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize) -> Result<Scan> {
+    scan_segment_with(b, pointer_embed, max_record_bytes, None)
+}
+
+/// `scan_segment` for a store that may be encrypted: `RCE1` records are opened with `keys`.
+pub fn scan_segment_with(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize, keys: Option<&crate::crypto::Keys>) -> Result<Scan> {
     let header = SegmentHeader::decode(b)?;
     let seal = (b.len() >= SEGMENT_HEADER_LEN + SEAL_LEN)
         .then(|| SealFooter::decode(&b[b.len() - SEAL_LEN..]))
@@ -96,7 +101,7 @@ pub fn scan_segment(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize)
     let (mut o, mut records, mut damaged) = (SEGMENT_HEADER_LEN, Vec::new(), Vec::new());
     loop {
         while let Some(len) = frame(&b[o..limit], max_record_bytes) {
-            records.push((o as u64, parse(&b[o..o + len], pointer_embed)?));
+            records.push((o as u64, super::parse_with(&b[o..o + len], pointer_embed, keys)?));
             o += align8(len);
         }
         // a valid record further on means this one is damage, not a torn write (SPEC "Segment")

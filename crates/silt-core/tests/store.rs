@@ -205,12 +205,14 @@ fn manifest_checksum_and_backup() {
         assert!(Manifest::from_bytes(&d).is_err(), "byte {i}");
     }
 
+    // the store's own MANIFEST, as created (with its encryption, under the test-encrypt feature)
+    let saved = Manifest::load(&root).unwrap();
     fs::write(root.join("MANIFEST"), b"{ broken").unwrap();
-    assert_eq!(Store::open(&root).unwrap().manifest().clone(), m, "falls back to MANIFEST.bak");
-    assert_eq!(fs::read(root.join("MANIFEST")).unwrap(), bytes, "MANIFEST restored");
+    assert_eq!(Store::open(&root).unwrap().manifest().clone(), saved, "falls back to MANIFEST.bak");
+    assert_eq!(fs::read(root.join("MANIFEST")).unwrap(), saved.to_bytes(), "MANIFEST restored");
     fs::write(root.join("MANIFEST.bak"), b"stale").unwrap();
     drop(Store::open(&root).unwrap());
-    assert_eq!(fs::read(root.join("MANIFEST.bak")).unwrap(), bytes, "MANIFEST.bak repaired");
+    assert_eq!(fs::read(root.join("MANIFEST.bak")).unwrap(), saved.to_bytes(), "MANIFEST.bak repaired");
     fs::write(root.join("MANIFEST"), b"x").unwrap();
     fs::write(root.join("MANIFEST.bak"), b"x").unwrap();
     assert!(matches!(Store::open(&root), Err(Error::Manifest(_))));
@@ -288,5 +290,33 @@ fn opening_narrows_a_store_folder_back_to_owner_only() {
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap(); // copied or unpacked wide open
     Store::open(&root).unwrap().close().unwrap();
     assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o700, "the owner narrowed it");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+/// SPEC "Encryption at rest": every record is `RCE1`, every append-only file says so in its
+/// header, no plain text reaches a segment or the archive, and a flipped byte is caught.
+#[cfg(feature = "test-encrypt")]
+#[test]
+fn an_encrypted_store_writes_only_sealed_records() {
+    let root = scratch("sealed");
+    let s = Store::create(&root, &manifest(1 << 20)).unwrap();
+    let id = new_id();
+    let c = s.create_cluster().unwrap();
+    s.append_unchecked(c, version(id, 1, "the marker qv7713 in plain words")).wait().unwrap();
+    s.flush().unwrap();
+    let seg = root.join(format!("clusters/c{c:08x}/s00000001.silt"));
+    let b = fs::read(&seg).unwrap();
+    assert_eq!(b[13] & 0x80, 0x80, "the header says encrypted");
+    assert_eq!(&b[64..68], b"RCE1", "the first record is sealed");
+    assert!(silt_core::files_holding(&root, b"qv7713").unwrap().is_empty(), "no plain text on disk");
+    let keys = silt_core::store::test_keys(s.manifest());
+    let scan = scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, keys.as_deref()).unwrap();
+    assert_eq!(scan.records.len(), 1);
+    let plain = plain_with(&b[64..], keys.as_deref()).unwrap();
+    assert_eq!(plain.len(), u32::from_le_bytes(plain[4..8].try_into().unwrap()) as usize, "the plain record is sealed unpadded");
+    let mut d = b.clone();
+    d[64 + 40] ^= 1; // inside the ciphertext: the tag fails, the record is not returned
+    assert!(scan_segment_with(&d, s.manifest().embed_spec(), 1 << 20, keys.as_deref()).map_or(true, |x| x.records.is_empty()));
+    drop(s);
     fs::remove_dir_all(&root).unwrap();
 }

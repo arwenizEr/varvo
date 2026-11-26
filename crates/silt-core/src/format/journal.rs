@@ -222,21 +222,30 @@ pub const ARCHIVE_BLOCK_MAX: usize = 64 << 20;
 /// Whole records exactly as they were in their segment, compressed: one block, or several back to
 /// back, each at most `ARCHIVE_BLOCK_MAX` of records, split between records.
 pub fn archive_block(records: &[u8]) -> Vec<u8> {
+    archive_block_with(records, None)
+}
+
+/// `archive_block`, sealing each block's compressed bytes with `keys` if given.
+pub fn archive_block_with(records: &[u8], keys: Option<&crate::crypto::Keys>) -> Vec<u8> {
     let (mut out, mut start, mut o) = (Vec::new(), 0, 0);
     while o < records.len() {
         let len = super::frame(&records[o..], usize::MAX).map_or(records.len() - o, super::align8).min(records.len() - o);
         if o > start && o + len - start > ARCHIVE_BLOCK_MAX {
-            out.extend(one_block(&records[start..o]));
+            out.extend(one_block(&records[start..o], keys));
             start = o;
         }
         o += len;
     }
-    out.extend(one_block(&records[start..]));
+    out.extend(one_block(&records[start..], keys));
     out
 }
 
-fn one_block(records: &[u8]) -> Vec<u8> {
+fn one_block(records: &[u8], keys: Option<&crate::crypto::Keys>) -> Vec<u8> {
     let c = zstd::bulk::compress(records, 3).expect("zstd compress of in-memory bytes");
+    let c = match keys {
+        Some(k) => k.seal_block(&c),
+        None => c,
+    };
     let mut b = Vec::with_capacity(BLOCK_HEAD + c.len());
     b.extend_from_slice(&(c.len() as u32).to_le_bytes());
     b.extend_from_slice(&(records.len() as u32).to_le_bytes());
@@ -248,6 +257,11 @@ fn one_block(records: &[u8]) -> Vec<u8> {
 
 /// The block at the start of `b`: its total length and the records' bytes, or `None` if torn or damaged.
 pub fn read_block(b: &[u8]) -> Option<(usize, Vec<u8>)> {
+    read_block_with(b, None)
+}
+
+/// `read_block` for a store that may be encrypted: the block is opened with `keys` first.
+pub fn read_block_with(b: &[u8], keys: Option<&crate::crypto::Keys>) -> Option<(usize, Vec<u8>)> {
     if b.len() < BLOCK_HEAD {
         return None;
     }
@@ -259,6 +273,14 @@ pub fn read_block(b: &[u8]) -> Option<(usize, Vec<u8>)> {
     if crc(&[&b[..8], c]) != u32_at(b, 8) {
         return None;
     }
+    let opened;
+    let c = match keys {
+        Some(k) => {
+            opened = k.open_block(c).ok()?;
+            &opened[..]
+        }
+        None => c,
+    };
     let out = zstd::bulk::decompress(c, raw).ok().filter(|o| o.len() == raw)?;
     Some((BLOCK_HEAD + clen, out))
 }

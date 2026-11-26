@@ -118,7 +118,7 @@ impl Inner {
         }
         // the archive first: once compaction drops a version, a crash would leave nothing marking
         // the memory as unpurged
-        let archives = crate::journal::archive_without(&self.root, &gone, self.ctx.max_record, self.ctx.embed)?;
+        let archives = crate::journal::archive_without(&self.root, &gone, &self.ctx)?;
         if !archives.is_empty() {
             self.journaled_many(Vec::new(), Vec::new(), Vec::new(), Vec::new(), archives)?;
             self.journal.lock().unwrap().reload_archive()?;
@@ -134,7 +134,7 @@ impl Inner {
         }
         // every transaction is applied (the writers are paused), and their entries hold record bytes
         self.journal.lock().unwrap().retire_all()?;
-        *self.locator.write().unwrap() = crate::locator::rebuild(&self.root, &self.clusters.read().unwrap(), self.ctx.max_record, self.ctx.embed)?;
+        *self.locator.write().unwrap() = crate::locator::rebuild(&self.root, &self.clusters.read().unwrap(), &self.ctx)?;
         self.focus.lock().unwrap().retain(|f| !gone.contains(&f.memory_id));
         for c in self.clusters.read().unwrap().values() {
             c.write().unwrap().doomed.clear();
@@ -154,7 +154,7 @@ impl Inner {
             let g = c.read().unwrap();
             for &seg in g.segments() {
                 let bytes = crate::os_io::read_once(&g.seg_path(seg))?;
-                for (off, rec) in scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?.records {
+                for (off, rec) in self.ctx.scan(&bytes)?.records {
                     let id = rec.memory_id();
                     if gone.contains(&id) {
                         hits.insert((no, seg));

@@ -206,6 +206,51 @@ pub(crate) struct Ctx {
     pub(crate) tmp: PathBuf,
     /// Applied to every embedding entering the store (SPEC "Embedding rotation").
     pub(crate) rotation: Option<Rotation>,
+    /// An encrypted store's keys (SPEC "Encryption at rest"); none for a plain store.
+    pub(crate) keys: Option<Arc<crate::crypto::Keys>>,
+}
+
+impl Ctx {
+    /// A record's stored length, plain or encrypted, without the key (the torn-write rule).
+    pub(crate) fn frame(&self, b: &[u8]) -> Option<usize> {
+        frame(b, self.max_record)
+    }
+
+    /// A stored record, opened with the store's key if it is encrypted.
+    pub(crate) fn parse(&self, b: &[u8]) -> Result<Record, Error> {
+        Ok(parse_with(b, self.embed, self.keys.as_deref())?)
+    }
+
+    /// A record as the store keeps it: sealed if the store is encrypted, padded to 8.
+    pub(crate) fn encode(&self, rec: &Record) -> Vec<u8> {
+        self.seal(rec.encode())
+    }
+
+    /// A stored record's plain bytes: itself, or opened if it is encrypted. For reading fields
+    /// straight from the bytes (the kind at 8, a version's id at 32).
+    pub(crate) fn plain<'a>(&self, b: &'a [u8]) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
+        Ok(plain_with(b, self.keys.as_deref())?)
+    }
+
+    /// Plain record bytes, sealed if the store is encrypted.
+    pub(crate) fn seal(&self, plain: Vec<u8>) -> Vec<u8> {
+        seal_with(plain, self.keys.as_deref())
+    }
+
+    /// How many bytes a record takes in a segment, padding included.
+    pub(crate) fn stored_len(&self, rec: &Record) -> usize {
+        let b = rec.encode();
+        if self.keys.is_some() { align8(u32_at(&b, 4) as usize + crate::crypto::RCE1_OVERHEAD) } else { b.len() }
+    }
+
+    pub(crate) fn scan(&self, b: &[u8]) -> Result<Scan, Error> {
+        Ok(scan_segment_with(b, self.embed, self.max_record, self.keys.as_deref())?)
+    }
+
+    /// The common header flags this store's append-only files carry.
+    pub(crate) fn flags(&self) -> u8 {
+        if self.keys.is_some() { FLAG_ENCRYPTED } else { 0 }
+    }
 }
 
 struct OpenSegment {
@@ -484,9 +529,9 @@ impl Cluster {
             let b = read_once(&self.seg_path(seg))?;
             for (id, e) in es {
                 let r = b.get(e.offset as usize..).ok_or(FormatError::Truncated)?;
-                let len = frame(r, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+                let len = ctx.frame(r).ok_or(FormatError::BadChecksum)?;
                 if !e.pointer {
-                    if let Record::Version(v) = parse(&r[..len], ctx.embed)? {
+                    if let Record::Version(v) = ctx.parse(&r[..len])? {
                         let toks = tokens_of(&v.body);
                         let mut times: BTreeMap<String, u32> = BTreeMap::new();
                         let tokens = toks.len() as u32;
@@ -500,8 +545,8 @@ impl Cluster {
                         held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }
                 }
-                let Some(emb) = embedding_of(&r[..len], ctx.embed)?.filter(|x| x.spec() == ctx.embed) else { continue };
-                let home = match e.pointer.then(|| parse(&r[..len], ctx.embed)).transpose()? {
+                let Some(emb) = embedding_of(&ctx.plain(&r[..len])?, ctx.embed)?.filter(|x| x.spec() == ctx.embed) else { continue };
+                let home = match e.pointer.then(|| ctx.parse(&r[..len])).transpose()? {
                     Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => home_cluster,
                     _ => 0,
                 };
@@ -567,7 +612,7 @@ impl Cluster {
         let last = c.segments.last().copied();
         for seg in c.segments.clone().into_iter().filter(|s| *s >= from.0) {
             let bytes = read_once(&c.seg_path(seg))?;
-            let scan = scan_segment(&bytes, ctx.embed, ctx.max_record)?;
+            let scan = ctx.scan(&bytes)?;
             if writable && !scan.damaged.is_empty() {
                 quarantine(&c.dir, no, seg, &bytes, &scan.damaged)?;
                 c.damaged.extend(scan.damaged.iter().map(|&(at, len)| (seg, at, len)));
@@ -603,7 +648,7 @@ impl Cluster {
         (c.fresh, c.fresh_all) = (BTreeSet::new(), true);
         // A deleted memory still awaits its purge while its entry points at a version: the purge's
         // compaction moves the entry to the tombstone's copy.
-        let doomed: Vec<Id> = c.entries.all()?.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).map_or(true, |r| !(KIND_ACCESS..=KIND_POINTER).contains(&r[8]))).map(|(id, _)| *id).collect();
+        let doomed: Vec<Id> = c.entries.all()?.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).ok().and_then(|r| ctx.plain(&r).ok().map(|p| p[8])).is_none_or(|k| !(KIND_ACCESS..=KIND_POINTER).contains(&k))).map(|(id, _)| *id).collect();
         c.doomed = doomed.into_iter().collect();
         Ok(c)
     }
@@ -622,8 +667,8 @@ impl Cluster {
             let mut b = vec![0u8; len.saturating_sub(start) as usize];
             f.read_exact_at(&mut b, start)?;
             let mut o = 0;
-            while let Some(n) = frame(&b[o..], ctx.max_record) {
-                let rec = parse(&b[o..o + n], ctx.embed)?;
+            while let Some(n) = ctx.frame(&b[o..]) {
+                let rec = ctx.parse(&b[o..o + n])?;
                 let off = start + o as u64;
                 o += align8(n);
                 self.apply(seg, off, &rec, ctx)?;
@@ -757,8 +802,8 @@ impl Cluster {
 
     pub(crate) fn read_record(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Record, Error> {
         let b = self.read_raw(seg, off, ctx)?;
-        let n = frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
-        Ok(parse(&b[..n], ctx.embed)?)
+        let n = ctx.frame(&b).ok_or(FormatError::BadChecksum)?;
+        Ok(ctx.parse(&b[..n])?)
     }
 
     /// A record's checked bytes, padding included, exactly as they are in the segment.
@@ -777,7 +822,7 @@ pub(crate) fn read_raw_at(f: &File, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Erro
     }
     let mut b = vec![0u8; align8(len)];
     f.read_exact_at(&mut b, off)?;
-    frame(&b, ctx.max_record).ok_or(FormatError::BadChecksum)?;
+    ctx.frame(&b).ok_or(FormatError::BadChecksum)?;
     Ok(b)
 }
 
@@ -790,6 +835,7 @@ impl Cluster {
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
             return Err(Error::TooLarge);
         }
+        let bytes = ctx.seal(bytes);
         let s = self.open.as_mut().expect("open segment");
         let off = s.len;
         s.file.write_all_at(&bytes, off)?;
@@ -805,6 +851,7 @@ impl Cluster {
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
             return Err(Error::TooLarge);
         }
+        let bytes = ctx.seal(bytes);
         let s = self.open.as_mut().expect("open segment");
         let (seg, off) = (s.no, s.len);
         s.file.write_all_at(&bytes, off)?;
@@ -827,7 +874,7 @@ impl Cluster {
 }
 
 fn new_segment(dir: &Path, cluster_no: u32, no: u32, ctx: &Ctx) -> Result<OpenSegment> {
-    let h = SegmentHeader { common: CommonHeader::new(file_type::SEGMENT, ctx.store_id), cluster_no, segment_no: no, created_at: now_micros() };
+    let h = SegmentHeader { common: CommonHeader { flags: ctx.flags(), ..CommonHeader::new(file_type::SEGMENT, ctx.store_id) }, cluster_no, segment_no: no, created_at: now_micros() };
     let path = dir.join(format!("s{no:08x}.silt"));
     atomic_replace(&ctx.tmp, &path, &h.encode())?;
     let file = OpenOptions::new().read(true).write(true).open(&path)?;
@@ -969,8 +1016,8 @@ impl Inner {
     fn located_archive(&self, at: (u32, u64), blocks: &[u8]) -> Result<()> {
         let mut o = 0;
         while o < blocks.len() {
-            let (n, raw) = read_block(&blocks[o..]).ok_or(FormatError::BadChecksum)?;
-            let recs = crate::locator::block_records(&raw, self.ctx.max_record, self.ctx.embed)?;
+            let (n, raw) = read_block_with(&blocks[o..], self.ctx.keys.as_deref()).ok_or(FormatError::BadChecksum)?;
+            let recs = crate::locator::block_records(&raw, &self.ctx)?;
             let from = at.1 + o as u64;
             self.locator.write().unwrap().note_archive(at.0, from, from + n as u64, &recs);
             o += n;
@@ -982,10 +1029,11 @@ impl Inner {
     fn for_archive(&self, raw: &[u8]) -> Result<Vec<u8>> {
         let (mut out, mut o) = (Vec::with_capacity(raw.len()), 0);
         while o < raw.len() {
-            let len = frame(&raw[o..], self.ctx.max_record).ok_or(FormatError::BadChecksum)?;
-            match parse(&raw[o..o + len], self.ctx.embed)? {
+            let len = self.ctx.frame(&raw[o..]).ok_or(FormatError::BadChecksum)?;
+            match self.ctx.parse(&raw[o..o + len])? {
                 Record::Version(v) => out.extend(Record::Version(VersionRecord { embedding: Embedding::F16(Vec::new()), ..v }).encode()),
-                _ => out.extend_from_slice(&raw[o..o + align8(len)]),
+                // plain inside the archive: an encrypted store seals the whole block instead
+                r => out.extend(r.encode()),
             }
             o += align8(len);
         }
@@ -1025,19 +1073,21 @@ impl Inner {
             let s = g.open.as_ref().unwrap();
             (s.file.clone(), s.no, s.len, g.read_raw(old.0, old.1, &self.ctx)?)
         };
-        if (KIND_ACCESS..=KIND_POINTER).contains(&old_bytes[8]) {
+        let old_plain = self.ctx.plain(&old_bytes)?.into_owned();
+        if (KIND_ACCESS..=KIND_POINTER).contains(&old_plain[8]) {
             return Err(FormatError::Invalid("rewrite of a non-version record").into());
         }
         let bytes = rec.encode();
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.ctx.max_record {
             return Err(Error::TooLarge); // before COMMIT: a decided step must not fail on its input
         }
+        let bytes = self.ctx.seal(bytes);
         sync_open(&c)?; // earlier plain writes first, so the journaled offset follows no gap
-        let block = archive_block(&self.for_archive(&old_bytes)?);
+        let block = archive_block_with(&self.for_archive(&old_bytes)?, self.ctx.keys.as_deref());
         let mut j = self.journal.lock().unwrap();
         let (archive_no, aoff) = j.archive_end()?;
         let tx = j.next_tx();
-        let archived = ArchivedVersion { version_id: id_at(&old_bytes, 32), cluster_no: no, segment_no: old.0, offset: old.1 };
+        let archived = ArchivedVersion { version_id: id_at(&old_plain, 32), cluster_no: no, segment_no: old.0, offset: old.1 };
         j.log(tx, &[
             Entry::Begin(Vec::new()),
             Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes },
@@ -1073,7 +1123,7 @@ impl Inner {
         let (mut replaced, mut archived) = (Vec::new(), Vec::new());
         for &seg in &g.segments {
             let bytes = read_once(&g.seg_path(seg))?;
-            for (off, rec) in scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?.records {
+            for (off, rec) in self.ctx.scan(&bytes)?.records {
                 let id = rec.memory_id();
                 let Some(e) = entries.get(&id).filter(|e| !e.deleted && !e.pointer) else { continue };
                 match rec {
@@ -1113,7 +1163,7 @@ impl Inner {
     /// replaced versions, move `clusters.next/` into place, replace `MANIFEST` (and its copy), and
     /// drop the locator and centroids, which name the old clusters. The caller then reopens.
     pub(crate) fn switch(&self, m: &Manifest, replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
-        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let block = if replaced.is_empty() { None } else { Some(archive_block_with(&self.for_archive(&replaced)?, self.ctx.keys.as_deref())) };
         let bytes = m.to_bytes();
         let mut tmps = Vec::new();
         for path in ["MANIFEST", "MANIFEST.bak"] {
@@ -1168,7 +1218,7 @@ impl Inner {
         let (mut targets, mut begin, mut steps) = (Vec::new(), Vec::new(), Vec::new());
         for (no, new, mems) in dests {
             let recs: Vec<Record> = mems.into_iter().flat_map(|(v, notes)| std::iter::once(Record::Version(VersionRecord { cluster_no: no, ..v })).chain(notes)).collect();
-            let size: u64 = recs.iter().map(|r| r.encode().len() as u64).sum();
+            let size: u64 = recs.iter().map(|r| self.ctx.stored_len(r) as u64).sum();
             let c = if new {
                 // created and made durable before the transaction; BEGIN lists it for rollback
                 let dir = clusters_dir.join(format!("c{no:08x}"));
@@ -1202,13 +1252,13 @@ impl Inner {
         for (no, _, _, _, seg, start, recs) in &targets {
             let mut off = *start;
             for r in recs {
-                let b = r.encode();
+                let b = self.ctx.encode(r);
                 let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
                 log.push(Entry::Append { cluster_no: *no, segment_no: *seg, offset: off, version_id, bytes: b.clone() });
                 off += b.len() as u64;
             }
         }
-        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let block = if replaced.is_empty() { None } else { Some(archive_block_with(&self.for_archive(&replaced)?, self.ctx.keys.as_deref())) };
         if let Some(block) = &block {
             let (archive_no, offset) = j.archive_end()?;
             log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
@@ -1411,7 +1461,7 @@ impl Inner {
             sync_open(&c)?;
             targets.push((no, c, file, seg, start, recs, encoded));
         }
-        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let block = if replaced.is_empty() { None } else { Some(archive_block_with(&self.for_archive(&replaced)?, self.ctx.keys.as_deref())) };
         let mut tmps = Vec::new();
         for (_, bytes) in &replace {
             let tmp = format!("tmp/replace.{}", hex16(&new_id()));
@@ -1551,7 +1601,7 @@ impl Inner {
     pub(crate) fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool, force: bool) -> Result<bool> {
         let path = dir.join(format!("s{seg:08x}.silt"));
         let bytes = read_once(&path)?;
-        let scan = scan_segment(&bytes, self.ctx.embed, self.ctx.max_record)?;
+        let scan = self.ctx.scan(&bytes)?;
         if !scan.damaged.is_empty() {
             // kept aside and reported; the segment stays as it is, damage and all, unless a delete must purge it
             quarantine(dir, no, seg, &bytes, &scan.damaged)?;
@@ -1608,7 +1658,7 @@ impl Inner {
                 },
             }
         }
-        let live: usize = keep.iter().map(|r| r.encode().len()).sum();
+        let live: usize = keep.iter().map(|r| self.ctx.stored_len(r)).sum();
         if !force && live as f64 >= self.manifest.segments.compact_below * (scan.end as f64 - SEGMENT_HEADER_LEN as f64) {
             return Ok(false);
         }
@@ -1650,7 +1700,7 @@ impl Inner {
             steps.push(Entry::Append { cluster_no: no, segment_no: oseg, offset: off, version_id, bytes: b.clone() });
             off += b.len() as u64;
         }
-        let block = if replaced.is_empty() { None } else { Some(archive_block(&self.for_archive(&replaced)?)) };
+        let block = if replaced.is_empty() { None } else { Some(archive_block_with(&self.for_archive(&replaced)?, self.ctx.keys.as_deref())) };
         if let Some(block) = &block {
             let (archive_no, offset) = j.archive_end()?;
             steps.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
@@ -1924,7 +1974,7 @@ impl Inner {
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
             // a row failed to read while noting: rebuilt from the records, not merged (SPEC "Places")
             let failed = self.locator.read().unwrap().places_failed;
-            let fresh = if failed { Some(crate::locator::rebuild(&self.root, &clusters, self.ctx.max_record, self.ctx.embed)?) } else { None };
+            let fresh = if failed { Some(crate::locator::rebuild(&self.root, &clusters, &self.ctx)?) } else { None };
             let mut l = self.locator.write().unwrap();
             if let Some(f) = fresh {
                 *l = f; // shortcut: records noted between the rebuild and here are back at the next open; rare (a failed read)
@@ -1936,7 +1986,7 @@ impl Inner {
                 // a damaged row or list, found only now that open checks headers alone (SPEC #136)
                 Err(_) => {
                     drop(l); // rebuilt outside the lock, as for a failed row above
-                    let f = crate::locator::rebuild(&self.root, &clusters, self.ctx.max_record, self.ctx.embed)?;
+                    let f = crate::locator::rebuild(&self.root, &clusters, &self.ctx)?;
                     l = self.locator.write().unwrap();
                     *l = f;
                     merge(&l)?
@@ -2167,6 +2217,27 @@ fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
     Ok(try_lock(&f)?.then_some(f))
 }
 
+/// Stage 2 of encryption: stores are encrypted only by the hidden `test-encrypt` feature, with
+/// this fixed key, so the whole test suite runs against encrypted stores. Stage 4 adds the API.
+// shortcut: a fixed test key, never a real one; replaced when stores take a key from the caller
+fn test_secret() -> Option<crate::crypto::Secret<'static>> {
+    #[cfg(feature = "test-encrypt")]
+    {
+        const KEY: [u8; 32] = [0x5a; 32];
+        Some(crate::crypto::Secret::External(&KEY))
+    }
+    #[cfg(not(feature = "test-encrypt"))]
+    None
+}
+
+/// A store's keys as the test feature makes them, for tests that read its files directly; none
+/// for a plain store, or without the feature.
+#[doc(hidden)]
+pub fn test_keys(m: &Manifest) -> Option<Arc<crate::crypto::Keys>> {
+    let enc = m.encryption.as_ref()?;
+    crate::crypto::Keys::open(m.store_id(), &test_secret()?, enc).ok().map(Arc::new)
+}
+
 fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
     let manifest = Manifest::load(root).map_err(Error::Manifest)?;
     if !manifest.writable() {
@@ -2179,6 +2250,10 @@ fn load_manifest(root: &Path) -> Result<(Manifest, Ctx), Error> {
         seal_bytes: manifest.segments.seal_bytes,
         tmp: root.join("tmp"),
         rotation: manifest.embedding.rotation.map(|seed| Rotation::new(seed, manifest.embedding.dims as usize)),
+        keys: match &manifest.encryption {
+            None => None,
+            Some(enc) => Some(Arc::new(crate::crypto::Keys::open(manifest.store_id(), &test_secret().ok_or(Error::Manifest("an encrypted store needs its key".into()))?, enc).map_err(|e| Error::Manifest(format!("{e:?}")))?)),
+        },
     };
     Ok((manifest, ctx))
 }
@@ -2224,7 +2299,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     }
     centroids_complete &= centroids.is_empty();
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
-    let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx.max_record, ctx.embed)?;
+    let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
     // losing the focus file never loses pinned memories (SPEC "Focus")
     let mut focus = fs::read(root.join("focus.silt")).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
     // one cluster's index at a time, so RAM never holds the whole store's (SPEC #136)
@@ -2259,6 +2334,12 @@ impl Store {
         if manifest.segments.max_record_bytes as usize > ARCHIVE_BLOCK_MAX {
             return Err(Error::BadInput("max_record_bytes above 64 MiB: a record must fit one archive block"));
         }
+        let mut manifest = manifest.clone();
+        if let Some(secret) = test_secret().filter(|_| manifest.encryption.is_none()) {
+            let (_, enc) = crate::crypto::Keys::create(manifest.store_id(), &secret, crate::crypto::Kdf::External { key_id: "test".into() }).map_err(|e| Error::Manifest(format!("{e:?}")))?;
+            (manifest.encryption, manifest.format_minor) = (Some(enc), 2);
+        }
+        let manifest = &manifest;
         fs::DirBuilder::new().recursive(true).mode(0o700).create(root)?;
         fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
         for d in ["clusters", "archive", "journal", "tmp", "inbox"] {
@@ -2284,7 +2365,7 @@ impl Store {
             Some(lock) => Store::open_owner(root, lock),
             None => {
                 let (manifest, ctx) = load_manifest(root)?;
-                let guest = crate::guest::Guest::create(root, ctx.store_id)?;
+                let guest = crate::guest::Guest::create(root, ctx.store_id, ctx.keys.clone())?;
                 // the inbox exists before this check, so a model change either sees it or we see the change
                 if Manifest::load(root).map_err(Error::Manifest)?.embedding.next.is_some() {
                     guest.remove(root);
@@ -2344,6 +2425,7 @@ impl Store {
         journal::recover(root, load_manifest(root)?.1.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         crate::model::abandon(root)?; // a model change that did not commit
         let (manifest, ctx) = load_manifest(root)?; // recovery may have replaced it
+        let flags = ctx.flags();
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
@@ -2356,7 +2438,7 @@ impl Store {
             manifest,
             ctx,
             clock: Mutex::new(clock),
-            journal: Mutex::new(Journal::open(root, store_id, seal_bytes)?),
+            journal: Mutex::new(Journal::open(root, store_id, seal_bytes, flags)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
             // a locator holding every word in RAM is written at the next chance, moving them to words.silt
@@ -2584,7 +2666,7 @@ impl Store {
     /// The records in the archive block at `offset` of archive file `archive_no`.
     #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn read_archive(&self, archive_no: u32, offset: u64) -> Result<Vec<Record>, Error> {
-        journal::read_archive(&self.inner.root, archive_no, offset, self.inner.ctx.max_record, self.inner.ctx.embed)
+        journal::read_archive(&self.inner.root, archive_no, offset, &self.inner.ctx)
     }
 
     #[doc(hidden)] // low level, for tests and tools: not part of the stable API
