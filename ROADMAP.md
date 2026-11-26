@@ -4,7 +4,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Now: finishing the draft format
 
-- **Measure at 3 million memories.** Recall quality and time, and RAM during sleep. Today's numbers go up to 1 million.
+- **Measure at 3 million memories:** recall quality and time are measured (see `docs/BENCHMARKS.md`, "Scale"). Still to do: RAM during sleep at 3M, and recall times on a quiet machine.
 - **Bound the first sleep after an open.** It checks every memory's pointers, and its plan still grows with the store (about 150 bytes per memory).
 
 ## Next: ready to use from other programs

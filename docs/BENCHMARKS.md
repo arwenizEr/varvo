@@ -623,18 +623,18 @@ All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB 
 
 By question type, top 5 (Silt): single-session-assistant 100%, knowledge-update 81.4%, single-session-user 77.1%, temporal-reasoning 63.2%, multi-session 61.4%, single-session-preference 56.7%. The same measure on LongMemEval-S, with about a tenth of the sessions, is 88.0% at 5 and 94.6% at 10.
 
-## Scale: 221k to 1M memories (2026-11-25)
+## Scale: 221k to 3M memories (2026-11-25, 3M on 2026-11-26)
 
 How recall quality and time change as a store grows (`bench/run.py scale`, `bench/results/scale_2026-11-24.json`). The 221k real bge-small sentence embeddings are grown to 1M by blending each real vector with one of its 50 nearest real neighbours plus slight noise, so new points stay on the shape of real embedding space. Each store is loaded in batches of 50,000 with a sleep after each, as a growing store would be; the same 500 real queries are scored against an exact brute-force top 10, meaning only (`meaning_weight` 1, strength off), warm page cache. The machine was also embedding LongMemEval-M during the run, so times are on the high side.
 
-| Clusters read | 221k memories, 384 clusters | 1M memories, 1,753 clusters |
-| --- | --- | --- |
-| 1 | 38.9%, 0.77 ms | 36.0%, 1.00 ms |
-| 12 | 85.7%, 3.24 ms | 79.8%, 3.90 ms |
-| 24 | 93.0%, 5.49 ms | 87.9%, 6.97 ms |
-| 48 | 97.3%, 10.91 ms | 92.9%, 12.41 ms |
+| Clusters read | 221k memories, 384 clusters | 1M memories, 1,753 clusters | 3M memories, 5,292 clusters |
+| --- | --- | --- | --- |
+| 1 | 38.9%, 0.77 ms | 36.0%, 1.00 ms | 40.4%, 1.81 ms |
+| 12 | 85.7%, 3.24 ms | 79.8%, 3.90 ms | 78.6%, 7.63 ms |
+| 24 | 93.0%, 5.49 ms | 87.9%, 6.97 ms | 85.6%, 10.33 ms |
+| 48 | 97.3%, 10.91 ms | 92.9%, 12.41 ms | 91.2%, 15.57 ms |
 
-(recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
+(recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. From 1M to 3M, recall@10 at the same number of clusters drops only 1–2 points, and a recall takes 1.3–2× the time (slowest 1% at 48 clusters: 24.6 ms). Part of that time is the machine: the 3M run (`bench/results/scale_2026-11-26.json`) shared it with long test runs, and loading took 7.8 hours, mostly the sleeps between batches. The 3M store's RAM during sleep was not measured. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
 ## Does strength help recall? (2026-11-26)
 
