@@ -168,6 +168,8 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | [`conformance/`](conformance/README.md) | Files with known bytes for checking other implementations of the format |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How to take part |
+| [`PROVENANCE.md`](PROVENANCE.md) | Where dependencies, data and models come from, and their licences |
 
 Code lives in `crates/silt-core` (the format and the store), `crates/silt-cli` (the `silt` command), `crates/silt-py` (the Python package and MCP server) and `bench/` (benchmark scripts and results).
 
