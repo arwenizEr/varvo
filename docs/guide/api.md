@@ -119,7 +119,7 @@ let context: Vec<String> = store
 ### `store.recall_with(text, &embedding, RecallOpts, &Filter, rerank) -> Result<Vec<Hit>>`
 
 Recall with a filter, and optionally a reranker.
-- `Filter { min_trust, classes, sources, session, created_after, created_before, agents }` keeps only matching memories (`agents`: the `agent` key of their provenance, for a store several agents share); `Filter::default()` lets everything through. It is applied while taking the top `k` from the ranked candidates, which goes on past those that fail, so you still get `k` while enough memories match in the clusters read.
+- `Filter { min_trust, classes, sources, session, created_after, created_before, agents }` keeps only matching memories (`agents`: the `agent` key of their provenance, for a store several agents share); `Filter::default()` lets everything through. `filter.allows(&version)` tells you whether one version passes, the same test recall applies, for filtering versions you got some other way, such as from `replay` or `current`. It is applied while taking the top `k` from the ranked candidates, which goes on past those that fail, so you still get `k` while enough memories match in the clusters read.
 - `rerank: Some((&f, n))` passes the top `n` hits (at least `k`) and the cue to `f(cue, &hits) -> Vec<f64>`, one score per hit, and returns the `k` it scores highest: put a cross-encoder here. Only the hits returned count as used.
 
 ```rust
