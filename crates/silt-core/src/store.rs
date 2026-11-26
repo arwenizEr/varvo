@@ -857,6 +857,7 @@ pub struct Clock {
 
 impl Clock {
     /// Adds the wall time since the last use, at most `idle_cap`, never a negative step.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn tick(&mut self, wall: i64) -> i64 {
         self.agent_time += (wall - self.last_wall_time).clamp(0, self.idle_cap);
         self.last_wall_time = wall;
@@ -2344,6 +2345,7 @@ impl Store {
         &self.inner.manifest
     }
 
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn root(&self) -> &Path {
         &self.inner.root
     }
@@ -2361,19 +2363,23 @@ impl Store {
     }
 
     /// How many clusters the store has.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn cluster_count(&self) -> usize {
         self.inner.clusters.read().unwrap().len()
     }
 
     /// Every cluster's state, for tests and benchmarks. Panics if a record can't be read.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn clusters(&self) -> Vec<ClusterInfo> {
         self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap().info(&self.inner.ctx).unwrap()).collect()
     }
 
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn cluster(&self, no: u32) -> Option<ClusterInfo> {
         self.inner.cluster(no).map(|c| c.read().unwrap().info(&self.inner.ctx).unwrap())
     }
 
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn create_cluster(&self) -> Result<u32, Error> {
         if !self.is_owner() {
             return Err(Error::Guest);
@@ -2396,6 +2402,7 @@ impl Store {
     /// program storing memories uses `write`, `rewrite_on_surprise` or `put_state`. (A guest's
     /// records are still checked by the owner when it drains them.) Readers see it as soon as the
     /// shard has appended it; it is durable when the returned [`Pending`] resolves.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn append_unchecked(&self, cluster_no: u32, rec: Record) -> Pending {
         self.append(cluster_no, rec)
     }
@@ -2531,10 +2538,12 @@ impl Store {
     }
 
     /// The records in the archive block at `offset` of archive file `archive_no`.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn read_archive(&self, archive_no: u32, offset: u64) -> Result<Vec<Record>, Error> {
         journal::read_archive(&self.inner.root, archive_no, offset, self.inner.ctx.max_record, self.inner.ctx.embed)
     }
 
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn read_record(&self, cluster_no: u32, seg: u32, off: u64) -> Result<Record, Error> {
         let c = self.inner.cluster(cluster_no).ok_or(Error::NoSuchCluster(cluster_no))?;
         let g = c.read().unwrap();
@@ -2560,11 +2569,13 @@ impl Store {
     }
 
     /// The agent clock, advanced to now.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn agent_time(&self) -> i64 {
         self.inner.clock.lock().unwrap().tick(now_micros())
     }
 
     /// Moves the agent clock forward without waiting, for simulations and tests. Never backward.
+    #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn advance_agent_clock(&self, micros: i64) {
         self.inner.clock.lock().unwrap().agent_time += micros.max(0);
     }

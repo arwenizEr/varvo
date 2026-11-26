@@ -1,5 +1,6 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod brief;
 pub mod format;
 mod delete;
@@ -8,19 +9,29 @@ mod guest;
 mod journal;
 mod locator;
 mod model;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod lookups;
 pub mod manifest;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod memory;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod os_io;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod sleep;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod meter;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod store;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod toolcache;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod strength;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod surprise;
 
 pub use delete::files_holding;
-pub use manifest::{CostParams, Manifest};
+pub use manifest::{BriefParams, CostParams, Manifest, ToolCache};
+pub use lookups::cache_key;
 pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::{Context, Form};
 pub use toolcache::{ToolCall, ToolResult};
