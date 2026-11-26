@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
-members = ["crates/silt-core", "crates/silt-py", "crates/silt-cli", "crates/silt-ffi"]
-# the binding links against Python, so it is built with maturin (bench/README.md)
+members = ["crates/silt-core", "crates/silt-py", "crates/silt-cli", "crates/silt-ffi", "crates/silt-node"]
+# the Python and Node bindings link against their runtimes: built with maturin and napi (docs/guide)
 default-members = ["crates/silt-core", "crates/silt-cli", "crates/silt-ffi"]
 
 [workspace.package]

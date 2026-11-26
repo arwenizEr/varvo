@@ -253,6 +253,10 @@ Input: memory M and new information C.
 
 `crates/silt-py` builds the `silt_memory` Python package with maturin: the Rust binding is `silt_memory._native`, re-exported by `silt_memory/__init__.py`. The package's `mcp_server` module is `silt-mcp`. It is a stdio MCP server (the official `mcp` SDK's FastMCP), with its tools in a small `Memory` class over one store. It embeds text with fastembed and checks the store's model through `Store.model()` before it opens it. Tool calls are serialized by a lock, since the binding takes the store mutably. `remember` flushes before it answers, so a memory is reported only once it is durable. The `source` argument maps to source kind and trust (agent 1/2, tool 2/1, web 3/0); there is no user source, since the model can't vouch for the user. `update` is rewrite on surprise with the agent as the judge: it passes its own verdict (correction or addition), and the store applies the trust rules, so outside content that contradicts a memory becomes a conflict note instead of a separate memory that competes in recall. The server opens the store with `Store.join`, so a second server runs as a guest, and its `sleep` defers to the owner. Both extra dependencies are optional (`pip install silt-memory[mcp]`), so the benchmarks and the plain binding need neither.
 
+### 15. Node package
+
+`crates/silt-node` builds a native Node module with napi-rs (`npm run build`), with `index.js`, its loader, and `index.d.ts`, the TypeScript types, both generated from the Rust code. A `Store` holds an `Arc` of the core store, so `sleep` can run as an `AsyncTask` on the libuv pool while the main thread goes on; every other call runs on the caller's thread, as recall takes milliseconds. Like the Python binding, it keeps each write's `Pending` until `flush`, and holds a key only for the call that uses it, zeroed after. It is not in the workspace's default members, so `cargo test` needs no Node.
+
 ## Data flow examples
 
 **Write "User prefers tea" (trust 3):**

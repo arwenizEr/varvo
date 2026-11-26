@@ -1,0 +1,347 @@
+//! Silt for Node.js and TypeScript (docs/guide/node.md): the core of the Python binding's API.
+//! Calls run on the caller's thread, except `sleep`, which runs on the libuv pool.
+
+use napi::bindgen_prelude::*;
+use napi_derive::napi;
+use silt_core::format::{new_id, Id};
+use silt_core::{Manifest, NewMemory, RecallOpts};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+fn err(e: silt_core::Error) -> Error {
+    Error::from_reason(e.to_string())
+}
+
+fn hex(id: &Id) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn parse_hex(s: &str) -> Result<Id> {
+    let bad = || Error::from_reason("not a 32-digit hex id");
+    if s.len() != 32 || !s.is_ascii() {
+        return Err(bad());
+    }
+    let mut id = [0u8; 16];
+    for (i, b) in id.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&s[2 * i..2 * i + 2], 16).map_err(|_| bad())?;
+    }
+    Ok(id)
+}
+
+/// An encrypted store's key: `passphrase`, or `key` (32 bytes) named `keyId`.
+#[napi(object)]
+pub struct KeyOptions {
+    pub passphrase: Option<String>,
+    pub key: Option<Buffer>,
+    pub key_id: Option<String>,
+}
+
+enum OwnedKey {
+    Pass(zeroize::Zeroizing<Vec<u8>>),
+    Ext(String, zeroize::Zeroizing<[u8; 32]>),
+}
+
+impl OwnedKey {
+    fn key(&self) -> silt_core::Key<'_> {
+        match self {
+            OwnedKey::Pass(p) => silt_core::Key::Passphrase(p),
+            OwnedKey::Ext(id, k) => silt_core::Key::External { id, key: k },
+        }
+    }
+}
+
+fn owned_key(o: Option<&KeyOptions>) -> Result<Option<OwnedKey>> {
+    let Some(o) = o else { return Ok(None) };
+    match (&o.passphrase, &o.key) {
+        (None, None) => Ok(None),
+        (Some(p), None) => Ok(Some(OwnedKey::Pass(zeroize::Zeroizing::new(p.as_bytes().to_vec())))),
+        (None, Some(k)) => {
+            let k: [u8; 32] = k.as_ref().try_into().map_err(|_| Error::from_reason("key is 32 bytes"))?;
+            Ok(Some(OwnedKey::Ext(o.key_id.clone().unwrap_or_else(|| "external".into()), zeroize::Zeroizing::new(k))))
+        }
+        (Some(_), Some(_)) => Err(Error::from_reason("give passphrase or key, not both")),
+    }
+}
+
+/// Options of a new store.
+#[napi(object)]
+pub struct CreateOptions {
+    /// "int8" (the default) or "float16".
+    pub encoding: Option<String>,
+    pub target_records: Option<u32>,
+    pub passphrase: Option<String>,
+    pub key: Option<Buffer>,
+    pub key_id: Option<String>,
+}
+
+/// How a memory is written; every field is optional.
+#[napi(object)]
+pub struct WriteOptions {
+    /// 0 to 3; 3 (the user) by default.
+    pub trust: Option<u8>,
+    /// "user" (default), "agent", "tool", "web", "derived" or "system".
+    pub source: Option<String>,
+    /// JSON naming where the text came from.
+    pub provenance: Option<String>,
+    /// Exact strings every shorter version must still contain.
+    pub keep: Option<Vec<String>>,
+    /// 0 normal, 1 important, 2 critical.
+    pub importance: Option<u8>,
+    pub session_no: Option<i64>,
+    /// "normal" (default), "pinned", "cache" or "episode".
+    pub memory_class: Option<String>,
+    pub entities: Option<Vec<String>>,
+}
+
+/// One recalled memory. A `level` above 0 is a shortened version; `recallDetail` gives a fuller one.
+#[napi(object)]
+pub struct Hit {
+    pub id: String,
+    pub text: String,
+    pub score: f64,
+    pub similarity: f64,
+    pub trust: u8,
+    pub level: u8,
+}
+
+/// A memory's current version.
+#[napi(object)]
+pub struct Version {
+    pub text: String,
+    pub level: u8,
+    pub trust: u8,
+}
+
+/// What a sleep did.
+#[napi(object)]
+pub struct SleepReport {
+    pub faded: u32,
+    pub merged: u32,
+    pub expired: u32,
+    pub compacted: u32,
+    pub purged: u32,
+}
+
+/// The store at a glance.
+#[napi(object)]
+pub struct Stats {
+    pub memories: u32,
+    pub clusters: u32,
+    pub owner: bool,
+    pub damaged: u32,
+    pub agent_hours: f64,
+}
+
+const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
+
+fn position(names: &[&str], name: &str, what: &str) -> Result<u8> {
+    names.iter().position(|n| *n == name).map(|i| i as u8).ok_or_else(|| Error::from_reason(format!("{what} is one of {}", names.join(", "))))
+}
+
+fn new_memory(text: String, embedding: &[f64], o: Option<&WriteOptions>) -> Result<NewMemory> {
+    let mut m = NewMemory { text, embedding: embedding.iter().map(|x| *x as f32).collect(), trust: 3, provenance: r#"{"origin":"node"}"#.into(), ..Default::default() };
+    if let Some(o) = o {
+        m.trust = o.trust.unwrap_or(3);
+        m.source_kind = o.source.as_deref().map(|s| position(&SOURCES, s, "source")).transpose()?.unwrap_or(0);
+        if let Some(p) = &o.provenance {
+            m.provenance = p.clone();
+        }
+        m.keep = o.keep.clone().unwrap_or_default();
+        m.importance = o.importance.unwrap_or(0);
+        m.session_no = o.session_no.unwrap_or(0).max(0) as u64;
+        m.class = o.memory_class.as_deref().map(|c| position(&CLASSES, c, "memoryClass")).transpose()?.unwrap_or(0);
+        m.entities = o.entities.clone().unwrap_or_default();
+    }
+    Ok(m)
+}
+
+/// A store. Close it when done: writes are durable after `flush` or `close`.
+#[napi]
+pub struct Store {
+    inner: Option<Arc<silt_core::Store>>,
+    pending: Mutex<Vec<silt_core::Pending>>,
+}
+
+#[napi]
+impl Store {
+    fn wrap(s: std::result::Result<silt_core::Store, silt_core::Error>) -> Result<Store> {
+        Ok(Store { inner: Some(Arc::new(s.map_err(err)?)), pending: Mutex::default() })
+    }
+
+    fn store(&self) -> Result<&Arc<silt_core::Store>> {
+        self.inner.as_ref().ok_or_else(|| Error::from_reason("store is closed"))
+    }
+
+    /// Creates an empty store for embeddings of `dims` numbers from `modelId`; encrypted if a
+    /// passphrase or key is given.
+    #[napi(factory)]
+    pub fn create(path: String, model_id: String, dims: u16, options: Option<CreateOptions>) -> Result<Store> {
+        let mut m = Manifest::new(&model_id, dims, new_id(), silt_core::store::now_micros());
+        let mut key = None;
+        if let Some(o) = &options {
+            match o.encoding.as_deref() {
+                None => {}
+                Some(e @ ("float16" | "int8")) => m.embedding.encoding = e.into(),
+                Some(_) => return Err(Error::from_reason("encoding is float16 or int8")),
+            }
+            if let Some(t) = o.target_records {
+                m.clusters.target_records = t;
+            }
+            key = owned_key(Some(&KeyOptions { passphrase: o.passphrase.clone(), key: o.key.as_ref().map(|b| b.to_vec().into()), key_id: o.key_id.clone() }))?;
+        }
+        let path = PathBuf::from(path);
+        Store::wrap(match &key {
+            Some(k) => silt_core::Store::create_encrypted(&path, &m, k.key()),
+            None => silt_core::Store::create(&path, &m),
+        })
+    }
+
+    /// Opens a store as its owner; an encrypted store needs its passphrase or key.
+    #[napi(factory)]
+    pub fn open(path: String, key: Option<KeyOptions>) -> Result<Store> {
+        let path = PathBuf::from(path);
+        Store::wrap(match owned_key(key.as_ref())? {
+            Some(k) => silt_core::Store::open_with_key(&path, k.key()),
+            None => silt_core::Store::open(&path),
+        })
+    }
+
+    /// Opens as the owner if no other program has the store open, else as a guest whose writes
+    /// the owner applies.
+    #[napi(factory)]
+    pub fn join(path: String, key: Option<KeyOptions>) -> Result<Store> {
+        let path = PathBuf::from(path);
+        Store::wrap(match owned_key(key.as_ref())? {
+            Some(k) => silt_core::Store::join_with_key(&path, k.key()),
+            None => silt_core::Store::join(&path),
+        })
+    }
+
+    /// Wraps a closed encrypted store's data key with a new passphrase or key.
+    #[napi]
+    pub fn change_key(path: String, old: KeyOptions, next: KeyOptions) -> Result<()> {
+        let old = owned_key(Some(&old))?.ok_or_else(|| Error::from_reason("give the store's passphrase or key"))?;
+        let new = owned_key(Some(&next))?.ok_or_else(|| Error::from_reason("give a new passphrase or key"))?;
+        silt_core::Store::change_key(&PathBuf::from(path), old.key(), new.key()).map_err(err)
+    }
+
+    /// Changes one setting of a closed store, by its dotted path in MANIFEST; `value` is JSON or
+    /// a plain string.
+    #[napi]
+    pub fn set_setting(path: String, key: String, value: String) -> Result<()> {
+        silt_core::Store::set_setting(&PathBuf::from(path), &key, &value).map_err(err)
+    }
+
+    #[napi]
+    pub fn is_owner(&self) -> Result<bool> {
+        Ok(self.store()?.is_owner())
+    }
+
+    /// Writes one memory and returns its id; durable after `flush`.
+    #[napi]
+    pub fn write(&self, text: String, embedding: Vec<f64>, options: Option<WriteOptions>) -> Result<String> {
+        let (id, p) = self.store()?.write(&new_memory(text, &embedding, options.as_ref())?).map_err(err)?;
+        let mut held = self.pending.lock().unwrap();
+        held.push(p);
+        if held.len() >= 4096 {
+            std::mem::take(&mut *held).into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)?;
+        }
+        Ok(hex(&id))
+    }
+
+    /// Writes many memories at once, durably, and returns their ids.
+    #[napi]
+    pub fn write_many(&self, texts: Vec<String>, embeddings: Vec<Vec<f64>>, options: Option<WriteOptions>) -> Result<Vec<String>> {
+        if texts.len() != embeddings.len() {
+            return Err(Error::from_reason("texts and embeddings differ in length"));
+        }
+        let ms = texts.into_iter().zip(&embeddings).map(|(t, e)| new_memory(t, e, options.as_ref())).collect::<Result<Vec<_>>>()?;
+        Ok(self.store()?.write_many(&ms).map_err(err)?.iter().map(hex).collect())
+    }
+
+    /// The `k` memories best matching `text` and `embedding`, best first. `probe`: clusters read;
+    /// `meaningWeight`: 0 keywords only to 1 meaning only.
+    #[napi]
+    pub fn recall(&self, text: String, embedding: Vec<f64>, k: Option<u32>, probe: Option<u32>, meaning_weight: Option<f64>) -> Result<Vec<Hit>> {
+        let e: Vec<f32> = embedding.iter().map(|x| *x as f32).collect();
+        let hits = self.store()?.recall(&text, &e, RecallOpts { k: k.unwrap_or(10) as usize, probe: probe.map(|p| p as usize), meaning_weight }).map_err(err)?;
+        Ok(hits.into_iter().map(|h| Hit { id: hex(&h.memory_id), text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level }).collect())
+    }
+
+    /// A memory's current version, or null if it is gone.
+    #[napi]
+    pub fn current(&self, id: String) -> Result<Option<Version>> {
+        Ok(self.store()?.current(parse_hex(&id)?).map_err(err)?.map(|(_, _, v)| Version { text: v.body.text.unwrap_or_default(), level: v.level, trust: v.trust }))
+    }
+
+    /// A fuller version of a faded memory: `level` 0 is the verbatim one (the default).
+    #[napi]
+    pub fn recall_detail(&self, id: String, level: Option<u8>) -> Result<Option<Version>> {
+        Ok(self.store()?.recall_detail(parse_hex(&id)?, level).map_err(err)?.map(|v| Version { text: v.body.text.unwrap_or_default(), level: v.level, trust: v.trust }))
+    }
+
+    /// Deletes a memory; the next `sleep` removes its content from every file.
+    #[napi]
+    pub fn delete(&self, id: String) -> Result<()> {
+        self.store()?.delete(parse_hex(&id)?).map_err(err)
+    }
+
+    /// Maintenance while the agent is idle: compaction, expiry, purging deleted memories. Runs
+    /// off the main thread. Without a helper model nothing fades (`Keep`).
+    #[napi(ts_return_type = "Promise<SleepReport>")]
+    pub fn sleep(&self) -> Result<AsyncTask<Sleep>> {
+        Ok(AsyncTask::new(Sleep(self.store()?.clone())))
+    }
+
+    /// Makes every write so far durable.
+    #[napi]
+    pub fn flush(&self) -> Result<()> {
+        self.store()?.flush().map_err(err)?;
+        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        pending.into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)
+    }
+
+    /// Flushes and closes the store; it can't be used after.
+    #[napi]
+    pub fn close(&mut self) -> Result<()> {
+        if self.inner.is_none() {
+            return Ok(());
+        }
+        self.flush()?;
+        let s = self.inner.take().unwrap();
+        // a sleep still running holds the store: it closes when that finishes
+        match Arc::try_unwrap(s) {
+            Ok(s) => s.close().map_err(err),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Moves the agent clock forward, as if the agent had worked that long (for demos and tests).
+    #[napi]
+    pub fn advance_agent_clock(&self, seconds: f64) -> Result<()> {
+        self.store()?.advance_agent_clock((seconds * 1e6) as i64);
+        Ok(())
+    }
+
+    #[napi]
+    pub fn stats(&self) -> Result<Stats> {
+        let s = self.store()?;
+        Ok(Stats { memories: s.memories().map_err(err)?.len() as u32, clusters: s.cluster_count() as u32, owner: s.is_owner(), damaged: s.damaged().len() as u32, agent_hours: s.agent_time() as f64 / 3.6e9 })
+    }
+}
+
+pub struct Sleep(Arc<silt_core::Store>);
+
+impl Task for Sleep {
+    type Output = silt_core::SleepReport;
+    type JsValue = SleepReport;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        self.0.sleep(&silt_core::Keep).map_err(err)
+    }
+
+    fn resolve(&mut self, _: Env, r: Self::Output) -> Result<Self::JsValue> {
+        Ok(SleepReport { faded: r.faded as u32, merged: r.merged as u32, expired: r.expired as u32, compacted: r.compacted as u32, purged: r.purged as u32 })
+    }
+}
