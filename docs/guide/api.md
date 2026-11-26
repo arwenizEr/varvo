@@ -595,9 +595,10 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 | Method | What it does |
 | --- | --- |
-| `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`) |
-| `Store.open(path)` | Opens a store as its owner |
-| `Store.join(path)` | Opens as the owner if no other program does, otherwise as a guest |
+| `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`). With `passphrase` (a string) or `key` (32 bytes, named `key_id`) the store is encrypted |
+| `Store.open(path, passphrase=None, key=None)` | Opens a store as its owner; an encrypted store needs its passphrase or key |
+| `Store.join(path, passphrase=None, key=None)` | Opens as the owner if no other program does, otherwise as a guest |
+| `Store.change_key(path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
 | `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
@@ -630,7 +631,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
 
 ```python
-store = silt_memory.Store.open("/tmp/my-store")
+store = silt_memory.Store.open("/tmp/my-store")  # encrypted: Store.open(path, passphrase="...")
 for memory_id, text, score, similarity, trust, level in store.recall("meeting day", emb, k=3):
     if level > 0 and (full := store.recall_detail(memory_id)):
         text = full[0]  # it faded; the archive keeps the fuller version

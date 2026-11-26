@@ -2249,6 +2249,19 @@ pub fn test_keys(m: &Manifest) -> Option<Arc<crate::crypto::Keys>> {
     crate::crypto::Keys::open(m.store_id(), &test_secret()?, enc).ok().map(Arc::new)
 }
 
+/// The keys that open the store at `root`, for tools that read its files directly (`silt
+/// verify`): none for a plain store; `KeyNeeded` or `WrongKey` as for an open.
+#[doc(hidden)]
+pub fn unlock_keys(root: &Path, key: Option<crate::Key>) -> Result<Option<Arc<crate::crypto::Keys>>, Error> {
+    unlock(&Manifest::load(root).map_err(Error::Manifest)?, None, key.as_ref())
+}
+
+/// A cache file's plain bytes, opened with `keys` if it is encrypted.
+#[doc(hidden)]
+pub fn read_cache_with(path: &Path, keys: Option<&crate::crypto::Keys>) -> std::io::Result<Vec<u8>> {
+    crate::cachefile::read(path, keys)
+}
+
 /// A cache file's plain bytes, for tests that read one directly: opened with the test key of
 /// the store above it if it is encrypted. Written back plain, such a file is still read (SPEC
 /// "Encryption at rest": both kinds coexist).

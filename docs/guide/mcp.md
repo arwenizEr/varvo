@@ -48,6 +48,12 @@ The store's folder is created on first use. One store per agent or project is a 
 | `--rerank NAME` | `$SILT_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU; the larger bge-reranker-base lowered it more, to 0.347, at about 24 s |
 | `--agent NAME` | `$SILT_AGENT`, else none | This agent's name, for a store several agents share. Every write carries it in its provenance; another named agent's contradiction of it is kept as a conflict note, and `recall` can ask for one agent's memories with `agents` |
 
+**Encryption.** Set `SILT_PASSPHRASE`, or `SILT_KEY_FILE` (a file of 32 raw bytes or 64 hex digits, for example from your keychain), and the server opens an encrypted store with it, or makes a new store encrypted. `SILT_KEY_ID` names an outside key in the store's `MANIFEST` (default: the file's path). Without them, an encrypted store is refused. Put the passphrase in your MCP client's environment settings, not in a file others can read.
+
+```json
+{ "mcpServers": { "silt": { "command": "silt-mcp", "env": { "SILT_KEY_FILE": "/Users/me/.silt/key" } } } }
+```
+
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.
 
 ## Tools

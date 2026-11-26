@@ -145,3 +145,48 @@ fn snapshot_copies_a_store_that_opens() {
     assert!(found.contains("the vault code is zx4471"), "the snapshot opens as a store: {found}");
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn an_encrypted_store_is_read_with_its_key_from_the_environment_and_rekeyed() {
+    let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-enc-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let key = silt_core::Key::Passphrase(b"cli phrase");
+    let s = Store::create_encrypted(&root, &Manifest::new("test-embed", 4, new_id(), 0), key).unwrap();
+    let mem = NewMemory { text: "the boat is called qx5521".into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() };
+    s.write_many(&[mem]).unwrap();
+    s.close().unwrap();
+    let r = root.to_str().unwrap();
+    let run = |args: &[&str], env: &[(&str, &str)]| {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_silt"));
+        c.args(args).env_remove("SILT_PASSPHRASE").env_remove("SILT_KEY_FILE").env_remove("SILT_NEW_PASSPHRASE").env_remove("SILT_NEW_KEY_FILE");
+        let o = c.envs(env.iter().copied()).output().unwrap();
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let pass = [("SILT_PASSPHRASE", "cli phrase")];
+
+    let (ok, out) = run(&["ls", r], &[]);
+    assert!(!ok && out.contains("SILT_PASSPHRASE"), "without the key it says how to give it: {out}");
+    assert!(!run(&["ls", r], &[("SILT_PASSPHRASE", "wrong")]).0);
+    let (ok, out) = run(&["search", r, "qx5521"], &pass);
+    assert!(ok && out.contains("the boat is called qx5521"), "{out}");
+    let (ok, out) = run(&["verify", r], &pass);
+    assert!(ok && !out.contains("DAMAGED"), "{out}");
+    assert!(!run(&["verify", r], &[]).0, "verify needs the key too");
+    let (ok, out) = run(&["info", r], &pass);
+    assert!(ok && out.contains("yes, with a passphrase"), "{out}");
+    let (ok, out) = run(&["log", r], &pass);
+    assert!(ok && out.contains("qx5521"), "{out}");
+
+    // a new key from a file of 64 hex digits
+    let keyfile = root.with_extension("key");
+    std::fs::write(&keyfile, format!("{}\n", "ab".repeat(32))).unwrap();
+    let kf = keyfile.to_str().unwrap();
+    let (ok, out) = run(&["change-key", r], &[("SILT_PASSPHRASE", "cli phrase"), ("SILT_NEW_KEY_FILE", kf)]);
+    assert!(ok, "{out}");
+    assert!(!run(&["ls", r], &pass).0, "the old passphrase stops working");
+    let (ok, out) = run(&["search", r, "qx5521"], &[("SILT_KEY_FILE", kf)]);
+    assert!(ok && out.contains("qx5521"), "{out}");
+    assert!(run(&["verify", r], &[("SILT_KEY_FILE", kf)]).0);
+    std::fs::remove_dir_all(&root).unwrap();
+    std::fs::remove_file(&keyfile).unwrap();
+}

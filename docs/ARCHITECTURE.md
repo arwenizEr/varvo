@@ -228,7 +228,7 @@ Input: memory M and new information C.
 
 ### 12g. Encryption
 
-`crypto.rs` holds what SPEC "Encryption at rest" needs, wired into every file a store writes. `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key` are the public way in; the Python binding, MCP server and CLI are the next stage:
+`crypto.rs` holds what SPEC "Encryption at rest" needs, wired into every file a store writes. `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key` are the public way in. The Python binding takes `passphrase=` or `key=`; the MCP server and `silt` read `SILT_PASSPHRASE` or `SILT_KEY_FILE`, and `silt verify` and `log` decode files with `store::unlock_keys` and `read_cache_with`. Each holds the secret zeroed on drop, only for the call:
 - **Keys:** `Keys::create`, `open` and `rewrap` wrap and unwrap the data key (Argon2id from a passphrase, or an outside key), and HKDF derives the record key and per-file page keys.
 - **Sealing:** `seal_record` and `open_record` handle `RCE1` records, `seal_block` and `open_block` archive blocks, and `PageCipher` cache files, whole or one read at a time.
 - **Key hygiene:** the data key is zeroed when the keys are dropped. `Key` and `Keys` print as `Key(..)` and `Keys(..)`, never the secret.
