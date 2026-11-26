@@ -94,11 +94,40 @@ impl PyStore {
     }
 }
 
+/// A key from Python's arguments, held for one call and zeroed after it.
+enum OwnedKey {
+    Pass(zeroize::Zeroizing<Vec<u8>>),
+    Ext(String, zeroize::Zeroizing<[u8; 32]>),
+}
+
+impl OwnedKey {
+    fn key(&self) -> silt_core::Key<'_> {
+        match self {
+            OwnedKey::Pass(p) => silt_core::Key::Passphrase(p),
+            OwnedKey::Ext(id, k) => silt_core::Key::External { id, key: k },
+        }
+    }
+}
+
+/// `passphrase`, or `key` (32 bytes) named `key_id`: at most one; none for a plain store.
+fn owned_key(passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<Option<OwnedKey>> {
+    match (passphrase, key) {
+        (None, None) => Ok(None),
+        (Some(p), None) => Ok(Some(OwnedKey::Pass(zeroize::Zeroizing::new(p.into_bytes())))),
+        (None, Some(k)) => {
+            let k: [u8; 32] = k.as_slice().try_into().map_err(|_| PyRuntimeError::new_err("key is 32 bytes"))?;
+            Ok(Some(OwnedKey::Ext(key_id.unwrap_or_else(|| "external".into()), zeroize::Zeroizing::new(k))))
+        }
+        (Some(_), Some(_)) => Err(PyRuntimeError::new_err("give passphrase or key, not both")),
+    }
+}
+
 #[pymethods]
 impl PyStore {
     #[staticmethod]
-    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None, encoding=None))]
-    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>) -> PyResult<Self> {
+    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<Self> {
         let mut m = Manifest::new(model_id, dims, new_id(), silt_core::store::now_micros());
         match encoding {
             None => {}
@@ -111,7 +140,20 @@ impl PyStore {
         if let Some(w) = strength_weight {
             m.recall.strength_weight = w;
         }
-        Ok(PyStore { inner: Some(silt_core::Store::create(&path, &m).map_err(err)?), pending: Default::default() })
+        let s = match owned_key(passphrase, key, key_id)? {
+            Some(k) => silt_core::Store::create_encrypted(&path, &m, k.key()),
+            None => silt_core::Store::create(&path, &m),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
+    }
+
+    /// Wraps an encrypted store's data key with a new passphrase or key; the store must be closed.
+    #[staticmethod]
+    #[pyo3(signature = (path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None))]
+    fn change_key(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>, new_passphrase: Option<String>, new_key: Option<Vec<u8>>, new_key_id: Option<String>) -> PyResult<()> {
+        let old = owned_key(passphrase, key, None)?.ok_or_else(|| PyRuntimeError::new_err("give the store's passphrase or key"))?;
+        let new = owned_key(new_passphrase, new_key, new_key_id)?.ok_or_else(|| PyRuntimeError::new_err("give new_passphrase or new_key"))?;
+        silt_core::Store::change_key(&path, old.key(), new.key()).map_err(err)
     }
 
     /// Changes one setting of a closed store, by its dotted path in MANIFEST
@@ -121,15 +163,26 @@ impl PyStore {
         silt_core::Store::set_setting(&path, key, value).map_err(err)
     }
 
+    /// Opens as the owner; an encrypted store needs its `passphrase` or `key`.
     #[staticmethod]
-    fn open(path: PathBuf) -> PyResult<Self> {
-        Ok(PyStore { inner: Some(silt_core::Store::open(&path).map_err(err)?), pending: Default::default() })
+    #[pyo3(signature = (path, passphrase=None, key=None))]
+    fn open(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>) -> PyResult<Self> {
+        let s = match owned_key(passphrase, key, None)? {
+            Some(k) => silt_core::Store::open_with_key(&path, k.key()),
+            None => silt_core::Store::open(&path),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
     }
 
     /// Opens as the owner if no other program does, otherwise as a guest that queues its writes.
     #[staticmethod]
-    fn join(path: PathBuf) -> PyResult<Self> {
-        Ok(PyStore { inner: Some(silt_core::Store::join(&path).map_err(err)?), pending: Default::default() })
+    #[pyo3(signature = (path, passphrase=None, key=None))]
+    fn join(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>) -> PyResult<Self> {
+        let s = match owned_key(passphrase, key, None)? {
+            Some(k) => silt_core::Store::join_with_key(&path, k.key()),
+            None => silt_core::Store::join(&path),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
     }
 
     fn is_owner(&mut self) -> PyResult<bool> {

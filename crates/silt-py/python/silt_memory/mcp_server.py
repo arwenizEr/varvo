@@ -42,20 +42,40 @@ def chunks(text: str, size: int = 1500) -> List[str]:
     return [c for c in out if c]
 
 
+def key_from_env() -> dict:
+    """The store's key as `Store` keyword arguments: `SILT_PASSPHRASE`, or `SILT_KEY_FILE` (a file of
+    32 raw bytes or 64 hex digits) named by `SILT_KEY_ID`; {} when neither is set (a plain store)."""
+    phrase, path = os.environ.get("SILT_PASSPHRASE"), os.environ.get("SILT_KEY_FILE")
+    if phrase and path:
+        raise ValueError("set SILT_PASSPHRASE or SILT_KEY_FILE, not both")
+    if phrase:
+        return {"passphrase": phrase}
+    if not path:
+        return {}
+    with open(os.path.expanduser(path), "rb") as f:
+        raw = f.read()
+    text = raw.strip()
+    key = bytes.fromhex(text.decode()) if len(text) == 64 else raw
+    if len(key) != 32:
+        raise ValueError(f"{path} must hold 32 bytes, or 64 hex digits")
+    return {"key": key, "key_id": os.environ.get("SILT_KEY_ID", path)}
+
+
 class Memory:
     """The tools over one store. `doc` embeds what is remembered, `query` what is asked."""
 
-    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL, gist: Optional[Callable[[str, int, List[str]], str]] = None, rerank: Optional[Callable[[str, List[str]], List[float]]] = None, agent: Optional[str] = None):
+    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL, gist: Optional[Callable[[str, int, List[str]], str]] = None, rerank: Optional[Callable[[str, List[str]], List[float]]] = None, agent: Optional[str] = None, key: Optional[dict] = None):
         dims = len(doc("dimension check"))
+        key = key or {}  # Store keyword arguments, as key_from_env gives them: a new store is then encrypted
         if os.path.exists(os.path.join(path, "MANIFEST")):
             # the owner if no other program has it open, else a guest whose writes the owner applies
-            self.store = Store.join(path)
+            self.store = Store.join(path, **{k: v for k, v in key.items() if k != "key_id"})
             have = tuple(self.store.model())
             if have != (model, dims):
                 self.store.close()
                 raise ValueError(f"{path} was made with {have[0]} ({have[1]} dims), not {model} ({dims}): pass --model {have[0]} or use another store")
         else:
-            self.store = Store.create(path, model, dims)
+            self.store = Store.create(path, model, dims, **key)
         # gist(text, level, keep) writes faded versions; without one nothing fades (SPEC "Sleep", step 2)
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
         self.rerank = rerank  # rerank(query, texts) -> scores, a cross-encoder; None keeps recall's order
@@ -354,14 +374,14 @@ def fastembed_reranker(name: str):
 
 
 def main() -> None:
-    p = argparse.ArgumentParser(prog="silt-mcp", description="Silt as an MCP memory server (stdio).")
+    p = argparse.ArgumentParser(prog="silt-mcp", description="Silt as an MCP memory server (stdio). An encrypted store's key comes from SILT_PASSPHRASE or SILT_KEY_FILE; with one set, a new store is encrypted.")
     p.add_argument("--store", default=os.environ.get("SILT_STORE", os.path.expanduser("~/.silt/memory")), help="the store's folder; created if missing (default: $SILT_STORE or ~/.silt/memory)")
     p.add_argument("--model", default=os.environ.get("SILT_MODEL", MODEL), help=f"fastembed model (default: {MODEL})")
     p.add_argument("--read-only", action="store_true", help="only the tools that read: recall, context, detail, related, state_get, brief, brief_sources, status")
     p.add_argument("--rerank", default=os.environ.get("SILT_RERANK"), help="a fastembed cross-encoder that reorders recall's top results, e.g. Xenova/ms-marco-MiniLM-L-6-v2 (default: none)")
     p.add_argument("--agent", default=os.environ.get("SILT_AGENT"), help="this agent's name, for a store several agents share: it marks what this server writes, and other named agents can't overwrite it (default: $SILT_AGENT or none)")
     a = p.parse_args()
-    memory = Memory(a.store, *fastembed_model(a.model), model=a.model, rerank=fastembed_reranker(a.rerank) if a.rerank else None, agent=a.agent)
+    memory = Memory(a.store, *fastembed_model(a.model), model=a.model, rerank=fastembed_reranker(a.rerank) if a.rerank else None, agent=a.agent, key=key_from_env())
     try:
         server(memory, read_only=a.read_only).run()
     finally:

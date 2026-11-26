@@ -8,7 +8,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Next: ready to use from other programs
 
-- **Encryption at rest from Python, MCP and the `silt` command** (Rust has it: `Store::create_encrypted`), turning it on for an existing store, and its cost measured.
+- **Encryption at rest, the rest:** turning it on for an existing store, its cost measured, and the C ABI's calls for it. Rust, Python, MCP and the `silt` command have it.
 - **A narrower write API:** the stable API is marked (`docs/guide/api.md`, "Stability"), but `Store::append` still writes raw records with no trust check.
 - **Python wheels** for macOS (Apple silicon and Intel) and Linux, so `pip install` works without a Rust toolchain.
 - **Adapters** for the agent frameworks most in use when they ship, each a small package of its own. Importers from other memory tools through the `silt export` format.

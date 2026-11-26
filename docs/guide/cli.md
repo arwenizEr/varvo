@@ -6,6 +6,8 @@ Silt is a library with two commands: `silt`, to look inside a store (below), and
 
 Build it with `cargo build --release`; the binary is `target/release/silt`. Memory text is printed with control characters replaced by spaces, so a memory can't send escape codes to your terminal.
 
+**An encrypted store** is read with its key from the environment: `SILT_PASSPHRASE`, or `SILT_KEY_FILE` (a file of 32 raw bytes or 64 hex digits). Without it, every command but `meter` stops and says so; `verify` and `log` need it too, since they decode the files.
+
 Every command but `verify` and `repair` opens the store with `Store::join`: as a guest if another program has it open, otherwise as its owner, which runs recovery like any open. `search` is a recall, so the memories it returns count as used.
 
 | Command | What it does |
@@ -22,6 +24,7 @@ Every command but `verify` and `repair` opens the store with `Store::join`: as a
 | `silt snapshot <store> <folder>` | A consistent copy of the store into `folder`, which is itself a store; again into the same folder, only what changed is copied. As a guest (another program owns the store) it is refused: take the snapshot in the owner |
 | `silt set <store> <setting> <value>` | Changes one setting in `MANIFEST` by its dotted path, for example `cost.input_per_million_tokens 3.0` or `cache.tools.search '{"version":"1","ttl_seconds":3600}'`. Refuses while another program has the store open, refuses the store's identity (format, id, embedding model) and unknown settings, and checks the new manifest before writing it |
 | `silt meter <store>` | The store's usage counters, summed over every program that used it: recalls and the tokens they returned, cache hits and misses, contexts and stable-prefix reuse, helper-model calls and tokens; with amounts only if `MANIFEST` sets prices. Reads the meter files without opening the store |
+| `silt change-key <store>` | Wraps an encrypted store's data key with a new key: the old one from `SILT_PASSPHRASE` or `SILT_KEY_FILE`, the new one from `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE` (named by `SILT_NEW_KEY_ID`). Only `MANIFEST` and its copy change; the old key stops working. Refuses while another program has the store open |
 | `silt repair <store>` | Rebuilds every cache (each cluster's `cache.silt`, the centroids, the locator, `words.silt`, `places.silt`) from the segments and the archive. Refuses while another program has the store open |
 
 ```bash
@@ -34,6 +37,8 @@ silt forget ~/.silt/memory 01a2131c87287ad2b4cd8d50bc91ca95   # "deleted and pur
 silt repair ~/.silt/memory          # "rebuilt 34 cache files from the segments: 1203 memories"
 silt set ~/.silt/memory recall.meaning_weight 0.5   # "recall.meaning_weight = 0.5"
 silt meter ~/.silt/memory           # "recalls  412 ... tokens_returned  51230 ... recall cost  no price set"
+SILT_PASSPHRASE='my phrase' silt ls ~/.silt/secret   # an encrypted store
+SILT_PASSPHRASE='my phrase' SILT_NEW_KEY_FILE=~/.silt/key silt change-key ~/.silt/secret   # "key changed: ..."
 ```
 
 ## Build
@@ -81,6 +86,7 @@ Mutates the files of a real store (segments, caches, locator files, archive, jou
 ```bash
 bench/.venv/bin/python bench/tests/test_binding.py   # the binding's lookups, rewrite and fading
 bench/.venv/bin/python bench/tests/test_mcp.py       # the MCP server's tools, through the MCP layer
+bench/.venv/bin/python bench/tests/test_encryption.py  # encrypted stores from Python and the MCP server
 bench/.venv/bin/python bench/tests/test_docs.py      # every whole example in README.md and docs/guide runs and prints what its comments say
 ```
 

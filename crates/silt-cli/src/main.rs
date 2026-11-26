@@ -19,7 +19,11 @@ const USAGE: &str = "usage:
   silt meter <store>
   silt set <store> <setting> <value>
   silt import <store> <file.jsonl> [--max-trust N]
-  silt snapshot <store> <folder>";
+  silt snapshot <store> <folder>
+  silt change-key <store>
+
+An encrypted store's key comes from SILT_PASSPHRASE, or from SILT_KEY_FILE (32 bytes, or 64 hex
+digits); change-key takes the new one from SILT_NEW_PASSPHRASE or SILT_NEW_KEY_FILE.";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -68,6 +72,7 @@ fn main() -> ExitCode {
             _ => Err("set needs a setting and a value".into()),
         },
         "verify" => return verify(&root),
+        "change-key" => change_key(&root),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -89,9 +94,80 @@ fn out(line: std::fmt::Arguments) -> bool {
     writeln!(std::io::stdout().lock(), "{line}").is_ok()
 }
 
+/// A key from the environment, zeroed when dropped.
+enum EnvKey {
+    Pass(zeroize::Zeroizing<Vec<u8>>),
+    Ext(String, zeroize::Zeroizing<[u8; 32]>),
+}
+
+impl EnvKey {
+    fn key(&self) -> silt_core::Key<'_> {
+        match self {
+            EnvKey::Pass(p) => silt_core::Key::Passphrase(p),
+            EnvKey::Ext(id, k) => silt_core::Key::External { id, key: k },
+        }
+    }
+}
+
+/// `{prefix}PASSPHRASE`, or `{prefix}KEY_FILE` (32 raw bytes or 64 hex digits) named by
+/// `{prefix}KEY_ID`; none when neither is set. `prefix` is `SILT_`, or `SILT_NEW_` for a new key.
+fn env_key(prefix: &str) -> std::result::Result<Option<EnvKey>, String> {
+    let var = |n: &str| std::env::var(format!("{prefix}{n}")).ok().filter(|v| !v.is_empty());
+    match (var("PASSPHRASE"), var("KEY_FILE")) {
+        (None, None) => Ok(None),
+        (Some(p), None) => Ok(Some(EnvKey::Pass(zeroize::Zeroizing::new(p.into_bytes())))),
+        (None, Some(f)) => {
+            let raw = zeroize::Zeroizing::new(std::fs::read(&f).map_err(|e| format!("{prefix}KEY_FILE {f}: {e}"))?);
+            let text = std::str::from_utf8(&raw).map(str::trim).unwrap_or("");
+            let mut k = zeroize::Zeroizing::new([0u8; 32]);
+            if text.len() == 64 && text.is_ascii() {
+                for (i, b) in k.iter_mut().enumerate() {
+                    *b = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| format!("{f}: not hex"))?;
+                }
+            } else if raw.len() == 32 {
+                k.copy_from_slice(&raw);
+            } else {
+                return Err(format!("{f} must hold 32 bytes, or 64 hex digits"));
+            }
+            Ok(Some(EnvKey::Ext(var("KEY_ID").unwrap_or(f), k)))
+        }
+        (Some(_), Some(_)) => Err(format!("set {prefix}PASSPHRASE or {prefix}KEY_FILE, not both")),
+    }
+}
+
 /// The store as the owner if no program has it open, else as a guest (`Store::join`).
 fn open(root: &Path) -> std::result::Result<Store, String> {
-    Store::join(root).map_err(|e| format!("can't open {}: {e:?}", root.display()))
+    let s = match env_key("SILT_")? {
+        Some(k) => Store::join_with_key(root, k.key()),
+        None => Store::join(root),
+    };
+    s.map_err(|e| format!("can't open {}: {}", root.display(), why(&e)))
+}
+
+/// The store as its only program (`Store::open`).
+fn open_owner(root: &Path) -> std::result::Result<Store, String> {
+    let s = match env_key("SILT_")? {
+        Some(k) => Store::open_with_key(root, k.key()),
+        None => Store::open(root),
+    };
+    s.map_err(|e| format!("can't open {} as its only program: {}", root.display(), why(&e)))
+}
+
+fn why(e: &silt_core::Error) -> String {
+    match e {
+        silt_core::Error::KeyNeeded => "it is encrypted: set SILT_PASSPHRASE or SILT_KEY_FILE".into(),
+        silt_core::Error::WrongKey => "that key doesn't open it".into(),
+        e => format!("{e:?}"),
+    }
+}
+
+/// Wraps an encrypted store's data key with the key in `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`.
+fn change_key(root: &Path) -> Res {
+    let old = env_key("SILT_")?.ok_or("set SILT_PASSPHRASE or SILT_KEY_FILE to the store's key")?;
+    let new = env_key("SILT_NEW_")?.ok_or("set SILT_NEW_PASSPHRASE or SILT_NEW_KEY_FILE to the new key")?;
+    Store::change_key(root, old.key(), new.key()).map_err(|e| why(&e))?;
+    println!("key changed: the old one no longer opens {}", root.display());
+    Ok(())
 }
 
 /// One line of memory text a terminal can't act on: control characters become spaces.
@@ -229,6 +305,11 @@ fn info(root: &Path) -> Res {
     let disk: u64 = walk(root).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
     println!("store       {}", root.display());
     println!("format      {}.{}", m.format_major, m.format_minor);
+    println!("encrypted   {}", match m.encryption.as_ref().map(|e| &e.kdf) {
+        None => "no".to_string(),
+        Some(silt_core::crypto::Kdf::Argon2id { .. }) => "yes, with a passphrase".to_string(),
+        Some(silt_core::crypto::Kdf::External { key_id }) => format!("yes, with the outside key {}", safe(key_id, 80)),
+    });
     println!("model       {} ({} dims, {})", m.embedding.model_id, m.embedding.dims, m.embedding.encoding);
     println!("owner       {}", if s.is_owner() { "this program (no other had it open)" } else { "another program; opened as a guest" });
     println!("memories    {} in {} clusters", mems.len(), s.cluster_count());
@@ -314,6 +395,7 @@ fn export(root: &Path) -> Res {
 fn log(root: &Path, limit: Option<usize>) -> Res {
     let m = Manifest::load(root)?;
     let (spec, max) = (m.embed_spec(), m.segments.max_record_bytes as usize);
+    let keys = silt_core::store::unlock_keys(root, env_key("SILT_")?.as_ref().map(EnvKey::key)).map_err(|e| why(&e))?;
     // versions and deletes carry wall-clock time; notes and uses carry the agent clock, so they
     // can't be put in the same order and are left out
     let mut rows: Vec<(i64, String)> = Vec::new();
@@ -323,7 +405,7 @@ fn log(root: &Path, limit: Option<usize>) -> Res {
             continue;
         }
         let Ok(b) = std::fs::read(&p) else { continue };
-        let Ok(scan) = scan_segment(&b, spec, max) else { continue };
+        let Ok(scan) = scan_segment_with(&b, spec, max, keys.as_deref()) else { continue };
         for (_, rec) in scan.records {
             match rec {
                 Record::Version(v) => rows.push((v.created_at, format!("write   {}  {:<6} trust {}  level {}  {}  {}", hex(&v.memory_id), name(&SOURCES, v.source_kind), v.trust, v.level, safe(v.body.provenance.as_deref().unwrap_or(""), 60), safe(v.body.text.as_deref().unwrap_or(""), 60)))),
@@ -367,7 +449,7 @@ fn forget(root: &Path, id: &str) -> Res {
 /// Rebuilds every cache (each cluster's `cache.silt`, the centroids and the locator files) from the
 /// segments and the archive, the store's sources of truth. Needs the store closed by every other program.
 fn repair(root: &Path) -> Res {
-    let s = Store::open(root).map_err(|e| format!("can't open {} as its only program: {e:?}", root.display()))?;
+    let s = open_owner(root)?;
     drop(s); // only to check no other program has it open: the caches are removed with it closed
     let mut removed = 0;
     for p in walk(root) {
@@ -377,7 +459,7 @@ fn repair(root: &Path) -> Res {
             removed += 1;
         }
     }
-    let s = Store::open(root).map_err(|e| format!("{e:?}"))?;
+    let s = open_owner(root)?;
     let (n, damaged) = (s.memories().map_err(|e| format!("{e:?}"))?.len(), s.damaged().len());
     s.close().map_err(|e| format!("{e:?}"))?;
     println!("rebuilt {removed} cache files from the segments: {n} memories{}", if damaged > 0 { format!("; {damaged} damaged stretches read past and kept in damaged/") } else { String::new() });
@@ -409,13 +491,28 @@ fn verify(root: &Path) -> ExitCode {
         }
     };
     let (id, spec, max) = (m.store_id(), m.embed_spec(), m.segments.max_record_bytes as usize);
+    let keys = match env_key("SILT_").and_then(|k| silt_core::store::unlock_keys(root, k.as_ref().map(EnvKey::key)).map_err(|e| why(&e))) {
+        Ok(k) => k,
+        Err(e) => {
+            println!("can't check {}: {e}", root.display());
+            return ExitCode::FAILURE;
+        }
+    };
+    let keys = keys.as_deref();
     let (mut checked, mut bad) = (0, 0);
     for p in walk(root) {
         let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
         let file = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let Ok(b) = std::fs::read(&p) else { continue };
+        let cache = matches!(file, "cache.silt" | "centroids.silt" | "locator.silt" | "words.silt" | "places.silt" | "focus.silt" | "clock.silt");
+        // a cache of an encrypted store is opened first; one whose pages fail is damaged
+        let Ok(b) = (if cache { silt_core::store::read_cache_with(&p, keys) } else { std::fs::read(&p) }) else {
+            checked += 1;
+            bad += 1;
+            println!("DAMAGED  {rel}: can't be read or opened");
+            continue;
+        };
         let result: std::result::Result<String, String> = match file {
-            n if rel.starts_with("clusters") && n.starts_with('s') && n.ends_with(".silt") => match scan_segment(&b, spec, max) {
+            n if rel.starts_with("clusters") && n.starts_with('s') && n.ends_with(".silt") => match scan_segment_with(&b, spec, max, keys) {
                 // damage has good records after it; the store reads past it and keeps a copy (SPEC "Segment")
                 Ok(sc) if !sc.damaged.is_empty() => Err(format!("{} damaged stretch(es) at {:?}: {} records still readable", sc.damaged.len(), sc.damaged.iter().map(|d| d.0).collect::<Vec<_>>(), sc.records.len())),
                 Ok(sc) if sc.end < b.len() as u64 => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
@@ -437,7 +534,7 @@ fn verify(root: &Path) -> ExitCode {
             "clock.silt" => ClockFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
             n if rel.starts_with("archive") && n.ends_with(".silt") => CommonHeader::decode(&b).map_err(|e| format!("{e:?}")).and_then(|_| {
                 let (mut o, mut blocks) = (40, 0);
-                while let Some((n, _)) = b.get(o..).and_then(read_block) {
+                while let Some((n, _)) = b.get(o..).and_then(|x| read_block_with(x, keys)) {
                     (o, blocks) = (o + n, blocks + 1);
                 }
                 if o == b.len() { Ok(format!("{blocks} blocks")) } else { Err(format!("{} bytes after the last good block", b.len() - o)) }

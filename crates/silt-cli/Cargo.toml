@@ -13,3 +13,4 @@ path = "src/main.rs"
 [dependencies]
 silt-core = { version = "0.1.0", path = "../silt-core" }
 serde_json = "1.0.154"
+zeroize = "1.9"

@@ -15,4 +15,5 @@ doctest = false
 [dependencies]
 pyo3 = { version = "0.30.1", features = ["abi3-py39"] }
 silt-core = { version = "0.1.0", path = "../silt-core" }
+zeroize = "1.9"
 
