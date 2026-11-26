@@ -116,8 +116,9 @@ impl Store {
         })?;
         self.inner.switch(&m, replaced, archived)?;
         drop(paused);
+        let keys = self.inner.ctx.keys.clone();
         drop(self);
-        Store::open(&root)
+        Store::reopen(&root, keys)
     }
 }
 

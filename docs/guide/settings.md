@@ -21,7 +21,7 @@ silt set ~/.silt/memory cost.input_per_million_tokens 3.0
 silt set ~/.silt/memory cache.tools.search '{"version": "1", "ttl_seconds": 3600}'
 ```
 
-The same from code: `Store::set_setting(path, "recall.meaning_weight", "0.5")` in Rust, `silt_memory.Store.set_setting(path, ...)` in Python. Or load, change and save the manifest yourself:
+The same from code: `Store::set_setting(path, "recall.meaning_weight", "0.5")` in Rust, `silt_memory.Store.set_setting(path, ...)` in Python. The store's identity (`format`, `store_id`, `created_at`, `embedding`) and its `encryption` can't be set this way; change an encrypted store's key with `Store::change_key`. Or load, change and save the manifest yourself:
 
 ```rust
 let mut m = Manifest::load(path).map_err(silt_core::Error::Manifest)?;

@@ -5,20 +5,20 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 ## Now: finishing the draft format
 
 - **Measure at 3 million memories:** recall quality and time are measured (see `docs/BENCHMARKS.md`, "Scale"). Still to do: RAM during sleep at 3M, and recall times on a quiet machine.
-- **Bound the first sleep after an open.** It checks every memory's pointers, and its plan still grows with the store (about 150 bytes per memory).
 
 ## Next: ready to use from other programs
 
-- **A small, stable public API:** open, write, recall, detail, the caches, replay, forget, sleep, close. Everything else becomes private.
+- **Encryption at rest from Python, MCP and the `silt` command** (Rust has it: `Store::create_encrypted`), turning it on for an existing store, and its cost measured.
+- **A narrower write API:** the stable API is marked (`docs/guide/api.md`, "Stability"), but `Store::append` still writes raw records with no trust check.
 - **Python wheels** for macOS (Apple silicon and Intel) and Linux, so `pip install` works without a Rust toolchain.
 - **Adapters** for the agent frameworks most in use when they ship, each a small package of its own. Importers from other memory tools through the `silt export` format.
 
 ## Later
 
-- **Encryption at rest:** designed (see `docs/SPEC.md`, "Encryption at rest"), to be built. v0.1's headers already leave room for it, and a v0.1 reader refuses an encrypted file instead of misreading it.
-- **Snapshots for agents in sandboxes:** consistent copies to a folder or object storage, incremental, encrypted before upload, one writer enforced.
+- **Snapshots to object storage:** snapshots to a local folder are built (`store.snapshot`); S3 and the like, encrypted before upload, with one writer enforced, are next.
 - **A cold tier** for the archive, on the same backends.
-- **More bindings:** a TypeScript package, and more of the API in the C ABI (`crates/silt-ffi`, which has the core calls now).
+- **More bindings:** a TypeScript package (a native Node module), and more of the API in the C ABI (`crates/silt-ffi`, which has the core calls now).
+- **More benchmarks:** MemoryAgentBench (forgetting, conflicts), deleted facts that must stay unrecoverable, poisoning against the trust rules, and other memory systems as baselines.
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 
 ## Settled by measurement
