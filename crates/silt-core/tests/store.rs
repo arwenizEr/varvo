@@ -226,7 +226,7 @@ fn cache_files_detect_every_flip() {
     fill(&s);
     let store_id = s.manifest().store_id();
     s.close().unwrap();
-    let cache = fs::read(root.join("clusters/c00000001/cache.silt")).unwrap();
+    let cache = silt_core::store::test_read_cache(&root.join("clusters/c00000001/cache.silt")).unwrap();
     let h = CacheHeader::decode(&cache, store_id).unwrap();
     let part = |(at, len): (u64, u64)| cache[at as usize..(at + len) as usize].to_vec();
     let (idx, vec, terms) = (part(h.index), part(h.vectors), part(h.terms));
@@ -236,7 +236,7 @@ fn cache_files_detect_every_flip() {
         d[i] ^= 0x10;
         assert!(CacheHeader::decode(&d, store_id).is_err(), "cache header byte {i}");
     }
-    let cen = fs::read(root.join("centroids.silt")).unwrap();
+    let cen = silt_core::store::test_read_cache(&root.join("centroids.silt")).unwrap();
     assert!(IndexFile::decode(&idx, store_id).is_ok() && CentroidsFile::decode(&cen, store_id).is_ok());
     for i in 0..idx.len() {
         let mut d = idx.clone();
@@ -248,7 +248,7 @@ fn cache_files_detect_every_flip() {
         d[i] ^= 0x10;
         assert!(CentroidsFile::decode(&d, store_id).is_err(), "centroids byte {i}");
     }
-    let words = fs::read(root.join("words.silt")).unwrap();
+    let words = silt_core::store::test_read_cache(&root.join("words.silt")).unwrap();
     let decoded = WordsFile::decode(&words, store_id).unwrap();
     assert!(!decoded.words.is_empty());
     assert_eq!(decoded.encode(store_id), words, "round trip");
@@ -317,6 +317,15 @@ fn an_encrypted_store_writes_only_sealed_records() {
     let mut d = b.clone();
     d[64 + 40] ^= 1; // inside the ciphertext: the tag fails, the record is not returned
     assert!(scan_segment_with(&d, s.manifest().embed_spec(), 1 << 20, keys.as_deref()).map_or(true, |x| x.records.is_empty()));
-    drop(s);
+    // the caches too, once a close writes them: sealed in pages, flagged, read back plain
+    s.close().unwrap();
+    assert!(silt_core::files_holding(&root, b"qv7713").unwrap().is_empty(), "no plain word in any cache");
+    for f in ["words.silt", "places.silt", "locator.silt", "centroids.silt", "focus.silt", "clock.silt", &format!("clusters/c{c:08x}/cache.silt")] {
+        let b = fs::read(root.join(f)).unwrap();
+        assert_eq!(b[13] & 0x80, 0x80, "{f} says encrypted");
+        assert!(CommonHeader::decode(&silt_core::store::test_read_cache(&root.join(f)).unwrap()).is_ok_and(|h| h.flags == 0), "{f} opens plain");
+    }
+    let s = Store::open(&root).unwrap();
+    assert!(s.current(id).unwrap().is_some(), "reopened from its sealed caches");
     fs::remove_dir_all(&root).unwrap();
 }

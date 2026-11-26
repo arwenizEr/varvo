@@ -67,7 +67,8 @@ fn after_delete_and_sleep_the_text_is_in_no_file() {
     s.append_unchecked(other, Record::Small(ptr)).wait().unwrap();
     s.sleep(&Truncate).unwrap(); // a sleep with the memory still there: caches, archive, journal
     s.flush().unwrap();
-    assert!(!files_holding(&root, SECRET.as_bytes()).is_empty(), "the test must start with the text on disk");
+    // an encrypted store holds no plain text anywhere (the test-encrypt feature)
+    assert!(cfg!(feature = "test-encrypt") || !files_holding(&root, SECRET.as_bytes()).is_empty(), "the test must start with the text on disk");
 
     s.delete(secret).unwrap();
     let opts = RecallOpts { k: 5, probe: None, meaning_weight: Some(0.5) };

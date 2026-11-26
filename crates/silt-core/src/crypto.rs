@@ -56,6 +56,19 @@ pub struct Keys {
     store_id: Id,
 }
 
+impl std::fmt::Debug for Keys {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Keys(..)") // never the key
+    }
+}
+
+impl PartialEq for Keys {
+    fn eq(&self, o: &Self) -> bool {
+        self.store_id == o.store_id && *self.data == *o.data
+    }
+}
+impl Eq for Keys {}
+
 fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("the system's random source");
@@ -260,10 +273,11 @@ impl PageCipher {
         }
         let (first, last) = ((at - 40) / PAGE_PLAIN as u64, (at - 40 + len.max(1) as u64 - 1) / PAGE_PLAIN as u64);
         let mut plain = Vec::with_capacity(((last - first + 1) as usize) * PAGE_PLAIN);
-        for p in first..=last {
-            let page = read(56 + p * PAGE_STORED as u64, PAGE_STORED).map_err(|_| CryptoError::Malformed("short read"))?;
+        // one read for every page the range touches
+        let stored = read(56 + first * PAGE_STORED as u64, (last - first + 1) as usize * PAGE_STORED).map_err(|_| CryptoError::Malformed("short read"))?;
+        for (p, page) in (first..=last).zip(stored.chunks(PAGE_STORED)) {
             let ad = aad("silt.page", &self.store_id, &p.to_le_bytes());
-            plain.extend(self.aead.decrypt(&Self::nonce(salt, p), Payload { msg: &page, aad: &ad }).map_err(|_| CryptoError::Forged)?);
+            plain.extend(self.aead.decrypt(&Self::nonce(salt, p), Payload { msg: page, aad: &ad }).map_err(|_| CryptoError::Forged)?);
         }
         let skip = ((at - 40) % PAGE_PLAIN as u64) as usize;
         plain.get(skip..skip + len).map(<[u8]>::to_vec).ok_or(CryptoError::Malformed("read past the end"))

@@ -5,8 +5,7 @@
 
 use crate::format::*;
 use crate::Error;
-use std::fs::File;
-use std::os::unix::fs::FileExt;
+use crate::cachefile::CacheFile as File;
 use std::path::PathBuf;
 
 type Result<T> = std::result::Result<T, Error>;
@@ -30,18 +29,20 @@ pub(crate) struct Entries {
     /// "Cluster cache"); `None` while there is none, when every entry is in `changed`.
     file: Option<PathBuf>,
     store_id: Id,
+    /// An encrypted store's keys, to read the file's pages.
+    keys: Option<std::sync::Arc<crate::crypto::Keys>>,
 }
 
 impl Entries {
     /// The entries of `path`, checked whole by the caller when it was opened, with nothing
     /// changed since.
-    pub(crate) fn on_file(path: PathBuf, store_id: Id) -> Self {
-        Entries { changed: IdTable::new(), file: Some(path), store_id }
+    pub(crate) fn on_file(path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Self {
+        Entries { changed: IdTable::new(), file: Some(path), store_id, keys }
     }
 
     /// After the caches were written: the file now holds everything.
-    pub(crate) fn saved(&mut self, path: PathBuf, store_id: Id) {
-        (self.changed, self.file, self.store_id) = (IdTable::new(), Some(path), store_id);
+    pub(crate) fn saved(&mut self, path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) {
+        (self.changed, self.file, self.store_id, self.keys) = (IdTable::new(), Some(path), store_id, keys);
     }
 
     pub(crate) fn get(&self, id: &Id) -> Result<Option<IndexEntry>> {
@@ -55,7 +56,7 @@ impl Entries {
     /// comes from the file's own header: a guest's file may have been rewritten by the owner.
     fn in_file(&self, id: &Id) -> Result<Option<IndexEntry>> {
         let Some(path) = &self.file else { return Ok(None) };
-        let f = File::open(path)?;
+        let f = File::open(path, self.keys.as_deref())?;
         let count = section_count(&f)?;
         search(&f, count, id)
     }
@@ -63,7 +64,7 @@ impl Entries {
     /// Several entries through one open of the file.
     pub(crate) fn get_many(&self, ids: &[Id]) -> Result<Vec<Option<IndexEntry>>> {
         let f = match &self.file {
-            Some(path) if ids.iter().any(|id| self.changed.get(id).is_none()) => Some(File::open(path)?),
+            Some(path) if ids.iter().any(|id| self.changed.get(id).is_none()) => Some(File::open(path, self.keys.as_deref())?),
             _ => None,
         };
         let count = f.as_ref().map(section_count).transpose()?.unwrap_or(0);
@@ -94,7 +95,7 @@ impl Entries {
         let mut out = match (f, &self.file) {
             (_, None) => IdTable::new(),
             (Some(f), Some(_)) => read(f)?,
-            (None, Some(path)) => read(&File::open(path)?)?,
+            (None, Some(path)) => read(&File::open(path, self.keys.as_deref())?)?,
         };
         for (id, e) in &self.changed {
             match e {

@@ -5,6 +5,7 @@
 pub mod crypto;
 pub mod brief;
 pub mod format;
+mod cachefile;
 mod delete;
 mod entries;
 mod guest;

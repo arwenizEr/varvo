@@ -176,11 +176,11 @@ fn locator_and_focus_files_round_trip_and_detect_damage() {
     let (s, _) = fixture(&root);
     let store_id = s.manifest().store_id();
     s.close().unwrap();
-    let loc = fs::read(root.join("locator.silt")).unwrap();
+    let loc = silt_core::store::test_read_cache(&root.join("locator.silt")).unwrap();
     let decoded = LocatorFile::decode(&loc, store_id).unwrap();
     assert_eq!(decoded.encode(store_id), loc);
     assert!(decoded.memories.is_empty(), "written empty: the memories are in places.silt");
-    let places = fs::read(root.join("places.silt")).unwrap();
+    let places = silt_core::store::test_read_cache(&root.join("places.silt")).unwrap();
     let p = PlacesFile::decode(&places, store_id).unwrap();
     assert_eq!(p.encode(store_id), places, "places round trip");
     assert!(p.memories.values().any(|m| m.archived.len() == 2), "two archived versions of the faded memory");
@@ -189,7 +189,7 @@ fn locator_and_focus_files_round_trip_and_detect_damage() {
         d[i] ^= 0x10;
         assert!(PlacesFile::decode(&d, store_id).is_err(), "places byte {i}");
     }
-    let focus = fs::read(root.join("focus.silt")).unwrap();
+    let focus = silt_core::store::test_read_cache(&root.join("focus.silt")).unwrap();
     assert_eq!(encode_focus(&decode_focus(&focus, store_id).unwrap(), store_id), focus);
     for i in 0..loc.len() {
         let mut d = loc.clone();
@@ -224,7 +224,7 @@ fn places_read_from_disk_and_changed_later_match_a_rebuild() {
     s.sleep(&Truncate).unwrap();
     s.write_many(&(120..160).map(|i| mem(&format!("later note {i}"), dir(i))).collect::<Vec<_>>()).unwrap();
     s.close().unwrap();
-    let saved = PlacesFile::decode(&fs::read(root.join("places.silt")).unwrap(), store_id).unwrap();
+    let saved = PlacesFile::decode(&silt_core::store::test_read_cache(&root.join("places.silt")).unwrap(), store_id).unwrap();
     assert_eq!(saved.memories.get(&faded).unwrap().archived.len(), 2, "both fades archived");
     assert_eq!(saved.memories.len(), 161);
 
@@ -233,7 +233,7 @@ fn places_read_from_disk_and_changed_later_match_a_rebuild() {
         fs::remove_file(root.join(f)).unwrap();
     }
     Store::open(&root).unwrap().close().unwrap();
-    let rebuilt = PlacesFile::decode(&fs::read(root.join("places.silt")).unwrap(), store_id).unwrap();
+    let rebuilt = PlacesFile::decode(&silt_core::store::test_read_cache(&root.join("places.silt")).unwrap(), store_id).unwrap();
     assert_eq!(saved, rebuilt, "rows kept on disk and changed later equal a rebuild");
     let s = Store::open(&root).unwrap();
     assert_eq!(s.recall_detail(faded, Some(1)).unwrap().unwrap().level, 1, "an archived version found through its row");
@@ -510,19 +510,19 @@ fn a_store_from_before_session_terms_rebuilds_its_caches_and_replays() {
     s.close().unwrap();
     // what an older version wrote: the session's ids in the locator
     let p = root.join("locator.silt");
-    let mut l = LocatorFile::decode(&fs::read(&p).unwrap(), store_id).unwrap();
+    let mut l = LocatorFile::decode(&silt_core::store::test_read_cache(&p).unwrap(), store_id).unwrap();
     assert!(l.sessions.is_empty(), "written empty now");
     l.sessions.insert(4, ids.iter().copied().collect());
     fs::write(&p, l.encode(store_id)).unwrap();
     let w = root.join("words.silt");
-    let mut words = WordsFile::decode(&fs::read(&w).unwrap(), store_id).unwrap();
+    let mut words = WordsFile::decode(&silt_core::store::test_read_cache(&w).unwrap(), store_id).unwrap();
     assert!(words.words.remove("session:4").is_some());
     fs::write(&w, words.encode(store_id)).unwrap();
 
     let s = Store::open(&root).unwrap();
     // its caches were dropped and rebuilt, now holding the session's term
     for c in fs::read_dir(root.join("clusters")).unwrap() {
-        if let Ok(b) = fs::read(c.unwrap().path().join("cache.silt")) {
+        if let Ok(b) = silt_core::store::test_read_cache(&c.unwrap().path().join("cache.silt")) {
             let h = CacheHeader::decode(&b, store_id).unwrap();
             let t = TermsFile::decode(&b[h.terms.0 as usize..(h.terms.0 + h.terms.1) as usize], store_id).unwrap();
             assert!(t.terms.contains_key("session:4"), "{:?}", t.terms.keys().collect::<Vec<_>>());
@@ -531,7 +531,7 @@ fn a_store_from_before_session_terms_rebuilds_its_caches_and_replays() {
     assert_eq!(s.replay(4).unwrap().iter().map(|v| v.memory_id).collect::<Vec<_>>(), ids, "replay works from the records");
     s.sleep(&silt_core::Keep).unwrap();
     s.close().unwrap();
-    assert!(LocatorFile::decode(&fs::read(&p).unwrap(), store_id).unwrap().sessions.is_empty());
+    assert!(LocatorFile::decode(&silt_core::store::test_read_cache(&p).unwrap(), store_id).unwrap().sessions.is_empty());
     let s = Store::open(&root).unwrap();
     assert_eq!(s.replay(4).unwrap().iter().map(|v| v.memory_id).collect::<Vec<_>>(), ids, "and from the rebuilt caches");
     drop(s);
