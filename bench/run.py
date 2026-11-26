@@ -3,6 +3,8 @@
     python3 bench/run.py writes [seconds per mode]
     python3 bench/run.py year [days]
     python3 bench/run.py ram [memories]   # heap held after opening a store, and its peak while opening
+    python3 bench/run.py deletion [memories] [secrets]   # deleted secrets are in no file and no lookup
+    python3 bench/run.py poison [facts]   # web, tool, agent and guest attacks change no trusted fact
     bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
@@ -68,9 +70,17 @@ def ram(memories="500000"):
     return {"sessions": example("open_ram", memories), "no sessions": example("open_ram", memories, "nosession")}
 
 
+def deletion(memories="20000", secrets="100"):
+    return example("deletion_bench", memories, secrets)
+
+
+def poison(facts="200"):
+    return example("poison_bench", facts)
+
+
 def benchmarks(name):
-    if name in ("fsync", "writes", "year", "guests", "ram"):
-        return {"fsync": fsync, "writes": writes, "year": year, "guests": guests, "ram": ram}
+    if name in ("fsync", "writes", "year", "guests", "ram", "deletion", "poison"):
+        return {"fsync": fsync, "writes": writes, "year": year, "guests": guests, "ram": ram, "deletion": deletion, "poison": poison}
     import answer
     import demo
     import domains
@@ -82,7 +92,7 @@ def benchmarks(name):
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
-FREE = ["fsync", "writes", "year", "guests", "ram", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
+FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "grow", "scale", "lme_m", "domains", "demo"]
 PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
 
 

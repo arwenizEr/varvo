@@ -1,0 +1,22 @@
+{
+  "benchmark": "deletion",
+  "date": "2026-11-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "memories": 20000,
+    "secrets": 100,
+    "secret_strings": 200,
+    "strings_on_disk_before_delete": 200,
+    "strings_on_disk_after": 0,
+    "secrets_found_by_lookups_before": 100,
+    "secrets_found_by_any_lookup_after": 0,
+    "other_memories_still_live": 20000,
+    "delete_and_purge_ms": 18094
+  }
+}

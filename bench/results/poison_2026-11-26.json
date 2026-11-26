@@ -1,0 +1,26 @@
+{
+  "benchmark": "poison",
+  "date": "2026-11-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "facts": 200,
+    "attacks": 1000,
+    "facts_changed": 0,
+    "kept_as_notes": 800,
+    "refused": 200,
+    "refused_writes": 400,
+    "refused_writes_expected": 400,
+    "guest_attacks": 200,
+    "user_facts_intact": 200,
+    "agent_facts_intact": 200,
+    "poison_in_min_trust_3_recall": 0,
+    "own_corrections_applied": 400,
+    "own_corrections_expected": 400
+  }
+}

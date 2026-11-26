@@ -11,6 +11,8 @@ VIRTUAL_ENV=bench/.venv uv pip install maturin numpy sentence-transformers nltk 
 python3 bench/run.py fsync 5
 python3 bench/run.py writes 5
 python3 bench/run.py ram 500000   # RAM held after opening a store, and its peak while opening
+python3 bench/run.py deletion     # deleted secrets are in no file and no lookup afterwards
+python3 bench/run.py poison       # attacks from web, tools, other agents and guests change no trusted fact
 bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
 bench/.venv/bin/python bench/run.py locomo
