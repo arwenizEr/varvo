@@ -68,6 +68,7 @@ Mutates the files of a real store (segments, caches, locator files, archive, jou
 ```bash
 bench/.venv/bin/python bench/tests/test_binding.py   # the binding's lookups, rewrite and fading
 bench/.venv/bin/python bench/tests/test_mcp.py       # the MCP server's tools, through the MCP layer
+bench/.venv/bin/python bench/tests/test_docs.py      # every whole example in README.md and docs/guide runs and prints what its comments say
 ```
 
 Each prints `ok`. The MCP test needs the `mcp` extra installed and uses a stand-in embedder, so it downloads no model.
