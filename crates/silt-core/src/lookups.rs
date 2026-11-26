@@ -20,7 +20,23 @@ pub struct Context {
     pub pinned: Vec<Id>,
     /// Recall's results that fit the rest of the budget, best first.
     pub fresh: Vec<crate::Hit>,
+    /// Each fresh memory's form, in the same order: whole, a faded version, or cut to fit.
+    pub forms: Vec<Form>,
 }
+
+/// How much of a memory a context holds (SPEC "Assemble context").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Form {
+    /// All of a level-0 version.
+    Full,
+    /// All of a faded version: the full text is in the archive (`recall_detail`).
+    Short,
+    /// Cut at a word boundary to fit the budget.
+    Cut,
+}
+
+/// The fewest words of a memory worth cutting it to; below this it is skipped.
+const MIN_CUT_WORDS: usize = 8;
 
 /// The cache key of a tool call: SHA-256 of the tool name, one zero byte, then the arguments as
 /// the caller writes them in a fixed order (for example JSON with sorted keys).
@@ -281,20 +297,39 @@ impl Store {
             let e = best.entry(norm(&h.text)).or_insert(h.trust);
             *e = (*e).max(h.trust);
         }
-        let (mut left, mut fresh) = (budget.saturating_sub(used), Vec::new());
-        for h in hits {
+        let (mut left, mut fresh, mut forms) = (budget.saturating_sub(used), Vec::new(), Vec::new());
+        for mut h in hits {
             let n = norm(&h.text);
-            let cost = size(&h.text) + 1; // the line and its break
-            if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) || cost > left {
+            if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) {
                 continue;
             }
-            left -= cost;
+            let cost = size(&h.text) + 1; // the line and its break
+            let form = if cost <= left {
+                left -= cost;
+                if h.level == 0 { Form::Full } else { Form::Short }
+            } else {
+                // the most words that fit with the mark after them, found by halving
+                let words: Vec<&str> = h.text.split_whitespace().collect();
+                let cut = |m: usize| format!("{} …", words[..m].join(" "));
+                let (mut lo, mut hi) = (0, words.len());
+                while lo < hi {
+                    let mid = (lo + hi).div_ceil(2);
+                    if size(&cut(mid)) < left { lo = mid } else { hi = mid - 1 } // the line and its break fit
+                }
+                if lo < MIN_CUT_WORDS {
+                    continue;
+                }
+                h.text = cut(lo);
+                left -= size(&h.text) + 1;
+                Form::Cut
+            };
             taken.insert(n);
             fresh.push(h);
+            forms.push(form);
         }
         let stable_hash = crc32c::crc32c(stable.as_bytes());
         self.inner.meter.context(stable_hash);
-        Ok(Context { stable_hash, stable, pinned: kept, fresh })
+        Ok(Context { stable_hash, stable, pinned: kept, fresh, forms })
     }
 
     /// Every live memory as `(id, home cluster, index entry)`, sorted by id: for listing and

@@ -537,3 +537,42 @@ fn a_store_from_before_session_terms_rebuilds_its_caches_and_replays() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_memory_that_does_not_fit_is_cut_and_each_says_its_form() {
+    use silt_core::Form;
+    let root = scratch("forms");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.recall.strength_weight = 0.0;
+    let s = Store::create(&root, &m).unwrap();
+    let long = "the quarterly report covers revenue costs hiring plans office moves and the budget for every team in detail across all regions";
+    let big = write(&s, mem(long, [1.0, 0.0, 0.0, 0.0]));
+    write(&s, mem("short note on revenue", [0.95, 0.05, 0.0, 0.0]));
+    let faded = write(&s, NewMemory { ..mem(&"older revenue notes, ".repeat(20), [0.9, 0.1, 0.0, 0.0]) });
+    s.advance_agent_clock(300 * HOUR);
+    s.sleep(&Truncate).unwrap();
+    assert!(s.current(faded).unwrap().unwrap().2.level > 0 && s.current(big).unwrap().unwrap().2.level > 0);
+    // fresh texts again, unfaded: one long, one short
+    let (big2, small2) = (write(&s, mem(long, [1.0, 0.0, 0.0, 0.0])), write(&s, mem("a brief revenue line", [0.97, 0.0, 0.0, 0.0])));
+    let words = |t: &str| t.split_whitespace().count();
+    let ctx = s.assemble_context_with("revenue", &[1.0, 0.0, 0.0, 0.0], 14, &words).unwrap();
+    assert_eq!(ctx.forms.len(), ctx.fresh.len());
+    let form_of = |id| ctx.fresh.iter().zip(&ctx.forms).find(|(h, _)| h.memory_id == id).map(|(h, f)| (h.text.clone(), *f));
+    let (cut_text, form) = form_of(big2).expect("the best match is kept, cut");
+    assert_eq!(form, Form::Cut);
+    assert!(cut_text.ends_with(" …") && long.starts_with(cut_text.trim_end_matches(" …")) && words(&cut_text) > 8, "{cut_text}");
+    let used: usize = ctx.fresh.iter().map(|h| words(&h.text) + 1).sum();
+    assert!(used <= 14, "within the budget: {used}");
+    // with room, the same memory is whole, and a faded one says so
+    let roomy = s.assemble_context_with("revenue", &[1.0, 0.0, 0.0, 0.0], 400, &words).unwrap();
+    let all: Vec<(Id, Form)> = roomy.fresh.iter().map(|h| h.memory_id).zip(roomy.forms.iter().copied()).collect();
+    assert!(all.contains(&(big2, Form::Full)) && all.contains(&(small2, Form::Full)), "{all:?}");
+    // sleep faded the first three, and may have merged them into a new memory: whatever is short is faded
+    assert!(roomy.fresh.iter().zip(&roomy.forms).any(|(_, f)| *f == Form::Short), "{all:?}");
+    assert!(roomy.fresh.iter().zip(&roomy.forms).all(|(h, f)| (*f == Form::Short) == (h.level > 0)), "short means faded: {all:?}");
+    // too little room for 8 words: skipped, not cut to a stub
+    let tight = s.assemble_context_with("revenue", &[1.0, 0.0, 0.0, 0.0], 5, &words).unwrap();
+    assert!(tight.forms.iter().all(|f| *f != Form::Cut), "{:?}", tight.fresh.iter().map(|h| &h.text).collect::<Vec<_>>());
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -49,6 +49,7 @@ def main():
     assert [h["id"] for h in call(mcp, "recall", {"query": "forum post vault code changed", "k": 3, "sources": ["web"]})] == [web]
     state = call(mcp, "remember", {"text": "Task: steps 1-3 of 7 done; next is step 4", "pinned": True})
     ctx = call(mcp, "context", {"query": "what is the vault code?", "budget": 400})
+    assert all(f["form"] in ("full", "short", "cut") for f in ctx["fresh"]), ctx
     assert ctx["stable"] == "[trust 2] Task: steps 1-3 of 7 done; next is step 4\n", ctx
     assert ctx["fresh"] and len(ctx["stable"]) + sum(len(h["text"]) + 1 for h in ctx["fresh"]) <= 400
     memory.store.advance_agent_clock(500 * 3600)
