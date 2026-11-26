@@ -352,3 +352,115 @@ fn the_conformance_kit_matches_its_files_and_decodes_as_expected() {
         }
     }
 }
+
+/// A whole store as a crash and a dead guest leave it (`conformance/store/`): a committed
+/// transaction not yet applied in the journal, and a guest's inbox not yet drained. Its files hold
+/// random ids and times, so it is written once (`SILT_WRITE_KIT_STORE=1`), not rebuilt each run;
+/// the test opens a copy and checks the state the spec says open must reach
+/// (`conformance/store.json`).
+#[test]
+fn a_store_left_mid_transaction_with_a_guest_inbox_opens_to_the_expected_state() {
+    use silt_core::{Judge, Manifest, NewMemory, Outcome, Store};
+    let kit = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance");
+    let copy = |from: &std::path::Path, to: &std::path::Path| {
+        fn walk(a: &std::path::Path, b: &std::path::Path) {
+            fs::create_dir_all(b).unwrap();
+            for e in fs::read_dir(a).unwrap() {
+                let p = e.unwrap().path();
+                let t = b.join(p.file_name().unwrap());
+                if p.is_dir() { walk(&p, &t) } else { fs::copy(&p, &t).unwrap(); }
+            }
+        }
+        walk(from, to)
+    };
+    let tmp = std::env::temp_dir().join(format!("silt-kit-store-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if std::env::var("SILT_WRITE_KIT_STORE").is_ok() {
+        struct Contradicts;
+        impl Judge for Contradicts {
+            fn judge(&self, _: &str, _: &str) -> Outcome {
+                Outcome::Contradicts
+            }
+        }
+        let mem = |t: &str, e: [f32; 4]| NewMemory { text: t.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"origin":"kit"}"#.into(), ..Default::default() };
+        let (before, after, guest) = (tmp.join("before"), tmp.join("after"), tmp.join("guest"));
+        let s = Store::create(&before, &Manifest::new("kit-model", 4, new_id(), 0)).unwrap();
+        let mut ids = Vec::new();
+        for (t, e) in [("The user lives in Paris", [1.0, 0.0, 0.0, 0.0]), ("The user drinks tea", [0.0, 1.0, 0.0, 0.0]), ("The office is on floor 3", [0.0, 0.0, 1.0, 0.0])] {
+            let (id, p) = s.write(&mem(t, e)).unwrap();
+            p.wait().unwrap();
+            ids.push(id);
+        }
+        s.close().unwrap();
+        // the transaction: a rewrite, journaled; the store is kept as it was before it, plus the
+        // journal cut after COMMIT, so nothing of it is applied yet
+        copy(&before, &after);
+        let s = Store::open(&after).unwrap();
+        assert!(matches!(s.rewrite_on_surprise(ids[0], &mem("The user lives in Berlin", [0.6, 0.0, 0.0, 0.8]), &Contradicts).unwrap(), silt_core::Action::Rewritten { .. }));
+        drop(s);
+        let jpath = fs::read_dir(after.join("journal")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "silt")).expect("the journal stays after a drop");
+        let journal = fs::read(&jpath).unwrap();
+        let entries = read_entries(&journal);
+        let applied = entries.iter().position(|(_, _, e)| matches!(e, Entry::Applied)).unwrap();
+        // the guest's queued write, in a copy whose owner waits a minute before draining
+        copy(&before, &guest);
+        Store::set_setting(&guest, "durability.group_commit_ms", "60000").unwrap(); // so the owner doesn't drain the inbox before it is copied
+        let owner = Store::open(&guest).unwrap();
+        let g = Store::join(&guest).unwrap();
+        let (gid, p) = g.write(&mem("The guest noted the printer is broken", [0.0, 0.0, 0.0, 1.0])).unwrap();
+        p.wait().unwrap();
+        let inbox: Vec<_> = fs::read_dir(guest.join("inbox")).unwrap().map(|e| e.unwrap().path()).filter(|p| p.extension().is_some_and(|x| x == "silt")).collect();
+        assert_eq!(inbox.len(), 1);
+        let inbox_bytes = fs::read(&inbox[0]).unwrap();
+        std::mem::forget((g, owner)); // never drained: the guest is gone, as after a crash
+        let out = kit.join("store");
+        let _ = fs::remove_dir_all(&out);
+        copy(&before, &out);
+        fs::create_dir_all(out.join("journal")).unwrap();
+        fs::write(out.join("journal").join(jpath.file_name().unwrap()), &journal[..entries[applied].0]).unwrap();
+        fs::create_dir_all(out.join("inbox")).unwrap();
+        fs::write(out.join("inbox").join(inbox[0].file_name().unwrap()), &inbox_bytes).unwrap();
+        let want = json!({
+            "memories": [
+                {"id": hex(&ids[0]), "text": "The user lives in Berlin", "trust": 3, "level": 0, "versions_archived": 1},
+                {"id": hex(&ids[1]), "text": "The user drinks tea", "trust": 3, "level": 0, "versions_archived": 0},
+                {"id": hex(&ids[2]), "text": "The office is on floor 3", "trust": 3, "level": 0, "versions_archived": 0},
+                {"id": hex(&gid), "text": "The guest noted the printer is broken", "trust": 3, "level": 0, "versions_archived": 0},
+            ],
+            "journal_after_open": 0,
+            "inboxes_after_open": 0,
+        });
+        fs::write(kit.join("store.json"), serde_json::to_string_pretty(&want).unwrap() + "\n").unwrap();
+    }
+    // as committed: one transaction committed and not applied, one inbox not drained
+    let jfile = fs::read_dir(kit.join("store/journal")).unwrap().map(|e| e.unwrap().path()).find(|p| p.extension().is_some_and(|x| x == "silt")).unwrap();
+    let j = fs::read(jfile).unwrap();
+    let kinds: Vec<_> = read_entries(&j).into_iter().map(|(_, _, e)| e).collect();
+    assert!(kinds.iter().any(|e| matches!(e, Entry::Commit)) && !kinds.iter().any(|e| matches!(e, Entry::Applied)), "committed, not applied");
+    let want: Value = serde_json::from_str(&fs::read_to_string(kit.join("store.json")).unwrap()).unwrap();
+    let work = tmp.join("open");
+    let _ = fs::remove_dir_all(&work);
+    copy(&kit.join("store"), &work);
+    let s = Store::open(&work).unwrap();
+    let count = |d: &str| fs::read_dir(work.join(d)).map(|r| r.filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "silt")).count()).unwrap_or(0);
+    assert_eq!(count("journal"), 0, "recovery applied the transaction and cleared the journal");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while s.memories().unwrap().len() < want["memories"].as_array().unwrap().len() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20)); // the inbox drains at the first group commit
+    }
+    let mut got = Vec::new();
+    for (id, _, _) in s.memories().unwrap() {
+        let (_, _, v) = s.current(id).unwrap().unwrap();
+        let archived = (0..4).filter(|l| s.recall_detail(id, Some(*l)).unwrap().is_some()).count();
+        got.push(json!({"id": hex(&id), "text": v.body.text, "trust": v.trust, "level": v.level, "versions_archived": archived}));
+    }
+    let mut want_m = want["memories"].as_array().unwrap().clone();
+    want_m.sort_by_key(|m| m["id"].as_str().unwrap().to_string());
+    assert_eq!(got, want_m, "the state after open");
+    while count("inbox") > 0 && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20)); // a drained inbox whose guest has gone is removed
+    }
+    assert_eq!(count("inbox"), 0, "the inbox drained and removed");
+    s.close().unwrap();
+    fs::remove_dir_all(&tmp).unwrap();
+}
