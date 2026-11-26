@@ -760,6 +760,16 @@ Every version carries a trust level, and trust can only go down as content is co
 
 **On disk.** v0.1 stores are not encrypted. The store folder MUST be readable and writable only by its owner (mode 0700). An owner that opens a store whose folder allows more (a copy, an archive unpacked with other modes, a `chmod`) narrows it back to 0700 before reading anything. Encryption at rest is planned for v0.2.
 
+## Snapshot
+
+A copy of the store in another folder, made while it runs and kept up to date incrementally, for an agent whose disk may vanish (a sandbox) or a backup taken without stopping. Only the owner takes one.
+
+- **Consistent point:** with no maintenance step running and none allowed to start until the copy ends, flush every write and drain every guest inbox, pause the writers, and record the length of each file of the store's source of truth (`MANIFEST`, every cluster segment, every archive file) and of `focus.silt` and `clock.silt`; then let the writers run again. Every byte up to those lengths is in whole records; what is appended later is not in the snapshot. With maintenance held off, no file in the list is replaced or retired while it is copied.
+- **What it holds:** those files at those lengths, in the same paths, and `SNAPSHOT`. No cache, journal, inbox or meter: the snapshot opens as a store whose caches are rebuilt from the segments and the archive, so the folder is itself a store, opened with `open` (on a copy, to keep the snapshot).
+- **`SNAPSHOT`:** JSON with the store id, the time it was taken, and per file its path, length and the source file's identity (its inode), with a CRC32C of that listing, as the meter's files carry one. It is written last, by atomic replace, after every file is synced.
+- **Incremental:** a file whose path, identity and recorded length match the previous `SNAPSHOT`, and whose copy still has that length, gets only its bytes past that length appended. Any other file is copied whole, to a temporary file renamed into place. A file in the previous `SNAPSHOT` that is gone from the store now (a retired segment, an archive rewritten by a purge) is removed from the snapshot. So a delete reaches the snapshot at the first snapshot after the purge.
+- A snapshot interrupted part-way leaves the previous `SNAPSHOT` in place; the next one finds the copies that don't match it and copies them whole. A folder whose `SNAPSHOT` names another store, or that is inside the store, is refused.
+
 ## Encryption at rest (design for v0.2, not built)
 
 Written now so v0.1 leaves room for it: nothing below changes a v0.1 byte. A v0.1 reader meets an encrypted file as a header with an unknown `flags` bit, which it MUST refuse (Common file header), so an encrypted store can never be misread as plain.
@@ -1070,3 +1080,4 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 142 | Strength in the recall score, at 0.3, lowered retrieval: on LoCoMo, with the agent clock moving as an agent's would and the questions asked in order, evidence in the top 10 was 0.621 at weight 0, 0.602 at 0.1, 0.544 at 0.3 and 0.400 at 0.6, in every question type. Uses from earlier questions pulled their answers into later ones | The default weight is 0. Strength still decides fading, which is what it is for; a store can still set a weight |
 | 143 | A new session started from nothing, or from a summary no rule kept clean, though the store knew what the project was about | Brief: a summary per scope, made by the caller's model only from trusted sources, kept as versions of one memory, stale when its sources change |
 | 144 | Encryption at rest was "planned for v0.2" with no design, so nothing showed whether v0.1's bytes leave room for it | A design: a wrapped data key in MANIFEST, per-record AEAD for append-only files (framing and CRC kept, so crash rules hold without the key), page encryption for caches with layouts unchanged, and the unused flags bit that makes v0.1 readers refuse an encrypted file |
+| 145 | A store could only be backed up closed, and an agent in a sandbox lost everything with its disk | Snapshot: a consistent point taken in one short pause, then an incremental copy of the source of truth into a folder that is itself a store, with deletes following at the next snapshot |
