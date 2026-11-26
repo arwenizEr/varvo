@@ -100,6 +100,10 @@ One exception: if a guest wrote the memory, its inbox file still holds the text 
 - otherwise your **judge** (the `Judge` trait) says *consistent*, *adds* or *contradicts*;
 - **the store applies trust**: a contradiction from an equally or more trusted source writes a new version. One from a less trusted source becomes a conflict note, and the memory stays as it was.
 
+## Briefs
+
+A **brief** is a short summary of a project or topic (a scope) that a new session starts from. Silt doesn't write it, your model does: Silt gives the model the scope's trusted memories only (trust 2 or more, never web or tool content), keeps the result as one memory whose old versions go to the archive, and says when it is stale because its sources changed. Deleting a source deletes the brief.
+
 ## Several programs on one store
 
 Open a store with `join` and any number of programs can use it at once. The first one is the **owner**: it does all writing into the clusters and runs sleep. The others are **guests**: they read the files directly and queue their writes in an inbox file of their own. Nobody waits for anybody.

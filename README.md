@@ -108,7 +108,7 @@ fn main() -> Result<(), silt_core::Error> {
 
 ## Use it from any agent (MCP)
 
-`silt-mcp` gives Claude Code, Claude Desktop or any MCP client twelve memory tools: `remember`, `remember_document` (split a long document into searchable parts), `recall`, `context`, `detail`, `related` (connected memories, several hops), `update`, `forget`, `state_get`, `state_put`, `status` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
+`silt-mcp` gives Claude Code, Claude Desktop or any MCP client fifteen memory tools: `remember`, `remember_document` (split a long document into searchable parts), `recall`, `context`, `detail`, `related` (connected memories, several hops), `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources` and `brief_put` (a project's summary to start a session from), `status` and `sleep`. It embeds text itself, on the CPU. You need Rust and Python 3.9+:
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install "./crates/silt-py[mcp]"

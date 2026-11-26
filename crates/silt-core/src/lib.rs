@@ -1,5 +1,6 @@
 //! Silt: disk-native memory for AI agents. Format spec: docs/SPEC.md.
 
+pub mod brief;
 pub mod format;
 mod delete;
 mod entries;
@@ -23,6 +24,7 @@ pub use manifest::{CostParams, Manifest};
 pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::{Context, Form};
 pub use toolcache::{ToolCall, ToolResult};
+pub use brief::{scope_term, Brief};
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};

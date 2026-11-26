@@ -167,6 +167,21 @@ println!("{} recalls returned {} tokens", u.counters["recalls"], u.counters["tok
 if let Some(c) = u.recall_cost { println!("about ${c:.4} of prompt input"); }
 ```
 
+### The brief: `store.brief_sources(scope)`, `store.brief_put(scope, text, &embedding, &sources)`, `store.brief(scope)`
+
+A short summary of a project or topic (a **scope**), to start a new session from. Put a memory in a scope on write with `terms: vec![scope_term("billing")]` (Python: `scope="billing"`).
+- `brief_sources(scope)`: what a brief may be made from. These are the scope's live memories at trust `brief.min_trust` (2) or more, strongest first, at most `brief.max_sources`. Web and tool content is never a source: the brief opens every session, so one poisoned page must not reach it.
+- `brief_put(scope, text, &embedding, &sources)`: keeps the brief your model wrote from those sources. A source below the trust floor or outside the scope is refused. The text is cut at a word boundary to `brief.max_tokens`. The brief takes the lowest trust of its sources, and a later put writes a new version of the same memory, with the old one archived.
+- `brief(scope)`: the brief (`text`, `trust`, `created_at`, `sources`), and `stale`. It is stale once a source has changed or gone, or `brief.refresh_after` memories in the scope were written since. Silt has no model of its own, so it tells you, and you write a new one. Deleting a source deletes the brief.
+
+```rust
+if store.brief("billing")?.is_none_or(|b| b.stale) {
+    let src = store.brief_sources("billing")?;
+    let text = my_model.summarize(src.iter().map(|(_, v)| v.body.text.as_deref().unwrap_or("")));
+    store.brief_put("billing", &text, &embed(&text), &src.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
+}
+```
+
 ### `store.answer_put(question, model, answer, embedding, sources)` and `store.answer_get(question, model, recalled)`
 
 An answer cache, so the same question isn't paid for twice. `answer_put` keeps a model's answer with the exact versions of the memories it was made from, and returns its id. `answer_get` gives it back only while every one of those memories is unchanged; a rewrite, a fade, a merge or a delete of any of them makes it a miss (`None`).
@@ -535,6 +550,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
 | `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
+| `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
 | `Store.set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"cache.tools.search"`, `"cost.input_per_million_tokens"`); value as JSON |
 | `store.meter()`, `store.set_tokenizer(count=None)` | The meter as a dict: every counter, `tokenizers`, `recall_cost` and `helper_cost` (None without prices); `count(text) -> int` counts tokens from now on |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |

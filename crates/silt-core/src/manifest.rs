@@ -26,9 +26,29 @@ pub struct Manifest {
     pub focus: FocusParams,
     #[serde(default)]
     pub sleep: SleepParams,
+    /// The resume brief (SPEC "Brief").
+    #[serde(default)]
+    pub brief: BriefParams,
     /// Prices for the meter's estimates (SPEC "Meter"); none by default: Silt never ships a price.
     #[serde(default, skip_serializing_if = "CostParams::is_empty")]
     pub cost: CostParams,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BriefParams {
+    /// The lowest trust a source may have: a brief opens every session, so no page reaches it.
+    pub min_trust: u8,
+    pub max_tokens: u64,
+    pub max_sources: usize,
+    /// This many memories written or changed in the scope since make the brief stale.
+    pub refresh_after: usize,
+}
+
+impl Default for BriefParams {
+    fn default() -> Self {
+        BriefParams { min_trust: 2, max_tokens: 800, max_sources: 50, refresh_after: 20 }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -227,6 +247,7 @@ impl Manifest {
             helper_model: HelperModelParams { default: "local".into(), max_tokens_per_sleep: None, min_tokens: default_min_tokens() },
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
+            brief: BriefParams::default(),
             cost: CostParams::default(),
         }
     }
