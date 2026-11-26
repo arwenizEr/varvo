@@ -160,13 +160,14 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 
 | Where | What |
 | --- | --- |
-| [`docs/guide/`](docs/guide/README.md) | The user guide: quickstart, concepts, API, commands, settings |
+| [`docs/guide/`](docs/guide/README.md) | The user guide: quickstart, concepts, API, commands, settings, running a store, troubleshooting |
 | [`docs/SPEC.md`](docs/SPEC.md) | The format specification: byte layouts, operations, trust rules. The source of truth |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the implementation is put together |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Every measurement, with its method |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What Silt defends against (poisoning, crafted files, leaks, deletion) and what it doesn't |
 | [`conformance/`](conformance/README.md) | Files with known bytes for checking other implementations of the format |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability |
+| [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
 
 Code lives in `crates/silt-core` (the format and the store), `crates/silt-cli` (the `silt` command), `crates/silt-py` (the Python package and MCP server) and `bench/` (benchmark scripts and results).
 
