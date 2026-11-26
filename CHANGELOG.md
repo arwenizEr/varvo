@@ -41,7 +41,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - `silt log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
-- Conformance kit: `cache.silt` (index, vectors and terms sections) and `words.silt`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
+- Conformance kit: `cache.silt` (index, vectors and terms sections), `locator.silt` (as written now and from an older store) and `words.silt`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
 - A fuzzer for every parser (#94); conformance kit part 2 (#98); a test that the docs' examples run (#109).
 - `bench/run.py all` reruns every benchmark (#103); `bench/run.py ram` measures RAM on open and during sleep (#106, #108).
 - Results: reranking on FiQA (#105); the domains benchmark times recall with its caches written (#100).

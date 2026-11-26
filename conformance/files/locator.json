@@ -1,0 +1,27 @@
+{
+  "archive_covered": [
+    1,
+    4026
+  ],
+  "cache_keys": [
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "01000000000000000000000000000002"
+    ]
+  ],
+  "covered": [
+    [
+      1,
+      2,
+      4096
+    ],
+    [
+      4,
+      1,
+      64
+    ]
+  ],
+  "memories": [],
+  "sessions": [],
+  "terms": {}
+}

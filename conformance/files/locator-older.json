@@ -1,0 +1,54 @@
+{
+  "archive_covered": [
+    1,
+    4026
+  ],
+  "cache_keys": [
+    [
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "01000000000000000000000000000002"
+    ]
+  ],
+  "covered": [
+    [
+      1,
+      2,
+      4096
+    ],
+    [
+      4,
+      1,
+      64
+    ]
+  ],
+  "memories": [
+    {
+      "archived": [
+        {
+          "archive_no": 1,
+          "level": 0,
+          "offset": 40,
+          "version_id": "01000000000000000000000000000005"
+        }
+      ],
+      "home": 1,
+      "memory_id": "01000000000000000000000000000001",
+      "pointer": 4
+    }
+  ],
+  "sessions": [
+    [
+      7,
+      [
+        "01000000000000000000000000000001",
+        "01000000000000000000000000000003"
+      ]
+    ]
+  ],
+  "terms": {
+    "tea": [
+      1,
+      4
+    ]
+  }
+}
