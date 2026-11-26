@@ -64,7 +64,7 @@ A store records the model that made it. Opened with another model, the server st
 | `related` | `memory_id`, `depth` (default 2, at most 4) | The memories connected to one, for questions that need several steps: those sharing an entity with it and those it links to, then theirs. Each with `text`, `trust` and `depth` (hops) |
 | `state_get` | `name` | Named state the agent keeps exactly (a task's step, a plan, a checkpoint): `value` and `version`, or nothing. It never fades |
 | `state_put` | `name`, `value`, `expected_version` | Saves it only if it hasn't changed since the agent read it (compare-and-swap); otherwise `saved: false` and the `current` value to merge with. Every earlier value is kept |
-| `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours` |
+| `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours`, and `meter` (the usage counters, as `store.meter()` gives them) |
 | `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
 
 What an MCP client writes is trusted by where it came from: the agent's own conclusions 2, a tool's output 1, a web page or someone else's file 0 (see [Concepts](concepts.md), trust). A lower-trust memory can never overwrite a higher-trust one.

@@ -91,4 +91,6 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `cache.default_ttl_seconds` | 604800 (7 days) | Lifetime of `cache` memories, on the wall clock |
 | `durability.group_commit_ms` | 100 | Writes are synced and acknowledged at most this often. 0 syncs each write, which is much slower on macOS |
 | `helper_model.default` | `local` | Recorded for helper models; not used by the code yet (you pass the helper to `sleep`) |
+| `cost.input_per_million_tokens` | none | Your price for prompt input tokens. With it, the meter turns `tokens_returned` into an estimate of what recall's results cost in prompts. Silt never ships a price |
+| `cost.helper_input_per_million_tokens`, `cost.helper_output_per_million_tokens` | none | Your helper model's prices, for the meter's `helper_cost` |
 | `focus.max_entries` | 64 *(provisional)* | Size of the working-memory list; above it, the weakest entry that is not pinned is dropped |

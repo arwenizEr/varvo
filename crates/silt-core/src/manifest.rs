@@ -25,6 +25,25 @@ pub struct Manifest {
     pub focus: FocusParams,
     #[serde(default)]
     pub sleep: SleepParams,
+    /// Prices for the meter's estimates (SPEC "Meter"); none by default: Silt never ships a price.
+    #[serde(default, skip_serializing_if = "CostParams::is_empty")]
+    pub cost: CostParams,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CostParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_per_million_tokens: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_input_per_million_tokens: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_output_per_million_tokens: Option<f64>,
+}
+
+impl CostParams {
+    fn is_empty(&self) -> bool {
+        *self == CostParams::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -179,6 +198,7 @@ impl Manifest {
             helper_model: HelperModelParams { default: "local".into() },
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
+            cost: CostParams::default(),
         }
     }
 

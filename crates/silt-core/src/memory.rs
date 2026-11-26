@@ -758,6 +758,11 @@ impl Store {
             self.record_use(*home, h.memory_id, agent);
         }
         self.focus_add(&hits.iter().map(|h| h.memory_id).zip(homes).collect::<Vec<_>>(), agent);
+        let m = &self.inner.meter;
+        m.add("recalls", 1);
+        m.add("hits_returned", hits.len() as u64);
+        m.add("faded_hits_returned", hits.iter().filter(|h| h.level > 0).count() as u64);
+        m.add("tokens_returned", hits.iter().map(|h| m.tokens(&h.text)).sum());
         Ok(hits)
     }
 

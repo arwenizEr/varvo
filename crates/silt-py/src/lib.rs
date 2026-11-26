@@ -397,6 +397,31 @@ impl PyStore {
         Ok([("memories", memories), ("clusters", s.cluster_count() as f64), ("owner", s.is_owner() as u8 as f64), ("damaged", s.damaged().len() as f64), ("agent_hours", s.agent_time() as f64 / 3.6e9)].into())
     }
 
+    /// What the store saved and spent (SPEC "Meter"): every counter summed over every program,
+    /// `tokenizers`, and `recall_cost` and `helper_cost` (None unless MANIFEST sets prices).
+    fn meter<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let u = self.store()?.meter();
+        let d = pyo3::types::PyDict::new(py);
+        for (k, v) in &u.counters {
+            d.set_item(k, v)?;
+        }
+        d.set_item("tokenizers", u.tokenizers)?;
+        d.set_item("recall_cost", u.recall_cost)?;
+        d.set_item("helper_cost", u.helper_cost)?;
+        Ok(d)
+    }
+
+    /// Counts tokens with `count(text) -> int` from now on (None: back to characters / 4). A count
+    /// that fails counts as characters / 4.
+    #[pyo3(signature = (count=None))]
+    fn set_tokenizer(&mut self, count: Option<Py<PyAny>>) -> PyResult<()> {
+        let f: Option<silt_core::Tokenizer> = count.map(|c| -> silt_core::Tokenizer {
+            Box::new(move |t: &str| Python::attach(|py| c.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or_else(|_| t.chars().count().div_ceil(4))))
+        });
+        self.store()?.set_tokenizer(f);
+        Ok(())
+    }
+
     fn cluster_count(&mut self) -> PyResult<usize> {
         Ok(self.store()?.cluster_count())
     }

@@ -43,9 +43,14 @@ impl Store {
     pub fn cache_get(&self, tool: &str, args: &str) -> Result<Option<VersionRecord>> {
         let key = cache_key(tool, args);
         let id = self.inner.locator.read().unwrap().cache_keys.get(&key).copied();
-        let Some(id) = id else { return Ok(None) };
+        let Some(id) = id else {
+            self.inner.meter.add("tool_cache_misses", 1);
+            return Ok(None);
+        };
         let now = now_micros();
-        Ok(self.current(id)?.map(|(_, _, v)| v).filter(|v| v.class == CLASS_CACHE && v.body.cache_key == Some(key) && (v.expires_at == 0 || v.expires_at > now)))
+        let hit = self.current(id)?.map(|(_, _, v)| v).filter(|v| v.class == CLASS_CACHE && v.body.cache_key == Some(key) && (v.expires_at == 0 || v.expires_at > now));
+        self.inner.meter.add(if hit.is_some() { "tool_cache_hits" } else { "tool_cache_misses" }, 1);
+        Ok(hit)
     }
 
     /// An older version of a memory from the archive: the newest at `level`, or with no level the
@@ -126,6 +131,12 @@ impl Store {
     /// the version it cited, and (given `recalled`, what the caller's recall returns now) those
     /// are exactly its sources. Otherwise `None`: the answer would rest on something that changed.
     pub fn answer_get(&self, question: &str, model: &str, recalled: Option<&[Id]>) -> Result<Option<String>> {
+        let got = self.answer_lookup(question, model, recalled)?;
+        self.inner.meter.add(if got.is_some() { "answer_cache_hits" } else { "answer_cache_misses" }, 1);
+        Ok(got)
+    }
+
+    fn answer_lookup(&self, question: &str, model: &str, recalled: Option<&[Id]>) -> Result<Option<String>> {
         let key = answer_key(model, question);
         let Some(id) = self.inner.locator.read().unwrap().cache_keys.get(&key).copied() else { return Ok(None) };
         let now = now_micros();
@@ -150,6 +161,19 @@ impl Store {
             }
         }
         Ok(v.body.text)
+    }
+
+    /// What the store saved and spent (SPEC "Meter"): every program's counters summed, this
+    /// program's written first, and amounts where `MANIFEST` sets prices. All are estimates from
+    /// Silt's own counts.
+    pub fn meter(&self) -> crate::meter::Usage {
+        self.inner.meter.save();
+        crate::meter::Usage::of(&self.inner.root, &self.inner.manifest.cost)
+    }
+
+    /// Counts tokens with your tokenizer from now on, instead of characters ÷ 4.
+    pub fn set_tokenizer(&self, f: Option<crate::meter::Tokenizer>) {
+        self.inner.meter.set_tokenizer(f);
     }
 
     /// Every live memory about this entity (SPEC "Related"), sorted.
@@ -268,7 +292,9 @@ impl Store {
             taken.insert(n);
             fresh.push(h);
         }
-        Ok(Context { stable_hash: crc32c::crc32c(stable.as_bytes()), stable, pinned: kept, fresh })
+        let stable_hash = crc32c::crc32c(stable.as_bytes());
+        self.inner.meter.context(stable_hash);
+        Ok(Context { stable_hash, stable, pinned: kept, fresh })
     }
 
     /// Every live memory as `(id, home cluster, index entry)`, sorted by id: for listing and

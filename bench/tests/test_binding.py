@@ -66,6 +66,13 @@ def main():
     assert s.answer_get("Is my flight on?", "m1", recalled=src[:1]) is None
     s.delete(src[0])
     assert s.answer_get("Is my flight on?", "m1") is None
+    # the meter: what recall returned, the cache's hits and misses, and the caller's tokenizer
+    m = s.meter()
+    assert m["recalls"] >= 1 and m["answer_cache_hits"] == 1 and m["answer_cache_misses"] == 2 and m["recall_cost"] is None, m
+    s.set_tokenizer(lambda t: 1000)
+    before = s.meter()["tokens_returned"]
+    n = len(s.recall("flight", [0.0, 0.0, 1.0, 0.0], k=1))
+    assert s.meter()["tokens_returned"] == before + 1000 * n and "caller" in s.meter()["tokenizers"]
     s.close()
     print("ok")
 

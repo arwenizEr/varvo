@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Meter** (SPEC #138): per-program counter files in `meter/`, summed by readers and folded by the owner once their program has gone; prices only from `MANIFEST`.
 - **Sessions are index terms** (SPEC #137, #107). A version with a session holds the term `session:<n>`, derived from its header, and the locator's sessions section is written empty. A store from before this rebuilds its caches once, on its first open.
 - **Opening checks `words.silt` and `places.silt` streamed** (SPEC #136, #106), with the same checks as before. A save that finds damage arising later rebuilds instead of failing.
 - **Shared stores** (SPEC #135, #104): an `agent` key in provenance. One named agent's contradiction of another's memory becomes a conflict note; recall can filter by agent.
@@ -19,7 +20,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - **Lower RAM:**
   - opening a store no longer holds any store-wide structure (#106, #107): at 500k memories, 1 MB held after open and an 18 MB peak while opening, down from 13.7 MB and 125 MB;
   - the first sleep after an open peaks at 77 MB instead of 147 MB (#108).
-- Rust and Python: `answer_put` and `answer_get` (#102); `related` and `with_entity`, and `links` and `entities` on write (#101); `get_state` and `put_state` (#96); `recall_with`, the `Filter` and `search` (#95); `assemble_context_with`, a budget in your own units such as tokens (#97).
+- Rust and Python: `meter` and `set_tokenizer`, usage counters you can check (SPEC #138); `answer_put` and `answer_get` (#102); `related` and `with_entity`, and `links` and `entities` on write (#101); `get_state` and `put_state` (#96); `recall_with`, the `Filter` and `search` (#95); `assemble_context_with`, a budget in your own units such as tokens (#97).
 - **Security fix** (#104): the owner now rechecks a guest's queued rewrite against the trust rules. Before, a guest that bypassed its own checks could replace a more trusted memory.
 
 ### MCP server
@@ -28,6 +29,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 - `--read-only` keeps only the tools that read; `--rerank` turns on a cross-encoder, off by default (#95, #97).
 
 ### Command line
+- `silt meter`: the usage counters, with amounts only at your prices.
 - `silt log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks

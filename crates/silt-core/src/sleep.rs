@@ -133,7 +133,17 @@ impl Store {
         report.faded = self.apply_fades(&fades)?; // before merge planning, so new gists can merge now
         let plans = if gister.fades() { self.plan_merges(agent, gister)? } else { Vec::new() };
         (report.merged, report.compacted, report.pointers_added, report.pointers_retired, report.purged) = self.maintain(&plans)?;
+        crate::meter::fold(&self.inner.root, &self.inner.meter.id);
+        self.inner.meter.save();
         Ok(report)
+    }
+
+    /// One call of the helper model, for the meter: its input and output tokens.
+    fn helper_used(&self, input: &str, output: &str) {
+        let m = &self.inner.meter;
+        m.add("helper_calls", 1);
+        m.add("helper_tokens_in", m.tokens(input));
+        m.add("helper_tokens_out", m.tokens(output));
     }
 
     /// Step 3, planning: groups gists below the third threshold by trust and similarity and has
@@ -174,6 +184,7 @@ impl Store {
                 }
                 let plain = texts.join("; ");
                 let mut text = gister.merge(&texts, &keep);
+                self.helper_used(&plain, &text);
                 if text.trim().is_empty() || text.len() > plain.len() {
                     text = plain; // untrusted helper output, as in fade
                 }
@@ -198,6 +209,7 @@ impl Store {
         let verbatim = if level >= 2 && old.level > 0 { self.archived_version(id, Some(0))?.and_then(|v| v.body.text) } else { None };
         let original = verbatim.as_deref().or(old.body.text.as_deref()).unwrap_or("");
         let mut text = gister.shorten(original, level, &keep);
+        self.helper_used(original, &text);
         // Helper output is untrusted: an empty or longer "shortening" would lose the memory or, past
         // max_record_bytes, stop the whole sleep. Fall back to plain truncation.
         if text.trim().is_empty() || text.len() >= original.len() {

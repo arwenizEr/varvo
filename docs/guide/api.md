@@ -146,6 +146,25 @@ for (id, hops) in store.related(dashboard_note, 2, 20)? {
 }
 ```
 
+### `store.meter() -> Usage` and `store.set_tokenizer(f)`
+
+What the store saved and spent, so a cost claim can be checked. Every program that opens the store counts in its own file, `meter/<program id>.json`; `meter()` sums them all, this program's included. The owner folds the files of programs that have exited into one at each sleep, counting each exactly once.
+- **Counters** (in `Usage::counters`):
+  - `recalls`, `hits_returned`, `tokens_returned`, `faded_hits_returned`;
+  - `tool_cache_hits` / `tool_cache_misses`, `answer_cache_hits` / `answer_cache_misses`;
+  - `contexts`, and `stable_prefix_reused` (a context whose stable part matched this program's previous one, so a model's prompt cache could reuse it);
+  - `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (fading, merging and the surprise judge).
+- **Tokens** are counted by your tokenizer once you set one: `store.set_tokenizer(Some(Box::new(|t: &str| my_tokenizer.count(t))))`. Without one, characters ÷ 4, rounded up, which is rough for non-English text. `Usage::tokenizers` says which was used.
+- **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices in `MANIFEST` (`cost.*`, see Settings). Silt never ships a price, and every amount is an estimate from its own counts.
+- `silt_core::meter::usage(root)` reads the same totals from the files alone, without opening the store (what `silt meter` prints).
+
+```rust
+store.set_tokenizer(Some(Box::new(|t: &str| t.split_whitespace().count())));
+let u = store.meter();
+println!("{} recalls returned {} tokens", u.counters["recalls"], u.counters["tokens_returned"]);
+if let Some(c) = u.recall_cost { println!("about ${c:.4} of prompt input"); }
+```
+
 ### `store.answer_put(question, model, answer, embedding, sources)` and `store.answer_get(question, model, recalled)`
 
 An answer cache, so the same question isn't paid for twice. `answer_put` keeps a model's answer with the exact versions of the memories it was made from, and returns its id. `answer_get` gives it back only while every one of those memories is unchanged; a rewrite, a fade, a merge or a delete of any of them makes it a miss (`None`).
@@ -491,6 +510,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
+| `store.meter()`, `store.set_tokenizer(count=None)` | The meter as a dict: every counter, `tokenizers`, `recall_cost` and `helper_cost` (None without prices); `count(text) -> int` counts tokens from now on |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
 
