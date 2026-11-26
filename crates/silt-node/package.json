@@ -1,0 +1,36 @@
+{
+  "name": "silt-memory",
+  "version": "0.1.0",
+  "description": "Disk-native memory for AI agents",
+  "license": "Apache-2.0",
+  "private": true,
+  "main": "index.js",
+  "types": "index.d.ts",
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "*.node"
+  ],
+  "napi": {
+    "binaryName": "silt",
+    "targets": [
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu"
+    ]
+  },
+  "engines": {
+    "node": ">= 18"
+  },
+  "scripts": {
+    "build": "napi build --platform --release",
+    "test": "node --test test/",
+    "typecheck": "tsc --noEmit --strict --module nodenext --moduleResolution nodenext --skipLibCheck test/types.ts"
+  },
+  "devDependencies": {
+    "@napi-rs/cli": "3.10.12",
+    "@types/node": "26.6.6",
+    "typescript": "7.0.2"
+  }
+}

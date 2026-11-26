@@ -7,7 +7,8 @@ Silt is a memory library for AI agents. It stores what an agent learns in ordina
 | [Quickstart](quickstart.md) | Build Silt, store a memory, find it again (Rust and Python) |
 | [Concepts](concepts.md) | Memories, versions, trust, clusters, recall, sleep, the agent clock, crash safety |
 | [API](api.md) | Every public type and function, with examples, and every error |
-| [C and other languages](c.md) | `silt-ffi`: a C ABI for C, C++, Go, Swift, Zig, Node and anything else with a C interface |
+| [Node.js and TypeScript](node.md) | `silt-node`: Silt as a native Node module, with TypeScript types |
+| [C and other languages](c.md) | `silt-ffi`: a C ABI for C, C++, Go, Swift, Zig and anything else with a C interface |
 | [MCP server](mcp.md) | `silt-mcp`: Silt as a memory tool for Claude Code, Claude Desktop or any MCP agent |
 | [Command line](cli.md) | The commands you can run: build, tests, crash tests, benchmarks |
 | [Running a store](operations.md) | Backups, moving, disk and RAM use, upgrades, deleting for good, checking and repairing |

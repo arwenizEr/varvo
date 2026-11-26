@@ -1,6 +1,6 @@
 # Using Silt from C (and other languages)
 
-`crates/silt-ffi` is a C ABI over the core library: create or open a store, write, recall, delete, sleep and close. Anything that can call C can use it: C and C++ directly, and Go (cgo), Swift, Zig, Node (N-API or ffi) or Ruby through their foreign-function interfaces. The header is `crates/silt-ffi/include/silt.h`.
+`crates/silt-ffi` is a C ABI over the core library: create or open a store, write, recall, delete, sleep and close. Anything that can call C can use it: C and C++ directly, and Go (cgo), Swift, Zig or Ruby through their foreign-function interfaces. For Node.js and TypeScript there is a native package instead: see [Node.js and TypeScript](node.md). The header is `crates/silt-ffi/include/silt.h`.
 
 ## Build
 

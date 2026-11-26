@@ -1,0 +1,62 @@
+# Node.js and TypeScript
+
+`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the core of the API; the rest (named state, the tool cache, the brief, context assembly) is still Rust and Python only.
+
+## Build it
+
+You need Rust and Node. From the repository:
+
+```bash
+cd crates/silt-node
+npm install          # the napi build tool and the TypeScript checker
+npm run build        # builds silt.<platform>.node, index.js and index.d.ts
+npm test             # the tests, with Node's built-in runner
+npm run typecheck    # checks test/types.ts against the generated types
+```
+
+Then use the folder as a package: `npm install /path/to/silt/crates/silt-node` in your project. It isn't on npm yet.
+
+## Example
+
+Silt doesn't embed text. Give it vectors from your embedding model: the same model, and the same number of dimensions, every time.
+
+```js
+const { Store } = require('silt-memory')
+
+const store = Store.create('/tmp/my-store', 'bge-small-en-v1.5', 384)
+const id = store.write('Maya lives in Lisbon', embed('Maya lives in Lisbon'), { keep: ['Lisbon'], entities: ['Maya'] })
+store.flush()                                   // durable from here
+for (const hit of store.recall('where does Maya live', embed('where does Maya live'), 3)) {
+  console.log(hit.text, hit.score.toFixed(3), hit.trust)
+}
+await store.sleep()                             // maintenance, off the main thread
+store.close()
+```
+
+In TypeScript, `import { Store, type Hit } from 'silt-memory'`.
+
+## API
+
+Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `writeMany` and opening a large store take longer, so call them at startup or from a worker.
+
+| Call | What it does |
+| --- | --- |
+| `Store.create(path, modelId, dims, options?)` | A new, empty store. `options`: `encoding` (`"int8"`, the default, or `"float16"`), `targetRecords`, and `passphrase` or `key` (a 32-byte `Buffer`, named `keyId`) to encrypt it |
+| `Store.open(path, key?)` | Opens a store as its only owner. `key`: `{ passphrase }` or `{ key }` for an encrypted store |
+| `Store.join(path, key?)` | Opens as the owner if no other program has the store open, else as a guest whose writes the owner applies |
+| `Store.changeKey(path, old, next)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
+| `Store.setSetting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"recall.meaning_weight"`); `value` as JSON |
+| `store.write(text, embedding, options?)` | Writes one memory and returns its id (32 hex digits). Durable after `flush`. `options`: `trust` (0 to 3, default 3), `source` (`"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`), `provenance` (JSON), `keep` (strings every shorter version keeps), `importance` (0 to 2), `sessionNo`, `memoryClass` (`"normal"`, `"pinned"`, `"cache"`, `"episode"`), `entities` |
+| `store.writeMany(texts, embeddings, options?)` | Writes many at once, durably; returns their ids |
+| `store.recall(text, embedding, k?, probe?, meaningWeight?)` | The `k` (default 10) best memories: `{ id, text, score, similarity, trust, level }`, best first. `level` above 0 is a shortened version. `probe`: clusters read; `meaningWeight`: 0 keywords only to 1 meaning only |
+| `store.current(id)` | `{ text, level, trust }` of the memory's current version, or `null` |
+| `store.recallDetail(id, level?)` | A fuller version of a faded memory (`level` 0, the default, is verbatim) |
+| `store.delete(id)` | Hides the memory at once; the next `sleep` removes it from every file |
+| `store.sleep()` | A promise of `{ faded, merged, expired, compacted, purged }`: compaction, expiry and purging, on the libuv thread pool. Nothing fades from Node: that needs a helper model, which only Rust and Python can give for now |
+| `store.flush()` | Makes every write so far durable |
+| `store.close()` | Flushes and closes; the store can't be used after |
+| `store.isOwner()` | Whether this program owns the store |
+| `store.stats()` | `{ memories, clusters, owner, damaged, agentHours }` |
+| `store.advanceAgentClock(seconds)` | Moves the agent clock forward, for demos and tests |
+
+Errors are thrown as `Error`s whose message names the core error, for example `KeyNeeded`, `WrongKey`, `Locked` or `BadInput(...)`: see [Errors](api.md#errors-error).

@@ -90,6 +90,8 @@ bench/.venv/bin/python bench/tests/test_encryption.py  # encrypted stores from P
 bench/.venv/bin/python bench/tests/test_docs.py      # every whole example in README.md and docs/guide runs and prints what its comments say
 ```
 
+The Node package has its own (`cd crates/silt-node && npm test && npm run typecheck`, after `npm run build`; see [Node.js and TypeScript](node.md)).
+
 Each prints `ok`. The MCP test needs the `mcp` extra installed and uses a stand-in embedder, so it downloads no model.
 
 ## Crash tests
