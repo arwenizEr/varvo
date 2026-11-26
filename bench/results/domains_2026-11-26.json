@@ -1,0 +1,479 @@
+{
+  "benchmark": "domains",
+  "date": "2026-11-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "runs": [
+      {
+        "dataset": "fiqa",
+        "industry": "finance",
+        "model": "BAAI/bge-small-en-v1.5",
+        "dims": 384,
+        "documents": 57638,
+        "queries": 648,
+        "clusters": 122,
+        "load_seconds": 46.1,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.4035,
+            "recall@100": 0.6963
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.4008,
+            "recall@100": 0.6899
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.403,
+            "recall@100": 0.6972
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.386,
+            "recall@100": 0.6983
+          }
+        },
+        "silt_recall_ms_typical": 5.48
+      },
+      {
+        "dataset": "fiqa",
+        "industry": "finance",
+        "model": "intfloat/e5-base-v2",
+        "dims": 768,
+        "documents": 57638,
+        "queries": 648,
+        "clusters": 114,
+        "load_seconds": 45.2,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.3987,
+            "recall@100": 0.732
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.3987,
+            "recall@100": 0.7261
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.3996,
+            "recall@100": 0.7325
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.4054,
+            "recall@100": 0.7393
+          }
+        },
+        "silt_recall_ms_typical": 6.12
+      },
+      {
+        "dataset": "fiqa",
+        "industry": "finance",
+        "model": "sentence-transformers/all-mpnet-base-v2",
+        "dims": 768,
+        "documents": 57638,
+        "queries": 648,
+        "clusters": 113,
+        "load_seconds": 47.9,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.4996,
+            "recall@100": 0.8197
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.4999,
+            "recall@100": 0.8174
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.4994,
+            "recall@100": 0.8197
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.4699,
+            "recall@100": 0.8267
+          }
+        },
+        "silt_recall_ms_typical": 6.72
+      },
+      {
+        "dataset": "fiqa",
+        "industry": "finance",
+        "model": "BAAI/bge-large-en-v1.5",
+        "dims": 1024,
+        "documents": 57638,
+        "queries": 648,
+        "clusters": 116,
+        "load_seconds": 51.5,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.45,
+            "recall@100": 0.7701
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.4497,
+            "recall@100": 0.7655
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.451,
+            "recall@100": 0.7701
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.4167,
+            "recall@100": 0.7661
+          }
+        },
+        "silt_recall_ms_typical": 6.73
+      },
+      {
+        "dataset": "nfcorpus",
+        "industry": "medicine",
+        "model": "BAAI/bge-small-en-v1.5",
+        "dims": 384,
+        "documents": 3633,
+        "queries": 323,
+        "clusters": 8,
+        "load_seconds": 0.6,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.3437,
+            "recall@100": 0.311
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.3433,
+            "recall@100": 0.3107
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.3433,
+            "recall@100": 0.3107
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.3556,
+            "recall@100": 0.3246
+          }
+        },
+        "silt_recall_ms_typical": 1.98
+      },
+      {
+        "dataset": "nfcorpus",
+        "industry": "medicine",
+        "model": "intfloat/e5-base-v2",
+        "dims": 768,
+        "documents": 3633,
+        "queries": 323,
+        "clusters": 8,
+        "load_seconds": 0.6,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.3547,
+            "recall@100": 0.3186
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.3544,
+            "recall@100": 0.3188
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.3544,
+            "recall@100": 0.3188
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.3609,
+            "recall@100": 0.332
+          }
+        },
+        "silt_recall_ms_typical": 2.41
+      },
+      {
+        "dataset": "nfcorpus",
+        "industry": "medicine",
+        "model": "sentence-transformers/all-mpnet-base-v2",
+        "dims": 768,
+        "documents": 3633,
+        "queries": 323,
+        "clusters": 8,
+        "load_seconds": 0.7,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.3338,
+            "recall@100": 0.3385
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.3336,
+            "recall@100": 0.3372
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.3336,
+            "recall@100": 0.3372
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.353,
+            "recall@100": 0.3531
+          }
+        },
+        "silt_recall_ms_typical": 2.41
+      },
+      {
+        "dataset": "nfcorpus",
+        "industry": "medicine",
+        "model": "BAAI/bge-large-en-v1.5",
+        "dims": 1024,
+        "documents": 3633,
+        "queries": 323,
+        "clusters": 8,
+        "load_seconds": 0.7,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.3814,
+            "recall@100": 0.3638
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.3827,
+            "recall@100": 0.3645
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.3827,
+            "recall@100": 0.3645
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.38,
+            "recall@100": 0.3699
+          }
+        },
+        "silt_recall_ms_typical": 2.69
+      },
+      {
+        "dataset": "scifact",
+        "industry": "science",
+        "model": "BAAI/bge-small-en-v1.5",
+        "dims": 384,
+        "documents": 5183,
+        "queries": 300,
+        "clusters": 11,
+        "load_seconds": 0.8,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.7127,
+            "recall@100": 0.9417
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.7125,
+            "recall@100": 0.9417
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.7125,
+            "recall@100": 0.9417
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.7088,
+            "recall@100": 0.9683
+          }
+        },
+        "silt_recall_ms_typical": 3.39
+      },
+      {
+        "dataset": "scifact",
+        "industry": "science",
+        "model": "intfloat/e5-base-v2",
+        "dims": 768,
+        "documents": 5183,
+        "queries": 300,
+        "clusters": 11,
+        "load_seconds": 0.9,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.7194,
+            "recall@100": 0.9627
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.718,
+            "recall@100": 0.9627
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.718,
+            "recall@100": 0.9627
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.7242,
+            "recall@100": 0.966
+          }
+        },
+        "silt_recall_ms_typical": 3.89
+      },
+      {
+        "dataset": "scifact",
+        "industry": "science",
+        "model": "sentence-transformers/all-mpnet-base-v2",
+        "dims": 768,
+        "documents": 5183,
+        "queries": 300,
+        "clusters": 11,
+        "load_seconds": 0.9,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.6557,
+            "recall@100": 0.9417
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.6556,
+            "recall@100": 0.9417
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.6556,
+            "recall@100": 0.9417
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.6761,
+            "recall@100": 0.97
+          }
+        },
+        "silt_recall_ms_typical": 3.84
+      },
+      {
+        "dataset": "scifact",
+        "industry": "science",
+        "model": "BAAI/bge-large-en-v1.5",
+        "dims": 1024,
+        "documents": 5183,
+        "queries": 300,
+        "clusters": 11,
+        "load_seconds": 0.9,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.7463,
+            "recall@100": 0.9483
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.7462,
+            "recall@100": 0.9483
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.7462,
+            "recall@100": 0.9483
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.7415,
+            "recall@100": 0.9633
+          }
+        },
+        "silt_recall_ms_typical": 4.23
+      },
+      {
+        "dataset": "trec-covid",
+        "industry": "health research",
+        "model": "BAAI/bge-small-en-v1.5",
+        "dims": 384,
+        "documents": 171332,
+        "queries": 50,
+        "clusters": 345,
+        "load_seconds": 251.8,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.7565,
+            "recall@100": 0.1333
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.7546,
+            "recall@100": 0.1291
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.7577,
+            "recall@100": 0.1331
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.7745,
+            "recall@100": 0.1351
+          }
+        },
+        "silt_recall_ms_typical": 7.17
+      },
+      {
+        "dataset": "trec-covid",
+        "industry": "health research",
+        "model": "intfloat/e5-base-v2",
+        "dims": 768,
+        "documents": 171332,
+        "queries": 50,
+        "clusters": 338,
+        "load_seconds": 265.9,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.6963,
+            "recall@100": 0.1283
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.6954,
+            "recall@100": 0.1252
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.6974,
+            "recall@100": 0.1281
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.702,
+            "recall@100": 0.1327
+          }
+        },
+        "silt_recall_ms_typical": 8.17
+      },
+      {
+        "dataset": "trec-covid",
+        "industry": "health research",
+        "model": "sentence-transformers/all-mpnet-base-v2",
+        "dims": 768,
+        "documents": 171332,
+        "queries": 50,
+        "clusters": 353,
+        "load_seconds": 277.3,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.5134,
+            "recall@100": 0.106
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.5127,
+            "recall@100": 0.1043
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.513,
+            "recall@100": 0.1061
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.6179,
+            "recall@100": 0.1149
+          }
+        },
+        "silt_recall_ms_typical": 8.38
+      },
+      {
+        "dataset": "trec-covid",
+        "industry": "health research",
+        "model": "BAAI/bge-large-en-v1.5",
+        "dims": 1024,
+        "documents": 171332,
+        "queries": 50,
+        "clusters": 336,
+        "load_seconds": 284.2,
+        "systems": {
+          "exact vector search": {
+            "ndcg@10": 0.7482,
+            "recall@100": 0.1302
+          },
+          "Silt, meaning only": {
+            "ndcg@10": 0.7372,
+            "recall@100": 0.1236
+          },
+          "Silt, meaning only, 64 clusters read": {
+            "ndcg@10": 0.7484,
+            "recall@100": 0.1297
+          },
+          "Silt (meaning + keywords)": {
+            "ndcg@10": 0.7453,
+            "recall@100": 0.1302
+          }
+        },
+        "silt_recall_ms_typical": 8.61
+      }
+    ]
+  }
+}

@@ -99,22 +99,25 @@ def measure(name, model):
     qids = list(queries)
     import shutil
     shutil.rmtree(OUT / "store", ignore_errors=True)  # left by an interrupted run
-    store = silt_memory.Store.create(str(OUT / "store"), model, E.shape[1])
+    # no strength in the ranking: each recall records uses, so otherwise every query (and the fused
+    # search after the meaning-only one) would be ranked by what the queries before it returned
+    store = silt_memory.Store.create(str(OUT / "store"), model, E.shape[1], strength_weight=0.0)
     t0 = time.perf_counter()
     sid = store.write_many([t for _, t in corpus], E.tolist())
     load_s = time.perf_counter() - t0
     store.sleep()  # writes each cluster's cache file, as a store in use has; without it recall reads whole segments
     row = {i: n for n, i in enumerate(sid)}
     out = {"dataset": name, "industry": DATASETS[name], "model": model, "dims": int(E.shape[1]), "documents": len(corpus), "queries": len(qids), "clusters": store.cluster_count(), "load_seconds": round(load_s, 1)}
-    systems = {"exact vector search": [], "Silt, meaning only": [], "Silt (meaning + keywords)": []}
+    systems = {"exact vector search": [], "Silt, meaning only": [], "Silt, meaning only, 64 clusters read": [], "Silt (meaning + keywords)": []}
     times = []
     for qi, qid in enumerate(qids):
         exact = [ids[j] for j in np.argsort(-(E @ Q[qi]))[:100]]
         t = time.perf_counter()
         meaning = [ids[row[h[0]]] for h in store.recall(queries[qid], Q[qi].tolist(), k=100, meaning_weight=1.0)]
         times.append(time.perf_counter() - t)
+        wide = [ids[row[h[0]]] for h in store.recall(queries[qid], Q[qi].tolist(), k=100, probe=64, meaning_weight=1.0)]
         fused = [ids[row[h[0]]] for h in store.recall(queries[qid], Q[qi].tolist(), k=100)]
-        for s, ranked in zip(systems, (exact, meaning, fused)):
+        for s, ranked in zip(systems, (exact, meaning, wide, fused)):
             systems[s].append((ndcg10(ranked, qrels[qid]), recall100(ranked, qrels[qid])))
     store.close()
     shutil.rmtree(OUT / "store")
