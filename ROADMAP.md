@@ -12,7 +12,6 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 - **A small, stable public API:** open, write, recall, detail, the caches, replay, forget, sleep, close. Everything else becomes private.
 - **Python wheels** for macOS (Apple silicon and Intel) and Linux, so `pip install` works without a Rust toolchain.
 - **Adapters** for the agent frameworks most in use when they ship, each a small package of its own. Importers from other memory tools through the `silt export` format.
-- **A versioning policy** in the spec: what "draft" and "1.0" promise, and that a 1.x reader reads every 1.x store.
 
 ## Later
 
