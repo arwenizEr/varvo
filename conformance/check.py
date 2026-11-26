@@ -464,7 +464,54 @@ def archive(b):
     return {"blocks": blocks}
 
 
-FILES = {"clock.silt": clock, "cache.silt": cache, "archive.silt": archive, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
+def journal(b):
+    """SPEC "Journal file": entries back to back after the header, each with a sync word, its
+    length, a transaction id, a type and a CRC; reading stops at the first entry that fails."""
+    common(b, 5)
+    o, out = 40, []
+    names = {1: "BEGIN", 2: "APPEND", 3: "CREATE_CLUSTER", 4: "SEAL", 5: "ARCHIVE", 6: "REPLACE_FILE", 7: "RETIRE", 8: "COMMIT", 9: "APPLIED", 10: "DRAIN", 11: "SWITCH_CLUSTERS"}
+
+    def path(p, at):
+        n = u32(p, at)
+        return p[at + 4:at + 4 + n].decode(), at + 4 + n
+
+    while o + 24 <= len(b):
+        n = u32(b, o + 4)
+        if b[o:o + 4] != b"JRN1" or n < 24 or o + n > len(b) or crc32c(b[o:o + n - 4]) != u32(b, o + n - 4):
+            break
+        tx, kind, p = u64(b, o + 8), b[o + 16], b[o + 20:o + n - 4]
+        e = {"type": names.get(kind, kind), "tx_id": tx}
+        if kind == 1:
+            paths, at = [], 4
+            for _ in range(u32(p, 0)):
+                s, at = path(p, at)
+                paths.append(s)
+            e["paths"] = paths
+        elif kind == 2:
+            ln = u32(p, 16)
+            rec = p[40:40 + ln]
+            if crc32c(rec) != u32(p, 20):
+                raise Unreadable("journal append crc")
+            e.update(cluster_no=u32(p, 0), segment_no=u32(p, 4), offset=u64(p, 8), length=ln, version_id=hx(p[24:40]), record=record(rec[:frame(rec, 0, len(rec))]))
+        elif kind == 3:
+            e["cluster_no"] = u32(p, 0)
+        elif kind == 4:
+            e.update(cluster_no=u32(p, 0), segment_no=u32(p, 4), offset=u64(p, 8), footer=hx(p[16:48]))
+        elif kind == 6:
+            t, at = path(p, 0)
+            f, at = path(p, at)
+            e.update(tmp=t, path=f, crc=u32(p, at))
+        elif kind == 7:
+            e["path"] = path(p, 0)[0]
+        elif kind == 10:
+            e.update(inbox=hx(p[:16]), offset=u64(p, 16))
+        out.append(e)
+        o += n
+    done = lambda t: sorted({e["tx_id"] for e in out if e["type"] == t})
+    return {"entries": out, "read_through": o, "committed": done("COMMIT"), "applied": done("APPLIED")}
+
+
+FILES = {"clock.silt": clock, "cache.silt": cache, "archive.silt": archive, "journal.silt": journal, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
 
 
 def main():
