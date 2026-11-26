@@ -193,6 +193,52 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     old.sessions.insert(7, [id(1), id(3)].into_iter().collect());
     out.push(("locator-older.silt".into(), old.encode(STORE), loc_json(&old)));
 
+    // a journal: one transaction committed and applied, with every entry kind but ARCHIVE (whose
+    // block needs zstd), a second begun and never committed, then a torn last entry
+    let rec_bytes = records()[0].encode();
+    let tx1 = vec![
+        Entry::Begin(vec!["clusters/c00000009".into(), "tmp/places.silt.1a2b".into()]),
+        Entry::CreateCluster(9),
+        Entry::Append { cluster_no: 9, segment_no: 1, offset: 64, version_id: id(7), bytes: rec_bytes.clone() },
+        Entry::Seal { cluster_no: 9, segment_no: 1, offset: 64 + rec_bytes.len() as u64, footer: [0x5a; 32] },
+        Entry::ReplaceFile { tmp: "tmp/places.silt.1a2b".into(), path: "places.silt".into(), crc: 0x1234_5678 },
+        Entry::Retire("clusters/c00000002".into()),
+        Entry::Drain { inbox: id(8), offset: 4096 },
+        Entry::SwitchClusters,
+        Entry::Commit,
+        Entry::Applied,
+    ];
+    let mut journal = CommonHeader::new(file_type::JOURNAL, STORE).encode().to_vec();
+    for e in &tx1 {
+        journal.extend(e.encode(1));
+    }
+    journal.extend(Entry::Begin(vec![]).encode(2));
+    journal.extend(Entry::CreateCluster(10).encode(2));
+    let torn = Entry::Commit.encode(2);
+    journal.extend(&torn[..torn.len() - 3]); // a crash mid-write
+    let entry_json = |tx: u64, e: &Entry| -> Value {
+        let mut j = match e {
+            Entry::Begin(p) => json!({"type": "BEGIN", "paths": p}),
+            Entry::CreateCluster(c) => json!({"type": "CREATE_CLUSTER", "cluster_no": c}),
+            Entry::Append { cluster_no, segment_no, offset, version_id, bytes } => json!({"type": "APPEND", "cluster_no": cluster_no, "segment_no": segment_no, "offset": offset, "length": bytes.len(), "version_id": hex(version_id), "record": rec_json(&records()[0])}),
+            Entry::Seal { cluster_no, segment_no, offset, footer } => json!({"type": "SEAL", "cluster_no": cluster_no, "segment_no": segment_no, "offset": offset, "footer": hex(footer)}),
+            Entry::ReplaceFile { tmp, path, crc } => json!({"type": "REPLACE_FILE", "tmp": tmp, "path": path, "crc": crc}),
+            Entry::Retire(p) => json!({"type": "RETIRE", "path": p}),
+            Entry::Drain { inbox, offset } => json!({"type": "DRAIN", "inbox": hex(inbox), "offset": offset}),
+            Entry::SwitchClusters => json!({"type": "SWITCH_CLUSTERS"}),
+            Entry::Commit => json!({"type": "COMMIT"}),
+            Entry::Applied => json!({"type": "APPLIED"}),
+            Entry::Archive { .. } => unreachable!(),
+        };
+        j["tx_id"] = json!(tx);
+        j
+    };
+    let mut want: Vec<Value> = tx1.iter().map(|e| entry_json(1, e)).collect();
+    want.push(entry_json(2, &Entry::Begin(vec![])));
+    want.push(entry_json(2, &Entry::CreateCluster(10)));
+    let end = journal.len() - (torn.len() - 3);
+    out.push(("journal.silt".into(), journal, json!({"entries": want, "read_through": end, "committed": [1], "applied": [1]})));
+
     // the archive: two blocks, versions kept without their embedding (SPEC #66)
     let archived: Vec<Record> = records().into_iter().map(|r| match r {
         Record::Version(v) => Record::Version(VersionRecord { embedding: Embedding::F16(Vec::new()), ..v }),
@@ -261,6 +307,7 @@ fn the_small_files_match_their_bytes_and_decode() {
             "focus.silt" => decode_focus(&bytes, STORE).is_ok(),
             "centroids.silt" => CentroidsFile::decode(&bytes, STORE).is_ok(),
             "locator.silt" | "locator-older.silt" => LocatorFile::decode(&bytes, STORE).is_ok(),
+            "journal.silt" => read_entries(&bytes).len() == 12,
             "archive.silt" => {
                 let (mut o, mut n) = (40, 0);
                 while let Some((len, _)) = bytes.get(o..).and_then(read_block) {

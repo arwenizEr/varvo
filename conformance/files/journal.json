@@ -1,0 +1,127 @@
+{
+  "applied": [
+    1
+  ],
+  "committed": [
+    1
+  ],
+  "entries": [
+    {
+      "paths": [
+        "clusters/c00000009",
+        "tmp/places.silt.1a2b"
+      ],
+      "tx_id": 1,
+      "type": "BEGIN"
+    },
+    {
+      "cluster_no": 9,
+      "tx_id": 1,
+      "type": "CREATE_CLUSTER"
+    },
+    {
+      "cluster_no": 9,
+      "length": 288,
+      "offset": 64,
+      "record": {
+        "access_count": 1,
+        "body": {
+          "keep": [
+            "4471",
+            "building C"
+          ],
+          "links": [
+            "01000000000000000000000000000009"
+          ],
+          "provenance": "{\"origin\":\"chat\"}",
+          "text": "The user's locker is 4471 in building C"
+        },
+        "class": 0,
+        "cluster_no": 1,
+        "created_at": 1790000000000000,
+        "embedding": {
+          "encoding": "int8",
+          "scale": 0.5,
+          "values": [
+            1,
+            -2,
+            3,
+            -4
+          ]
+        },
+        "expires_at": 0,
+        "first_seen": 3600000000,
+        "importance": 1,
+        "kind": "version",
+        "last_access": [
+          7200000000,
+          0,
+          0
+        ],
+        "level": 0,
+        "memory_id": "01000000000000000000000000000001",
+        "model_hash": "0102030405060708",
+        "older_in_archive": false,
+        "prev_version_id": "00000000000000000000000000000000",
+        "session_no": 42,
+        "source_kind": 0,
+        "strength": 0.25,
+        "trust": 3,
+        "version_id": "01000000000000000000000000000002"
+      },
+      "segment_no": 1,
+      "tx_id": 1,
+      "type": "APPEND",
+      "version_id": "01000000000000000000000000000007"
+    },
+    {
+      "cluster_no": 9,
+      "footer": "5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a",
+      "offset": 352,
+      "segment_no": 1,
+      "tx_id": 1,
+      "type": "SEAL"
+    },
+    {
+      "crc": 305419896,
+      "path": "places.silt",
+      "tmp": "tmp/places.silt.1a2b",
+      "tx_id": 1,
+      "type": "REPLACE_FILE"
+    },
+    {
+      "path": "clusters/c00000002",
+      "tx_id": 1,
+      "type": "RETIRE"
+    },
+    {
+      "inbox": "01000000000000000000000000000008",
+      "offset": 4096,
+      "tx_id": 1,
+      "type": "DRAIN"
+    },
+    {
+      "tx_id": 1,
+      "type": "SWITCH_CLUSTERS"
+    },
+    {
+      "tx_id": 1,
+      "type": "COMMIT"
+    },
+    {
+      "tx_id": 1,
+      "type": "APPLIED"
+    },
+    {
+      "paths": [],
+      "tx_id": 2,
+      "type": "BEGIN"
+    },
+    {
+      "cluster_no": 10,
+      "tx_id": 2,
+      "type": "CREATE_CLUSTER"
+    }
+  ],
+  "read_through": 855
+}
