@@ -13,19 +13,23 @@
       "memories": 500000,
       "open_heap_mb": 1.0,
       "open_peak_mb": 18.0,
-      "locator_bytes": 16140,
+      "locator_bytes": 16188,
       "replay_found": 50,
-      "replay_us": 7160,
-      "replay_other_sessions_us": 7564
+      "replay_us": 6864,
+      "replay_other_sessions_us": 6484,
+      "sleep_after_adding_a_quarter_peak_mb": 77.4,
+      "sleep_ms": 47342
     },
     "no sessions": {
       "memories": 500000,
-      "open_heap_mb": 0.9,
+      "open_heap_mb": 1.0,
       "open_peak_mb": 18.0,
-      "locator_bytes": 16140,
+      "locator_bytes": 16188,
       "replay_found": 0,
-      "replay_us": 54,
-      "replay_other_sessions_us": 14
+      "replay_us": 73,
+      "replay_other_sessions_us": 41,
+      "sleep_after_adding_a_quarter_peak_mb": 77.3,
+      "sleep_ms": 47034
     }
   }
 }

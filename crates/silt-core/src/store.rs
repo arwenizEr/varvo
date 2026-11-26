@@ -69,10 +69,16 @@ fn quarantine(cluster_dir: &Path, no: u32, seg: u32, bytes: &[u8], damaged: &[(u
 
 /// Pointer repair's records, and each cluster's changed-since marks as it checked them.
 pub(crate) struct PointerPlan {
-    records: Vec<(u32, Record)>,
-    added: usize,
-    retired: usize,
+    /// Per pointer cluster, what to write there: small, so a plan covering the whole store after
+    /// a reopen holds no records or vectors; each is built when its cluster's turn comes.
+    changes: Vec<(u32, Planned)>,
     seen: Vec<(u32, bool, BTreeSet<Id>)>,
+}
+
+enum Planned {
+    /// A pointer to memory `id`, whose version is at (`seg`, `off`) in `home`.
+    Add { id: Id, home: u32, seg: u32, off: u64 },
+    Retire { id: Id },
 }
 
 /// An open `cache.silt` and its header: one open per cluster for every section a reader needs.
@@ -1691,8 +1697,14 @@ impl Inner {
         let margin = self.manifest.clusters.boundary_margin as f32;
         let clusters: Vec<Shared> = self.clusters.read().unwrap().values().cloned().collect();
         let cents: Vec<(u32, Vec<f32>)> = clusters.iter().map(|c| c.read().unwrap()).filter(|g| g.live > 0).map(|g| (g.no, g.centroid.clone())).collect();
-        let mut want: HashMap<(Id, u32), (u32, Embedding)> = HashMap::new(); // (memory, pointer cluster) -> (home, embedding)
-        let mut have: HashMap<(Id, u32), u32> = HashMap::new(); // (memory, pointer cluster) -> home it names
+        // sorted lists, not maps: about half the RAM, since the plan covers every memory after a reopen.
+        // want: (memory, pointer cluster) -> (home, where its version is); the embedding is read back
+        // only for a pointer to add, so the plan holds no vectors. have: the home each pointer names.
+        // shortcut: still grows with the store after a reopen (every memory is checked); planning one
+        // home cluster at a time would bound it, at a point lookup per pointer.
+        type Wanted = ((Id, u32), (u32, u32, u64));
+        let mut want: Vec<Wanted> = Vec::new();
+        let mut have: Vec<((Id, u32), u32)> = Vec::new();
         let mut seen = Vec::new();
         for c in &clusters {
             let g = c.read().unwrap();
@@ -1700,7 +1712,7 @@ impl Inner {
             for (id, e) in g.entries.all()?.iter().filter(|(id, e)| !e.deleted && (e.pointer || g.fresh_all || g.fresh.contains(*id))) {
                 match g.read_record(e.segment_no, e.offset, &self.ctx)? {
                     Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) if e.pointer => {
-                        have.insert((*id, g.no), home_cluster);
+                        have.push(((*id, g.no), home_cluster));
                     }
                     Record::Version(v) if !e.pointer && v.embedding.spec() == self.ctx.embed => {
                         let x = v.embedding.to_f32();
@@ -1716,48 +1728,65 @@ impl Inner {
                             None => near.iter().find(|n| n.0 != g.no).filter(|n| n.1 >= best - margin).map(|n| n.0),
                         };
                         if let Some(second) = second {
-                            want.insert((*id, second), (g.no, v.embedding));
+                            want.push(((*id, second), (g.no, e.segment_no, e.offset)));
                         }
                     }
                     _ => {}
                 }
             }
         }
-        let (mut records, mut added, mut retired) = (Vec::new(), 0, 0);
-        for (&(id, pc), &home) in &have {
+        // a memory is checked once, in its home, and a pointer listed once, in its cluster: no repeats
+        want.sort_unstable_by_key(|w| w.0);
+        have.sort_unstable_by_key(|h| h.0);
+        let find_want = |k: (Id, u32)| want.binary_search_by_key(&k, |w| w.0).ok().map(|i| want[i].1);
+        let find_have = |k: (Id, u32)| have.binary_search_by_key(&k, |h| h.0).ok().map(|i| have[i].1);
+        let mut changes = Vec::new();
+        for &((id, pc), home) in &have {
             let (home_live, checked) = self.cluster(home).map_or((false, false), |h| {
                 let g = h.read().unwrap();
                 (g.entries.get(&id).ok().flatten().is_some_and(|e| !e.deleted && !e.pointer), g.fresh_all || g.fresh.contains(&id))
             });
-            let unwanted = want.get(&(id, pc)).is_none_or(|w| w.0 != home);
+            let unwanted = find_want((id, pc)).is_none_or(|w| w.0 != home);
             if !home_live || (checked && unwanted) {
-                records.push((pc, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: now_micros(), body: SmallBody::Tombstone { pointer_only: true } })));
-                retired += 1;
+                changes.push((pc, Planned::Retire { id }));
             }
         }
-        for ((id, pc), (home, embedding)) in want {
-            if have.get(&(id, pc)) != Some(&home) {
-                records.push((pc, Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding } })));
-                added += 1;
+        for &((id, pc), (home, seg, off)) in &want {
+            if find_have((id, pc)) != Some(home) {
+                changes.push((pc, Planned::Add { id, home, seg, off }));
             }
         }
-        Ok(PointerPlan { records, added, retired, seen })
+        changes.sort_by_key(|c| c.0); // stable: each cluster's changes keep their order
+        Ok(PointerPlan { changes, seen })
     }
 
     /// Appends a pointer plan and syncs it, one cluster per pause of the writers, then clears the
     /// marks it checked; a memory written since keeps its mark for the next sleep.
     fn apply_pointers(&self, plan: PointerPlan, txs: &[Sender<Job>]) -> Result<(usize, usize)> {
-        let mut by_cluster: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
-        for (pc, rec) in plan.records {
-            by_cluster.entry(pc).or_default().push(rec);
-        }
-        for (pc, recs) in by_cluster {
+        let (mut added, mut retired) = (0, 0);
+        for group in plan.changes.chunk_by(|a, b| a.0 == b.0) {
+            let pc = group[0].0;
             let _paused = pause_shards(self, txs);
             if self.cluster(pc).is_none() {
                 continue;
             }
-            for rec in &recs {
-                self.append(pc, rec)?;
+            for (_, change) in group {
+                let rec = match *change {
+                    Planned::Retire { id } => {
+                        retired += 1;
+                        Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: now_micros(), body: SmallBody::Tombstone { pointer_only: true } })
+                    }
+                    Planned::Add { id, home, seg, off } => {
+                        // moved or rewritten since the plan read it: the next sleep repairs it (Write, step 6)
+                        let Some(Record::Version(v)) = self.cluster(home).and_then(|h| h.read().unwrap().read_record(seg, off, &self.ctx).ok()) else { continue };
+                        if v.memory_id != id || v.embedding.spec() != self.ctx.embed {
+                            continue;
+                        }
+                        added += 1;
+                        Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding: v.embedding } })
+                    }
+                };
+                self.append(pc, &rec)?;
             }
             if let Some(f) = self.cluster(pc).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone())) {
                 durable_sync(&f)?;
@@ -1771,7 +1800,7 @@ impl Inner {
                 g.fresh.retain(|id| !ids.contains(id));
             }
         }
-        Ok((plan.added, plan.retired))
+        Ok((added, retired))
     }
 
     /// Seals the open segment: if it has reached seal_bytes, or (`only_if_full` false) if it holds

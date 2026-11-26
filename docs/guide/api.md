@@ -223,7 +223,7 @@ if store.cache_get("weather", args)?.is_none() {
 
 ### `store.replay(session_no) -> Result<Vec<VersionRecord>>`
 
-The current versions of one session's memories, in the order they were written. Set `session_no` on each `NewMemory` to group them. A session is found like an exact word, through files on disk, so it costs no RAM: about 7.5 ms for a session of 50 at 500k memories.
+The current versions of one session's memories, in the order they were written. Set `session_no` on each `NewMemory` to group them. A session is found like an exact word, through files on disk, so it costs no RAM: about 7 ms for a session of 50 at 500k memories.
 
 ```rust
 for v in store.replay(7)? {
