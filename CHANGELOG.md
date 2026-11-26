@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Strength no longer ranks recall by default** (SPEC #142): `recall.strength_weight` is 0 for new stores. On LoCoMo, with the agent clock moving and the questions asked in order, it lowered evidence in the top 10 from 0.621 to 0.543 at the old 0.3, in every question type. Strength still decides fading. Existing stores keep their 0.3: `silt set <store> recall.strength_weight 0`.
 - **Helper-model budget** (SPEC #141): `helper_model.max_tokens_per_sleep` caps what one sleep spends on a model, most-used memories first, and what doesn't fit waits; memories under `helper_model.min_tokens` (50) aren't sent to a model. `Gister::is_model()` tells a model from plain code, and the meter now counts only model calls as helper calls. A Python `gist` function counts as a model.
 - **Tool cache** (SPEC #140): tools opt in through `cache.tools` with a version and lifetimes; keys normalize JSON arguments; empty results expire sooner; file validators and tags drop a result when what it depends on changes.
 - **Context forms** (SPEC #139): a memory that doesn't fit the context budget is cut at a word boundary, when 8 or more words fit, instead of dropped; each fresh memory says whether it is full, short (faded) or cut. Python's `assemble_context` now returns a fourth item, `forms`.

@@ -636,6 +636,21 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 (recall@10, typical recall time; slowest 1% in the JSON.) With 4.5× the memories, a recall reading the same number of clusters takes 1.1–1.3× the time, since each cluster stays near its target size; to keep the same recall@10 it must read about twice the clusters (24 at 221k ≈ 48 at 1M). Loading 1M took 48 minutes. The 221k row here is lower than in "Spill pointers" (95.5% at 24), which loaded the store in one batch.
 
+## Does strength help recall? (2026-11-26)
+
+`bench/.venv/bin/python bench/run.py strength` (`bench/results/strength_2026-11-26.json`). LoCoMo's 10 conversations, 1,532 questions (categories 1–4), bge-small embeddings, evidence turns in the top 10. Unlike the other retrieval runs, the agent clock moves as an agent's would: each session is written in turn, followed by 10 minutes of agent time, then the conversation's questions are asked in order, 20 seconds apart, each recall recording its uses. One fresh store per weight.
+
+| `recall.strength_weight` | Evidence in top 10 | Multi-hop | Temporal | Open-domain | Single-hop |
+| --- | --- | --- | --- | --- | --- |
+| 0 | **0.621** | 0.380 | 0.732 | 0.373 | 0.686 |
+| 0.1 | 0.602 | 0.363 | 0.716 | 0.342 | 0.666 |
+| 0.3 (the old default) | 0.543 | 0.327 | 0.653 | 0.323 | 0.596 |
+| 0.6 | 0.398 | 0.198 | 0.540 | 0.231 | 0.428 |
+
+- Every weight above 0 found less of the evidence, in every question type, and more weight was always worse. The uses that earlier questions recorded pulled their answers into later questions' top 10, crowding out what each new question needed.
+- So the default is now 0 (SPEC #142), and recall ranks by similarity and exact words alone. Strength still decides when a memory fades, which is its job. A store can still set a weight, and the trade-off may differ for an agent that asks the same thing many times; that is not measured here.
+- A first run of the same script gave 0.6207, 0.6023, 0.5435 and 0.3999: the run-to-run spread is about 0.001.
+
 ## Four domains and four embedding models (2026-11-26)
 
 `bench/.venv/bin/python bench/run.py domains` (`bench/results/domains_2026-11-26.json`). Four BEIR test sets from different fields: FiQA (finance forum answers), NFCorpus (medical), SciFact (science claims), TREC-COVID (COVID-19 papers, 171k documents but only 50 queries). Four embedding models: bge-small-en-v1.5, bge-large-en-v1.5, e5-base-v2, all-mpnet-base-v2. Each pair is one store built from the whole corpus, slept once (so each cluster has its cache file), and searched with `strength_weight` 0. Apple M1, 16 GB, quiet machine; embeddings on its GPU, recall on its CPU. nDCG@10:

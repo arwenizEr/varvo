@@ -105,7 +105,8 @@ fn expired_cache_memories_are_tombstoned() {
 
 #[test]
 fn recall_prefers_the_stronger_of_two_equally_similar_memories() {
-    let (s, root) = store("rank", |_| {});
+    // a store that weighs strength in recall (the default is 0, SPEC #142)
+    let (s, root) = store("rank", |m| m.recall.strength_weight = 0.3);
     let weak = write(&s, mem("first", [1.0, 0.0, 0.0, 0.0]));
     let strong = write(&s, mem("second", [1.0, 0.0, 0.0, 0.0]));
     for _ in 0..5 {
