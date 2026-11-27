@@ -833,9 +833,9 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 4. ~~**LongMemEval-S** answer accuracy~~: 72.4% vs 69.0% for plain vector search, see "LongMemEval-S answer accuracy". LoCoMo answer accuracy: 50.3% vs 47.7%, full context 67.8%, see "LoCoMo answer accuracy". LongMemEval-M retrieval: 71.2% vs 67.7% in the top 5, see "LongMemEval-M retrieval".
 5. ~~**Compiled recall speed**~~: 5.6 ms at 12 folders, 10.2 ms at 24.
 6. ~~**Split on arrival** vs k-means up front~~: 93.9% vs 95.2% at 24 clusters, see "A store that grows over time".
-7. **Sleep:** fade, merge and compaction speed; disk use over a simulated year; recall as memories fade.
+7. ~~**Sleep**~~: disk over a simulated year, see "Disk use over a simulated year"; a sleep of 101,392 fades in 13–15 s, see "Writes during a sleep"; which memories should fade and in what order, see THEORY, Proposition 4 (on LoCoMo; blind truncation loses facts, so without a helper model nothing fades).
 8. ~~**Guests:**~~ the owner's recall with 4 guests writing: +5.5% on Linux, within noise on macOS (`bench/run.py guests`).
-9. **Crash tests on APFS**, including during journal transactions and sleep.
+9. ~~**Crash tests on APFS**~~: the kill -9 tests (writes, journal transactions, sleep, the encrypting copy) run on macOS APFS and on Linux ext4 before every merge.
 10. ~~**float16 vs int8**~~: no measurable recall loss on LongMemEval-S, half the bytes, 18% faster recall; see "float16 vs int8".
 
 ## Sources
