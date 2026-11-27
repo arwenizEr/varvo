@@ -89,6 +89,7 @@ Mutates the files of a real store (segments, caches, locator files, archive, jou
 bench/.venv/bin/python bench/tests/test_binding.py   # the binding's lookups, rewrite and fading
 bench/.venv/bin/python bench/tests/test_mcp.py       # the MCP server's tools, through the MCP layer
 bench/.venv/bin/python bench/tests/test_encryption.py  # encrypted stores from Python and the MCP server
+bench/.venv/bin/python bench/tests/test_importers.py   # memories from Mem0, ChatGPT and Claude exports, plain records
 bench/.venv/bin/python bench/tests/test_docs.py      # every whole example in README.md and docs/guide runs and prints what its comments say
 ```
 

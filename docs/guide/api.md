@@ -645,3 +645,22 @@ for memory_id, text, score, similarity, trust, level in store.recall("meeting da
         text = full[0]  # it faded; the archive keeps the fuller version
     print(text, trust)
 ```
+
+### Importers: memories from other tools (`silt_memory.importers`)
+
+Other tools' exports rarely carry embeddings in your model's space, so each importer embeds with your `embed(texts) -> list of vectors`, the model the store was made with. Each memory's provenance says where it came from, with the original id and time (Silt's own creation time is the import's). Each returns the new ids, durable.
+
+| Call | What it brings in |
+| --- | --- |
+| `importers.from_mem0(store, export, embed, trust=2)` | Mem0's `get_all()`: each item's `memory`, as a derived memory at `trust` 2 (a model extracted it); `user_id` and `agent_id` become entities, so `store.with_entity("user_id:alice")` finds one user's |
+| `importers.from_conversations(store, export, embed)` | A ChatGPT or Claude data export's `conversations.json`: each conversation a session, so `replay` gives it back in order; your messages at trust 3, the assistant's at 2. For ChatGPT, the branch that ends at the conversation's current message |
+| `importers.from_records(store, records, embed, origin="import", trust=2, source="derived")` | Any list of dicts with `text`, and optionally `id`, `created_at`, `metadata`, `source`, `trust`, `session`, `entities` |
+
+```python
+import json
+from silt_memory import Store, importers
+store = Store.open("/tmp/my-store")
+importers.from_conversations(store, json.load(open("conversations.json")), embed)
+```
+
+A Silt export (`silt export`) comes back with `silt import`, which needs no embedding model: it carries its own.
