@@ -302,6 +302,69 @@ def two_level():
     return {"clusters": len(cents), "queries": len(Q), "by_probe": rows}
 
 
+def fade(seed="0"):
+    """Proposition 4 on LoCoMo: each turn a memory; to save a share of the bytes, faded turns keep a
+    quarter of their text. Which turns stay verbatim for the questions still to come? Questions
+    are split at random: half are history (each use of a turn as evidence is an access), half
+    the future that is scored. A turn's chance of use is estimated from ACT-R activation over its
+    accesses (written at its turn index; history uses at the end). Orders compared: weakest first
+    (today's threshold), Proposition 4's (least probability per byte saved first), random, and an
+    oracle that knows the future uses."""
+    import json
+    from retrieval import DATA
+
+    rng = np.random.default_rng(int(seed))
+    convs = json.load(open(DATA / "locomo10.json"))
+    rows = {"budgets": {}, "turns": 0, "future_questions": 0}
+    shares = (0.1, 0.2, 0.3, 0.4, 0.5)
+    tally = {sh: {p: [0, 0] for p in ("weakest first", "proposition 4", "random", "oracle")} for sh in shares}
+    for c in convs:
+        turns = [t for k, v in c["conversation"].items() if k.startswith("session_") and isinstance(v, list) for t in v]
+        idx = {t["dia_id"]: i for i, t in enumerate(turns)}
+        length = np.array([len(t["text"]) for t in turns], float)
+        qa = [q for q in c["qa"] if q.get("evidence") and all(e in idx for e in q["evidence"])]
+        hist = rng.random(len(qa)) < 0.5
+        uses = np.zeros(len(turns))
+        for q, h in zip(qa, hist):
+            if h:
+                for e in q["evidence"]:
+                    uses[idx[e]] += 1
+        future = [q for q, h in zip(qa, hist) if not h]
+        rows["turns"] += len(turns)
+        rows["future_questions"] += len(future)
+        now, d = len(turns) + 1, 0.5
+        # ACT-R base level: written at its index, each history use at the end (age 1)
+        act = np.log((now - np.arange(len(turns))) ** -d + uses * 1.0 ** -d)
+        p = 1 / (1 + np.exp(-(act - np.median(act)) / 0.5))  # a chance of use, monotone in activation
+        saved_per = 0.75 * length  # a fade keeps a quarter
+        true_use = np.zeros(len(turns))
+        for q in future:
+            for e in q["evidence"]:
+                true_use[idx[e]] += 1
+        orders = {
+            "weakest first": np.argsort(act, kind="stable"),
+            "proposition 4": np.argsort(p / saved_per, kind="stable"),
+            "random": rng.permutation(len(turns)),
+            "oracle": np.argsort(true_use / saved_per, kind="stable"),
+        }
+        for sh in shares:
+            need = sh * length.sum()
+            for name, order in orders.items():
+                faded, got = np.zeros(len(turns), bool), 0.0
+                for i in order:
+                    if got >= need:
+                        break
+                    faded[i] = True
+                    got += saved_per[i]
+                ok = sum(1 for q in future if not any(faded[idx[e]] for e in q["evidence"]))
+                tally[sh][name][0] += ok
+                tally[sh][name][1] += len(future)
+    for sh in shares:
+        rows["budgets"][f"{sh:.0%} of bytes saved"] = {k: round(v[0] / v[1], 4) for k, v in tally[sh].items()}
+        print(sh, rows["budgets"][f"{sh:.0%} of bytes saved"], flush=True)
+    return rows
+
+
 def theory(which="estimators", *args):
-    """bench/run.py theory estimators | probes [cluster_size] | cache [probe] | two_level"""
-    return {"estimators": estimators, "probes": probes, "cache": cache, "two_level": two_level}[which](*args)
+    """bench/run.py theory estimators | probes [cluster_size] | cache [probe] | two_level | fade [seed]"""
+    return {"estimators": estimators, "probes": probes, "cache": cache, "two_level": two_level, "fade": fade}[which](*args)

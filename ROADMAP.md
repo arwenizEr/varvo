@@ -21,7 +21,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Ideas being tested
 
-From `docs/THEORY.md`: 4-bit or RaBitQ codes with an exact rerank stopped by a proved rule; choosing the probe from the store's size (the clusters needed grow like a power of their number, measured); fading in order of recall probability times loss per byte saved.
+From `docs/THEORY.md`: a read path that takes only a cluster's 1-bit codes and the rows it rescores, for cold and encrypted recall; a better guess of which memories will be recalled, from the agent's current work, for fading.
 
 ## Settled by measurement
 

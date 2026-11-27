@@ -108,6 +108,53 @@ At 64 MiB of decrypted pages, encrypted recall stayed almost as slow as with non
 
 **What did hold:** CLOCK, Silt's policy, beat LRU and 2Q at every size and order tried, by 2 to 14 points.
 
+## Proposition 4: which memories should fade first (tested: refuted as first stated, then corrected)
+
+Sleep fades a memory when its strength (ACT-R activation) falls below a threshold. Suppose memory i will be recalled with probability pᵢ, and moving it to a shorter level saves Δbᵢ bytes at a loss Δuᵢ in what a recall of it is worth. Minimizing the expected loss Σ pᵢ Δuᵢ for a given number of bytes saved is a knapsack problem: taking memories in order of pᵢ Δuᵢ / Δbᵢ, smallest first, is optimal for the fractional problem, and within one memory of optimal otherwise (the classic greedy bound).
+
+**As first stated**, with the same loss for every fade (Δuᵢ = 1), the order is pᵢ / Δbᵢ: a long, rarely recalled memory saves more, so it should fade first.
+
+**Experiment** (`theory fade`, `bench/results/theory_fade_2026-11-27.json`). LoCoMo's 10 conversations: 5,882 turns, each a memory; a fade keeps a quarter of a turn's text. The questions are split at random: half are history (each use of a turn as evidence is an access), half the future, scored by whether all their evidence turns are still verbatim. pᵢ comes from ACT-R activation over each turn's accesses. Each order fades until the same share of bytes is saved (seed 0; seeds 1 and 2 agree within 3 points).
+
+| Bytes saved | Weakest first (today) | pᵢ / Δbᵢ (as first stated) | pᵢ · Δbᵢ (weak and short first) | Random | Oracle (knows the future) |
+| --- | --- | --- | --- | --- | --- |
+| 10% | 88.2% | 87.1% | 91.8% | 79.6% | 100% |
+| 20% | 78.8% | 75.7% | 84.4% | 65.3% | 100% |
+| 30% | 72.4% | 62.9% | 74.5% | 52.2% | 100% |
+| 50% | 58.2% | 36.9% | 51.3% | 26.5% | 99.9% |
+
+(The third column is from a separate run with the same seed; it agrees with the others on the shared columns within 1.5 points.)
+
+**Refuted as first stated.** Fading long memories first loses up to 21 points against today's order. The assumption that fails is a loss independent of length: the turns questions need are longer, 165 characters on average against 124 for all turns. A longer memory holds more, so fading it loses more.
+
+**Corrected.** If what a fade loses is in proportion to what it saves, Δuᵢ = c · Δbᵢ, then the order pᵢ Δuᵢ / Δbᵢ = c · pᵢ: **fade the least likely to be recalled first, whatever its size. That is exactly Silt's strength threshold**, which the knapsack argument now shows is the optimal order under this loss. The data agree that it is the best of the rules that know nothing of the future at larger budgets, though fading weak short memories first does better while the budget is small (up to 20%).
+
+**Open:** the gap to the oracle (88% against 100% at 10% saved) is the price of guessing future use from past use; a better guess of pᵢ, for example from what the agent is working on now (the focus list, the session), is where the gain is.
+
+## Observation 5: where a warm recall's time goes (measured)
+
+A sampling profile of warm recall at 12 clusters on the 221k store: about 30% of the time reads the hits' records from their segments, one `pread` per record. The workers spend much of theirs copying each cluster's vectors section out of the page cache, and the main thread waits for them. Scoring vectors is a small share. So the next speedups are in the reads: holding each hit's text where recall already reads, or reading fewer bytes per cluster, not faster arithmetic.
+
+A second profile on a quiet machine found a cost the first hid: two full sorts of every candidate (about 7,300 at 12 clusters) took 28% of recall, though it returns 10. Sorting the fused order only as far as the hits need made warm recall about 15% faster with identical results (BENCHMARKS, "Warm recall on a quiet machine"). The meaning ranking is still sorted whole, since fusion uses every rank.
+
+After that change, the busy time of a warm recall at 12 clusters (a sampling profile, idle threads left out) splits roughly: 18% decoding int8 rows and their dot products; 15% `pread` (vectors sections and hits' records); about 11% decoding each cluster's index section and building a hash map of its entries, every recall; 8% opening files (about 22 a recall: the clusters' caches and the hits' segments); 7% checking CRCs; and a few percent freeing large buffers and starting worker threads. No one part is large any more. Taken since, both exact: the merge of the sorted rows with the sorted index entries instead of a hash map (1–2%), and scoring int8 bytes in the order the decoded dot product uses, which turned out to be identical to the bit (3%). Left aside: keeping segment files open across recalls, since an open handle to a segment a delete has purged would keep its bytes on disk until it closes; and reusing buffers and threads.
+
+## Claim 3: the decrypted-page cache thrashed because the benchmark loops over its queries (refuted)
+
+At 64 MiB of decrypted pages, encrypted recall stayed almost as slow as with none (7.2 against 7.7 ms). The encryption benchmark runs the same 500 queries in a loop, and LRU gets no hits at all on a loop over more than it holds: a classic result. Was that the cause?
+
+**Experiment** (`theory cache`). Traces of the clusters recall reads (12 per query, each cluster's int8 vectors read whole, 85.7 MB in all), in three orders, under three policies, by share of bytes served from the cache:
+
+| Order | Cache: share of the vectors | LRU | CLOCK | 2Q |
+| --- | --- | --- | --- | --- |
+| The benchmark's loop | 25% / 50% / 75% | 44% / 74% / 91% | 58% / 80% / 94% | 45% / 74% / 90% |
+| Random queries | 25% / 50% / 75% | 46% / 76% / 93% | 59% / 81% / 95% | 46% / 76% / 92% |
+| Zipf 1.2 (some topics often) | 25% / 50% / 75% | 64% / 87% / 97% | 74% / 90% / 98% | 64% / 87% / 96% |
+
+**Refuted.** The loop barely hurts: recall reads popular clusters many times within one pass, so a cache of 75% of the vectors serves 94% of the bytes under CLOCK. The 64 MiB result must have another cause. The decrypted pages also hold each cluster's index and terms sections, so the working set is larger than the vectors; that is the next thing to measure.
+
+**What did hold:** CLOCK, Silt's policy, beat LRU and 2Q at every size and order tried, by 2 to 14 points.
+
 ## Proposition 4: which memories should fade first (untested)
 
 Sleep fades a memory when its strength (ACT-R activation) falls below a threshold. Suppose memory i will be recalled with probability pᵢ, and moving it to a shorter level saves Δbᵢ bytes at a loss Δuᵢ in what a recall of it is worth. Then minimizing the expected loss Σ pᵢ Δuᵢ for a given number of bytes saved is a knapsack problem. Taking memories in order of pᵢ Δuᵢ / Δbᵢ, smallest first, is optimal for the fractional problem, and within one memory of optimal otherwise (the classic greedy bound).

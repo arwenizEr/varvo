@@ -1,0 +1,47 @@
+{
+  "benchmark": "theory",
+  "date": "2026-11-27",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "budgets": {
+      "10% of bytes saved": {
+        "weakest first": 0.8824,
+        "proposition 4": 0.8714,
+        "random": 0.796,
+        "oracle": 1.0
+      },
+      "20% of bytes saved": {
+        "weakest first": 0.7879,
+        "proposition 4": 0.7568,
+        "random": 0.6533,
+        "oracle": 1.0
+      },
+      "30% of bytes saved": {
+        "weakest first": 0.7236,
+        "proposition 4": 0.6291,
+        "random": 0.5216,
+        "oracle": 1.0
+      },
+      "40% of bytes saved": {
+        "weakest first": 0.6563,
+        "proposition 4": 0.5126,
+        "random": 0.3869,
+        "oracle": 1.0
+      },
+      "50% of bytes saved": {
+        "weakest first": 0.5819,
+        "proposition 4": 0.3688,
+        "random": 0.2653,
+        "oracle": 0.999
+      }
+    },
+    "turns": 5882,
+    "future_questions": 995
+  }
+}
