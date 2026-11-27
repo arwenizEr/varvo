@@ -204,3 +204,37 @@ fn an_encrypted_store_is_read_with_its_key_from_the_environment_and_rekeyed() {
     }
     std::fs::remove_file(&keyfile).unwrap();
 }
+
+/// Snapshots to S3: run only with an endpoint to test against, for example SeaweedFS's
+/// (`docs/guide/operations.md`): SILT_S3_TEST=s3://bucket/prefix plus SILT_S3_ENDPOINT and keys.
+#[test]
+fn snapshots_to_object_storage_push_restore_and_keep_one_writer() {
+    let Ok(url) = std::env::var("SILT_S3_TEST") else { return };
+    let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-s3-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let url = format!("{url}/{}", std::process::id());
+    let run = |args: &[&str], staging: &str| {
+        let o = Command::new(env!("CARGO_BIN_EXE_silt")).args(args).env("SILT_SNAPSHOT_STAGING", root.join(staging)).output().unwrap();
+        (o.status.success(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)))
+    };
+    let a = root.join("a");
+    let s = Store::create(&a, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_many(&[NewMemory { text: "pushed from a".into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
+    s.close().unwrap();
+    let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
+    assert!(ok && out.contains("uploaded"), "{out}");
+    let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
+    assert!(ok && out.contains(" 0 uploaded"), "nothing changed, nothing sent: {out}");
+    let b = root.join("b");
+    let (ok, out) = run(&["restore", &url, b.to_str().unwrap()], "sb");
+    assert!(ok, "{out}");
+    let (ok, found) = run(&["search", b.to_str().unwrap(), "pushed"], "sb");
+    assert!(ok && found.contains("pushed from a"), "{found}");
+    let s = Store::open(&b).unwrap();
+    s.write_many(&[NewMemory { text: "written in b".into(), embedding: vec![0.0, 1.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
+    s.close().unwrap();
+    assert!(run(&["snapshot", b.to_str().unwrap(), &url], "sb").0, "the restored copy continues");
+    let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
+    assert!(!ok && out.contains("another copy"), "the old copy is refused: {out}");
+    std::fs::remove_dir_all(&root).unwrap();
+}

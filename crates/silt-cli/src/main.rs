@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::io::Write;
 use std::process::ExitCode;
 
+mod s3;
+
 const USAGE: &str = "usage:
   silt info <store>
   silt ls <store> [--limit N]
@@ -19,7 +21,8 @@ const USAGE: &str = "usage:
   silt meter <store>
   silt set <store> <setting> <value>
   silt import <store> <file.jsonl> [--max-trust N]
-  silt snapshot <store> <folder>
+  silt snapshot <store> <folder | s3://bucket/prefix>
+  silt restore s3://bucket/prefix <new-folder>
   silt change-key <store>
   silt encrypt <store> <new-folder>
 
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         "repair" => repair(&root),
         "meter" => meter(&root),
         "snapshot" => match args.get(2) {
+            Some(t) if t.starts_with("s3://") => snapshot_s3(&root, t),
             Some(t) => open(&root).and_then(|s| {
                 let r = s.snapshot(Path::new(t)).map_err(|e| format!("{e:?}"))?;
                 println!("snapshot of {} files: {} copied, {} extended, {} removed, {} bytes written", r.files, r.copied, r.extended, r.removed, r.bytes_written);
@@ -73,6 +77,11 @@ fn main() -> ExitCode {
             _ => Err("set needs a setting and a value".into()),
         },
         "verify" => return verify(&root),
+        // `silt restore s3://bucket/prefix <folder>`: the URL comes where a store usually does
+        "restore" => match args.get(2) {
+            Some(to) => restore_s3(&args[1], Path::new(to)),
+            None => Err("restore needs a folder to restore into".into()),
+        },
         "change-key" => change_key(&root),
         "encrypt" => match args.get(2) {
             Some(to) => encrypt(&root, Path::new(to)),
@@ -164,6 +173,31 @@ fn why(e: &silt_core::Error) -> String {
         silt_core::Error::WrongKey => "that key doesn't open it".into(),
         e => format!("{e:?}"),
     }
+}
+
+/// A snapshot to S3 (or anything that speaks its API): staged locally, then pushed, with one
+/// writer per prefix (docs/guide/operations.md).
+fn snapshot_s3(root: &Path, url: &str) -> Res {
+    let target = s3::S3::from_url(url)?;
+    let s = open(root)?;
+    if s.manifest().encryption.is_none() {
+        eprintln!("silt: note: this store is not encrypted, so its text goes to the bucket as it is; `silt encrypt` makes an encrypted copy");
+    }
+    let store_id = hex(&s.manifest().store_id());
+    let staging = s3::staging(&store_id);
+    let r = s.snapshot(&staging).map_err(|e| why(&e))?;
+    s.close().map_err(|e| format!("{e:?}"))?;
+    let (uploaded, removed, bytes) = s3::push(&target, &staging, &store_id)?;
+    println!("snapshot of {} files to {url}: {uploaded} uploaded ({bytes} bytes), {removed} removed (staged in {}, {} copied there)", r.files, staging.display(), r.copied + r.extended);
+    Ok(())
+}
+
+/// Downloads a snapshot from S3 into a new folder, which becomes a store; this copy is then the
+/// one that may push there next.
+fn restore_s3(url: &str, to: &Path) -> Res {
+    let (n, bytes, _) = s3::restore(&s3::S3::from_url(url)?, to)?;
+    println!("restored {n} files ({bytes} bytes) into {}: open it as a store; snapshots of it may push to {url}", to.display());
+    Ok(())
 }
 
 /// Copies a plain store into a new folder as an encrypted one, with the key in
