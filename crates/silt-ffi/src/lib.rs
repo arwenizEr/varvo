@@ -542,3 +542,181 @@ pub unsafe extern "C" fn silt_advance_agent_clock(store: *mut SiltStore, micros:
     ok();
     0
 }
+
+
+fn hits_out(hits: Vec<silt_core::Hit>) -> *mut SiltHits {
+    let mut out: Vec<SiltHit> = hits.into_iter().map(|h| SiltHit { id: h.memory_id, text: owned_string(h.text), score: h.score, trust: h.trust, level: h.level }).collect();
+    out.shrink_to_fit();
+    let (len, p) = (out.len(), out.as_mut_ptr());
+    std::mem::forget(out);
+    ok();
+    Box::into_raw(Box::new(SiltHits { hits: p, len }))
+}
+
+/// # Safety
+/// `store` is a live store; `text_` NUL-terminated; `embedding` holds `dims` floats.
+#[no_mangle]
+pub unsafe extern "C" fn silt_recall_filtered(store: *mut SiltStore, text_: *const c_char, embedding: *const f32, dims: usize, k: usize, min_trust: u8, classes: u32, sources: u32, session_no: u64) -> *mut SiltHits {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    let mask = |m: u32, n: u8| (m != 0).then(|| (0..n).filter(|i| m >> i & 1 == 1).collect::<Vec<u8>>());
+    let filter = silt_core::Filter { min_trust, classes: mask(classes, 4), sources: mask(sources, 6), session: (session_no != 0).then_some(session_no), ..Default::default() };
+    let r = (|| {
+        let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
+        s.0.recall_with(t, e, RecallOpts { k, probe: None, meaning_weight: None }, &filter, None).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(h) => hits_out(h),
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// As for `silt_recall_filtered`.
+#[no_mangle]
+pub unsafe extern "C" fn silt_context_json(store: *mut SiltStore, text_: *const c_char, embedding: *const f32, dims: usize, budget: usize) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    let r = (|| {
+        let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
+        s.0.assemble_context(t, e, budget).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(c) => {
+            let forms: Vec<&str> = c.forms.iter().map(|f| match f { silt_core::Form::Full => "full", silt_core::Form::Short => "short", silt_core::Form::Cut => "cut" }).collect();
+            let fresh: Vec<serde_json::Value> = c.fresh.iter().map(|h| serde_json::json!({"id": hex(&h.memory_id), "text": h.text, "trust": h.trust, "level": h.level, "score": h.score})).collect();
+            ok();
+            owned_string(serde_json::json!({"stable": c.stable, "stable_hash": c.stable_hash, "fresh": fresh, "forms": forms}).to_string())
+        }
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
+
+fn hex(id: &[u8; 16]) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// # Safety
+/// `store` live; strings NUL-terminated (`env` may be NULL); `found` NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn silt_tool_get(store: *mut SiltStore, tool: *const c_char, args: *const c_char, env: *const c_char, found: *mut i32) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    let set = |v: i32| if !found.is_null() { unsafe { *found = v } };
+    set(0);
+    let r = (|| {
+        let (t, a) = unsafe { (text(tool, "tool")?, text(args, "args")?) };
+        let e = if env.is_null() { "" } else { unsafe { text(env, "env")? } };
+        s.0.tool_get(&silt_core::ToolCall { tool: t, args: a, env: e }).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(Some(hit)) => {
+            set(1);
+            ok();
+            hit.text.map_or(ptr::null_mut(), owned_string) // found with NULL text: the call returned nothing
+        }
+        Ok(None) => {
+            ok();
+            ptr::null_mut()
+        }
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` live; strings NUL-terminated (`result` and `env` may be NULL); `embedding` holds
+/// `dims` floats; `tags` holds `ntags` NUL-terminated strings (NULL when 0).
+#[no_mangle]
+pub unsafe extern "C" fn silt_tool_put(store: *mut SiltStore, tool: *const c_char, args: *const c_char, result: *const c_char, embedding: *const f32, dims: usize, env: *const c_char, tags: *const *const c_char, ntags: usize, out_id: *mut u8) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let r = (|| {
+        let (t, a, e) = unsafe { (text(tool, "tool")?, text(args, "args")?, floats(embedding, dims)?) };
+        let res = if result.is_null() { None } else { Some(unsafe { text(result, "result")? }) };
+        let en = if env.is_null() { "" } else { unsafe { text(env, "env")? } };
+        let tg: Vec<&str> = (0..ntags).map(|i| unsafe { text(*tags.add(i), "tag") }).collect::<Result<_, _>>()?;
+        s.0.tool_put(&silt_core::ToolCall { tool: t, args: a, env: en }, res, e, &[], &tg).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(id) => {
+            if !out_id.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(out_id, 16) }.copy_from_slice(&id);
+            }
+            ok();
+            0
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// # Safety
+/// `store` live; `tag` NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_tool_invalidate(store: *mut SiltStore, tag: *const c_char) -> i64 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    match unsafe { text(tag, "tag") }.and_then(|t| s.0.tool_invalidate(t).map_err(|e| format!("{e:?}"))) {
+        Ok(n) => {
+            ok();
+            n as i64
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// # Safety
+/// `store` live; `scope` NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_brief_sources(store: *mut SiltStore, scope: *const c_char) -> *mut SiltHits {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief_sources(sc).map_err(|e| format!("{e:?}"))) {
+        Ok(src) => {
+            let mut out: Vec<SiltHit> = src.into_iter().map(|(id, v)| SiltHit { id, text: owned_string(v.body.text.unwrap_or_default()), score: 0.0, trust: v.trust, level: v.level }).collect();
+            out.shrink_to_fit();
+            let (len, p) = (out.len(), out.as_mut_ptr());
+            std::mem::forget(out);
+            ok();
+            Box::into_raw(Box::new(SiltHits { hits: p, len }))
+        }
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` live; strings NUL-terminated; `embedding` holds `dims` floats; `sources` holds
+/// `nsources` 16-byte ids back to back.
+#[no_mangle]
+pub unsafe extern "C" fn silt_brief_put(store: *mut SiltStore, scope: *const c_char, text_: *const c_char, embedding: *const f32, dims: usize, sources: *const u8, nsources: usize, out_id: *mut u8) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let r = (|| {
+        let (sc, t, e) = unsafe { (text(scope, "scope")?, text(text_, "text")?, floats(embedding, dims)?) };
+        if sources.is_null() && nsources > 0 {
+            return Err("sources is NULL".to_string());
+        }
+        let ids: Vec<[u8; 16]> = (0..nsources).map(|i| unsafe { std::slice::from_raw_parts(sources.add(16 * i), 16) }.try_into().unwrap()).collect();
+        s.0.brief_put(sc, t, e, &ids).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(id) => {
+            if !out_id.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(out_id, 16) }.copy_from_slice(&id);
+            }
+            ok();
+            0
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// # Safety
+/// `store` live; `scope` NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_brief_json(store: *mut SiltStore, scope: *const c_char) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief(sc).map_err(|e| format!("{e:?}"))) {
+        Ok(Some(b)) => {
+            ok();
+            owned_string(serde_json::json!({"id": hex(&b.memory_id), "text": b.text, "trust": b.trust, "created_at": b.created_at, "sources": b.sources.iter().map(hex).collect::<Vec<_>>(), "stale": b.stale}).to_string())
+        }
+        Ok(None) => {
+            ok();
+            ptr::null_mut()
+        }
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
