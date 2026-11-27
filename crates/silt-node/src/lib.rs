@@ -182,6 +182,24 @@ pub struct Context {
     pub forms: Vec<String>,
 }
 
+/// What offloading or fetching back the archive did.
+#[napi(object)]
+pub struct ColdReport {
+    pub files: u32,
+    pub bytes: i64,
+}
+
+fn cold_report(r: silt_core::ColdReport) -> ColdReport {
+    ColdReport { files: r.files as u32, bytes: r.bytes as i64 }
+}
+
+/// The folder every store opened from now on fetches offloaded archive files from (open may
+/// need it to rebuild from the records); null for none.
+#[napi]
+pub fn set_default_cold_archive(folder: Option<String>) {
+    silt_core::cold::set_default(folder.map(|f| std::sync::Arc::new(silt_core::ColdFolder(f.into())) as _));
+}
+
 /// What a snapshot did.
 #[napi(object)]
 pub struct SnapshotReport {
@@ -591,6 +609,24 @@ impl Store {
     pub fn snapshot(&self, path: String) -> Result<SnapshotReport> {
         let r = self.store()?.snapshot(&PathBuf::from(path)).map_err(err)?;
         Ok(SnapshotReport { files: r.files as u32, copied: r.copied as u32, extended: r.extended as u32, removed: r.removed as u32, bytes_written: r.bytes_written as i64 })
+    }
+
+    /// Offloaded archive files go to, and are fetched from, this folder (one per store).
+    #[napi]
+    pub fn set_cold_archive(&self, folder: String) -> Result<()> {
+        self.store()?.set_cold_archive(std::sync::Arc::new(silt_core::ColdFolder(folder.into()))).map_err(err)
+    }
+
+    /// Moves every archive file but the newest to the cold archive, leaving a stub for each.
+    #[napi]
+    pub fn offload_archive(&self) -> Result<ColdReport> {
+        self.store()?.offload_archive().map(cold_report).map_err(err)
+    }
+
+    /// Brings every offloaded archive file back into the store and removes its copy.
+    #[napi]
+    pub fn fetch_archive(&self) -> Result<ColdReport> {
+        self.store()?.fetch_archive().map(cold_report).map_err(err)
     }
 
     /// The stored embedding of a memory holding exactly `text`, or null: reuse it instead of

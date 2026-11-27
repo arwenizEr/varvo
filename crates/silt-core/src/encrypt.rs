@@ -91,6 +91,9 @@ impl Store {
         }
 
         let mut archives: Vec<_> = fs::read_dir(src.join("archive"))?.collect::<Result<_, _>>()?;
+        if archives.iter().any(|e| e.file_name().to_string_lossy().ends_with(".cold")) {
+            return Err(Error::BadInput("part of the archive is offloaded: fetch it back first (fetch_archive)"));
+        }
         archives.sort_by_key(|e| e.file_name());
         for a in archives.iter().filter(|e| e.file_name().to_string_lossy().starts_with('a') && e.file_name().to_string_lossy().ends_with(".silt")) {
             let b = crate::os_io::read_once(&a.path())?;

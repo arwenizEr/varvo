@@ -118,10 +118,18 @@ impl Inner {
         }
         // the archive first: once compaction drops a version, a crash would leave nothing marking
         // the memory as unpurged
-        let archives = crate::journal::archive_without(&self.root, &gone, &self.ctx)?;
+        let holding: BTreeSet<u32> = {
+            let l = self.locator.read().unwrap();
+            gone.iter().filter_map(|id| l.memory(id)).flat_map(|m| m.archived.into_iter().map(|a| a.archive_no)).collect()
+        };
+        let (archives, cold) = crate::journal::archive_without(&self.root, &gone, &holding, &self.ctx)?;
         if !archives.is_empty() {
             self.journaled_many(Vec::new(), Vec::new(), Vec::new(), Vec::new(), archives)?;
             self.journal.lock().unwrap().reload_archive()?;
+        }
+        // rewritten in place, so the copies kept elsewhere go too (SPEC "Cold archive")
+        for no in cold {
+            crate::cold::purged(&self.root, no, &self.ctx)?;
         }
         let mut compacted = 0;
         for (no, seg) in hits {

@@ -4,6 +4,7 @@
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod crypto;
 pub mod brief;
+pub mod cold;
 pub mod format;
 mod cachefile;
 mod delete;
@@ -38,6 +39,7 @@ pub mod strength;
 pub mod surprise;
 
 pub use crypto::Key;
+pub use cold::{ColdArchive, ColdFolder, ColdReport};
 pub use delete::files_holding;
 pub use encrypt::EncryptReport;
 pub use manifest::{BriefParams, CostParams, Manifest, ToolCache};
@@ -84,6 +86,9 @@ pub enum Error {
     KeyNeeded,
     /// That key doesn't open this store.
     WrongKey,
+    /// An offloaded archive file could not be read: no cold archive is set, or its copy is
+    /// missing or not the file that was offloaded. The text names the file.
+    Cold(String),
 }
 
 impl fmt::Display for Error {

@@ -238,3 +238,51 @@ fn snapshots_to_object_storage_push_restore_and_keep_one_writer() {
     assert!(!ok && out.contains("another copy"), "the old copy is refused: {out}");
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+/// `archive-offload` to a folder, or to S3 when SILT_S3_TEST names a bucket: any command reads the
+/// offloaded files back, `forget` purges their copies, `archive-fetch` brings them home.
+#[test]
+fn archive_offload_fetch_and_forget_through_the_cold_archive() {
+    struct Contradicts;
+    impl silt_core::Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> silt_core::Outcome {
+            silt_core::Outcome::Contradicts
+        }
+    }
+    let base: PathBuf = std::env::temp_dir().join(format!("silt-cli-cold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    let mut targets = vec![base.join("far").to_string_lossy().into_owned()];
+    if let Ok(url) = std::env::var("SILT_S3_TEST") {
+        targets.push(format!("{url}/cold-{}", std::process::id()));
+    }
+    for (t, target) in targets.iter().enumerate() {
+        let root = base.join(format!("store{t}"));
+        let mut m = Manifest::new("test-embed", 4, new_id(), 0);
+        m.archive.file_mb = 0;
+        let s = Store::create(&root, &m).unwrap();
+        let mem = |t: &str, e: [f32; 4]| NewMemory { text: t.into(), embedding: e.to_vec(), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() };
+        let ids = s.write_many(&[mem("the old code is qv81", [1.0, 0.0, 0.0, 0.0]), mem("an old place", [0.0, 1.0, 0.0, 0.0])]).unwrap();
+        s.rewrite_on_surprise(ids[0], &mem("the code changed", [0.0, 0.0, 1.0, 0.0]), &Contradicts).unwrap();
+        s.sleep(&silt_core::Keep).unwrap();
+        s.rewrite_on_surprise(ids[1], &mem("a new place", [0.0, 0.0, 0.0, 1.0]), &Contradicts).unwrap();
+        s.sleep(&silt_core::Keep).unwrap();
+        s.close().unwrap();
+        let r = root.to_str().unwrap();
+        let (ok, out) = silt(&["archive-offload", r, target]);
+        assert!(ok && out.contains("offloaded 1 archive files"), "{target}: {out}");
+        assert!(root.join("archive/a00000001.cold").exists());
+        std::fs::remove_file(root.join("locator.silt")).unwrap();
+        assert!(silt(&["info", r]).0, "{target}: opening rebuilds the locator through the stub");
+        let id: String = ids[0].iter().map(|b| format!("{b:02x}")).collect();
+        let (ok, out) = silt(&["forget", r, &id]);
+        assert!(ok && out.contains("in no file"), "{target}: {out}");
+        assert!(root.join("archive/a00000001.silt").exists() && !root.join("archive/a00000001.cold").exists(), "{target}: purged in place");
+        assert!(silt_core::files_holding(&root, b"qv81").unwrap().is_empty());
+        let (ok, out) = silt(&["archive-offload", r, target]);
+        assert!(ok, "{out}");
+        let (ok, out) = silt(&["archive-fetch", r]);
+        assert!(ok && out.contains("fetched back 1"), "{target}: {out}");
+    }
+    assert!(!base.join("far").exists() || std::fs::read_dir(base.join("far")).unwrap().next().is_none(), "fetching back removes the copies");
+    std::fs::remove_dir_all(&base).unwrap();
+}

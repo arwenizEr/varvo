@@ -1,5 +1,5 @@
 /* The rest of the C ABI: named state, rewrite on surprise with a judge, fading with a summarizer,
- * replay, snapshots, settings, stats and the meter. */
+ * replay, snapshots, settings, stats, the meter and the cold archive. */
 #include <stdio.h>
 #include <string.h>
 #include "silt.h"
@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
     SiltStore *s = silt_create(path, "demo-model", 4);
     if (!s || silt_close(s) != 0) return fail("create");
     if (silt_set_setting(path, "helper_model.min_tokens", "0") != 0) return fail("set");
+    if (silt_set_setting(path, "archive.file_mb", "0") != 0) return fail("set archive");
     if (silt_set_setting(path, "cache.tools.weather", "{\"version\": \"1\", \"ttl_seconds\": 3600}") != 0) return fail("set tools");
     s = silt_open(path);
     if (!s) return fail("open");
@@ -90,6 +91,11 @@ int main(int argc, char **argv) {
     silt_string_free(stats);
     silt_string_free(meter);
     if (silt_snapshot(s, snap) != 0) return fail("snapshot");
+    char far[4096];
+    snprintf(far, sizeof far, "%s/far", argv[1]);
+    uint64_t off = 0, back = 0;
+    if (silt_set_cold_folder(s, far) != 0 || silt_offload_archive(s, &off) != 0 || silt_fetch_archive(s, &back) != 0) return fail("cold");
+    printf("cold: %s\n", off > 0 && off == back ? "offloaded and fetched back" : "nothing moved");
     if (silt_close(s) != 0) return fail("close");
     SiltStore *c = silt_open(snap);
     if (!c) return fail("open snapshot");

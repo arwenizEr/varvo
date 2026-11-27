@@ -361,6 +361,41 @@ pub unsafe extern "C" fn silt_snapshot(store: *mut SiltStore, dir: *const c_char
 }
 
 /// # Safety
+/// `store` is a live store; `folder` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_set_cold_folder(store: *mut SiltStore, folder: *const c_char) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(unsafe { text(folder, "folder") }.and_then(|f| s.0.set_cold_archive(std::sync::Arc::new(silt_core::ColdFolder(f.into()))).map_err(|e| format!("{e:?}"))))
+}
+
+/// # Safety
+/// `folder` is NULL or NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_set_default_cold_folder(folder: *const c_char) -> i32 {
+    if folder.is_null() {
+        silt_core::cold::set_default(None);
+        return 0;
+    }
+    status(unsafe { text(folder, "folder") }.map(|f| silt_core::cold::set_default(Some(std::sync::Arc::new(silt_core::ColdFolder(f.into()))))))
+}
+
+/// # Safety
+/// `store` is a live store; `files` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn silt_offload_archive(store: *mut SiltStore, files: *mut u64) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(s.0.offload_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| format!("{e:?}")))
+}
+
+/// # Safety
+/// `store` is a live store; `files` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn silt_fetch_archive(store: *mut SiltStore, files: *mut u64) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(s.0.fetch_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| format!("{e:?}")))
+}
+
+/// # Safety
 /// The three are NUL-terminated.
 #[no_mangle]
 pub unsafe extern "C" fn silt_set_setting(path: *const c_char, key: *const c_char, value: *const c_char) -> i32 {

@@ -37,6 +37,8 @@ cc my_program.c -I crates/silt-ffi/include target/release/libsilt_ffi.a -lpthrea
 | `silt_rewrite_on_surprise(store, id, text, embedding, dims, trust, source_kind, provenance, judge, user)` | New information about a memory. `judge(user, memory, new_text)` returns 0 consistent, 1 adds, 2 contradicts; the result is 0 accessed, 1 noted, 2 rewritten, 3 conflict noted (a less trusted source contradicted it), or -1 |
 | `silt_sleep_with(store, gist, user)` | A sleep that fades with your summarizer: `gist(user, text, level, keep, out, cap)` writes the shorter text into `out` (at most `cap` bytes) and returns its length; 0 truncates instead. `keep` lists, joined by newlines, strings it must keep |
 | `silt_advance_agent_clock(store, micros)` | Moves the agent clock forward, for demos and tests |
+| `silt_set_cold_folder(store, folder)`, `silt_offload_archive(store, &files)`, `silt_fetch_archive(store, &files)` | Old archive files offloaded to `folder` (one per store), leaving a stub each, and read back from it when needed; fetching brings them home and removes the copies. `files` may be `NULL`. See [Offloading the archive](operations.md#offloading-the-archive) |
+| `silt_set_default_cold_folder(folder)` | The cold folder every store opened from then on starts with (`NULL`: none); open needs it to rebuild a missing `locator.silt` |
 | `silt_snapshot(store, dir)` | A consistent copy into `dir`, a folder that becomes a store; again into the same folder, only what changed |
 | `silt_set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path; `value` as JSON |
 | `silt_stats_json(store)`, `silt_meter_json(store)` | The store at a glance, and what it saved and spent, as JSON strings; free with `silt_string_free` |
@@ -61,7 +63,7 @@ silt_hits_free(h);
 silt_close(s);
 ```
 
-`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, recall with filters, context, the tool cache, the brief, fading with a summarizer, replay, a snapshot, settings, stats and the meter. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
+`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, recall with filters, context, the tool cache, the brief, fading with a summarizer, replay, a snapshot, settings, stats, the meter and the cold archive. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
 
 ```c
 SiltStore *s = silt_create_encrypted("/tmp/silt-sealed", "demo-model", 4, "my phrase", NULL, NULL);

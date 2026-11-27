@@ -208,6 +208,8 @@ pub(crate) struct Ctx {
     pub(crate) rotation: Option<Rotation>,
     /// An encrypted store's keys (SPEC "Encryption at rest"); none for a plain store.
     pub(crate) keys: Option<Arc<crate::crypto::Keys>>,
+    /// Where offloaded archive files are fetched from, once the program sets one.
+    pub(crate) cold: RwLock<Option<Arc<dyn crate::cold::ColdArchive>>>,
 }
 
 impl Ctx {
@@ -953,7 +955,7 @@ pub(crate) struct Inner {
     /// Set when a committed transaction failed to apply; every write is refused until a reopen.
     pub(crate) needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
-    maintaining: Mutex<()>,
+    pub(crate) maintaining: Mutex<()>,
     pub(crate) locator: RwLock<LocatorFile>,
     /// Each cluster's covered point in the saved `locator.silt`; None when it must be written.
     pub(crate) locator_saved: Mutex<Option<BTreeMap<u32, (u32, u64)>>>,
@@ -2336,6 +2338,7 @@ fn load_manifest(root: &Path, have: Option<Arc<crate::crypto::Keys>>, key: Optio
         tmp: root.join("tmp"),
         rotation: manifest.embedding.rotation.map(|seed| Rotation::new(seed, manifest.embedding.dims as usize)),
         keys: unlock(&manifest, have, key)?,
+        cold: RwLock::new(crate::cold::default()),
     };
     Ok((manifest, ctx))
 }
@@ -2572,7 +2575,7 @@ impl Store {
             fs::remove_file(e?.path())?;
         }
         let (clusters, locator, focus, clock, dirty, located) = load(root, &manifest, &ctx, true)?;
-        let (store_id, seal_bytes) = (ctx.store_id, ctx.seal_bytes);
+        let (store_id, seal_bytes, archive_roll) = (ctx.store_id, ctx.seal_bytes, manifest.archive.file_mb << 20);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
             next_cluster_no: Mutex::new(clusters.keys().last().map_or(1, |n| n + 1).max(manifest.clusters.next_no)),
@@ -2580,7 +2583,7 @@ impl Store {
             manifest,
             ctx,
             clock: Mutex::new(clock),
-            journal: Mutex::new(Journal::open(root, store_id, seal_bytes, flags)?),
+            journal: Mutex::new(Journal::open(root, store_id, seal_bytes, archive_roll, flags)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
             // a locator holding every word in RAM is written at the next chance, moving them to words.silt

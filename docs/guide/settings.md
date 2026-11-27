@@ -77,6 +77,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `segments.compact_below` | 0.5 *(provisional)* | Sleep compacts a closed segment when less than this share of it is current |
 | `segments.compact_open_bytes` | 1 MiB *(provisional)* | The open segment is also compacted, sealed first, once it is at least this big. Small clusters rarely fill a segment, so without this their old versions would stay forever |
 | `segments.cache_rewrite_share` | 0.25 *(provisional)* | A cluster's `cache.silt` (its index, vectors and terms) is rewritten (at sleep or close) only once the data written to it since they were saved reaches this share of its segments. Lower means fresher caches and more disk writes; higher means fewer writes and a little more reading on open and recall |
+| `archive.file_mb` | 64 *(provisional)* | The archive is split into files of this size; every one but the newest can be offloaded ([Offloading the archive](operations.md#offloading-the-archive)). 0 starts a file per archiving step, for tests. Takes effect at the next open |
 | `segments.cache_unsaved_mb` | 16 *(provisional)* | The records written since their clusters' caches were saved stay in RAM after every open (about 4 times their bytes). Once they pass this many MB over the whole store, the clusters with the largest share of new data are written too, until half remains. Lower it to keep less in RAM; raise it to rewrite less often |
 
 ## Strength and fading

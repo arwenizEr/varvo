@@ -42,6 +42,24 @@ silt restore s3://my-bucket/agents/alice ./memory          # in the next sandbox
 - **Any S3 service:** requests are signed with AWS Signature Version 4 and use path-style URLs, so AWS S3 and anything that speaks its API work (set `SILT_S3_ENDPOINT`, for example `http://127.0.0.1:8333` for a local SeaweedFS). The service must support conditional writes (`If-Match`, `If-None-Match`); AWS S3 has since 2024.
 - **Tested** against SeaweedFS in Docker: `SILT_S3_TEST=s3://bucket/prefix cargo test -p silt-cli` (with the endpoint and keys set) pushes, pushes again with nothing changed, restores, pushes from the restored copy and checks the old copy is refused.
 
+## Offloading the archive
+
+Old versions of memories (before a rewrite or a fade) go to the archive, which only grows. They are read rarely: `recall_detail`, a rebuild, and Delete. So old archive files can live on a bigger, cheaper disk or in a bucket.
+
+```bash
+silt archive-offload ~/.silt/memory s3://my-bucket/archives/alice   # or a folder: /mnt/big/alice-archive
+# "offloaded 12 archive files (805306368 bytes) to s3://...; the newest stays"
+silt archive-fetch ~/.silt/memory                                    # bring them all back
+```
+
+- **What moves:** the archive is split into files of `archive.file_mb` (64 MB). Every file but the newest, which is still being written, is copied out, read back and checked, then replaced by a small stub, `archive/aNNNNNNNN.cold`, that says where the copy is, with its length and checksum.
+- **Reading:** a read that needs an offloaded file fetches it, checks it against the stub, and keeps it in `tmp/` until the store closes. The `silt` command fetches from wherever the stub says (a folder or `s3://`, with the usual AWS settings). A program sets where with `set_cold_archive`: a folder, or in Rust and Python its own `put`, `get` and `remove` (a database, another service). Without one, or if the copy is missing or changed, the read fails with an error that names the file; it never answers as if the old versions were not there.
+- **Opening:** a store whose `locator.silt` is missing rebuilds it from every archive file, offloaded ones too, so give the cold archive before opening (`set_default_cold_archive` in Python, `cold::set_default` in Rust); the `silt` command does.
+- **Delete:** a purge fetches the offloaded files that hold a version of the deleted memory, rewrites them in the store (they are local again), and removes their copies. So deleted text stays out of every file Silt put anywhere. But a bucket with versioning, replication or backups keeps old copies Silt can't reach: for a store that must forget for real, use a bucket without them, or encrypt the store, so the copies are ciphertext.
+- **Encrypted stores:** archive files are ciphertext, so their copies are too. `encrypt_into` needs every file local: `silt archive-fetch` first.
+- **Snapshots** keep the stubs, and share the copies with the store; a purge or a fetch back in either one removes them, and the other then reports the missing file by name.
+- **Use its own place:** one folder or bucket prefix per store, not the one its snapshots go to.
+
 ## Moving between machines
 
 The file format is the same everywhere: little-endian, with no machine-specific fields. Copy the closed folder to the new machine. Silt runs on macOS and Linux. Copying one store between the two hasn't been tested yet; each platform passes the same tests on its own.
