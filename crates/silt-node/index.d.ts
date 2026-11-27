@@ -45,6 +45,39 @@ export declare class Store {
    * `meaningWeight`: 0 keywords only to 1 meaning only.
    */
   recall(text: string, embedding: Array<number>, k?: number | undefined | null, probe?: number | undefined | null, meaningWeight?: number | undefined | null): Array<Hit>
+  /** Recall with filters; each hit carries what a citation needs. */
+  search(text: string, embedding: Array<number>, options?: SearchOptions | undefined | null): Array<CitedHit>
+  /** The memories connected to one through links and shared entities, breadth first. */
+  related(id: string, depth?: number | undefined | null, limit?: number | undefined | null): Array<Related>
+  /** A named state's value and version, or null. */
+  getState(name: string): State | null
+  /**
+   * Sets a named state if its version is still `expected` (null for a new one); returns the new
+   * version. Throws "Stale" if another write got there first: read it again and retry.
+   */
+  putState(name: string, value: string, embedding: Array<number>, expected?: string | undefined | null, options?: WriteOptions | undefined | null): string
+  /** A turn's context within `budget` characters (default 4000). */
+  assembleContext(text: string, embedding: Array<number>, budget?: number | undefined | null): Context
+  /** One session's memories in the order they were written. */
+  replay(sessionNo: number): Array<Item>
+  /** A cached tool result by its exact call, until it expires. */
+  cacheGet(tool: string, args: string): Item | null
+  /** What a brief of `scope` may be made from: trusted memories, strongest first. */
+  briefSources(scope: string): Array<Item>
+  /** Keeps the brief your model wrote from `sources` (ids from `briefSources`); returns its id. */
+  briefPut(scope: string, text: string, embedding: Array<number>, sources: Array<string>): string
+  /** The scope's brief, or null. */
+  brief(scope: string): Brief | null
+  /**
+   * A consistent copy into `path`, a folder that becomes a store of its own; again into the
+   * same folder, only what changed is copied. Writes go on meanwhile.
+   */
+  snapshot(path: string): SnapshotReport
+  /**
+   * The stored embedding of a memory holding exactly `text`, or null: reuse it instead of
+   * calling your model again.
+   */
+  embeddingFor(text: string): Array<number> | null
   /** A memory's current version, or null if it is gone. */
   current(id: string): Version | null
   /** A fuller version of a faded memory: `level` 0 is the verbatim one (the default). */
@@ -63,6 +96,43 @@ export declare class Store {
   /** Moves the agent clock forward, as if the agent had worked that long (for demos and tests). */
   advanceAgentClock(seconds: number): void
   stats(): Stats
+}
+
+/** A scope's brief. */
+export interface Brief {
+  id: string
+  text: string
+  trust: number
+  createdAt: number
+  sources: Array<string>
+  /** A source changed or went since it was written: write it again. */
+  stale: boolean
+}
+
+/** A recalled memory with what a citation needs. */
+export interface CitedHit {
+  id: string
+  text: string
+  score: number
+  similarity: number
+  trust: number
+  level: number
+  versionId: string
+  source: string
+  provenance: string
+  /** Microseconds since 1970. */
+  createdAt: number
+}
+
+/**
+ * A turn's context: `stable` (every pinned memory, the same bytes while the pins don't change)
+ * and `fresh`, what fits the rest of the budget, with each one's form ("full", "short", "cut").
+ */
+export interface Context {
+  stable: string
+  stableHash: number
+  fresh: Array<Hit>
+  forms: Array<string>
 }
 
 /** Options of a new store. */
@@ -95,11 +165,41 @@ export interface Hit {
   level: number
 }
 
+/** A memory in brief: id, text, trust. */
+export interface Item {
+  id: string
+  text: string
+  trust: number
+}
+
 /** An encrypted store's key: `passphrase`, or `key` (32 bytes) named `keyId`. */
 export interface KeyOptions {
   passphrase?: string
   key?: Buffer
   keyId?: string
+}
+
+/** A memory connected to another, `depth` steps away. */
+export interface Related {
+  id: string
+  depth: number
+}
+
+/** Which memories `search` may return; every field is optional. */
+export interface SearchOptions {
+  k?: number
+  probe?: number
+  meaningWeight?: number
+  minTrust?: number
+  /** Memory classes: "normal", "pinned", "cache", "episode". */
+  classes?: Array<string>
+  /** Sources: "user", "agent", "tool", "web", "derived", "system". */
+  sources?: Array<string>
+  session?: number
+  createdAfter?: number
+  createdBefore?: number
+  /** Only what these named agents wrote. */
+  agents?: Array<string>
 }
 
 /** What a sleep did. */
@@ -109,6 +209,21 @@ export interface SleepReport {
   expired: number
   compacted: number
   purged: number
+}
+
+/** What a snapshot did. */
+export interface SnapshotReport {
+  files: number
+  copied: number
+  extended: number
+  removed: number
+  bytesWritten: number
+}
+
+/** A named state's value and the version to pass to `putState`. */
+export interface State {
+  value: string
+  version: string
 }
 
 /** The store at a glance. */

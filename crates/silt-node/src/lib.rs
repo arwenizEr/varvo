@@ -104,6 +104,106 @@ pub struct Hit {
     pub level: u8,
 }
 
+/// A recalled memory with what a citation needs.
+#[napi(object)]
+pub struct CitedHit {
+    pub id: String,
+    pub text: String,
+    pub score: f64,
+    pub similarity: f64,
+    pub trust: u8,
+    pub level: u8,
+    pub version_id: String,
+    pub source: String,
+    pub provenance: String,
+    /// Microseconds since 1970.
+    pub created_at: i64,
+}
+
+/// Which memories `search` may return; every field is optional.
+#[napi(object)]
+pub struct SearchOptions {
+    pub k: Option<u32>,
+    pub probe: Option<u32>,
+    pub meaning_weight: Option<f64>,
+    pub min_trust: Option<u8>,
+    /// Memory classes: "normal", "pinned", "cache", "episode".
+    pub classes: Option<Vec<String>>,
+    /// Sources: "user", "agent", "tool", "web", "derived", "system".
+    pub sources: Option<Vec<String>>,
+    pub session: Option<i64>,
+    pub created_after: Option<i64>,
+    pub created_before: Option<i64>,
+    /// Only what these named agents wrote.
+    pub agents: Option<Vec<String>>,
+}
+
+/// A memory connected to another, `depth` steps away.
+#[napi(object)]
+pub struct Related {
+    pub id: String,
+    pub depth: u32,
+}
+
+/// A named state's value and the version to pass to `putState`.
+#[napi(object)]
+pub struct State {
+    pub value: String,
+    pub version: String,
+}
+
+/// A memory in brief: id, text, trust.
+#[napi(object)]
+pub struct Item {
+    pub id: String,
+    pub text: String,
+    pub trust: u8,
+}
+
+/// A scope's brief.
+#[napi(object)]
+pub struct Brief {
+    pub id: String,
+    pub text: String,
+    pub trust: u8,
+    pub created_at: i64,
+    pub sources: Vec<String>,
+    /// A source changed or went since it was written: write it again.
+    pub stale: bool,
+}
+
+/// A turn's context: `stable` (every pinned memory, the same bytes while the pins don't change)
+/// and `fresh`, what fits the rest of the budget, with each one's form ("full", "short", "cut").
+#[napi(object)]
+pub struct Context {
+    pub stable: String,
+    pub stable_hash: u32,
+    pub fresh: Vec<Hit>,
+    pub forms: Vec<String>,
+}
+
+/// What a snapshot did.
+#[napi(object)]
+pub struct SnapshotReport {
+    pub files: u32,
+    pub copied: u32,
+    pub extended: u32,
+    pub removed: u32,
+    pub bytes_written: i64,
+}
+
+fn item(v: silt_core::format::VersionRecord) -> Item {
+    Item { id: hex(&v.memory_id), text: v.body.text.unwrap_or_default(), trust: v.trust }
+}
+
+fn hit(h: silt_core::Hit) -> Hit {
+    Hit { id: hex(&h.memory_id), text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level }
+}
+
+fn floats(e: &[f64]) -> Vec<f32> {
+    e.iter().map(|x| *x as f32).collect()
+}
+
 /// A memory's current version.
 #[napi(object)]
 pub struct Version {
@@ -286,7 +386,111 @@ impl Store {
     pub fn recall(&self, text: String, embedding: Vec<f64>, k: Option<u32>, probe: Option<u32>, meaning_weight: Option<f64>) -> Result<Vec<Hit>> {
         let e: Vec<f32> = embedding.iter().map(|x| *x as f32).collect();
         let hits = self.store()?.recall(&text, &e, RecallOpts { k: k.unwrap_or(10) as usize, probe: probe.map(|p| p as usize), meaning_weight }).map_err(err)?;
-        Ok(hits.into_iter().map(|h| Hit { id: hex(&h.memory_id), text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level }).collect())
+        Ok(hits.into_iter().map(hit).collect())
+    }
+
+    /// Recall with filters; each hit carries what a citation needs.
+    #[napi]
+    pub fn search(&self, text: String, embedding: Vec<f64>, options: Option<SearchOptions>) -> Result<Vec<CitedHit>> {
+        let o = options.unwrap_or(SearchOptions { k: None, probe: None, meaning_weight: None, min_trust: None, classes: None, sources: None, session: None, created_after: None, created_before: None, agents: None });
+        let filter = silt_core::Filter {
+            min_trust: o.min_trust.unwrap_or(0),
+            classes: o.classes.map(|c| c.iter().map(|n| position(&CLASSES, n, "class")).collect()).transpose()?,
+            sources: o.sources.map(|c| c.iter().map(|n| position(&SOURCES, n, "source")).collect()).transpose()?,
+            session: o.session.map(|s| s.max(0) as u64),
+            created_after: o.created_after,
+            created_before: o.created_before,
+            agents: o.agents,
+        };
+        let opts = RecallOpts { k: o.k.unwrap_or(10) as usize, probe: o.probe.map(|p| p as usize), meaning_weight: o.meaning_weight };
+        let hits = self.store()?.recall_with(&text, &floats(&embedding), opts, &filter, None).map_err(err)?;
+        Ok(hits
+            .into_iter()
+            .map(|h| CitedHit { id: hex(&h.memory_id), version_id: hex(&h.version_id), source: SOURCES.get(h.source_kind as usize).copied().unwrap_or("?").into(), provenance: h.provenance.clone().unwrap_or_default(), created_at: h.created_at, text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level })
+            .collect())
+    }
+
+    /// The memories connected to one through links and shared entities, breadth first.
+    #[napi]
+    pub fn related(&self, id: String, depth: Option<u32>, limit: Option<u32>) -> Result<Vec<Related>> {
+        let r = self.store()?.related(parse_hex(&id)?, depth.unwrap_or(2) as usize, limit.unwrap_or(50) as usize).map_err(err)?;
+        Ok(r.iter().map(|(i, d)| Related { id: hex(i), depth: *d as u32 }).collect())
+    }
+
+    /// A named state's value and version, or null.
+    #[napi]
+    pub fn get_state(&self, name: String) -> Result<Option<State>> {
+        Ok(self.store()?.get_state(&name).map_err(err)?.map(|(value, v)| State { value, version: hex(&v) }))
+    }
+
+    /// Sets a named state if its version is still `expected` (null for a new one); returns the new
+    /// version. Throws "Stale" if another write got there first: read it again and retry.
+    #[napi]
+    pub fn put_state(&self, name: String, value: String, embedding: Vec<f64>, expected: Option<String>, options: Option<WriteOptions>) -> Result<String> {
+        let expected = expected.as_deref().map(parse_hex).transpose()?;
+        let mut m = new_memory(value, &embedding, options.as_ref())?;
+        if options.as_ref().and_then(|o| o.trust).is_none() {
+            (m.trust, m.source_kind) = (2, 1); // the agent's own state, as in Python
+        }
+        Ok(hex(&self.store()?.put_state(&name, &m, expected).map_err(err)?))
+    }
+
+    /// A turn's context within `budget` characters (default 4000).
+    #[napi]
+    pub fn assemble_context(&self, text: String, embedding: Vec<f64>, budget: Option<u32>) -> Result<Context> {
+        let c = self.store()?.assemble_context(&text, &floats(&embedding), budget.unwrap_or(4000) as usize).map_err(err)?;
+        let forms = c.forms.iter().map(|f| match f {
+            silt_core::Form::Full => "full".to_string(),
+            silt_core::Form::Short => "short".to_string(),
+            silt_core::Form::Cut => "cut".to_string(),
+        });
+        Ok(Context { stable: c.stable, stable_hash: c.stable_hash, forms: forms.collect(), fresh: c.fresh.into_iter().map(hit).collect() })
+    }
+
+    /// One session's memories in the order they were written.
+    #[napi]
+    pub fn replay(&self, session_no: i64) -> Result<Vec<Item>> {
+        Ok(self.store()?.replay(session_no.max(0) as u64).map_err(err)?.into_iter().map(item).collect())
+    }
+
+    /// A cached tool result by its exact call, until it expires.
+    #[napi]
+    pub fn cache_get(&self, tool: String, args: String) -> Result<Option<Item>> {
+        Ok(self.store()?.cache_get(&tool, &args).map_err(err)?.map(item))
+    }
+
+    /// What a brief of `scope` may be made from: trusted memories, strongest first.
+    #[napi]
+    pub fn brief_sources(&self, scope: String) -> Result<Vec<Item>> {
+        Ok(self.store()?.brief_sources(&scope).map_err(err)?.into_iter().map(|(id, v)| Item { id: hex(&id), text: v.body.text.unwrap_or_default(), trust: v.trust }).collect())
+    }
+
+    /// Keeps the brief your model wrote from `sources` (ids from `briefSources`); returns its id.
+    #[napi]
+    pub fn brief_put(&self, scope: String, text: String, embedding: Vec<f64>, sources: Vec<String>) -> Result<String> {
+        let ids = sources.iter().map(|s| parse_hex(s)).collect::<Result<Vec<_>>>()?;
+        Ok(hex(&self.store()?.brief_put(&scope, &text, &floats(&embedding), &ids).map_err(err)?))
+    }
+
+    /// The scope's brief, or null.
+    #[napi]
+    pub fn brief(&self, scope: String) -> Result<Option<Brief>> {
+        Ok(self.store()?.brief(&scope).map_err(err)?.map(|b| Brief { id: hex(&b.memory_id), text: b.text, trust: b.trust, created_at: b.created_at, sources: b.sources.iter().map(hex).collect(), stale: b.stale }))
+    }
+
+    /// A consistent copy into `path`, a folder that becomes a store of its own; again into the
+    /// same folder, only what changed is copied. Writes go on meanwhile.
+    #[napi]
+    pub fn snapshot(&self, path: String) -> Result<SnapshotReport> {
+        let r = self.store()?.snapshot(&PathBuf::from(path)).map_err(err)?;
+        Ok(SnapshotReport { files: r.files as u32, copied: r.copied as u32, extended: r.extended as u32, removed: r.removed as u32, bytes_written: r.bytes_written as i64 })
+    }
+
+    /// The stored embedding of a memory holding exactly `text`, or null: reuse it instead of
+    /// calling your model again.
+    #[napi]
+    pub fn embedding_for(&self, text: String) -> Result<Option<Vec<f64>>> {
+        Ok(self.store()?.embedding_for(&text).map_err(err)?.map(|e| e.into_iter().map(f64::from).collect()))
     }
 
     /// A memory's current version, or null if it is gone.
