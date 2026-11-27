@@ -23,6 +23,8 @@ const USAGE: &str = "usage:
   silt import <store> <file.jsonl> [--max-trust N]
   silt snapshot <store> <folder | s3://bucket/prefix>
   silt restore s3://bucket/prefix <new-folder>
+  silt archive-offload <store> <folder | s3://bucket/prefix>
+  silt archive-fetch <store>
   silt change-key <store>
   silt encrypt <store> <new-folder>
 
@@ -39,6 +41,8 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     };
     let root = PathBuf::from(root);
+    // offloaded archive files are fetched from where their stubs say: a folder or S3
+    silt_core::cold::set_default(Some(std::sync::Arc::new(s3::Cold { base: None })));
     let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok());
     let out = match cmd.as_str() {
         "info" => info(&root),
@@ -59,6 +63,22 @@ fn main() -> ExitCode {
         },
         "repair" => repair(&root),
         "meter" => meter(&root),
+        "archive-offload" => match args.get(2) {
+            Some(to) => open_owner(&root).and_then(|s| {
+                s.set_cold_archive(std::sync::Arc::new(s3::Cold { base: Some(to.trim_end_matches('/').into()) })).map_err(|e| why(&e))?;
+                let r = s.offload_archive().map_err(|e| why(&e))?;
+                s.close().map_err(|e| format!("{e:?}"))?;
+                println!("offloaded {} archive files ({} bytes) to {to}; the newest stays", r.files, r.bytes);
+                Ok(())
+            }),
+            None => Err("archive-offload needs a folder or s3:// URL".into()),
+        },
+        "archive-fetch" => open_owner(&root).and_then(|s| {
+            let r = s.fetch_archive().map_err(|e| why(&e))?;
+            s.close().map_err(|e| format!("{e:?}"))?;
+            println!("fetched back {} archive files ({} bytes)", r.files, r.bytes);
+            Ok(())
+        }),
         "snapshot" => match args.get(2) {
             Some(t) if t.starts_with("s3://") => snapshot_s3(&root, t),
             Some(t) => open(&root).and_then(|s| {

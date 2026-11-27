@@ -59,6 +59,6 @@ fn a_c_program_uses_state_rewrites_snapshots_and_the_rest() {
     assert!(text.contains("rewrite: 2 (judge asked 1)") && text.contains("now: Maya moved to Porto"), "{text}");
     assert!(text.contains("faded: Lives in Porto") && !text.contains("summarizer asked 0"), "{text}");
     assert!(text.contains("filtered: trusted only") && text.contains("context: json"), "{text}");
-    assert!(text.contains("tool: miss none, hit sunny (found 1), invalidated 1") && text.contains("brief: 0 sources, none"), "{text}");
+    assert!(text.contains("tool: miss none, hit sunny (found 1), invalidated 1") && text.contains("brief: 0 sources, none") && text.contains("cold: offloaded and fetched back"), "{text}");
     assert!(text.contains("stats: json") && text.contains("meter: json") && text.contains("snapshot: Lives in Porto"), "{text}");
 }

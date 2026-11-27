@@ -283,3 +283,55 @@ pub fn restore(s3: &S3, to: &Path) -> Res<(usize, u64, String)> {
     std::fs::write(etag_file(&st), writer.etag.unwrap_or_default()).map_err(|e| e.to_string())?;
     Ok((n, bytes, store_id))
 }
+
+/// The `silt` command's cold archive (docs/guide/operations.md, "Offloading the archive"): a
+/// location is a file's path or an `s3://` URL, so any command can fetch; `base` is where
+/// `archive-offload` puts files.
+pub struct Cold {
+    pub base: Option<String>,
+}
+
+fn io(e: String) -> std::io::Error {
+    std::io::Error::other(e)
+}
+
+/// The S3 client and object name for an `s3://bucket/prefix/name` location.
+fn at(location: &str) -> std::io::Result<(S3, String)> {
+    let (dir, name) = location.rsplit_once('/').filter(|(d, _)| d.len() > "s3:/".len()).ok_or_else(|| io(format!("{location}: not an object")))?;
+    Ok((S3::from_url(dir).map_err(io)?, name.to_string()))
+}
+
+impl silt_core::ColdArchive for Cold {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+        let base = self.base.as_deref().ok_or_else(|| io("no place to offload to".into()))?;
+        if !base.starts_with("s3://") {
+            return silt_core::ColdFolder(base.into()).put(name, bytes);
+        }
+        let r = S3::from_url(base).map_err(io)?.put(name, bytes, &[]).map_err(io)?;
+        if r.status != 200 {
+            return Err(io(format!("putting {name}: HTTP {}", r.status)));
+        }
+        Ok(format!("{base}/{name}"))
+    }
+    fn get(&self, location: &str) -> std::io::Result<Vec<u8>> {
+        if !location.starts_with("s3://") {
+            return std::fs::read(location);
+        }
+        let (s3, name) = at(location)?;
+        let r = s3.get(&name).map_err(io)?;
+        if r.status != 200 {
+            return Err(io(format!("HTTP {}", r.status)));
+        }
+        Ok(r.body)
+    }
+    fn remove(&self, location: &str) -> std::io::Result<()> {
+        if !location.starts_with("s3://") {
+            return silt_core::ColdFolder(Default::default()).remove(location);
+        }
+        let (s3, name) = at(location)?;
+        match s3.delete(&name).map_err(io)?.status {
+            200 | 204 | 404 => Ok(()),
+            s => Err(io(format!("removing {location}: HTTP {s}"))),
+        }
+    }
+}

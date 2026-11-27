@@ -52,7 +52,7 @@ fn listed(root: &Path) -> Result<Vec<String>> {
             let p = e?.path();
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
             match prefix {
-                Some(c) if name.starts_with(c) && name.ends_with(".silt") => out.push(format!("{dir}/{name}")),
+                Some(c) if name.starts_with(c) && (name.ends_with(".silt") || name.ends_with(".cold")) => out.push(format!("{dir}/{name}")),
                 None if p.is_dir() => {
                     for s in fs::read_dir(&p)? {
                         let n = s?.file_name().to_string_lossy().into_owned();

@@ -374,20 +374,14 @@ fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, ctx: &crate::stor
 /// Applies the archive blocks written after the point the locator covered; true if there were any.
 pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, ctx: &crate::store::Ctx) -> Result<bool> {
     let mut changed = false;
-    let mut files: Vec<(u32, std::path::PathBuf)> = Vec::new();
-    for e in fs::read_dir(root.join("archive"))? {
-        let p = e?.path();
-        let n = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix('a')?.strip_suffix(".silt").map(str::to_owned));
-        if let Some(n) = n.and_then(|n| u32::from_str_radix(&n, 16).ok()) {
-            files.push((n, p));
-        }
-    }
-    files.sort();
     let start = l.archive_covered;
-    for (no, p) in files.into_iter().filter(|(no, _)| *no >= start.0) {
+    for no in crate::cold::numbers(root)?.into_iter().filter(|no| *no >= start.0) {
         // only the blocks after the covered point: a guest calls this on every refresh
         let from = if no == start.0 { start.1.max(40) } else { 40 };
-        let f = fs::File::open(&p)?;
+        if crate::cold::is_cold(root, no) && crate::cold::cold_len(root, no)? <= from {
+            continue; // offloaded files never grow: nothing past the covered point to fetch
+        }
+        let f = fs::File::open(crate::cold::path(root, no, ctx)?)?;
         let mut b = vec![0u8; f.metadata()?.len().saturating_sub(from) as usize];
         std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, from)?;
         let mut o = 0;

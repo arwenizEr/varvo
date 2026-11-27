@@ -12,7 +12,6 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Later
 
-- **A cold tier** for the archive, on the same backends.
 - **More benchmarks:** MemoryAgentBench (forgetting, conflicts) and other memory systems as baselines, both needing a paid answering model. Deleted facts staying unrecoverable and poisoning against the trust rules are measured (BENCHMARKS, "Deleted means gone, and trust holds under attack").
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 

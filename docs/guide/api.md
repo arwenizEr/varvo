@@ -249,6 +249,24 @@ let r = store.snapshot(Path::new("/backups/agent-memory"))?;
 println!("{} files, {} bytes written", r.files, r.bytes_written);
 ```
 
+### `store.set_cold_archive(cold)`, `store.offload_archive()`, `store.fetch_archive()`
+
+Keeps old archive files somewhere else, a bigger disk or a bucket, to free the store's disk. The archive is split into files of `archive.file_mb` (64 MB); every one but the newest can be offloaded. See [Offloading the archive](operations.md#offloading-the-archive).
+- `set_cold_archive(Arc<dyn ColdArchive>)` says where. `ColdFolder(path)` is a folder (one per store); your own type implements `ColdArchive`'s `put(name, bytes) -> location`, `get(location) -> bytes` and `remove(location)`. The owner also clears stubs a crash left behind.
+- `offload_archive() -> Result<ColdReport>` puts every archive file but the newest there, reads each copy back and checks it, then replaces the file with a small stub (`aNNNNNNNN.cold`). `ColdReport` gives `files` and `bytes`.
+- Reads of an offloaded file (`recall_detail`, a locator rebuild, Delete's purge) fetch it through the cold archive, check it against the stub, and keep it in `tmp/` until the store closes. Without a cold archive they fail with `Error::Cold`, naming the file, never as if the old versions did not exist.
+- `fetch_archive() -> Result<ColdReport>` brings every offloaded file back and removes its copy.
+- `silt_core::cold::set_default(Some(cold))` gives every store this program opens from then on a cold archive. Use it when a store may need one while it opens: a store whose `locator.silt` is missing rebuilds it from every archive file.
+- Delete fetches the offloaded files that hold a version of a deleted memory, rewrites them in the store, and removes their copies.
+
+```rust
+use silt_core::{ColdFolder, Store};
+let store = Store::open(Path::new("memory"))?;
+store.set_cold_archive(std::sync::Arc::new(ColdFolder("/mnt/big/memory-archive".into())))?;
+let r = store.offload_archive()?;
+println!("{} files, {} bytes moved", r.files, r.bytes);
+```
+
 ### `store.answer_put(question, model, answer, embedding, sources)` and `store.answer_get(question, model, recalled)`
 
 An answer cache, so the same question isn't paid for twice. `answer_put` keeps a model's answer with the exact versions of the memories it was made from, and returns its id. `answer_get` gives it back only while every one of those memories is unchanged; a rewrite, a fade, a merge or a delete of any of them makes it a miss (`None`).
@@ -596,6 +614,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Guest` | `sleep` or `create_cluster` from a guest | Let the owner do it, or `take_over` once it has gone |
 | `KeyNeeded` | `open` or `join` on an encrypted store | Use `open_with_key` or `join_with_key` |
 | `WrongKey` | The key doesn't open this store | Use the store's passphrase or outside key; nothing was changed |
+| `Cold(msg)` | An offloaded archive file was needed and no cold archive is set, or its copy is missing or isn't the file that was offloaded; `msg` names it | `set_cold_archive` (or `cold::set_default` before opening), or put the copy back where the stub says |
 
 ## Python binding (`silt_memory`)
 
@@ -615,6 +634,9 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.replay(session_no)` | One session's memories in the order they were written, as `(id, text, trust)` tuples |
 | `store.focus()`, `store.focus_pin(id, until=None)`, `store.focus_remove(id)` | The working-memory list as ids; recall adds what it returns. `focus_pin` keeps one there until agent time `until` (microseconds), or for good |
 | `store.current(id)` | The memory's current `(text, level, trust)`, or `None` if it is gone |
+| `store.set_cold_archive(cold)` | Where old archive files are offloaded and fetched from: a folder path, or an object with `put(name, data) -> location`, `get(location) -> bytes` and `remove(location)` |
+| `store.offload_archive()`, `store.fetch_archive()` | Moves every archive file but the newest to the cold archive, leaving a stub, or brings them all back; returns `{"files", "bytes"}` |
+| `silt_memory.set_default_cold_archive(cold)` | The cold archive every store opened from then on starts with (a folder, an object, or `None`): open needs it to rebuild a missing `locator.silt` of a store with offloaded files |
 | `silt_memory.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |

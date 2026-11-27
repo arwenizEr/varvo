@@ -150,6 +150,8 @@ pub(crate) struct Journal {
     next_file: u64,
     next_tx: u64,
     archive: Option<(u32, File, u64)>,
+    /// The archive file's size at which the next one starts (`archive.file_mb`).
+    archive_roll: u64,
     /// The common header flags of the files it creates: encrypted or not.
     flags: u8,
 }
@@ -157,8 +159,8 @@ pub(crate) struct Journal {
 impl Journal {
     /// Opens after [`recover`]: finds the archive's valid end and cuts any torn tail. Blocks are
     /// checked by crc as they stream past, never decompressed, so memory use stays constant.
-    pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64, flags: u8) -> Result<Self> {
-        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive: open_archive(root)?, flags })
+    pub(crate) fn open(root: &Path, store_id: Id, roll_bytes: u64, archive_roll: u64, flags: u8) -> Result<Self> {
+        Ok(Journal { root: root.to_owned(), store_id, roll_bytes, file: None, next_file: 1, next_tx: 1, archive: open_archive(root)?, archive_roll, flags })
     }
 
     /// Reopens the archive after its file was replaced.
@@ -230,7 +232,7 @@ fn open_archive(root: &Path) -> Result<Option<(u32, File, u64)>> {
 impl Journal {
     /// A journal that is never written, for a guest.
     pub(crate) fn idle(root: &Path, store_id: Id) -> Self {
-        Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None, flags: 0 }
+        Journal { root: root.to_owned(), store_id, roll_bytes: u64::MAX, file: None, next_file: 1, next_tx: 1, archive: None, archive_roll: u64::MAX, flags: 0 }
     }
 
     pub(crate) fn next_tx(&mut self) -> u64 {
@@ -260,9 +262,15 @@ impl Journal {
 
     /// Where the next archive block goes, creating the first archive file if needed.
     pub(crate) fn archive_end(&mut self) -> Result<(u32, u64)> {
-        if self.archive.is_none() {
-            let f = create_with_header(&self.root.join("archive/a00000001.silt"), file_type::ARCHIVE, self.store_id, self.flags)?;
-            self.archive = Some((1, f, 40));
+        let next = match &self.archive {
+            None => Some(1),
+            Some((no, _, len)) if *len >= self.archive_roll => Some(no + 1),
+            _ => None,
+        };
+        if let Some(no) = next {
+            let f = create_with_header(&self.root.join(format!("archive/a{no:08x}.silt")), file_type::ARCHIVE, self.store_id, self.flags)?;
+            sync_dir(&self.root.join("archive"))?;
+            self.archive = Some((no, f, 40));
         }
         let (no, _, len) = self.archive.as_ref().unwrap();
         Ok((*no, *len))
@@ -281,7 +289,7 @@ impl Journal {
 
 /// The records in one archive block.
 pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, ctx: &crate::store::Ctx) -> Result<Vec<Record>> {
-    let f = File::open(root.join(format!("archive/a{archive_no:08x}.silt")))?;
+    let f = File::open(crate::cold::path(root, archive_no, ctx)?)?;
     let mut head = [0u8; 12];
     f.read_exact_at(&mut head, offset)?;
     let mut b = vec![0u8; 12 + u32_at(&head, 0) as usize];
@@ -299,10 +307,15 @@ pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, ctx: &crat
 
 /// The archive files that hold a version of a memory in `gone`, each rebuilt without them:
 /// (store-relative path, new bytes). Blocks without such a version are kept byte for byte.
-pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>, ctx: &crate::store::Ctx) -> Result<Vec<(String, Vec<u8>)>> {
-    let mut out = Vec::new();
-    for (no, path) in numbered(&root.join("archive"), "a", 8, 16)? {
-        let b = fs::read(&path)?;
+pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>, holding: &std::collections::BTreeSet<u32>, ctx: &crate::store::Ctx) -> Result<(Vec<(String, Vec<u8>)>, Vec<u32>)> {
+    let (mut out, mut cold) = (Vec::new(), Vec::new());
+    for no in crate::cold::numbers(root)? {
+        // a cold file is fetched only if the locator says it holds a version of one of them
+        let is_cold = crate::cold::is_cold(root, no);
+        if is_cold && !holding.contains(&no) {
+            continue;
+        }
+        let b = fs::read(crate::cold::path(root, no, ctx)?)?;
         let (mut new, mut o, mut changed) = (b[..40.min(b.len())].to_vec(), 40, false);
         while let Some((n, raw)) = b.get(o..).and_then(|x| read_block_with(x, ctx.keys.as_deref())) {
             let mut kept = Vec::new();
@@ -325,9 +338,12 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
         }
         if changed {
             out.push((format!("archive/a{no:08x}.silt"), new));
+            if is_cold {
+                cold.push(no);
+            }
         }
     }
-    Ok(out)
+    Ok((out, cold))
 }
 
 #[cfg(test)]

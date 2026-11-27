@@ -73,6 +73,12 @@ export declare class Store {
    * same folder, only what changed is copied. Writes go on meanwhile.
    */
   snapshot(path: string): SnapshotReport
+  /** Offloaded archive files go to, and are fetched from, this folder (one per store). */
+  setColdArchive(folder: string): void
+  /** Moves every archive file but the newest to the cold archive, leaving a stub for each. */
+  offloadArchive(): ColdReport
+  /** Brings every offloaded archive file back into the store and removes its copy. */
+  fetchArchive(): ColdReport
   /**
    * The stored embedding of a memory holding exactly `text`, or null: reuse it instead of
    * calling your model again.
@@ -148,6 +154,12 @@ export interface CitedHit {
   provenance: string
   /** Microseconds since 1970. */
   createdAt: number
+}
+
+/** What offloading or fetching back the archive did. */
+export interface ColdReport {
+  files: number
+  bytes: number
 }
 
 /**
@@ -238,6 +250,12 @@ export interface SearchOptions {
   /** Only what these named agents wrote. */
   agents?: Array<string>
 }
+
+/**
+ * The folder every store opened from now on fetches offloaded archive files from (open may
+ * need it to rebuild from the records); null for none.
+ */
+export declare function setDefaultColdArchive(folder?: string | undefined | null): void
 
 /** What a sleep did. */
 export interface SleepReport {

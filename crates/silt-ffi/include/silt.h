@@ -64,6 +64,15 @@ void silt_string_free(char *s);
 
 /* A consistent copy into dir, a folder that becomes a store; again into it, only what changed. */
 int silt_snapshot(SiltStore *store, const char *dir);
+/* Offloaded archive files go to, and are fetched from, this folder (one per store). */
+int silt_set_cold_folder(SiltStore *store, const char *folder);
+/* The cold folder every store opened from now on starts with (open may need it to rebuild);
+ * NULL for none. */
+int silt_set_default_cold_folder(const char *folder);
+/* Moves every archive file but the newest to the cold folder; how many in *files (may be NULL). */
+int silt_offload_archive(SiltStore *store, uint64_t *files);
+/* Brings every offloaded archive file back and removes its copy; how many in *files. */
+int silt_fetch_archive(SiltStore *store, uint64_t *files);
 /* Changes one setting of a closed store by dotted path ("recall.meaning_weight"); value as JSON. */
 int silt_set_setting(const char *path, const char *key, const char *value);
 /* The store at a glance, and what it saved and spent, as JSON. Free with silt_string_free. */

@@ -81,6 +81,34 @@ impl silt_core::Gister for PyGister {
     }
 }
 
+/// A cold archive written in Python: an object with `put(name, data) -> location`,
+/// `get(location) -> bytes` and `remove(location)`.
+struct PyCold(Py<PyAny>);
+
+impl silt_core::ColdArchive for PyCold {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+        Python::attach(|py| self.0.call_method1(py, "put", (name, pyo3::types::PyBytes::new(py, bytes))).and_then(|r| r.extract::<String>(py))).map_err(std::io::Error::other)
+    }
+    fn get(&self, location: &str) -> std::io::Result<Vec<u8>> {
+        Python::attach(|py| self.0.call_method1(py, "get", (location,)).and_then(|r| r.extract::<Vec<u8>>(py))).map_err(std::io::Error::other)
+    }
+    fn remove(&self, location: &str) -> std::io::Result<()> {
+        Python::attach(|py| self.0.call_method1(py, "remove", (location,)).map(|_| ())).map_err(std::io::Error::other)
+    }
+}
+
+/// A folder path, or an object with put, get and remove.
+fn cold_archive(py: Python<'_>, cold: Py<PyAny>) -> std::sync::Arc<dyn silt_core::ColdArchive> {
+    match cold.extract::<PathBuf>(py) {
+        Ok(folder) => std::sync::Arc::new(silt_core::ColdFolder(folder)),
+        Err(_) => std::sync::Arc::new(PyCold(cold)),
+    }
+}
+
+fn cold_report(r: silt_core::ColdReport) -> std::collections::HashMap<&'static str, u64> {
+    [("files", r.files as u64), ("bytes", r.bytes)].into()
+}
+
 #[pyclass(name = "Store")]
 struct PyStore {
     inner: Option<silt_core::Store>,
@@ -554,6 +582,22 @@ impl PyStore {
         Ok([("files", r.files as u64), ("copied", r.copied as u64), ("extended", r.extended as u64), ("bytes_written", r.bytes_written), ("removed", r.removed as u64)].into())
     }
 
+    /// Where offloaded archive files are fetched from and offloaded to: a folder path, or an
+    /// object with `put(name, data) -> location`, `get(location) -> bytes` and `remove(location)`.
+    fn set_cold_archive(&mut self, py: Python<'_>, cold: Py<PyAny>) -> PyResult<()> {
+        self.store()?.set_cold_archive(cold_archive(py, cold)).map_err(err)
+    }
+
+    /// Moves every archive file but the newest to the cold archive, leaving a stub for each.
+    fn offload_archive(&mut self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        self.store()?.offload_archive().map(cold_report).map_err(err)
+    }
+
+    /// Brings every offloaded archive file back into the store and removes its copy.
+    fn fetch_archive(&mut self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        self.store()?.fetch_archive().map(cold_report).map_err(err)
+    }
+
     /// The stored embedding of a memory holding exactly `text`, or None: reuse it instead of
     /// calling your model again.
     fn embedding_for(&mut self, text: &str) -> PyResult<Option<Vec<f32>>> {
@@ -603,8 +647,16 @@ fn files_holding(root: PathBuf, needle: &str) -> PyResult<Vec<String>> {
     Ok(found.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect())
 }
 
+/// The cold archive every store opened from now on starts with (open may need it to rebuild
+/// from the records): a folder path, an object with put, get and remove, or None.
+#[pyfunction]
+fn set_default_cold_archive(py: Python<'_>, cold: Option<Py<PyAny>>) {
+    silt_core::cold::set_default(cold.map(|c| cold_archive(py, c)));
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStore>()?;
+    m.add_function(wrap_pyfunction!(set_default_cold_archive, m)?)?;
     m.add_function(wrap_pyfunction!(files_holding, m)?)
 }

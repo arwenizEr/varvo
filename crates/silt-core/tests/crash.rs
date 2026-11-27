@@ -461,3 +461,75 @@ fn kill_9_during_an_encrypting_copy_leaves_the_plain_store_whole() {
     assert!(finished < 12, "every copy finished before the kill: the test never crashed one");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const COLD_ENV: &str = "SILT_CRASH_COLD";
+
+/// Runs only as the child of `kill_9_during_offload_and_fetch_loses_no_archived_version`.
+#[test]
+#[ignore]
+fn child_offloader() {
+    let Ok(dir) = std::env::var(COLD_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    let s = Store::open(&root.join("store")).unwrap();
+    s.set_cold_archive(std::sync::Arc::new(silt_core::ColdFolder(root.join("far")))).unwrap();
+    println!("go");
+    std::io::stdout().flush().unwrap();
+    loop {
+        s.offload_archive().unwrap();
+        s.fetch_archive().unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_offload_and_fetch_loses_no_archived_version() {
+    struct Contradicts;
+    impl silt_core::Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> silt_core::Outcome {
+            silt_core::Outcome::Contradicts
+        }
+    }
+    let dir = std::env::temp_dir().join(format!("silt-crash-cold-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let root = dir.join("store");
+    let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+    m.archive.file_mb = 0; // a file per sleep that archives
+    let s = Store::create(&root, &m).unwrap();
+    let emb = |i: u32| (0..DIMS).map(|d| ((i * 7 + d as u32) as f32 * 0.31).sin()).collect::<Vec<f32>>();
+    let mem = |text: String, i: u32| silt_core::NewMemory { text, embedding: emb(i), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() };
+    let ids = s.write_many(&(0..40u32).map(|i| mem(format!("old {i} {FILLER}"), i)).collect::<Vec<_>>()).unwrap();
+    for (i, id) in ids.iter().enumerate() {
+        s.rewrite_on_surprise(*id, &mem(format!("new {i}"), i as u32 + 1000), &Contradicts).unwrap();
+        if i % 2 == 1 {
+            s.sleep(&silt_core::Keep).unwrap();
+        }
+    }
+    s.close().unwrap();
+    silt_core::cold::set_default(Some(std::sync::Arc::new(silt_core::ColdFolder(dir.join("far")))));
+    for run in 0..12 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_offloader", "--ignored", "--nocapture"])
+            .env(COLD_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        while lines.next().is_some_and(|l| l.unwrap() != "go") {}
+        std::thread::sleep(Duration::from_millis(run * 15));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // every archived version reads back, hot or through its stub; then both directions work
+        let s = Store::open(&root).unwrap();
+        s.set_cold_archive(std::sync::Arc::new(silt_core::ColdFolder(dir.join("far")))).unwrap();
+        for (i, id) in ids.iter().enumerate() {
+            let v = s.recall_detail(*id, None).unwrap().unwrap_or_else(|| panic!("run {run}: memory {i} lost its archived version"));
+            assert!(v.body.text.unwrap().starts_with(&format!("old {i} ")), "run {run}");
+        }
+        s.offload_archive().unwrap();
+        s.fetch_archive().unwrap();
+        s.close().unwrap();
+    }
+    silt_core::cold::set_default(None);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
