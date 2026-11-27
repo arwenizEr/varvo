@@ -19,10 +19,6 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 - **More benchmarks:** MemoryAgentBench (forgetting, conflicts), deleted facts that must stay unrecoverable, poisoning against the trust rules, and other memory systems as baselines.
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 
-## Ideas being tested
-
-From `docs/THEORY.md`: a read path that takes only a cluster's 1-bit codes and the rows it rescores, for cold and encrypted recall; a better guess of which memories will be recalled, from the agent's current work, for fading.
-
 ## Settled by measurement
 
 These were open questions, and the benchmarks answered them:
@@ -30,3 +26,6 @@ These were open questions, and the benchmarks answered them:
 - int8 embeddings are the default: the same retrieval as float16 at half the bytes.
 - Strength doesn't weigh in recall by default: it lowered retrieval at every weight tried.
 - Fading needs a real summarizer: blind cutting loses facts, so without a helper model nothing fades.
+- The fade order stays weakest first: under a loss in proportion to the bytes saved it is the optimal order, and on LoCoMo it beat fading long memories first (THEORY, Proposition 4).
+- 1-bit codes for a first pass change no result but don't speed a warm recall, and a read path for them would still touch most pages (THEORY, Claim 1b).
+- The probe a target recall needs grows ever more slowly in Silt's stores: about the square root of the clusters for plain k-means, and an exponent falling to 0.23 by 3M with spill pointers (THEORY, Conjecture 2).
