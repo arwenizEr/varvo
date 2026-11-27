@@ -4,7 +4,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Now: finishing the draft format
 
-- **Measured at 3 million memories** (BENCHMARKS, "Scale" and "RAM on open and during sleep"). Left: remeasuring recall times on a quiet machine, and the 3M RAM run again with the lighter open check and the cap on unsaved records (at 1.25M: 26.5 MB after open, a 47 MB peak).
+- **Measured at 3 million memories** (BENCHMARKS, "Scale" and "RAM on open and during sleep"). Left: the 3M RAM run again with the lighter open check and the cap on unsaved records (at 1.25M: 26.5 MB after open, a 47 MB peak). Warm recall on a quiet machine is measured: 2.76 ms at 12 clusters (BENCHMARKS).
 
 ## Next: ready to use from other programs
 
