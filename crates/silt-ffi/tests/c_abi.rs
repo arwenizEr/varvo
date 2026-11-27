@@ -46,3 +46,12 @@ fn a_c_program_uses_an_encrypted_store() {
     assert!(text.contains("no key: KeyNeeded") && text.contains("wrong key: WrongKey"), "{text}");
     assert!(text.contains("read back: a sealed note") && text.contains("copied: a plain note"), "{text}");
 }
+
+#[test]
+fn a_c_program_uses_state_rewrites_snapshots_and_the_rest() {
+    let text = run_example("more");
+    assert!(text.contains("stale: refused") && text.contains("state: booking, current version yes"), "{text}");
+    assert!(text.contains("rewrite: 2 (judge asked 1)") && text.contains("now: Maya moved to Porto"), "{text}");
+    assert!(text.contains("faded: Lives in Porto") && !text.contains("summarizer asked 0"), "{text}");
+    assert!(text.contains("stats: json") && text.contains("meter: json") && text.contains("snapshot: Lives in Porto"), "{text}");
+}

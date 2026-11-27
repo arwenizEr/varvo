@@ -342,3 +342,203 @@ pub unsafe extern "C" fn silt_sleep(store: *mut SiltStore) -> i32 {
 pub extern "C" fn silt_last_error() -> *const c_char {
     LAST.with(|l| l.borrow().as_ref().map_or(ptr::null(), |c| c.as_ptr()))
 }
+
+
+fn owned_string(s: String) -> *mut c_char {
+    CString::new(s.replace('\0', " ")).map(CString::into_raw).unwrap_or(ptr::null_mut())
+}
+
+unsafe fn id16(p: *const u8) -> Option<[u8; 16]> {
+    (!p.is_null()).then(|| unsafe { std::slice::from_raw_parts(p, 16) }.try_into().unwrap())
+}
+
+/// # Safety
+/// `store` is a live store; `dir` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_snapshot(store: *mut SiltStore, dir: *const c_char) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(unsafe { text(dir, "dir") }.and_then(|d| s.0.snapshot(Path::new(d)).map(|_| ()).map_err(|e| format!("{e:?}"))))
+}
+
+/// # Safety
+/// The three are NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_set_setting(path: *const c_char, key: *const c_char, value: *const c_char) -> i32 {
+    status((|| {
+        let (p, k, v) = unsafe { (text(path, "path")?, text(key, "key")?, text(value, "value")?) };
+        Store::set_setting(Path::new(p), k, v).map_err(|e| format!("{e:?}"))
+    })())
+}
+
+/// # Safety
+/// `store` is a live store.
+#[no_mangle]
+pub unsafe extern "C" fn silt_stats_json(store: *mut SiltStore) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    match s.0.memories() {
+        Ok(m) => {
+            ok();
+            owned_string(serde_json::json!({"memories": m.len(), "clusters": s.0.cluster_count(), "owner": s.0.is_owner(), "damaged": s.0.damaged().len(), "agent_hours": s.0.agent_time() as f64 / 3.6e9}).to_string())
+        }
+        Err(e) => fail(format!("{e:?}"), ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` is a live store.
+#[no_mangle]
+pub unsafe extern "C" fn silt_meter_json(store: *mut SiltStore) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    let u = s.0.meter();
+    ok();
+    owned_string(serde_json::json!({"counters": u.counters, "tokenizers": u.tokenizers, "recall_cost": u.recall_cost, "helper_cost": u.helper_cost}).to_string())
+}
+
+/// # Safety
+/// `store` is a live store.
+#[no_mangle]
+pub unsafe extern "C" fn silt_replay(store: *mut SiltStore, session_no: u64) -> *mut SiltHits {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    match s.0.replay(session_no) {
+        Ok(vs) => {
+            let mut out: Vec<SiltHit> = vs.into_iter().map(|v| SiltHit { id: v.memory_id, text: owned_string(v.body.text.unwrap_or_default()), score: 0.0, trust: v.trust, level: v.level }).collect();
+            out.shrink_to_fit();
+            let (len, p) = (out.len(), out.as_mut_ptr());
+            std::mem::forget(out);
+            ok();
+            Box::into_raw(Box::new(SiltHits { hits: p, len }))
+        }
+        Err(e) => fail(format!("{e:?}"), ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` is a live store; `name` is NUL-terminated; `out_version` is NULL or 16 writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn silt_get_state(store: *mut SiltStore, name: *const c_char, out_version: *mut u8) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
+    let r = unsafe { text(name, "name") }.and_then(|n| s.0.get_state(n).map_err(|e| format!("{e:?}")));
+    match r {
+        Ok(Some((value, version))) => {
+            if !out_version.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(out_version, 16) }.copy_from_slice(&version);
+            }
+            ok();
+            owned_string(value)
+        }
+        Ok(None) => {
+            ok(); // no state of that name: NULL, and no error
+            ptr::null_mut()
+        }
+        Err(e) => fail(e, ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` is a live store; strings NUL-terminated; `embedding` holds `dims` floats; `expected`
+/// is NULL (a new state) or 16 bytes; `out_version` is NULL or 16 writable bytes.
+#[no_mangle]
+pub unsafe extern "C" fn silt_put_state(store: *mut SiltStore, name: *const c_char, value: *const c_char, embedding: *const f32, dims: usize, expected: *const u8, out_version: *mut u8) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let r = (|| {
+        let (n, v, e) = unsafe { (text(name, "name")?, text(value, "value")?, floats(embedding, dims)?) };
+        let m = NewMemory { text: v.into(), embedding: e.to_vec(), trust: 2, source_kind: 1, provenance: r#"{"origin":"c"}"#.into(), ..Default::default() };
+        s.0.put_state(n, &m, unsafe { id16(expected) }).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(version) => {
+            if !out_version.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(out_version, 16) }.copy_from_slice(&version);
+            }
+            ok();
+            0
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// A judge from C: returns 0 consistent, 1 adds, 2 contradicts (anything else counts as adds).
+pub type SiltJudge = unsafe extern "C" fn(user: *mut std::ffi::c_void, memory: *const c_char, new_text: *const c_char) -> i32;
+
+struct CJudge(SiltJudge, *mut std::ffi::c_void);
+
+impl silt_core::Judge for CJudge {
+    fn judge(&self, memory: &str, new: &str) -> silt_core::Outcome {
+        let (m, n) = (CString::new(memory.replace('\0', " ")).unwrap(), CString::new(new.replace('\0', " ")).unwrap());
+        match unsafe { (self.0)(self.1, m.as_ptr(), n.as_ptr()) } {
+            0 => silt_core::Outcome::Consistent,
+            2 => silt_core::Outcome::Contradicts,
+            _ => silt_core::Outcome::Adds,
+        }
+    }
+}
+
+/// # Safety
+/// `store` is a live store; `id` 16 bytes; strings NUL-terminated; `embedding` holds `dims`
+/// floats; `judge` is callable with `user` during this call.
+#[no_mangle]
+pub unsafe extern "C" fn silt_rewrite_on_surprise(store: *mut SiltStore, id: *const u8, text_: *const c_char, embedding: *const f32, dims: usize, trust: u8, source_kind: u8, provenance: *const c_char, judge: Option<SiltJudge>, user: *mut std::ffi::c_void) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let Some(judge) = judge else { return fail("judge is NULL", -1) };
+    let r = (|| {
+        let id = unsafe { id16(id) }.ok_or("id is NULL")?;
+        let (t, e, p) = unsafe { (text(text_, "text")?, floats(embedding, dims)?, text(provenance, "provenance")?) };
+        let m = NewMemory { text: t.into(), embedding: e.to_vec(), trust, source_kind, provenance: p.into(), ..Default::default() };
+        s.0.rewrite_on_surprise(id, &m, &CJudge(judge, user)).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(a) => {
+            ok();
+            match a {
+                silt_core::Action::Accessed => 0,
+                silt_core::Action::Noted => 1,
+                silt_core::Action::Rewritten { .. } => 2,
+                silt_core::Action::ConflictNoted => 3,
+            }
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// A summarizer from C: writes the shorter text of `text` (keep strings joined by newlines) into
+/// `out`, at most `cap` bytes, and returns how many; 0 means truncate instead.
+pub type SiltGist = unsafe extern "C" fn(user: *mut std::ffi::c_void, text: *const c_char, level: u8, keep: *const c_char, out: *mut c_char, cap: usize) -> usize;
+
+struct CGister(SiltGist, *mut std::ffi::c_void);
+
+impl CGister {
+    fn ask(&self, text: &str, level: u8, keep: &[String]) -> Option<String> {
+        let (t, k) = (CString::new(text.replace('\0', " ")).unwrap(), CString::new(keep.join("\n").replace('\0', " ")).unwrap());
+        let mut buf = vec![0u8; text.len().max(256) + 1];
+        let n = unsafe { (self.0)(self.1, t.as_ptr(), level, k.as_ptr(), buf.as_mut_ptr() as *mut c_char, buf.len() - 1) }.min(buf.len() - 1);
+        (n > 0).then(|| String::from_utf8_lossy(&buf[..n]).into_owned()).filter(|s| !s.trim().is_empty())
+    }
+}
+
+impl silt_core::Gister for CGister {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.ask(text, level, keep).unwrap_or_else(|| silt_core::Truncate.shorten(text, level, keep))
+    }
+    fn merge(&self, texts: &[String], keep: &[String]) -> String {
+        self.ask(&texts.join("\n"), 3, keep).unwrap_or_else(|| silt_core::Truncate.merge(texts, keep))
+    }
+}
+
+/// # Safety
+/// `store` is a live store; `gist` is callable with `user` during this call.
+#[no_mangle]
+pub unsafe extern "C" fn silt_sleep_with(store: *mut SiltStore, gist: Option<SiltGist>, user: *mut std::ffi::c_void) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let Some(gist) = gist else { return fail("gist is NULL", -1) };
+    status(s.0.sleep(&CGister(gist, user)).map(|_| ()).map_err(|e| format!("{e:?}")))
+}
+
+/// # Safety
+/// `store` is a live store.
+#[no_mangle]
+pub unsafe extern "C" fn silt_advance_agent_clock(store: *mut SiltStore, micros: i64) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    s.0.advance_agent_clock(micros);
+    ok();
+    0
+}
