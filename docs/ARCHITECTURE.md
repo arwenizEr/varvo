@@ -258,6 +258,10 @@ Input: memory M and new information C.
 
 `crates/silt-node` builds a native Node module with napi-rs (`npm run build`), with `index.js`, its loader, and `index.d.ts`, the TypeScript types, both generated from the Rust code. A `Store` holds an `Arc` of the core store, so `sleep` can run as an `AsyncTask` on the libuv pool while the main thread goes on; every other call runs on the caller's thread, as recall takes milliseconds. Like the Python binding, it keeps each write's `Pending` until `flush`, and holds a key only for the call that uses it, zeroed after. It is not in the workspace's default members, so `cargo test` needs no Node.
 
+### 16. Framework adapters
+
+`adapters/` holds small Python packages over `silt-memory`, one per framework. `langchain-silt` is a LangChain `VectorStore`: each document is one memory, its LangChain id kept as an entity term (`lc:` and the id's bytes in hex, so ids that differ only in case stay apart) and its metadata in the provenance JSON. Adding an id that is there deletes the old memory first, so ids upsert. It is tested with LangChain's own `VectorStoreIntegrationTests`.
+
 ## Data flow examples
 
 **Write "User prefers tea" (trust 3):**

@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **A LangChain adapter** (`adapters/langchain-silt`): `SiltVectorStore`, a LangChain vector store over a Silt store, ids chosen by the caller and metadata kept; it passes LangChain's standard vector store tests. Python gains `store.get(id)`.
 - **More of the API in Node:** `search` (filters, citable hits), `related`, `getState` and `putState`, `assembleContext`, `replay`, `cacheGet`, the brief (`briefSources`, `briefPut`, `brief`), `snapshot` and `embeddingFor`.
 - **Encryption in the C ABI:** `silt_create_encrypted`, `silt_open_with_key`, `silt_join_with_key`, `silt_change_key`, `silt_encrypt_into`; and `silt_current_text` with `silt_string_free`. `examples/encrypted.c` runs them in the tests.
 - **Encrypting an existing store** (SPEC #154): `Store::encrypt_into`, `silt encrypt <store> <new-folder>`, Python `Store.encrypt_into` and Node `Store.encryptInto` copy a plain store into a new folder as an encrypted one, every memory under its own id, the plain store left as it was. A kill -9 test covers it.

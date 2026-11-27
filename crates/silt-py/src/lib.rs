@@ -439,6 +439,24 @@ impl PyStore {
         Ok(())
     }
 
+    /// One memory's current version in full, or None: a dict with `id`, `text`, `level`, `trust`,
+    /// `source`, `provenance`, `created_at` and `version_id`.
+    fn get<'py>(&mut self, py: Python<'py>, memory_id: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        let Some((_, _, v)) = self.store()?.current(id).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("id", memory_id)?;
+        d.set_item("text", v.body.text.clone().unwrap_or_default())?;
+        d.set_item("level", v.level)?;
+        d.set_item("trust", v.trust)?;
+        d.set_item("source", SOURCE.get(v.source_kind as usize).copied().unwrap_or("?"))?;
+        d.set_item("provenance", v.body.provenance.clone())?;
+        d.set_item("created_at", v.created_at)?;
+        d.set_item("version_id", hex(&v.version_id))?;
+        Ok(Some(d))
+    }
+
     /// An older, fuller version from the archive: the newest at `level`, or with `None` the most
     /// detailed one, as `(text, level, trust)`; `None` if there is none. Counts as one use.
     #[pyo3(signature = (memory_id, level=None))]
