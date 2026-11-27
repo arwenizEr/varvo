@@ -776,12 +776,14 @@ The slow tail was mostly the other benchmark: on a quiet machine the slowest 1% 
 
 **Sorting only what is read.** A profile of warm recall (THEORY, Observation 5) showed two full sorts of every candidate, about 7,300 at 12 clusters, taking 28% of the time, though a recall returns 10. The fused order is now sorted a run at a time, only as far as the hits need. The same 2,000 recalls (both weights, 12 and 24 clusters) give the same ids, scores and similarities as before.
 
-| Recall, 221k, warm, quiet | Before | After |
-| --- | --- | --- |
-| Meaning only, 12 clusters | 2.73 ms | **2.32 ms** |
-| Meaning only, 24 clusters | 4.88 ms | **4.10 ms** |
-| Mixed (0.7, with the query text), 12 clusters | 3.68 ms | **3.26 ms** |
-| Mixed, 24 clusters | 6.47 ms | **5.62 ms** |
+Two more exact changes followed: a cluster's live entries are filtered in place and matched to the vectors file's rows by one walk over both sorted lists, instead of a hash map built for every recall; and int8 rows are scored without being decoded first, with the same multiplications in the same order, so similarities are the same to the bit (a unit test checks every length's tail). The same 2,000 recalls still give identical ids, scores and similarities.
+
+| Recall, 221k, warm, quiet | Before | Sorting the front only | Also the merge and the fused int8 dot |
+| --- | --- | --- | --- |
+| Meaning only, 12 clusters | 2.73 ms | 2.32 ms | **2.23 ms** |
+| Meaning only, 24 clusters | 4.88 ms | 4.10 ms | **3.90 ms** |
+| Mixed (0.7, with the query text), 12 clusters | 3.68 ms | 3.26 ms | **3.17 ms** |
+| Mixed, 24 clusters | 6.47 ms | 5.62 ms | **5.48 ms** |
 
 ## Cold recall on macOS (2026-11-25)
 

@@ -27,6 +27,16 @@ impl<V> IdTable<V> {
         }
     }
 
+    /// The rows, sorted by id: for walking alongside another sorted list.
+    pub fn rows(&self) -> &[(Id, V)] {
+        &self.rows
+    }
+
+    /// Keeps the rows `f` accepts, in order.
+    pub fn retain(&mut self, mut f: impl FnMut(&Id, &V) -> bool) {
+        self.rows.retain(|(k, v)| f(k, v));
+    }
+
     pub fn get(&self, id: &Id) -> Option<&V> {
         self.find(id).ok().map(|i| &self.rows[i].1)
     }
