@@ -1,7 +1,8 @@
 """Silt: disk-native memory for AI agents. `Store` is the store; see docs/guide/api.md."""
 from ._native import Store, files_holding
+from . import importers
 
-__all__ = ["Store", "files_holding", "cached"]
+__all__ = ["Store", "files_holding", "cached", "importers"]
 
 
 def cached(store, tool, args, run, embedding, env="", depends_on=(), tags=()):
