@@ -85,10 +85,11 @@ export declare class Store {
   /** Deletes a memory; the next `sleep` removes its content from every file. */
   delete(id: string): void
   /**
-   * Maintenance while the agent is idle: compaction, expiry, purging deleted memories. Runs
-   * off the main thread. Without a helper model nothing fades (`Keep`).
+   * Maintenance while the agent is idle: compaction, expiry, purging deleted memories, off the
+   * main thread. With `gist(text, level, keep)`, a string or a promise of one, faded memories are
+   * shortened by it; without, nothing fades.
    */
-  sleep(): Promise<SleepReport>
+  sleep(gist?: (text: string, level: number, keep: string[]) => string | Promise<string>): Promise<SleepReport>
   /** Makes every write so far durable. */
   flush(): void
   /** Flushes and closes the store; it can't be used after. */

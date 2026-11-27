@@ -288,6 +288,54 @@ impl silt_core::Gister for JsGister<'_> {
     }
 }
 
+/// Runs a future to its end on this thread, parking between polls: for the libuv worker that waits
+/// on a JavaScript promise the main thread resolves.
+fn block_on<F: std::future::Future>(f: F) -> F::Output {
+    struct Unpark(std::thread::Thread);
+    impl std::task::Wake for Unpark {
+        fn wake(self: Arc<Self>) {
+            self.0.unpark();
+        }
+    }
+    let mut f = std::pin::pin!(f);
+    let waker = std::task::Waker::from(Arc::new(Unpark(std::thread::current())));
+    let mut cx = std::task::Context::from_waker(&waker);
+    loop {
+        if let std::task::Poll::Ready(v) = f.as_mut().poll(&mut cx) {
+            return v;
+        }
+        std::thread::park();
+    }
+}
+
+type GistFn = napi::threadsafe_function::ThreadsafeFunction<FnArgs<(String, u8, Vec<String>)>, Either<String, Promise<String>>, FnArgs<(String, u8, Vec<String>)>, Status, false>;
+
+/// A summarizer that may be async: called from sleep's worker thread, it runs on the main thread,
+/// and the worker waits for its answer (or its promise's) while the event loop goes on.
+struct AsyncGister(GistFn);
+
+impl AsyncGister {
+    fn ask(&self, text: &str, level: u8, keep: &[String]) -> Option<String> {
+        block_on(async {
+            match self.0.call_async_catch((text.to_string(), level, keep.to_vec()).into()).await? {
+                Either::A(s) => Ok::<String, Error>(s),
+                Either::B(p) => p.await,
+            }
+        })
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+    }
+}
+
+impl silt_core::Gister for AsyncGister {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.ask(text, level, keep).unwrap_or_else(|| silt_core::Truncate.shorten(text, level, keep))
+    }
+    fn merge(&self, texts: &[String], keep: &[String]) -> String {
+        self.ask(&texts.join("\n"), 3, keep).unwrap_or_else(|| silt_core::Truncate.merge(texts, keep))
+    }
+}
+
 fn report(r: silt_core::SleepReport) -> SleepReport {
     SleepReport { faded: r.faded as u32, merged: r.merged as u32, expired: r.expired as u32, compacted: r.compacted as u32, purged: r.purged as u32 }
 }
@@ -570,11 +618,13 @@ impl Store {
         self.store()?.delete(parse_hex(&id)?).map_err(err)
     }
 
-    /// Maintenance while the agent is idle: compaction, expiry, purging deleted memories. Runs
-    /// off the main thread. Without a helper model nothing fades (`Keep`).
-    #[napi(ts_return_type = "Promise<SleepReport>")]
-    pub fn sleep(&self) -> Result<AsyncTask<Sleep>> {
-        Ok(AsyncTask::new(Sleep(self.store()?.clone())))
+    /// Maintenance while the agent is idle: compaction, expiry, purging deleted memories, off the
+    /// main thread. With `gist(text, level, keep)`, a string or a promise of one, faded memories are
+    /// shortened by it; without, nothing fades.
+    #[napi(ts_return_type = "Promise<SleepReport>", ts_args_type = "gist?: (text: string, level: number, keep: string[]) => string | Promise<string>")]
+    pub fn sleep(&self, gist: Option<Function<FnArgs<(String, u8, Vec<String>)>, Either<String, Promise<String>>>>) -> Result<AsyncTask<Sleep>> {
+        let gist = gist.map(|f| f.build_threadsafe_function().callee_handled::<false>().build()).transpose()?;
+        Ok(AsyncTask::new(Sleep(self.store()?.clone(), gist)))
     }
 
     /// Makes every write so far durable.
@@ -688,14 +738,17 @@ impl Store {
     }
 }
 
-pub struct Sleep(Arc<silt_core::Store>);
+pub struct Sleep(Arc<silt_core::Store>, Option<GistFn>);
 
 impl Task for Sleep {
     type Output = silt_core::SleepReport;
     type JsValue = SleepReport;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        self.0.sleep(&silt_core::Keep).map_err(err)
+        match self.1.take() {
+            Some(f) => self.0.sleep(&AsyncGister(f)).map_err(err),
+            None => self.0.sleep(&silt_core::Keep).map_err(err),
+        }
     }
 
     fn resolve(&mut self, _: Env, r: Self::Output) -> Result<Self::JsValue> {
