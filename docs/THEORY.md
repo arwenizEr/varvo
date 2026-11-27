@@ -50,7 +50,7 @@ With ε₀ 2.5 instead of 1.9, the top 10 was identical to the int8 scan's on al
 
 **In the store (measured, and not kept).** The codes were built into the vectors files, and recall scored rows exactly only until the rule stopped. It gave the same hits, order and similarities as before on every query of a test store. But warm recall got slower on the 221k store: 3.20 ms against 2.91 at 12 clusters, 5.57 against 5.36 at 24, 10.36 against 9.70 at 48. A profile of warm recall showed why. The scoring the codes save is a small part of a recall. About 30% goes to reading the hits' records from their segments, and much of the workers' time to copying each cluster's whole vectors section, which the codes made 12% larger. So the codes pay only if recall reads the codes and then just the rows it rescores, instead of whole sections. That is a cold read, an encrypted store or a page cache too small for the vectors, not a warm one. The change is kept aside for that read path.
 
-**Next:** a read path that takes a cluster's codes and then only the rows it rescores, measured cold, encrypted and warm.
+**Would a read path that takes only the codes and the rescored rows pay? (no, as the rows lie).** A 4 KiB page holds about 9.6 rows. If a recall rescores a share r of a cluster's rows, scattered as their ids are, it still touches 1 − (1 − r)^9.6 of the pages: 81% at 12 clusters (r ≈ 16%) and 48% at 48 (r ≈ 6.5%). With the codes (12% of the section) on top, a recall reads at least 93% and 60% of today's bytes, before a checksum per row that partial reads would need (the section has one CRC). A cold read would trade one sequential read of each section for about a thousand scattered ones. So the codes are kept aside: they would pay only if the rows likely to be rescored together sat in the same pages, which would mean ordering rows by more than their ids.
 
 ## Conjecture 2: clusters read for a target recall grow with the log of the clusters (refuted)
 
@@ -129,7 +129,7 @@ Sleep fades a memory when its strength (ACT-R activation) falls below a threshol
 
 **Corrected.** If what a fade loses is in proportion to what it saves, Δuᵢ = c · Δbᵢ, then the order pᵢ Δuᵢ / Δbᵢ = c · pᵢ: **fade the least likely to be recalled first, whatever its size. That is exactly Silt's strength threshold**, which the knapsack argument now shows is the optimal order under this loss. The data agree that it is the best of the rules that know nothing of the future at larger budgets, though fading weak short memories first does better while the budget is small (up to 20%).
 
-**Open:** the gap to the oracle (88% against 100% at 10% saved) is the price of guessing future use from past use; a better guess of pᵢ, for example from what the agent is working on now (the focus list, the session), is where the gain is.
+**A better guess of pᵢ (measured, not adopted).** Since the turns questions need are longer, length predicts use: ordering by activation + β ln(length), β = 1.5 fitted on one seed, keeps 2.6 to 2.9 points more questions' evidence verbatim at 10% of bytes saved on the two other seeds, and up to 4 points at 20%; at 30% and more it changes nothing. Silt fades by a threshold, not to a byte budget, and a shorter memory saves fewer bytes per fade, so this small gain on a simulated protocol is not worth a new setting. The gap to the oracle remains the price of guessing the future from the past.
 
 ## Observation 5: where a warm recall's time goes (measured)
 
