@@ -1,6 +1,6 @@
 # Node.js and TypeScript
 
-`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the core of the API; the rest (named state, the tool cache, the brief, context assembly) is still Rust and Python only.
+`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers most of the API. Still Rust and Python only: writing to the tool cache, the focus list, rewrite on surprise, a helper model for fading, and the meter.
 
 ## Build it
 
@@ -50,6 +50,16 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `store.write(text, embedding, options?)` | Writes one memory and returns its id (32 hex digits). Durable after `flush`. `options`: `trust` (0 to 3, default 3), `source` (`"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`), `provenance` (JSON), `keep` (strings every shorter version keeps), `importance` (0 to 2), `sessionNo`, `memoryClass` (`"normal"`, `"pinned"`, `"cache"`, `"episode"`), `entities` |
 | `store.writeMany(texts, embeddings, options?)` | Writes many at once, durably; returns their ids |
 | `store.recall(text, embedding, k?, probe?, meaningWeight?)` | The `k` (default 10) best memories: `{ id, text, score, similarity, trust, level }`, best first. `level` above 0 is a shortened version. `probe`: clusters read; `meaningWeight`: 0 keywords only to 1 meaning only |
+| `store.search(text, embedding, options?)` | Recall with filters, each hit with what a citation needs: `id`, `text`, `score`, `similarity`, `trust`, `level`, `versionId`, `source`, `provenance`, `createdAt`. `options`: `k`, `probe`, `meaningWeight`, `minTrust`, `classes`, `sources`, `session`, `createdAfter`, `createdBefore` (microseconds), `agents` |
+| `store.related(id, depth?, limit?)` | The memories connected to one through links and shared entities, breadth first: `{ id, depth }` (default depth 2, at most 50) |
+| `store.getState(name)` | A named state's `{ value, version }`, or `null` |
+| `store.putState(name, value, embedding, expected?, options?)` | Sets a named state if its version is still `expected` (`null` for a new one) and returns the new version; throws `Stale` if another write got there first: read it again and retry |
+| `store.assembleContext(text, embedding, budget?)` | A turn's context in `budget` characters (default 4000): `stable` (every pinned memory, the same bytes while the pins don't change: put it first in the prompt), `stableHash`, `fresh` (hits that fit) and `forms` (`"full"`, `"short"` or `"cut"` for each) |
+| `store.replay(sessionNo)` | One session's memories in the order they were written: `{ id, text, trust }` |
+| `store.cacheGet(tool, args)` | A cached tool result by its exact call, until it expires, or `null` |
+| `store.briefSources(scope)`, `store.briefPut(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: its trusted sources, keeping the summary your model wrote from them, and reading it back (`{ id, text, trust, createdAt, sources, stale }`) |
+| `store.snapshot(path)` | A consistent copy into `path` while the store runs; again into the same folder, only what changed: `{ files, copied, extended, removed, bytesWritten }` |
+| `store.embeddingFor(text)` | The stored embedding of a memory holding exactly `text`, or `null`: reuse it instead of calling your model |
 | `store.current(id)` | `{ text, level, trust }` of the memory's current version, or `null` |
 | `store.recallDetail(id, level?)` | A fuller version of a faded memory (`level` 0, the default, is verbatim) |
 | `store.delete(id)` | Hides the memory at once; the next `sleep` removes it from every file |
