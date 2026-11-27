@@ -27,7 +27,17 @@ Recall in two levels scores every candidate with a cheap estimate ŝ (a compress
 - At 1 and 2 bits, one δ for every vector is far too loose: the rule is correct, but reranks tens of thousands. RaBitQ's own per-vector error bound, which depends on the code, should be much tighter, so that is what a 1-bit design must use.
 - This is LEANN's two-level search (arXiv 2506.08276) and RaBitQ-SSD's in-memory codes with on-disk rerank, with a stopping rule proved instead of tuned.
 
-**Next:** RaBitQ's per-vector bound in place of the global δ; then, if it holds up, 4-bit or RaBitQ codes in `vectors.silt` with the rerank read from the int8 rows, measured end to end.
+### Claim 1b: the same rule with a bound per vector (proved, and measured)
+
+**Claim.** If each estimate has its own bound, |ŝᵢ − sᵢ| ≤ δᵢ, go through the candidates in order of their upper bounds uᵢ = ŝᵢ + δᵢ. Once the next uᵢ is below b, the exact top k has been found.
+
+**Proof.** Every memory i of the true top k has uᵢ ≥ sᵢ ≥ s* ≥ b, so its upper bound is above the threshold, and it was scored before the stop. ∎
+
+RaBitQ gives such a bound for each vector from its code alone: 1.9 · √(1 − ⟨o, x⟩²) / (⟨o, x⟩ · √(D − 1)), where ⟨o, x⟩ is how well the code matches its vector. On the same queries, 1-bit RaBitQ with this bound reaches **99.84% recall@10, reranking 1,037 memories on average** (3,869 at the 99th percentile), against 32,549 with one bound for all.
+
+**What it means.** At 12 clusters read, Silt now scans about 2.6 MB of int8 vectors a recall. 1-bit codes for the same clusters (about 0.36 MB) plus about 1,000 int8 reranks (about 0.39 MB) give the same recall from about 0.75 MB: roughly 3.5 times less to read, or room to read more clusters for more recall.
+
+**Next:** 1-bit codes in `vectors.silt` beside the int8 rows, with this rule, measured end to end in the store.
 
 ## Conjecture 2: clusters read for a target recall grow with the log of the clusters (refuted)
 

@@ -14,6 +14,7 @@
     "k": 10,
     "schemes": {
       "int8": {
+        "per_vector_bound_stop_rule": null,
         "bytes_per_vector": 388,
         "error_p999_near_top": 0.0012,
         "recall_at_10_by_rerank_depth": {
@@ -30,9 +31,10 @@
           "mean_depth": 11.4,
           "p99_depth": 15
         },
-        "seconds": 13.7
+        "seconds": 13.1
       },
       "4-bit": {
+        "per_vector_bound_stop_rule": null,
         "bytes_per_vector": 200,
         "error_p999_near_top": 0.0192,
         "recall_at_10_by_rerank_depth": {
@@ -49,9 +51,10 @@
           "mean_depth": 78.7,
           "p99_depth": 244
         },
-        "seconds": 13.6
+        "seconds": 13.5
       },
       "2-bit": {
+        "per_vector_bound_stop_rule": null,
         "bytes_per_vector": 104,
         "error_p999_near_top": 0.1034,
         "recall_at_10_by_rerank_depth": {
@@ -71,6 +74,12 @@
         "seconds": 18.4
       },
       "1-bit RaBitQ": {
+        "per_vector_bound_stop_rule": {
+          "recall_at_10": 0.9984,
+          "mean_depth": 1037.2,
+          "p99_depth": 3869,
+          "mean_bound": 0.0731
+        },
         "bytes_per_vector": 52,
         "error_p999_near_top": 0.0973,
         "recall_at_10_by_rerank_depth": {
@@ -87,7 +96,7 @@
           "mean_depth": 32549.0,
           "p99_depth": 93235
         },
-        "seconds": 18.0
+        "seconds": 29.5
       }
     }
   }

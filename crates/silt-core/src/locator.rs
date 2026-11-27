@@ -122,9 +122,18 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     Ok((l, changed))
 }
 
+/// One slot as `words_check` holds it: 0 when empty, else a 32-bit digest of its hash, offset and
+/// length (never 0), so the table takes 4 bytes a slot, not 16.
+fn slot_digest(&(hash, off, len): &(u64, u32, u32)) -> u32 {
+    if off == 0 {
+        return 0;
+    }
+    crc(&[&hash.to_le_bytes(), &off.to_le_bytes(), &len.to_le_bytes()]) | 1
+}
+
 /// `words.silt` checked as `WordsFile::decode` checks it (every list's CRC, words sorted, each
 /// in its slot, every slot accounted for), reading the lists in order through a buffer: RAM holds
-/// the slot table and one list, not the words (SPEC "Words").
+/// a 4-byte digest per slot and one list, not the words (SPEC "Words").
 fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) -> Result<()> {
     use std::io::{BufReader, Read};
     let bad = |why| -> Error { FormatError::Invalid(why).into() };
@@ -137,11 +146,16 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
     if (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN) > len {
         return Err(FormatError::Truncated.into());
     }
-    let mut slots = Vec::new();
+    let mut slots: Vec<u32> = Vec::with_capacity(blocks as usize * TERMS_SLOTS);
     let mut block = vec![0u8; TERMS_BLOCK_LEN];
     for _ in 0..blocks {
         r.read_exact(&mut block)?;
-        slots.extend(decode_terms_block(&block)?);
+        for s in decode_terms_block(&block)? {
+            if s.1 == 0 && s != (0, 0, 0) {
+                return Err(bad("words slots"));
+            }
+            slots.push(slot_digest(&s));
+        }
     }
     let (mut o, mut used, mut prev, mut list) = (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize, None::<String>, Vec::new());
     while o < len {
@@ -167,10 +181,10 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
             return Err(bad("words not sorted"));
         }
         let hash = term_hash(word.as_bytes());
-        let (mut i, mut probed) = ((hash % slots.len().max(1) as u64) as usize, 0);
-        while slots.get(i) != Some(&(hash, o as u32, total as u32)) {
+        let (want, mut i, mut probed) = (slot_digest(&(hash, o as u32, total as u32)), (hash % slots.len().max(1) as u64) as usize, 0);
+        while slots.get(i) != Some(&want) {
             probed += 1;
-            if slots.get(i).is_none_or(|s| s.1 == 0) || probed >= slots.len() {
+            if slots.get(i).is_none_or(|s| *s == 0) || probed >= slots.len() {
                 return Err(bad("word list not in its slot"));
             }
             i = (i + 1) % slots.len();
@@ -179,8 +193,8 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
         used += 1;
         o += total;
     }
-    let full = slots.iter().filter(|s| s.1 != 0).count();
-    if full != used || full != count as usize || slots.iter().any(|s| s.1 == 0 && *s != (0, 0, 0)) {
+    let full = slots.iter().filter(|s| **s != 0).count();
+    if full != used || full != count as usize {
         return Err(bad("words slots"));
     }
     Ok(())
