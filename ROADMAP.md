@@ -4,7 +4,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Now: finishing the draft format
 
-- **Measured at 3 million memories** (BENCHMARKS, "Scale" and "RAM on open and during sleep"). Left: a cap on the RAM caches not yet rewritten hold (237 MB at 1.25M memories, replayed on every open), and remeasuring recall times on a quiet machine. The open check of `words.silt` is lighter now (108 MB less at 1M).
+- **Measured at 3 million memories** (BENCHMARKS, "Scale" and "RAM on open and during sleep"). Left: remeasuring recall times on a quiet machine, and the 3M RAM run again with the lighter open check and the cap on unsaved records (at 1.25M: 26.5 MB after open, a 47 MB peak).
 
 ## Next: ready to use from other programs
 

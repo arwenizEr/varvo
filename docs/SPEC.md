@@ -160,7 +160,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine", "rotation": 1311768467294899695 },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 16, "boundary_margin": 0.01, "spill_weight": 1.0, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 256 },
-  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25 },
+  "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25, "cache_unsaved_mb": 16 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
   "cache": { "default_ttl_seconds": 604800 },
@@ -192,6 +192,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `segments.compact_below` | Compact a sealed segment when less than this share of its bytes is current | 0.5 *(provisional)* |
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
 | `segments.cache_rewrite_share` | A cluster's caches (index, vectors file, centroid) are rewritten once the bytes written since they were saved reach this share of its segment bytes | 0.25 *(provisional)* |
+| `segments.cache_unsaved_mb` | Record bytes since their clusters' caches were saved, over the whole store, past which the most-changed clusters are written | 16 *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `sleep.fade_batch` | A cluster's due fades wait until this many are due | 8 *(provisional)* |
 | `sleep.max_per_pause` | The most fades or merges one transaction holds, so writers wait for at most that much work | 1000 *(provisional)* |
@@ -255,6 +256,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 153 | Measured: at 64 MiB the decrypted pages of a 221k-memory store (85 MB of vectors alone) were evicted before their next use, and encrypted recall stayed 2.4 times as slow; at 256 MiB it was 1.4 times | The default is 256 MiB |
 | 154 | Turning encryption on in place, through compaction behind the journal, would leave a store half plain and half sealed for as long as it takes, with a journal step for every file | A copy into a new folder: the plain store is untouched, the copy is checked by reopening it, and a crash leaves only a folder to delete |
 | 155 | Measured: at 3M memories, opening peaked at 262 MB, most of it the check of `words.silt` holding every 16-byte slot, in a vector that grew by doubling | The check holds a 4-byte digest per slot, sized from the header: a list matches its slot when their digests do, and every full slot is still counted. At 1M memories, 108 MB less at the peak |
+| 156 | Measured: a 1.25M-memory store that grew by a fifth everywhere rewrote no cluster's caches, so 237 MB of index entries and terms stayed in RAM and were replayed on every open (14 s) | A store-wide cap, `segments.cache_unsaved_mb`: past it, the clusters with the largest share of new data are written until the sum is below half |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -341,7 +343,7 @@ A store that holds the older separate files (`index.silt`, `vectors.silt`, `term
 
 One per cluster. A reader catches up by scanning only the segment bytes after `covered_through`.
 
-**When the caches are written.** A cluster's index, its vectors file, its terms file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
+**When the caches are written.** A cluster's index, its vectors file, its terms file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. The records after `covered_through` are held in RAM after every open (their index entries and terms), so the share rule alone would let that RAM grow with the store: a store that grows by a fifth everywhere rewrites no cluster. So, too: when the bytes written since `covered_through`, summed over every cluster the rules above leave alone, pass `segments.cache_unsaved_mb`, clusters are written in order of their share of new data, largest first, until that sum is below half the setting. The order frees the most RAM for the bytes rewritten, and stopping at half means a store just over the line is not rewritten at every close. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
 
 | Offset | Size | Field |
 | --- | --- | --- |

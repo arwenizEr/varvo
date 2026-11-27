@@ -247,3 +247,32 @@ fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
     assert!(before.iter().zip(&after).any(|(b, a)| b != a), "a large tail rewrites the caches");
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// SPEC #156: a small tail in every cluster, under the share rule everywhere, is written once its
+/// sum passes `segments.cache_unsaved_mb`, the most-changed clusters first.
+#[test]
+fn a_store_wide_tail_past_the_cap_rewrites_the_most_changed_clusters() {
+    let root = scratch("capped");
+    let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
+    (m.clusters.target_records, m.recall.strength_weight, m.segments.cache_rewrite_share) = (128, 0.0, 0.99);
+    let s = Store::create(&root, &m).unwrap();
+    s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    let before = caches(&root);
+    // a tail in many clusters, each far under the share: with the default cap, nothing is written
+    let s = Store::open(&root).unwrap();
+    s.write_many(&(2000..2400).map(mem).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    assert_eq!(caches(&root), before, "under the cap, the share rule alone decides");
+    // the same tail with a cap of 0: every cluster holding new data is written
+    Store::set_setting(&root, "segments.cache_unsaved_mb", "0").unwrap();
+    let s = Store::open(&root).unwrap();
+    let want = recall_all(&s);
+    s.close().unwrap();
+    let after = caches(&root);
+    assert!(after.iter().zip(&before).filter(|(a, b)| a != b).count() > before.len() / 2, "past the cap, the changed clusters are written");
+    let s = Store::open(&root).unwrap();
+    assert_eq!(recall_all(&s), want, "and recall is the same");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

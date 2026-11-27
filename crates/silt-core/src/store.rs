@@ -1937,13 +1937,41 @@ impl Inner {
         let share = self.manifest.segments.cache_rewrite_share;
         let clusters = self.clusters.read().unwrap();
         let loc_saved = self.locator_saved.lock().unwrap().clone();
+        // the store-wide cap (SPEC #156): the share rule alone lets a store that grows a little
+        // everywhere keep every new record's index entry and terms in RAM, replayed at each open
+        let forced: BTreeSet<u32> = {
+            let mut left: Vec<(f64, u64, u32)> = Vec::new(); // (share of new data, new bytes, cluster)
+            for c in clusters.values() {
+                let c = c.read().unwrap();
+                if let Some((cov, ..)) = c.saved {
+                    let (after, total) = c.bytes_after(cov);
+                    if after > 0 && (after as f64) < share * total as f64 {
+                        left.push((after as f64 / total.max(1) as f64, after, c.no));
+                    }
+                }
+            }
+            let cap = self.manifest.segments.cache_unsaved_mb.saturating_mul(1 << 20);
+            let mut sum: u64 = left.iter().map(|x| x.1).sum();
+            let mut out = BTreeSet::new();
+            if sum > cap {
+                left.sort_by(|a, b| b.0.total_cmp(&a.0));
+                for (_, after, no) in left {
+                    if sum <= cap / 2 {
+                        break;
+                    }
+                    out.insert(no);
+                    sum -= after;
+                }
+            }
+            out
+        };
         let (mut entries, mut any, mut loc_after, mut loc_total) = (Vec::new(), false, 0u64, 0u64);
         for c in clusters.values() {
             let _paused = txs.map(|t| pause_shards(self, t));
             let mut c = c.write().unwrap();
             let rewrite = match c.saved {
                 None => true,
-                Some((cov, ..)) => c.caches_stale || c.terms_failed.swap(false, Ordering::Relaxed) || !c.cache_path().exists() || {
+                Some((cov, ..)) => c.caches_stale || forced.contains(&c.no) || c.terms_failed.swap(false, Ordering::Relaxed) || !c.cache_path().exists() || {
                     let (after, total) = c.bytes_after(cov);
                     after as f64 >= share * total as f64
                 },
