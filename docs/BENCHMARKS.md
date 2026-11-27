@@ -759,14 +759,28 @@ FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, th
 
 Both rerankers made results **worse** here, and the larger one more so. These are general web-search rerankers (MS MARCO) and FiQA's answers are forum posts, so on this data the embedding model's own order is better. The times are inflated by the busy machine, but even on a quiet one a cross-encoder costs far more than recall itself (about 4 ms). That's why `--rerank` is off by default: try it on your own data, with a reranker trained for it, before turning it on.
 
+## Warm recall on a quiet machine (2026-11-27)
+
+`bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
+
+| Clusters read | Recall@10 | Typical, busy (2026-11-25) | Typical, quiet | Slowest 1%, busy | Slowest 1%, quiet |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 47.2% | 0.67 ms | 0.57 ms | 1.01 ms | 0.83 ms |
+| 6 | 81.6% | 1.66 ms | 1.58 ms | 2.95 ms | 2.02 ms |
+| 12 | 90.0% | 2.99 ms | **2.76 ms** | 9.71 ms | **3.38 ms** |
+| 24 | 95.1% | 7.18 ms | **4.89 ms** | 18.08 ms | **5.64 ms** |
+| 32 | 96.8% | 8.71 ms | 6.64 ms | 22.51 ms | 7.40 ms |
+
+The slow tail was mostly the other benchmark: on a quiet machine the slowest 1% is within 25% of the typical recall at every probe. Time grows about linearly with the clusters read, about 0.2 ms each.
+
 ## Cold recall on macOS (2026-11-25)
 
 `bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Silt holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.
 
 | Clusters read | Warm, typical | Cold, typical | Cold, slowest of 30 |
 | --- | --- | --- | --- |
-| 12 (90.1% of the exact top 10) | 2.99 ms | **30.8 ms** | 82 ms |
-| 24 (95.1%) | 7.18 ms | **35.9 ms** | 80 ms |
+| 12 (90.1% of the exact top 10) | 2.99 ms (2.76 quiet) | **30.8 ms** | 82 ms |
+| 24 (95.1%) | 7.18 ms (4.89 quiet) | **35.9 ms** | 80 ms |
 
 A cold recall reads each cluster's `cache.silt` and the few records whose text it returns from the SSD: about 31–36 ms, against 23–29 ms on 2026-11-23, before spill pointers added 50% to the vector bytes read (SPEC #114) and with a quieter machine. The warm numbers in the same run, at 16 clusters, were 5.5 ms typical (92.5%).
 
