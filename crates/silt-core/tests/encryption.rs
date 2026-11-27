@@ -116,3 +116,63 @@ fn keys_and_plain_stores_do_not_mix() {
         let _ = fs::remove_dir_all(d);
     }
 }
+
+struct Contradicts;
+impl silt_core::Judge for Contradicts {
+    fn judge(&self, _: &str, _: &str) -> silt_core::Outcome {
+        silt_core::Outcome::Contradicts
+    }
+}
+
+#[test]
+fn a_plain_store_is_copied_into_an_encrypted_one_with_every_memory_and_version() {
+    if cfg!(feature = "test-encrypt") {
+        return; // every store is encrypted there: no plain store to copy
+    }
+    let (src, dst) = (scratch("plain-src"), scratch("plain-dst"));
+    let mut m = Manifest::new("t", 4, new_id(), 0);
+    (m.clusters.target_records, m.segments.seal_bytes) = (40, 4096); // several clusters, sealed segments
+    let s = Store::create(&src, &m).unwrap();
+    let ids = s.write_many(&(0..300).map(|i| mem(format!("note {i} about topic{}", i % 9), i)).collect::<Vec<_>>()).unwrap();
+    let act = s.rewrite_on_surprise(ids[5], &mem(format!("note 5 moved elsewhere entirely, {SECRET}"), 40), &Contradicts).unwrap();
+    assert!(matches!(act, silt_core::Action::Rewritten { .. }), "{act:?}"); // the old version goes to the archive
+    let (pinned, p) = s.write(&NewMemory { class: 1, ..mem(format!("always {SECRET}"), 9) }).unwrap();
+    p.wait().unwrap();
+    s.sleep(&silt_core::Keep).unwrap();
+    assert!(s.cluster_count() > 2);
+    let want: Vec<(silt_core::format::Id, String)> = s.memories().unwrap().iter().map(|(id, _, _)| (*id, s.current(*id).unwrap().unwrap().2.body.text.unwrap())).collect();
+    s.close().unwrap();
+    let segments = |root: &PathBuf| -> Vec<(PathBuf, Vec<u8>)> {
+        let mut out: Vec<_> = fs::read_dir(root.join("clusters")).unwrap().flat_map(|c| fs::read_dir(c.unwrap().path()).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with('s')).map(|p| (p.clone(), fs::read(&p).unwrap())).collect();
+        out.sort();
+        out
+    };
+
+    let key = Key::External { id: "k", key: &OUTSIDE };
+    let r = Store::encrypt_into(&src, &dst, key).unwrap();
+    let before = segments(&src);
+    assert_eq!(r.memories, want.len());
+    assert!(r.segments > 3 && r.archive_blocks >= 1 && r.damaged_skipped == 0, "{r:?}");
+    assert!(files_holding(&dst, SECRET.as_bytes()).unwrap().is_empty(), "no plain text in the copy");
+    assert!(!files_holding(&src, SECRET.as_bytes()).unwrap().is_empty(), "the plain store is left as it was");
+    assert!(matches!(Store::open(&dst), Err(Error::KeyNeeded)));
+
+    let e = Store::open_with_key(&dst, key).unwrap();
+    for (id, text) in &want {
+        assert_eq!(&e.current(*id).unwrap().unwrap().2.body.text.unwrap(), text, "the same memory under the same id");
+    }
+    assert_eq!(e.recall_detail(ids[5], Some(0)).unwrap().unwrap().body.text.unwrap(), "note 5 about topic5", "the archived version too");
+    assert_eq!(e.current(pinned).unwrap().unwrap().1.class, 1, "still pinned");
+    assert_eq!(e.recall("topic3", &mem(String::new(), 3).embedding, RecallOpts { k: 5, probe: None, meaning_weight: Some(0.5) }).unwrap().len(), 5);
+    drop(e);
+    assert_eq!(segments(&src), before, "the plain store's segments never change");
+
+    assert!(matches!(Store::encrypt_into(&src, &dst, key), Err(Error::Exists)), "the new folder must be empty");
+    assert!(matches!(Store::encrypt_into(&dst, &scratch("plain-dst2"), key), Err(Error::KeyNeeded) | Err(Error::BadInput(_))), "an encrypted store isn't copied again");
+    let held = Store::open(&src).unwrap();
+    assert!(matches!(Store::encrypt_into(&src, &scratch("plain-dst3"), key), Err(Error::Locked)), "nothing else may have it open");
+    drop(held);
+    for d in [src, dst, scratch("plain-dst2"), scratch("plain-dst3")] {
+        let _ = fs::remove_dir_all(d);
+    }
+}

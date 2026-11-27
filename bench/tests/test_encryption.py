@@ -49,6 +49,19 @@ def main():
     assert SECRET in s.recall("door code", embed(""), k=1)[0][1]
     s.close()
 
+    # a plain store, copied into an encrypted one
+    plain = tempfile.mkdtemp() + "/plain"
+    p = silt_memory.Store.create(plain, "m", 4)
+    p.write(f"plain {SECRET}", embed(""))
+    p.close()
+    sealed = tempfile.mkdtemp() + "/sealed"
+    r = silt_memory.Store.encrypt_into(plain, sealed, passphrase="copy phrase")
+    assert r["memories"] == 1 and r["damaged_skipped"] == 0, r
+    assert not holding(sealed, SECRET.encode()) and holding(plain, SECRET.encode())
+    s = silt_memory.Store.open(sealed, passphrase="copy phrase")
+    assert SECRET in s.recall("plain", embed(""), k=1)[0][1]
+    s.close()
+
     # the MCP server: the key from the environment, a new store encrypted with it
     keyfile = tempfile.mkdtemp() + "/key"
     with open(keyfile, "w") as f:

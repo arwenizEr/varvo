@@ -26,6 +26,11 @@ export declare class Store {
   /** Wraps a closed encrypted store's data key with a new passphrase or key. */
   static changeKey(path: string, old: KeyOptions, next: KeyOptions): void
   /**
+   * Copies the plain store at `path` into `to`, a new folder, as an encrypted store that `key`
+   * opens. The plain store is left as it was.
+   */
+  static encryptInto(path: string, to: string, key: KeyOptions): EncryptReport
+  /**
    * Changes one setting of a closed store, by its dotted path in MANIFEST; `value` is JSON or
    * a plain string.
    */
@@ -68,6 +73,16 @@ export interface CreateOptions {
   passphrase?: string
   key?: Buffer
   keyId?: string
+}
+
+/** What an encrypting copy did. */
+export interface EncryptReport {
+  memories: number
+  segments: number
+  records: number
+  archiveBlocks: number
+  /** Damaged stretches of the plain store's segments, left out (the plain store keeps them). */
+  damagedSkipped: number
 }
 
 /** One recalled memory. A `level` above 0 is a shortened version; `recallDetail` gives a fuller one. */

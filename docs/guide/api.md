@@ -64,7 +64,13 @@ Store::change_key(path, key, Key::Passphrase(b"a new phrase"))?; // store closed
 ```
 
 - `Store::open` or `join` on an encrypted store fails with `KeyNeeded`. A wrong key fails with `WrongKey`, before anything is read or changed.
-- A key for a store that is not encrypted fails with `BadInput`. An existing plain store can't be encrypted yet; make a new encrypted store and `export`/`import` into it.
+- A key for a store that is not encrypted fails with `BadInput`.
+- `Store::encrypt_into(plain, new_folder, key) -> Result<EncryptReport>` encrypts an existing store by copying it into a new, empty folder. Every memory keeps its id and its versions; the caches are rebuilt on the copy's first open, and the copy must then hold as many memories, or it is an error. The plain store must be closed by every other program (`Locked`), and is left exactly as it was. The report gives `memories`, `segments`, `records`, `archive_blocks`, and `damaged_skipped`: damaged stretches of segments can't be copied, and stay in the plain store. After a crash, delete the new folder and run it again. Once you have checked the copy, delete the plain store yourself. On an SSD, deleted files may stay readable, so a store that must never be readable on disk should be created encrypted.
+
+```rust
+let r = Store::encrypt_into(Path::new("/tmp/plain"), Path::new("/tmp/sealed"), Key::Passphrase(b"phrase"))?;
+println!("{} memories copied", r.memories);
+```
 - `change_key` wraps the same data key with the new secret: no memory is rewritten, and the old key stops working at once. Like `set_setting`, it needs the store closed (`Locked` otherwise).
 - **If you lose the key, the memories are gone.** Silt keeps no copy of it.
 - It protects files at rest. A program that has the store open holds the key in memory, and what recall returns is plain text.
@@ -598,6 +604,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`). With `passphrase` (a string) or `key` (32 bytes, named `key_id`) the store is encrypted |
 | `Store.open(path, passphrase=None, key=None)` | Opens a store as its owner; an encrypted store needs its passphrase or key |
 | `Store.join(path, passphrase=None, key=None)` | Opens as the owner if no other program does, otherwise as a guest |
+| `Store.encrypt_into(path, to, passphrase=None, key=None, key_id=None)` | Copies a plain store into `to`, a new folder, as an encrypted store; returns `memories`, `segments`, `records`, `archive_blocks` and `damaged_skipped`. The plain store is left as it was |
 | `Store.change_key(path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |

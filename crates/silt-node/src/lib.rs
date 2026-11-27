@@ -122,6 +122,17 @@ pub struct SleepReport {
     pub purged: u32,
 }
 
+/// What an encrypting copy did.
+#[napi(object)]
+pub struct EncryptReport {
+    pub memories: u32,
+    pub segments: u32,
+    pub records: u32,
+    pub archive_blocks: u32,
+    /// Damaged stretches of the plain store's segments, left out (the plain store keeps them).
+    pub damaged_skipped: u32,
+}
+
 /// The store at a glance.
 #[napi(object)]
 pub struct Stats {
@@ -224,6 +235,15 @@ impl Store {
         let old = owned_key(Some(&old))?.ok_or_else(|| Error::from_reason("give the store's passphrase or key"))?;
         let new = owned_key(Some(&next))?.ok_or_else(|| Error::from_reason("give a new passphrase or key"))?;
         silt_core::Store::change_key(&PathBuf::from(path), old.key(), new.key()).map_err(err)
+    }
+
+    /// Copies the plain store at `path` into `to`, a new folder, as an encrypted store that `key`
+    /// opens. The plain store is left as it was.
+    #[napi]
+    pub fn encrypt_into(path: String, to: String, key: KeyOptions) -> Result<EncryptReport> {
+        let k = owned_key(Some(&key))?.ok_or_else(|| Error::from_reason("give a passphrase or key"))?;
+        let r = silt_core::Store::encrypt_into(&PathBuf::from(path), &PathBuf::from(to), k.key()).map_err(err)?;
+        Ok(EncryptReport { memories: r.memories as u32, segments: r.segments as u32, records: r.records as u32, archive_blocks: r.archive_blocks as u32, damaged_skipped: r.damaged_skipped as u32 })
     }
 
     /// Changes one setting of a closed store, by its dotted path in MANIFEST; `value` is JSON or

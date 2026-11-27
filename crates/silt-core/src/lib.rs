@@ -7,6 +7,7 @@ pub mod brief;
 pub mod format;
 mod cachefile;
 mod delete;
+mod encrypt;
 mod entries;
 mod guest;
 mod journal;
@@ -38,6 +39,7 @@ pub mod surprise;
 
 pub use crypto::Key;
 pub use delete::files_holding;
+pub use encrypt::EncryptReport;
 pub use manifest::{BriefParams, CostParams, Manifest, ToolCache};
 pub use lookups::cache_key;
 pub use meter::{MeterFile, Tokenizer, Usage};

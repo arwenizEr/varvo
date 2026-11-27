@@ -147,6 +147,17 @@ impl PyStore {
         Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
     }
 
+    /// Copies the plain store at `path` into `to`, a new folder, as an encrypted store that the
+    /// passphrase or key opens. Returns `memories`, `segments`, `records`, `archive_blocks` and
+    /// `damaged_skipped`. The plain store is left as it was.
+    #[staticmethod]
+    #[pyo3(signature = (path, to, passphrase=None, key=None, key_id=None))]
+    fn encrypt_into(path: PathBuf, to: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let k = owned_key(passphrase, key, key_id)?.ok_or_else(|| PyRuntimeError::new_err("give passphrase or key"))?;
+        let r = silt_core::Store::encrypt_into(&path, &to, k.key()).map_err(err)?;
+        Ok([("memories", r.memories), ("segments", r.segments), ("records", r.records), ("archive_blocks", r.archive_blocks), ("damaged_skipped", r.damaged_skipped)].into())
+    }
+
     /// Wraps an encrypted store's data key with a new passphrase or key; the store must be closed.
     #[staticmethod]
     #[pyo3(signature = (path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None))]

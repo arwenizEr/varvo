@@ -68,7 +68,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
 
-**Not built yet:** prefetch hints, turning encryption on for an existing store, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: MemoryAgentBench, MemCut, MemPoison.
+**Not built yet:** prefetch hints, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: MemoryAgentBench, MemCut, MemPoison.
 
 ## Quick start (Rust)
 

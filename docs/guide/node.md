@@ -45,6 +45,7 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `Store.open(path, key?)` | Opens a store as its only owner. `key`: `{ passphrase }` or `{ key }` for an encrypted store |
 | `Store.join(path, key?)` | Opens as the owner if no other program has the store open, else as a guest whose writes the owner applies |
 | `Store.changeKey(path, old, next)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
+| `Store.encryptInto(path, to, key)` | Copies a plain store into `to`, a new folder, as an encrypted store; returns `{ memories, segments, records, archiveBlocks, damagedSkipped }`. The plain store is left as it was |
 | `Store.setSetting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"recall.meaning_weight"`); `value` as JSON |
 | `store.write(text, embedding, options?)` | Writes one memory and returns its id (32 hex digits). Durable after `flush`. `options`: `trust` (0 to 3, default 3), `source` (`"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`), `provenance` (JSON), `keep` (strings every shorter version keeps), `importance` (0 to 2), `sessionNo`, `memoryClass` (`"normal"`, `"pinned"`, `"cache"`, `"episode"`), `entities` |
 | `store.writeMany(texts, embeddings, options?)` | Writes many at once, durably; returns their ids |

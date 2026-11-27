@@ -64,3 +64,16 @@ test('an encrypted store holds no plain text and opens only with its key', () =>
   g.close()
   assert.throws(() => Store.open(path, { key: Buffer.alloc(5) }), /32 bytes/)
 })
+
+test('a plain store is copied into an encrypted one', () => {
+  const plain = folder()
+  const p = Store.create(plain, 'test-model', 4)
+  p.write('plain note qn4410', e(3))
+  p.close()
+  const sealed = folder()
+  assert.equal(Store.encryptInto(plain, sealed, { passphrase: 'copy' }).memories, 1)
+  assert.equal(holding(sealed, 'qn4410').length, 0)
+  const s = Store.open(sealed, { passphrase: 'copy' })
+  assert.equal(s.recall('plain', e(3), 1)[0].text, 'plain note qn4410')
+  s.close()
+})

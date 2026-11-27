@@ -388,3 +388,76 @@ fn kill_9_during_sleep_loses_nothing() {
     eprintln!("{} acknowledged memories; {in_sleep} of 30 kills landed in a sleep; {checks} checks, {derived} of them on faded or merged memories: nothing lost", acked.len());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const ENCRYPT_ENV: &str = "SILT_CRASH_ENCRYPT";
+
+/// Runs only as the child of `kill_9_during_an_encrypting_copy_leaves_the_plain_store_whole`.
+#[test]
+#[ignore]
+fn child_encrypter() {
+    let Ok(dir) = std::env::var(ENCRYPT_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    println!("go");
+    std::io::stdout().flush().unwrap();
+    Store::encrypt_into(&root.join("plain"), &root.join("sealed"), silt_core::Key::External { id: "k", key: &[9; 32] }).unwrap();
+    println!("done");
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_an_encrypting_copy_leaves_the_plain_store_whole() {
+    if cfg!(feature = "test-encrypt") {
+        return; // no plain store there
+    }
+    let dir = std::env::temp_dir().join(format!("silt-crash-encrypt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let plain = dir.join("plain");
+    let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+    (m.segments.seal_bytes, m.clusters.target_records) = (16384, 200);
+    let s = Store::create(&plain, &m).unwrap();
+    let texts: Vec<silt_core::NewMemory> = (0..4000u32)
+        .map(|i| silt_core::NewMemory { text: format!("memory {i} {FILLER}"), embedding: (0..DIMS).map(|d| ((i * 7 + d as u32) as f32 * 0.31).sin()).collect(), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() })
+        .collect();
+    let ids = s.write_many(&texts).unwrap();
+    s.sleep(&silt_core::Keep).unwrap();
+    s.close().unwrap();
+    let segments = || -> Vec<(std::path::PathBuf, Vec<u8>)> {
+        let mut out: Vec<_> = std::fs::read_dir(plain.join("clusters")).unwrap().flat_map(|c| std::fs::read_dir(c.unwrap().path()).unwrap()).map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with('s')).map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+        out.sort();
+        out
+    };
+    let key = silt_core::Key::External { id: "k", key: &[9; 32] };
+    let mut finished = 0;
+    for run in 0..12 {
+        let _ = std::fs::remove_dir_all(dir.join("sealed"));
+        let before = segments();
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_encrypter", "--ignored", "--nocapture"])
+            .env(ENCRYPT_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        while lines.next().is_some_and(|l| l.unwrap() != "go") {}
+        std::thread::sleep(Duration::from_millis(run * 25));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        // the plain store: every memory, and segments byte for byte as they were
+        assert_eq!(segments(), before, "run {run}: the plain store's segments changed");
+        let s = Store::open(&plain).unwrap();
+        assert_eq!(s.memories().unwrap().len(), ids.len(), "run {run}");
+        drop(s);
+        // the copy: whole and opening, or deleted and made again
+        let sealed = dir.join("sealed");
+        let opened = sealed.join("MANIFEST").exists() && Store::open_with_key(&sealed, key).map(|s| s.memories().map(|m| m.len()).unwrap_or(0) == ids.len()).unwrap_or(false);
+        if opened {
+            finished += 1;
+        } else {
+            let _ = std::fs::remove_dir_all(&sealed);
+            assert_eq!(Store::encrypt_into(&plain, &sealed, key).unwrap().memories, ids.len(), "run {run}: again after the crash");
+        }
+    }
+    assert!(finished < 12, "every copy finished before the kill: the test never crashed one");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
