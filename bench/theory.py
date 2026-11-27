@@ -91,7 +91,29 @@ def estimators():
                     top = order[:r][np.argsort(-true[j][order[:r]])[:K]]
                     stop_found += len(set(exact[qi].tolist()) & set(top.tolist()))
                     stop_depth.append(r)
+        if codes is None:
+            # RaBitQ's own bound per vector: eps0 * sqrt(1 - <o,x>^2) / (<o,x> sqrt(d - 1)), eps0 1.9.
+            # Claim 1b: go through candidates by upper bound est + bound; stop once one is below b.
+            bound = 1.9 * np.sqrt(np.maximum(1 - rabitq_norm**2, 0)) / (rabitq_norm * np.sqrt(d - 1))
+            pv_found, pv_depth = 0, []
+            for qi in range(half, len(Q)):
+                est = (QR[qi] @ sign.T) / rabitq_norm
+                true = Q[qi] @ X.T
+                upper = est + bound
+                order, best, r = np.argsort(-upper), [], 0
+                for i in order:
+                    if len(best) == K and upper[i] < best[0]:
+                        break
+                    heapq.heappush(best, float(true[i])) if len(best) < K else heapq.heappushpop(best, float(true[i]))
+                    r += 1
+                top = order[:r][np.argsort(-true[order[:r]])[:K]]
+                pv_found += len(set(exact[qi].tolist()) & set(top.tolist()))
+                pv_depth.append(r)
+            per_vector = {"recall_at_10": round(pv_found / (K * (len(Q) - half)), 4), "mean_depth": round(float(np.mean(pv_depth)), 1), "p99_depth": int(np.quantile(pv_depth, 0.99)), "mean_bound": round(float(bound.mean()), 4)}
+        else:
+            per_vector = None
         out["schemes"][name] = {
+            "per_vector_bound_stop_rule": per_vector,
             "bytes_per_vector": nbytes,
             "error_p999_near_top": round(delta, 4),
             "recall_at_10_by_rerank_depth": {r: round(found[r] / (K * len(Q)), 4) for r in depths},
