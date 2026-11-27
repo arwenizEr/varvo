@@ -16,7 +16,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 - **Snapshots to object storage:** snapshots to a local folder are built (`store.snapshot`); S3 and the like, encrypted before upload, with one writer enforced, are next.
 - **A cold tier** for the archive, on the same backends.
-- **More bindings:** the last of the API in the Node package (writing to the tool cache, focus, rewrite on surprise, a helper model for fading, the meter) and more in the C ABI (`crates/silt-ffi`), and both published, with prebuilt binaries.
+- **More bindings:** more of the API in the C ABI (`crates/silt-ffi`); the Node and C packages published, with prebuilt binaries; an asynchronous summarizer for Node.
 - **More benchmarks:** MemoryAgentBench (forgetting, conflicts), deleted facts that must stay unrecoverable, poisoning against the trust rules, and other memory systems as baselines.
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 

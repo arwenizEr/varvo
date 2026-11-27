@@ -115,3 +115,41 @@ test('search with filters, state, context, replay, the brief and a snapshot', ()
   assert.equal(copy.current(pin).text, 'always answer in Turkish')
   copy.close()
 })
+
+test('rewrite on surprise with a JS judge, fading with a JS summarizer, focus, the tool cache, the meter', () => {
+  const path = folder()
+  let s = Store.create(path, 'test-model', 4)
+  s.close()
+  Store.setSetting(path, 'cache.tools.weather', '{"version": "1", "ttl_seconds": 3600}')
+  Store.setSetting(path, 'helper_model.min_tokens', '0')
+  s = Store.open(path)
+  const id = s.write('Maya lives in Lisbon near the river', [0, 1, 0, 0], { keep: ['Lisbon'] })
+  s.flush()
+  // a less trusted contradiction is only noted; the user's own update rewrites
+  assert.equal(s.rewriteOnSurprise(id, 'Maya lives in Madrid', [0.6, 0.8, 0, 0], () => 'contradicts', { trust: 0, source: 'web', provenance: '{"url":"x"}' }), 'conflict_noted')
+  assert.equal(s.rewriteOnSurprise(id, 'Maya moved from Lisbon to Porto', [0.8, 0.6, 0, 0], () => 'contradicts'), 'rewritten')
+  assert.equal(s.current(id).text, 'Maya moved from Lisbon to Porto')
+  assert.equal(s.rewriteOnSurprise(id, 'something else', [0, 0, 1, 0], () => { throw new Error('judge failed') }), 'noted', 'a failing judge overwrites nothing')
+  // fading through the JS summarizer
+  s.advanceAgentClock(60 * 3600)
+  const asked = []
+  const r = s.sleepWith((text, level, keep) => { asked.push(level); return 'Maya now lives in Porto' })
+  assert.ok(asked.length > 0 && r.faded >= 1, JSON.stringify(r))
+  assert.equal(s.current(id).text, 'Maya now lives in Porto')
+  assert.equal(s.recallDetail(id).text, 'Maya moved from Lisbon to Porto', 'the full version, from the archive')
+  // focus
+  s.focusPin(id)
+  assert.ok(s.focus().includes(id))
+  s.focusRemove(id)
+  assert.ok(!s.focus().includes(id))
+  // the tool cache
+  assert.equal(s.toolGet('weather', '{"city":"Paris"}'), null)
+  const t = s.toolPut('weather', '{"city":"Paris"}', 'sunny, 21 C', [1, 0, 0, 0], { tags: ['paris'] })
+  assert.deepEqual(s.toolGet('weather', '{"city":"Paris"}'), { text: 'sunny, 21 C', id: t })
+  assert.equal(s.toolInvalidate('paris'), 1)
+  assert.equal(s.toolGet('weather', '{"city":"Paris"}'), null)
+  // the meter counted the hit and the misses
+  const m = s.meter()
+  assert.ok(Object.keys(m.counters).length > 0 && Array.isArray(m.tokenizers), JSON.stringify(m))
+  s.close()
+})
