@@ -26,6 +26,22 @@ An import gives memories new ids, and keeps their links, entities, scopes, brief
 
 To restore, copy the folder back. When a store opens, Silt narrows the folder to owner-only (mode 0700) again, whatever modes the copy came with.
 
+## Snapshots to object storage
+
+An agent in a sandbox, a container or a short-lived VM can keep its memory in a bucket: snapshot to it when the work pauses, restore from it when a new sandbox starts.
+
+```bash
+export AWS_ACCESS_KEY_ID=... AWS_SECRET_ACCESS_KEY=...    # and AWS_REGION, or SILT_S3_ENDPOINT for another service
+silt snapshot ~/.silt/memory s3://my-bucket/agents/alice   # "snapshot of 66 files to s3://...: 3 uploaded ..."
+silt restore s3://my-bucket/agents/alice ./memory          # in the next sandbox: a new folder, which is the store
+```
+
+- **Incremental:** the snapshot is first taken into a local staging folder (`$SILT_SNAPSHOT_STAGING`, or one in the system's temporary folder named by the store's id), then only the files whose size changed are uploaded: segments and the archive are append-only, so the same size means the same bytes. Files the store no longer has are removed from the bucket. `SNAPSHOT` goes last, so a reader never sees a half-pushed snapshot listed as whole.
+- **One writer per prefix:** a `WRITER` object in the prefix names the store and counts the pushes, and is replaced only by conditional writes (`If-Match`). A copy may push only if it holds the `WRITER` it last saw: the store that pushed last, or the copy `silt restore` made from it. An older copy that pushes after a newer one has is refused, with what to do, so two sandboxes can never overwrite each other's memories. A copy whose staging folder was lost must restore again before it pushes.
+- **Encrypted before upload:** an encrypted store's files are ciphertext, so the bucket, and anyone who reads it, sees only that. A plain store's text goes as it is, and the command says so; make an encrypted copy with `silt encrypt` first. Give the key with `SILT_PASSPHRASE` or `SILT_KEY_FILE`, as for every command.
+- **Any S3 service:** requests are signed with AWS Signature Version 4 and use path-style URLs, so AWS S3 and anything that speaks its API work (set `SILT_S3_ENDPOINT`, for example `http://127.0.0.1:8333` for a local SeaweedFS). The service must support conditional writes (`If-Match`, `If-None-Match`); AWS S3 has since 2024.
+- **Tested** against SeaweedFS in Docker: `SILT_S3_TEST=s3://bucket/prefix cargo test -p silt-cli` (with the endpoint and keys set) pushes, pushes again with nothing changed, restores, pushes from the restored copy and checks the old copy is refused.
+
 ## Moving between machines
 
 The file format is the same everywhere: little-endian, with no machine-specific fields. Copy the closed folder to the new machine. Silt runs on macOS and Linux. Copying one store between the two hasn't been tested yet; each platform passes the same tests on its own.

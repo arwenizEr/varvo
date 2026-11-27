@@ -248,7 +248,7 @@ Input: memory M and new information C.
 
 ### 13. The `silt` command
 
-`crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. It reports a segment's torn tail (a crash's unfinished write) as harmless and its damaged stretches (`Scan.damaged`, a bad record with good ones after it) as damage.
+`crates/silt-cli` is a thin binary over the public API: `info`, `ls`, `search`, `show` and `export` open the store with `Store::join` and read through `Store::memories` and `current`; `verify` never opens the store, so it changes nothing, and runs the format decoders over every file. `silt snapshot ... s3://...` and `silt restore` (`s3.rs`) push a local snapshot folder to S3 and back: SigV4 signing over `ureq`, a listing to skip objects of the same size, and a `WRITER` object replaced only with `If-Match` on the ETag this copy last saw (kept in its staging folder), so an older copy can't push over a newer one. It reports a segment's torn tail (a crash's unfinished write) as harmless and its damaged stretches (`Scan.damaged`, a bad record with good ones after it) as damage.
 
 ### 14. Python package and MCP server
 
