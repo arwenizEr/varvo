@@ -161,6 +161,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 16, "boundary_margin": 0.01, "spill_weight": 1.0, "next_no": 1 },
   "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 256 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25, "cache_unsaved_mb": 16 },
+  "archive": { "file_mb": 64 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
   "cache": { "default_ttl_seconds": 604800 },
@@ -193,6 +194,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `segments.compact_open_bytes` | An open segment at least this big is also a compaction candidate: it is sealed first | 1 MiB *(provisional)* |
 | `segments.cache_rewrite_share` | A cluster's caches (index, vectors file, centroid) are rewritten once the bytes written since they were saved reach this share of its segment bytes | 0.25 *(provisional)* |
 | `segments.cache_unsaved_mb` | Record bytes since their clusters' caches were saved, over the whole store, past which the most-changed clusters are written | 16 *(provisional)* |
+| `archive.file_mb` | Size at which a writer starts the next archive file; only files other than the newest can be offloaded | 64 *(provisional)* |
 | `sleep.merge_similarity` | Cosine above which two level-3 candidates of the same trust are merged | 0.85 *(provisional)* |
 | `sleep.fade_batch` | A cluster's due fades wait until this many are due | 8 *(provisional)* |
 | `sleep.max_per_pause` | The most fades or merges one transaction holds, so writers wait for at most that much work | 1000 *(provisional)* |
@@ -257,6 +259,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 154 | Turning encryption on in place, through compaction behind the journal, would leave a store half plain and half sealed for as long as it takes, with a journal step for every file | A copy into a new folder: the plain store is untouched, the copy is checked by reopening it, and a crash leaves only a folder to delete |
 | 155 | Measured: at 3M memories, opening peaked at 262 MB, most of it the check of `words.silt` holding every 16-byte slot, in a vector that grew by doubling | The check holds a 4-byte digest per slot, sized from the header: a list matches its slot when their digests do, and every full slot is still counted. At 1M memories, 108 MB less at the peak |
 | 156 | Measured: a 1.25M-memory store that grew by a fifth everywhere rewrote no cluster's caches, so 237 MB of index entries and terms stayed in RAM and were replayed on every open (14 s) | A store-wide cap, `segments.cache_unsaved_mb`: past it, the clusters with the largest share of new data are written until the sum is below half |
+| 158 | The archive grew in one file forever, and could live only on the store's disk | Archive files roll at `archive.file_mb`; any but the newest can be offloaded to a cold archive, read back on demand through a program's get, checked, and purged there too by Delete |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -439,7 +442,18 @@ Focus holds at most `focus.max_entries` memories (64 by default, *provisional*).
 
 ### Archive (`.silt`, file\_type 6)
 
-Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. A block holds at most 64 MiB of records (raw\_len ≤ 67,108,864): a writer with more splits them into several blocks, back to back, between records, and a reader refuses a block that claims more, before allocating anything for it, so a crafted length can't make it allocate without bound. A record must therefore fit one block, and a store's `max_record_bytes` is at most 64 MiB. Archive files are append-only like segments; only Delete rewrites them. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. A block holds at most 64 MiB of records (raw\_len ≤ 67,108,864): a writer with more splits them into several blocks, back to back, between records, and a reader refuses a block that claims more, before allocating anything for it, so a crafted length can't make it allocate without bound. A record must therefore fit one block, and a store's `max_record_bytes` is at most 64 MiB. Archive files are append-only like segments; only Delete rewrites them. A writer starts the next file, `a` and the next number, once the current one reaches `archive.file_mb`; readers take every numbered file in order. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
+
+
+### Cold archive (`aNNNNNNNN.cold`)
+
+An archive file other than the newest may be kept elsewhere, an object store for example, to free the disk: it is **offloaded**. Offloading copies the file there, reads the copy back and checks its length and CRC32C, and only then writes, by atomic replace, a stub beside where the file was, `archive/aNNNNNNNN.cold`, and removes the file. The stub is JSON: `file` (the archive file's name), `len`, `crc32c` (of the whole file), `location` (where the copy is, in the words of the program that put it there) and `checksum`, the CRC32C of the JSON written without the `checksum` key, as MANIFEST's. A store may hold both a file and its stub after a crash: the file wins, and the stub is stale.
+
+- **Reading a cold file.** A program that opens the store may give it a cold archive: three operations, to put a file and return its location, to get the bytes at a location, and to remove them. A read of a cold file gets it, checks its length and CRC32C against the stub, keeps it in `tmp/` for the rest of the session, and reads it as a file. Without a cold archive, or if the copy fails its checks, the read fails with an error that names the file: it never answers as if the archived versions did not exist. This holds for a locator rebuilt from the records, which reads every archive file.
+- **Fetching back.** A file is made hot again by getting it, checking it, writing it in its place and removing its stub.
+- **Delete.** A purge that must rewrite a cold file gets it, writes the rewritten file in its place through the journal, removes the stub, and then removes the copy from its location: after a purge, a deleted memory's text is in no file of the store and no copy the store put elsewhere. Without a cold archive the purge fails, and the memory stays unpurged (but deleted) until it can run. A copy the location keeps on its own (an object store's versions or backups) is beyond the store's reach; the operations page says so. A stale stub's copy is removed the next time the store has a cold archive.
+- **Snapshots** list stubs beside the archive files: a snapshot's stubs name the same copies, which are never changed, only removed by a purge. Encrypting a store (`encrypt_into`) needs every archive file hot.
+
 
 ### Locator (`.silt`, file\_type 8)
 
