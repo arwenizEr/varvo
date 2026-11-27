@@ -36,7 +36,7 @@ Measured on an Apple M1 ([Benchmarks](../BENCHMARKS.md)):
 
 - **Disk:** about 2.3 KB per memory with nothing fading, and about 2.7 KB with fading on. That's with 384-dimension float16 embeddings and 600-byte texts, over a simulated year. Disk grows in a straight line with the number of memories, never faster. Replaced versions are kept in the archive: nothing is lost without your say.
 - **RAM after opening:** about 1 MB at 500,000 memories. Opening briefly needs about 18 MB.
-- **RAM during sleep:** the first sleep after an open checks every memory's pointers, one cluster at a time: it peaks at about 27 MB at 500,000 memories and 107 MB at 3 million (16-dimension test vectors). Later sleeps check only new memories.
+- **RAM during sleep:** a sleep checks the pointers of the memories written since the last one, at about 150 to 220 bytes each, whatever the store's size: about 27 MB after 125,000 new memories, 107 MB after 750,000 (16-dimension test vectors). Sleeping every few thousand writes keeps it to a few MB.
 - **RAM after open:** about 2 bytes per memory, plus the records written since their clusters' caches were saved (about 4 times their bytes), which `segments.cache_unsaved_mb` keeps under about 16 MB of records.
 - **The page cache:** recall reads small per-cluster files (`cache.silt`), and the operating system keeps the busy ones in memory. That memory is the OS's to manage, not Silt's: it gives it back when other programs need it.
 
