@@ -774,6 +774,15 @@ Both rerankers made results **worse** here, and the larger one more so. These ar
 
 The slow tail was mostly the other benchmark: on a quiet machine the slowest 1% is within 25% of the typical recall at every probe. Time grows about linearly with the clusters read, about 0.2 ms each.
 
+**Sorting only what is read.** A profile of warm recall (THEORY, Observation 5) showed two full sorts of every candidate, about 7,300 at 12 clusters, taking 28% of the time, though a recall returns 10. The fused order is now sorted a run at a time, only as far as the hits need. The same 2,000 recalls (both weights, 12 and 24 clusters) give the same ids, scores and similarities as before.
+
+| Recall, 221k, warm, quiet | Before | After |
+| --- | --- | --- |
+| Meaning only, 12 clusters | 2.73 ms | **2.32 ms** |
+| Meaning only, 24 clusters | 4.88 ms | **4.10 ms** |
+| Mixed (0.7, with the query text), 12 clusters | 3.68 ms | **3.26 ms** |
+| Mixed, 24 clusters | 6.47 ms | **5.62 ms** |
+
 ## Cold recall on macOS (2026-11-25)
 
 `bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Silt holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.

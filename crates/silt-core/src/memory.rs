@@ -723,11 +723,25 @@ impl Store {
             *fused.entry(*id).or_default() += (1.0 - w) / (RRF_K + r as f64 + 1.0);
         }
         let mut order: Vec<(Id, f64, f32)> = fused.into_iter().map(|(id, s)| (id, s, best[&id].0)).collect();
-        order.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0)));
+        let by = |a: &(Id, f64, f32), b: &(Id, f64, f32)| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0));
 
         let want = rerank.map_or(o.k, |(_, n)| n.max(o.k));
         let (mut hits, mut seen, mut homes) = (Vec::new(), BTreeSet::new(), Vec::new());
-        for (id, score, similarity) in order {
+        // only the front of the order is read: it is sorted a run at a time, as far as the hits
+        // need, not whole (the same order, without sorting thousands of candidates for ten)
+        let (mut next, mut sorted_to) = (0, 0);
+        while next < order.len() {
+            if next == sorted_to {
+                let rest = &mut order[next..];
+                let n = (2 * want).max(32).min(rest.len());
+                if n < rest.len() {
+                    rest.select_nth_unstable_by(n - 1, by);
+                }
+                rest[..n].sort_unstable_by(by);
+                sorted_to = next + n;
+            }
+            let (id, score, similarity) = order[next];
+            next += 1;
             if hits.len() == want {
                 break;
             }
