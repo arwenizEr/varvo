@@ -83,6 +83,8 @@ A sampling profile of warm recall at 12 clusters on the 221k store: about 30% of
 
 A second profile on a quiet machine found a cost the first hid: two full sorts of every candidate (about 7,300 at 12 clusters) took 28% of recall, though it returns 10. Sorting the fused order only as far as the hits need made warm recall about 15% faster with identical results (BENCHMARKS, "Warm recall on a quiet machine"). The meaning ranking is still sorted whole, since fusion uses every rank.
 
+After that change, the busy time of a warm recall at 12 clusters (a sampling profile, idle threads left out) splits roughly: 18% decoding int8 rows and their dot products; 15% `pread` (vectors sections and hits' records); about 11% decoding each cluster's index section and building a hash map of its entries, every recall; 8% opening files (about 22 a recall: the clusters' caches and the hits' segments); 7% checking CRCs; and a few percent freeing large buffers and starting worker threads. No one part is large any more. The candidates, each with its catch: keeping segment files open across recalls (bounded, as a store has thousands); a merge of the sorted rows with the sorted index entries instead of a hash map; reusing buffers and threads; and scoring int8 bytes without decoding them, which changes the last bits of a similarity and so is not byte-identical.
+
 ## Claim 3: the decrypted-page cache thrashed because the benchmark loops over its queries (refuted)
 
 At 64 MiB of decrypted pages, encrypted recall stayed almost as slow as with none (7.2 against 7.7 ms). The encryption benchmark runs the same 500 queries in a loop, and LRU gets no hits at all on a loop over more than it holds: a classic result. Was that the cause?
@@ -105,4 +107,4 @@ Sleep fades a memory when its strength (ACT-R activation) falls below a threshol
 
 **What it would mean.** A threshold on strength alone is that order only when every memory saves the same bytes at the same loss. A long, rarely recalled memory saves more per fade than a short one of equal strength, so it should fade first.
 
-**To test:** the year simulation (`bench/run.py year`) with fades ordered by strength times loss per byte saved, against today's threshold: disk saved against facts lost.
+**To test:** a fade policy under a disk budget in sleep (today sleep fades by a strength threshold, with no budget), then LoCoMo's evidence-in-top-10 after fading to the same budget by each order. Blind truncation (`Truncate`) makes it free to run, if not realistic; a helper model makes it realistic, at a cost.
