@@ -10,4 +10,5 @@ publish = false
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+zeroize = "1.9"
 silt-core = { version = "0.1.0", path = "../silt-core" }

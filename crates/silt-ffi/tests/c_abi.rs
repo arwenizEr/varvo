@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-#[test]
-fn a_c_program_writes_recalls_and_deletes() {
+/// Builds `examples/<name>.c` against the static library and runs it on a new folder: its stdout.
+fn run_example(name: &str) -> String {
     let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     // the static library cargo built for this run, in the profile folder above the test binary
     // `cargo test` doesn't build it, so build it here, in this test's profile
@@ -18,18 +18,31 @@ fn a_c_program_writes_recalls_and_deletes() {
     }
     assert!(build.status().unwrap().success(), "building libsilt_ffi.a");
     let lib = exe_path.ancestors().map(|a| a.join("libsilt_ffi.a")).find(|p| p.exists()).expect("libsilt_ffi.a beside the test's profile folder");
-    let tmp = std::env::temp_dir().join(format!("silt-ffi-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("silt-ffi-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
-    let exe = tmp.join("basic");
+    let exe = tmp.join(name);
     let mut cc = Command::new("cc");
-    cc.arg(crate_dir.join("examples/basic.c")).arg("-I").arg(crate_dir.join("include")).arg(&lib).arg("-o").arg(&exe);
+    cc.arg(crate_dir.join(format!("examples/{name}.c"))).arg("-I").arg(crate_dir.join("include")).arg(&lib).arg("-o").arg(&exe);
     cc.args(if cfg!(target_os = "macos") { &["-framework", "CoreFoundation", "-framework", "Security"][..] } else { &["-lpthread", "-ldl", "-lm"][..] });
     let built = cc.output().unwrap();
     assert!(built.status.success(), "cc: {}", String::from_utf8_lossy(&built.stderr));
     let out = Command::new(&exe).arg(tmp.join("store")).output().unwrap();
-    let text = String::from_utf8_lossy(&out.stdout);
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
     assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-    assert!(text.contains("The user prefers tea (trust 3)") && text.contains("refused: yes"), "{text}");
     std::fs::remove_dir_all(&tmp).unwrap();
+    text
+}
+
+#[test]
+fn a_c_program_writes_recalls_and_deletes() {
+    let text = run_example("basic");
+    assert!(text.contains("The user prefers tea (trust 3)") && text.contains("refused: yes"), "{text}");
+}
+
+#[test]
+fn a_c_program_uses_an_encrypted_store() {
+    let text = run_example("encrypted");
+    assert!(text.contains("no key: KeyNeeded") && text.contains("wrong key: WrongKey"), "{text}");
+    assert!(text.contains("read back: a sealed note") && text.contains("copied: a plain note"), "{text}");
 }

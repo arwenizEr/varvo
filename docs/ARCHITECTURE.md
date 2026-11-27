@@ -244,7 +244,7 @@ Input: memory M and new information C.
 
 ### 12f. The C ABI
 
-`crates/silt-ffi`, built as a static library, a shared library and an rlib. A `SiltStore` boxes a `Store`; each `extern "C"` function checks every pointer for NULL and every string for UTF-8, maps errors to -1 or NULL and a per-thread message, and hands out recall results it owns until `silt_hits_free`. Its test compiles `examples/basic.c` against the static library with the system C compiler and runs it.
+`crates/silt-ffi`, built as a static library, a shared library and an rlib. A `SiltStore` boxes a `Store`; each `extern "C"` function checks every pointer for NULL and every string for UTF-8, maps errors to -1 or NULL and a per-thread message, and hands out recall results it owns until `silt_hits_free`. Its tests compile `examples/basic.c` and `examples/encrypted.c` against the static library with the system C compiler and run them. A key comes in as a passphrase string or 32 bytes, copied into a zeroed-on-drop buffer for the call.
 
 ### 13. The `silt` command
 
