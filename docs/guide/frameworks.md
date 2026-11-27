@@ -1,6 +1,6 @@
 # Agent frameworks
 
-Small packages that put Silt behind a framework's own interface, so a program written for that framework uses Silt without changes. Each lives in `adapters/` and depends on the `silt-memory` Python package.
+Small packages, for LangChain and LlamaIndex, that put Silt behind a framework's own interface, so a program written for that framework uses Silt without changes. Each lives in `adapters/` and depends on the `silt-memory` Python package.
 
 ## LangChain: `langchain-silt`
 
@@ -35,9 +35,41 @@ store.close()
 - Each document is one Silt memory. Its id is kept as an entity on the memory (`lc:` and the id in hex), and its metadata in the memory's provenance as JSON, so both come back exactly.
 - What Silt does underneath still applies: memories fade (with a helper model), trust rules hold, recall mixes meaning and exact words, and `store.store` is the `silt_memory.Store` for everything else (sleep, snapshot, the brief).
 
+## LlamaIndex: `llama-index-vector-stores-silt`
+
+A LlamaIndex vector store, so a `VectorStoreIndex`, its retrievers and query engines can keep their nodes in a Silt store.
+
+```bash
+pip install ./crates/silt-py ./adapters/llama-index-vector-stores-silt
+```
+
+```python
+from llama_index.core import Document, StorageContext, VectorStoreIndex
+from llama_index.vector_stores.silt import SiltVectorStore
+
+store = SiltVectorStore.open("/tmp/li-store", 384, trust=3, source="user")   # 384: your embedding model's dimensions
+index = VectorStoreIndex.from_documents([Document(text="The office is in Porto.", doc_id="office")], storage_context=StorageContext.from_defaults(vector_store=store), embed_model=my_embed_model)
+nodes = index.as_retriever(similarity_top_k=3).retrieve("where is the office?")
+store.close()
+```
+
+| Call | What it does |
+| --- | --- |
+| `SiltVectorStore.open(path, dims, *, model_id="llama-index", passphrase=None, key=None, trust=2, source="agent")` | Opens the store at `path`, made if missing for embeddings of `dims` numbers; as a guest if another program has it. `passphrase` or `key` for an encrypted store; `trust` and `source` say what the nodes are |
+| `add(nodes)` | Adds embedded nodes (LlamaIndex embeds them first). A node id that is already there is replaced |
+| `query(VectorStoreQuery)` | The `similarity_top_k` best nodes by meaning, and exact words when there is a query string. Metadata filters with `==` and `!=` (and, or, not) and `doc_ids` and `node_ids` narrow it; other operators raise `NotImplementedError` |
+| `delete(ref_doc_id)` | Deletes every node of that source document |
+| `get_nodes(node_ids, filters=None)`, `delete_nodes(node_ids, filters=None)` | Nodes by id |
+| `client` | The `silt_memory.Store`, for everything else |
+| `close()` | Closes the store |
+
+Each node is one Silt memory, its node id and source document id kept as entities, and the node itself (metadata, relationships) as LlamaIndex's own node dict in the provenance.
+
 ## Testing an adapter
 
 ```bash
 uv pip install --python bench/.venv/bin/python -e "adapters/langchain-silt[test]"
 bench/.venv/bin/python -m pytest -q adapters/langchain-silt/tests
+uv pip install --python bench/.venv/bin/python -e "adapters/llama-index-vector-stores-silt[test]"
+bench/.venv/bin/python -m pytest -q adapters/llama-index-vector-stores-silt/tests
 ```

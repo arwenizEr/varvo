@@ -117,7 +117,7 @@ claude mcp add silt -- "$PWD/.venv/bin/silt-mcp" --store ~/.silt/memory
 
 Setup for Claude Desktop, the options and the tools: [`docs/guide/mcp.md`](docs/guide/mcp.md).
 
-From Node.js or TypeScript, see [`docs/guide/node.md`](docs/guide/node.md). From LangChain, `adapters/langchain-silt` is a vector store: [`docs/guide/frameworks.md`](docs/guide/frameworks.md).
+From Node.js or TypeScript, see [`docs/guide/node.md`](docs/guide/node.md). From LangChain or LlamaIndex, `adapters/` has a vector store for each: [`docs/guide/frameworks.md`](docs/guide/frameworks.md).
 
 ## Quick start (Python)
 
