@@ -20,6 +20,10 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 - **More benchmarks:** MemoryAgentBench (forgetting, conflicts), deleted facts that must stay unrecoverable, poisoning against the trust rules, and other memory systems as baselines.
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 
+## Ideas being tested
+
+From `docs/THEORY.md`: 4-bit or RaBitQ codes with an exact rerank stopped by a proved rule; choosing the probe from the store's size (the clusters needed grow like a power of their number, measured); fading in order of recall probability times loss per byte saved.
+
 ## Settled by measurement
 
 These were open questions, and the benchmarks answered them:

@@ -1,0 +1,113 @@
+{
+  "benchmark": "theory",
+  "date": "2026-11-27",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "cluster_size": 576,
+    "queries": 500,
+    "sizes": [
+      {
+        "memories": 13806,
+        "clusters": 23,
+        "probe_for_90": 8,
+        "probe_for_95": 10,
+        "probe_for_99": 15,
+        "recall_at_probe": {
+          "1": 0.4098,
+          "4": 0.7618,
+          "8": 0.9156,
+          "16": 0.9938
+        }
+      },
+      {
+        "memories": 27613,
+        "clusters": 47,
+        "probe_for_90": 12,
+        "probe_for_95": 17,
+        "probe_for_99": 26,
+        "recall_at_probe": {
+          "1": 0.3556,
+          "4": 0.6828,
+          "8": 0.8296,
+          "16": 0.9472,
+          "32": 0.996
+        }
+      },
+      {
+        "memories": 55227,
+        "clusters": 95,
+        "probe_for_90": 17,
+        "probe_for_95": 26,
+        "probe_for_99": 47,
+        "recall_at_probe": {
+          "1": 0.3374,
+          "4": 0.643,
+          "8": 0.7874,
+          "16": 0.8996,
+          "32": 0.9708,
+          "64": 0.997
+        }
+      },
+      {
+        "memories": 110455,
+        "clusters": 191,
+        "probe_for_90": 26,
+        "probe_for_95": 42,
+        "probe_for_99": 84,
+        "recall_at_probe": {
+          "1": 0.2876,
+          "4": 0.5658,
+          "8": 0.7126,
+          "16": 0.84,
+          "32": 0.9214,
+          "64": 0.9756
+        }
+      },
+      {
+        "memories": 220910,
+        "clusters": 383,
+        "probe_for_90": 39,
+        "probe_for_95": 67,
+        "probe_for_99": 147,
+        "recall_at_probe": {
+          "1": 0.2814,
+          "4": 0.5358,
+          "8": 0.6696,
+          "16": 0.7892,
+          "32": 0.8802,
+          "64": 0.9474
+        }
+      }
+    ],
+    "fits": {
+      "probe_for_90": {
+        "log_law": {
+          "a": 10.8,
+          "b": -28.73,
+          "mean_abs_error": 2.53
+        },
+        "power_law": {
+          "alpha": 0.561,
+          "mean_abs_error": 0.28
+        }
+      },
+      "probe_for_95": {
+        "log_law": {
+          "a": 19.75,
+          "b": -57.44,
+          "mean_abs_error": 4.98
+        },
+        "power_law": {
+          "alpha": 0.67,
+          "mean_abs_error": 0.24
+        }
+      }
+    }
+  }
+}

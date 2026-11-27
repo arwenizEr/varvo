@@ -167,6 +167,7 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | [`docs/SPEC.md`](docs/SPEC.md) | The format specification: byte layouts, operations, trust rules. The source of truth |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the implementation is put together |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Every measurement, with its method |
+| [`docs/THEORY.md`](docs/THEORY.md) | Claims about Silt's behaviour, proved, open or refuted, each with its experiment |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What Silt defends against (poisoning, crafted files, leaks, deletion) and what it doesn't |
 | [`conformance/`](conformance/README.md) | Files with known bytes for checking other implementations of the format |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability |

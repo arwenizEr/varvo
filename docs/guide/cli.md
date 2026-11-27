@@ -233,6 +233,16 @@ bench/.venv/bin/python bench/run.py scale 220910 1000000 3000000
 
 Recall@10 against exact search, and recall time, at each store size and 1, 12, 24 and 48 clusters read. The 221k real sentence embeddings are grown by blending each with one of its 50 nearest real neighbours plus slight noise, with a sleep after every 50,000 writes, as a growing store would have. No GPU: the embeddings are already cached.
 
+### `theory`: experiments behind docs/THEORY.md
+
+```bash
+bench/.venv/bin/python bench/run.py theory estimators   # compressed codes, exact rerank, the stopping rule
+bench/.venv/bin/python bench/run.py theory probes       # clusters read for a target recall as clusters grow
+bench/.venv/bin/python bench/run.py theory cache        # LRU, CLOCK and 2Q over traces of recall's reads
+```
+
+Each runs in minutes on the 221k cached embeddings, without the store. Each writes `bench/results/theory_<date>.json`: rename it per experiment, as the results folder does.
+
 ### `encryption`: what encryption at rest costs
 
 ```bash

@@ -20,6 +20,7 @@ Four ideas make it different:
 | `docs/SPEC.md` | The format spec v0.1. **The source of truth**: byte layouts, file types, operations, trust rules, decisions |
 | `docs/ARCHITECTURE.md` | How an implementation is built: components, threads, data flow |
 | `docs/BENCHMARKS.md` | Measured results, and what must still be measured |
+| `docs/THEORY.md` | Claims about Silt's behaviour, proved, open or refuted, each with its experiment |
 | `docs/guide/` | The user guide: quickstart, concepts, API, CLI, settings |
 
 If code and `SPEC.md` disagree, the spec wins. If the spec is wrong, change the spec first, in a separate commit, and say why. Add a line to its "Review findings" section.

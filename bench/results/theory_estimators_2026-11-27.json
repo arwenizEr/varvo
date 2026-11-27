@@ -1,0 +1,94 @@
+{
+  "benchmark": "theory",
+  "date": "2026-11-27",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "memories": 220910,
+    "dims": 384,
+    "k": 10,
+    "schemes": {
+      "int8": {
+        "bytes_per_vector": 388,
+        "error_p999_near_top": 0.0012,
+        "recall_at_10_by_rerank_depth": {
+          "10": 0.992,
+          "20": 1.0,
+          "50": 1.0,
+          "100": 1.0,
+          "200": 1.0,
+          "500": 1.0,
+          "1000": 1.0
+        },
+        "stop_rule": {
+          "recall_at_10": 1.0,
+          "mean_depth": 11.4,
+          "p99_depth": 15
+        },
+        "seconds": 13.7
+      },
+      "4-bit": {
+        "bytes_per_vector": 200,
+        "error_p999_near_top": 0.0192,
+        "recall_at_10_by_rerank_depth": {
+          "10": 0.8744,
+          "20": 0.9944,
+          "50": 1.0,
+          "100": 1.0,
+          "200": 1.0,
+          "500": 1.0,
+          "1000": 1.0
+        },
+        "stop_rule": {
+          "recall_at_10": 1.0,
+          "mean_depth": 78.7,
+          "p99_depth": 244
+        },
+        "seconds": 13.6
+      },
+      "2-bit": {
+        "bytes_per_vector": 104,
+        "error_p999_near_top": 0.1034,
+        "recall_at_10_by_rerank_depth": {
+          "10": 0.4738,
+          "20": 0.639,
+          "50": 0.816,
+          "100": 0.8996,
+          "200": 0.9514,
+          "500": 0.9858,
+          "1000": 0.996
+        },
+        "stop_rule": {
+          "recall_at_10": 1.0,
+          "mean_depth": 41259.5,
+          "p99_depth": 110129
+        },
+        "seconds": 18.4
+      },
+      "1-bit RaBitQ": {
+        "bytes_per_vector": 52,
+        "error_p999_near_top": 0.0973,
+        "recall_at_10_by_rerank_depth": {
+          "10": 0.5126,
+          "20": 0.6798,
+          "50": 0.8436,
+          "100": 0.919,
+          "200": 0.9632,
+          "500": 0.991,
+          "1000": 0.9974
+        },
+        "stop_rule": {
+          "recall_at_10": 1.0,
+          "mean_depth": 32549.0,
+          "p99_depth": 93235
+        },
+        "seconds": 18.0
+      }
+    }
+  }
+}

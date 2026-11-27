@@ -89,9 +89,10 @@ def benchmarks(name):
     import lme_m
     import scale
     import strength
+    import theory
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption, "theory": theory.theory}
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
