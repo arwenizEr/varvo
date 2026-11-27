@@ -233,6 +233,65 @@ pub struct EncryptReport {
     pub damaged_skipped: u32,
 }
 
+/// A cached tool result: its text (null if the call returned nothing) and the memory's id.
+#[napi(object)]
+pub struct ToolResult {
+    pub text: Option<String>,
+    pub id: String,
+}
+
+/// How a tool result is cached: the environment it ran in, the files it read (it is stale once
+/// any changes) and tags that `toolInvalidate` can clear it by.
+#[napi(object)]
+pub struct ToolOptions {
+    pub env: Option<String>,
+    pub depends_on: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
+}
+
+/// What the store saved and spent: every counter summed over every program, and the costs when
+/// MANIFEST sets prices.
+#[napi(object)]
+pub struct Meter {
+    pub counters: std::collections::HashMap<String, i64>,
+    pub tokenizers: Vec<String>,
+    pub recall_cost: Option<f64>,
+    pub helper_cost: Option<f64>,
+}
+
+struct JsJudge<'a>(&'a Function<'a, FnArgs<(String, String)>, String>);
+
+impl silt_core::Judge for JsJudge<'_> {
+    fn judge(&self, memory: &str, new: &str) -> silt_core::Outcome {
+        match self.0.call((memory.to_string(), new.to_string()).into()).unwrap_or_default().as_str() {
+            "consistent" => silt_core::Outcome::Consistent,
+            "contradicts" => silt_core::Outcome::Contradicts,
+            _ => silt_core::Outcome::Adds, // a judge that fails or says anything else: nothing overwritten
+        }
+    }
+}
+
+struct JsGister<'a>(&'a Function<'a, FnArgs<(String, u8, Vec<String>)>, String>);
+
+impl JsGister<'_> {
+    fn ask(&self, text: &str, level: u8, keep: &[String]) -> Option<String> {
+        self.0.call((text.to_string(), level, keep.to_vec()).into()).ok().filter(|t| !t.trim().is_empty())
+    }
+}
+
+impl silt_core::Gister for JsGister<'_> {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.ask(text, level, keep).unwrap_or_else(|| silt_core::Truncate.shorten(text, level, keep))
+    }
+    fn merge(&self, texts: &[String], keep: &[String]) -> String {
+        self.ask(&texts.join("\n"), 3, keep).unwrap_or_else(|| silt_core::Truncate.merge(texts, keep))
+    }
+}
+
+fn report(r: silt_core::SleepReport) -> SleepReport {
+    SleepReport { faded: r.faded as u32, merged: r.merged as u32, expired: r.expired as u32, compacted: r.compacted as u32, purged: r.purged as u32 }
+}
+
 /// The store at a glance.
 #[napi(object)]
 pub struct Stats {
@@ -548,6 +607,80 @@ impl Store {
         Ok(())
     }
 
+    /// Checks new information about a memory, asking `judge(memory, new)` for "consistent",
+    /// "contradicts" or "adds", and acts on it under the trust rules: "accessed", "noted",
+    /// "rewritten" or "conflict_noted".
+    #[napi]
+    pub fn rewrite_on_surprise(&self, id: String, text: String, embedding: Vec<f64>, judge: Function<FnArgs<(String, String)>, String>, options: Option<WriteOptions>) -> Result<String> {
+        let m = new_memory(text, &embedding, options.as_ref())?;
+        Ok(match self.store()?.rewrite_on_surprise(parse_hex(&id)?, &m, &JsJudge(&judge)).map_err(err)? {
+            silt_core::Action::Accessed => "accessed",
+            silt_core::Action::Noted => "noted",
+            silt_core::Action::Rewritten { .. } => "rewritten",
+            silt_core::Action::ConflictNoted => "conflict_noted",
+        }
+        .into())
+    }
+
+    /// One sleep pass with `gist(text, level, keep)` writing the shorter versions, on this thread:
+    /// it blocks the event loop while it runs, and `gist` must answer synchronously. An error or an
+    /// empty answer falls back to truncation.
+    #[napi]
+    pub fn sleep_with(&self, gist: Function<FnArgs<(String, u8, Vec<String>)>, String>) -> Result<SleepReport> {
+        Ok(report(self.store()?.sleep(&JsGister(&gist)).map_err(err)?))
+    }
+
+    /// The working-memory list, oldest first; recall adds what it returns.
+    #[napi]
+    pub fn focus(&self) -> Result<Vec<String>> {
+        Ok(self.store()?.focus().iter().map(|e| hex(&e.memory_id)).collect())
+    }
+
+    /// Keeps a memory in focus until agent time `until` (microseconds), or for good.
+    #[napi]
+    pub fn focus_pin(&self, id: String, until: Option<i64>) -> Result<()> {
+        self.store()?.focus_pin(parse_hex(&id)?, until.unwrap_or(i64::MAX));
+        Ok(())
+    }
+
+    #[napi]
+    pub fn focus_remove(&self, id: String) -> Result<()> {
+        self.store()?.focus_remove(parse_hex(&id)?);
+        Ok(())
+    }
+
+    /// A cached result of this exact tool call, or null (the tool must be in MANIFEST's cache.tools).
+    #[napi]
+    pub fn tool_get(&self, tool: String, args: String, env: Option<String>) -> Result<Option<ToolResult>> {
+        let env = env.unwrap_or_default();
+        Ok(self.store()?.tool_get(&silt_core::ToolCall { tool: &tool, args: &args, env: &env }).map_err(err)?.map(|r| ToolResult { text: r.text, id: hex(&r.memory_id) }))
+    }
+
+    /// Caches a tool's result (null: it returned nothing); returns its id.
+    #[napi]
+    pub fn tool_put(&self, tool: String, args: String, result: Option<String>, embedding: Vec<f64>, options: Option<ToolOptions>) -> Result<String> {
+        let (env, files, tags) = match options {
+            Some(o) => (o.env.unwrap_or_default(), o.depends_on.unwrap_or_default(), o.tags.unwrap_or_default()),
+            None => (String::new(), Vec::new(), Vec::new()),
+        };
+        let files: Vec<&std::path::Path> = files.iter().map(std::path::Path::new).collect();
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        Ok(hex(&self.store()?.tool_put(&silt_core::ToolCall { tool: &tool, args: &args, env: &env }, result.as_deref(), &floats(&embedding), &files, &tags).map_err(err)?))
+    }
+
+    /// Deletes every cached result holding this tag; returns how many.
+    #[napi]
+    pub fn tool_invalidate(&self, tag: String) -> Result<u32> {
+        Ok(self.store()?.tool_invalidate(&tag).map_err(err)? as u32)
+    }
+
+    /// What the store saved and spent, summed over every program that used it.
+    #[napi]
+    pub fn meter(&self) -> Result<Meter> {
+        let u = self.store()?.meter();
+        Ok(Meter { counters: u.counters.into_iter().map(|(k, v)| (k, v as i64)).collect(), tokenizers: u.tokenizers, recall_cost: u.recall_cost, helper_cost: u.helper_cost })
+    }
+
     #[napi]
     pub fn stats(&self) -> Result<Stats> {
         let s = self.store()?;
@@ -566,6 +699,6 @@ impl Task for Sleep {
     }
 
     fn resolve(&mut self, _: Env, r: Self::Output) -> Result<Self::JsValue> {
-        Ok(SleepReport { faded: r.faded as u32, merged: r.merged as u32, expired: r.expired as u32, compacted: r.compacted as u32, purged: r.purged as u32 })
+        Ok(report(r))
     }
 }

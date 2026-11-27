@@ -95,6 +95,31 @@ export declare class Store {
   close(): void
   /** Moves the agent clock forward, as if the agent had worked that long (for demos and tests). */
   advanceAgentClock(seconds: number): void
+  /**
+   * Checks new information about a memory, asking `judge(memory, new)` for "consistent",
+   * "contradicts" or "adds", and acts on it under the trust rules: "accessed", "noted",
+   * "rewritten" or "conflict_noted".
+   */
+  rewriteOnSurprise(id: string, text: string, embedding: Array<number>, judge: (arg0: string, arg1: string) => string, options?: WriteOptions | undefined | null): string
+  /**
+   * One sleep pass with `gist(text, level, keep)` writing the shorter versions, on this thread:
+   * it blocks the event loop while it runs, and `gist` must answer synchronously. An error or an
+   * empty answer falls back to truncation.
+   */
+  sleepWith(gist: (arg0: string, arg1: number, arg2: Array<string>) => string): SleepReport
+  /** The working-memory list, oldest first; recall adds what it returns. */
+  focus(): Array<string>
+  /** Keeps a memory in focus until agent time `until` (microseconds), or for good. */
+  focusPin(id: string, until?: number | undefined | null): void
+  focusRemove(id: string): void
+  /** A cached result of this exact tool call, or null (the tool must be in MANIFEST's cache.tools). */
+  toolGet(tool: string, args: string, env?: string | undefined | null): ToolResult | null
+  /** Caches a tool's result (null: it returned nothing); returns its id. */
+  toolPut(tool: string, args: string, result: string | undefined | null, embedding: Array<number>, options?: ToolOptions | undefined | null): string
+  /** Deletes every cached result holding this tag; returns how many. */
+  toolInvalidate(tag: string): number
+  /** What the store saved and spent, summed over every program that used it. */
+  meter(): Meter
   stats(): Stats
 }
 
@@ -179,6 +204,17 @@ export interface KeyOptions {
   keyId?: string
 }
 
+/**
+ * What the store saved and spent: every counter summed over every program, and the costs when
+ * MANIFEST sets prices.
+ */
+export interface Meter {
+  counters: Record<string, number>
+  tokenizers: Array<string>
+  recallCost?: number
+  helperCost?: number
+}
+
 /** A memory connected to another, `depth` steps away. */
 export interface Related {
   id: string
@@ -233,6 +269,22 @@ export interface Stats {
   owner: boolean
   damaged: number
   agentHours: number
+}
+
+/**
+ * How a tool result is cached: the environment it ran in, the files it read (it is stale once
+ * any changes) and tags that `toolInvalidate` can clear it by.
+ */
+export interface ToolOptions {
+  env?: string
+  dependsOn?: Array<string>
+  tags?: Array<string>
+}
+
+/** A cached tool result: its text (null if the call returned nothing) and the memory's id. */
+export interface ToolResult {
+  text?: string
+  id: string
 }
 
 /** A memory's current version. */
