@@ -92,7 +92,7 @@ Copies you made yourself, such as backups or exports, are yours to delete.
 
 ## Checking and repairing
 
-- `silt verify <store>` reads every file and changes nothing. A torn tail, the unfinished last write of a crash, is reported but isn't damage: the next open trims it. A bad record with good ones after it *is* damage.
+- `silt verify <store>` reads every file and changes nothing. For an offloaded archive file it checks the stub and prints where the copy is, without fetching it. A torn tail, the unfinished last write of a crash, is reported but isn't damage: the next open trims it. A bad record with good ones after it *is* damage.
 - When a store opens and finds damage, it keeps reading past the bad record. It copies the bad bytes into the store's `damaged/` folder and reports them through `store.damaged()`. Only the damaged memories are affected.
 - `silt repair <store>` rebuilds every cache from the segments and the archive. Use it if a cache file was lost or edited. It refuses while another program has the store open.
 

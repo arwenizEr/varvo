@@ -88,7 +88,21 @@ fn fetched(root: &Path, no: u32) -> PathBuf {
 }
 
 fn read_stub(root: &Path, no: u32) -> Result<Stub> {
-    let b = fs::read(stub_path(root, no))?;
+    read_stub_at(&stub_path(root, no), no)
+}
+
+/// A stub's file name, length and location, if it is whole: for `silt verify`.
+pub fn stub_info(path: &Path) -> Result<(String, u64, String)> {
+    let no = path.file_name().and_then(|n| crate::store::parse_name(&n.to_string_lossy(), "a", ".cold")).ok_or(Error::BadInput("not a stub's name"))?;
+    let s = read_stub_at(path, no)?;
+    if s.file != format!("a{no:08x}.silt") {
+        return Err(Error::Cold(format!("a{no:08x}.cold names another file, {}", s.file)));
+    }
+    Ok((s.file, s.len, s.location))
+}
+
+fn read_stub_at(path: &Path, no: u32) -> Result<Stub> {
+    let b = fs::read(path)?;
     let mut v: serde_json::Value = serde_json::from_slice(&b).map_err(|_| Error::Cold(format!("a{no:08x}.cold is not a stub")))?;
     let want = v.as_object_mut().and_then(|o| o.remove("checksum")).and_then(|c| c.as_u64());
     if want != Some(crc(&[v.to_string().as_bytes()]) as u64) {

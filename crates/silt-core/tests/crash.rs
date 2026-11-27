@@ -91,12 +91,13 @@ fn kill_9_never_loses_an_acknowledged_write() {
             BufReader::new(stdout)
                 .lines()
                 .map_while(|l| l.ok())
-                .inspect(|_| { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })
+                // only acks count: the harness's own "running 1 test" comes first
                 .filter_map(|l| l.strip_prefix("ack ").map(str::to_owned))
+                .inspect(|_| { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })
                 .collect::<Vec<_>>()
         });
         if run == 0 {
-            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first ack
             let t = std::time::Instant::now();
             while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
                 std::thread::sleep(Duration::from_millis(10));
@@ -203,7 +204,7 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
                 .collect::<Vec<_>>()
         });
         if run == 0 {
-            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first ack
             let t = std::time::Instant::now();
             while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
                 std::thread::sleep(Duration::from_millis(10));
@@ -342,7 +343,7 @@ fn kill_9_during_sleep_loses_nothing() {
                 .collect::<Vec<_>>()
         });
         if run == 0 {
-            // a busy machine can take longer than any fixed delay to start the child: wait for its first line
+            // a busy machine can take longer than any fixed delay to start the child: wait for its first ack
             let t = std::time::Instant::now();
             while seen.load(std::sync::atomic::Ordering::Relaxed) == 0 && t.elapsed() < Duration::from_secs(20) {
                 std::thread::sleep(Duration::from_millis(10));
