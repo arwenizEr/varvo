@@ -117,6 +117,22 @@ fn dot(a: &[f32], b: &[f32]) -> f32 {
     acc.iter().sum::<f32>() + tail
 }
 
+/// `dot(q, x)` for x an int8 embedding's bytes (scale `f32`, then one `i8` per dimension), without
+/// decoding x first: each xᵢ is the value `decode_f32` gives and the sums go in `dot`'s order, so
+/// the result is the same to the bit.
+fn dot_i8(q: &[f32], b: &[u8]) -> f32 {
+    let (scale, v) = (f32::from_le_bytes(b[..4].try_into().unwrap()), &b[4..]);
+    let ((cq, rq), (cv, rv)) = (q.as_chunks::<8>(), v.as_chunks::<8>());
+    let tail: f32 = rq.iter().zip(rv).map(|(x, y)| x * (*y as i8 as f32 * scale)).sum();
+    let mut acc = [0f32; 8];
+    for (x, y) in cq.iter().zip(cv) {
+        for i in 0..8 {
+            acc[i] += x[i] * (y[i] as i8 as f32 * scale);
+        }
+    }
+    acc.iter().sum::<f32>() + tail
+}
+
 pub(crate) fn norm(v: &[f32]) -> f32 {
     dot(v, v).sqrt()
 }
@@ -248,8 +264,8 @@ pub(crate) fn kmeans(data: &[f32], d: usize, k: usize, iters: usize) -> Vec<f32>
 struct Loaded {
     no: u32,
     live: u32,
-    /// Live entries only.
-    entries: IdMap<IndexEntry>,
+    /// Live entries only, sorted by id (the vectors file's rows are too).
+    entries: IdTable<IndexEntry>,
     /// Only the cue's terms.
     terms: HashMap<String, Vec<Id>>,
     /// Segment bytes read, by segment: the offset they start at, and the bytes.
@@ -312,17 +328,27 @@ impl Loaded {
         if v.cluster_no != self.no || v.spec != ctx.embed {
             return Ok(false);
         }
-        let (mut x, mut held) = (vec![0f32; q.len()], IdMap::<()>::default());
+        // rows and entries are both sorted by id: one walk matches them, no lookup per row
+        let (mut x, entries) = (vec![0f32; q.len()], self.entries.rows());
+        let (mut held, mut j) = (vec![false; entries.len()], 0);
         for i in 0..v.len() {
             let (id, seg, off, home, n, emb) = v.row(i);
-            if self.entries.get(&id).is_some_and(|e| (e.segment_no, e.offset) == (seg, off)) {
-                Embedding::decode_f32(emb, v.spec, &mut x)?;
-                self.cands.push((id, dot(q, &x) / (qn * n), (home != 0).then_some(home)));
-                held.insert(id, ());
+            while j < entries.len() && entries[j].0 < id {
+                j += 1;
+            }
+            if j < entries.len() && entries[j].0 == id && (entries[j].1.segment_no, entries[j].1.offset) == (seg, off) {
+                let d = if v.spec.encoding == ENC_I8 && emb.len() == q.len() + 4 {
+                    dot_i8(q, emb)
+                } else {
+                    Embedding::decode_f32(emb, v.spec, &mut x)?;
+                    dot(q, &x)
+                };
+                self.cands.push((id, d / (qn * n), (home != 0).then_some(home)));
+                held[j] = true;
             }
         }
         // written since the file was: read only the segments that hold them
-        let missing: Vec<(Id, IndexEntry)> = self.entries.iter().filter(|(id, _)| !held.contains_key(*id)).map(|(id, e)| (*id, *e)).collect();
+        let missing: Vec<(Id, IndexEntry)> = entries.iter().zip(&held).filter(|(_, h)| !**h).map(|((id, e), _)| (*id, *e)).collect();
         // each from its first missing record on: the tail written since the file, not the segment
         let mut need: BTreeMap<u32, u64> = BTreeMap::new();
         for (_, e) in &missing {
@@ -600,10 +626,9 @@ impl Store {
                     let g = c.read().unwrap();
                     // one open of the cluster's cache.silt for every section (SPEC "Cluster cache")
                     let cache = g.open_cache(ctx);
-                    let all = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
-                    let mut entries = IdMap::with_capacity_and_hasher(all.len(), Default::default());
-                    entries.extend(all.iter().filter(|(_, e)| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)).map(|(i, e)| (*i, *e)));
-                    let (lists, pre) = g.cue_terms(sorted, &all, cache.as_ref(), ctx)?;
+                    let mut entries = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
+                    let (lists, pre) = g.cue_terms(sorted, &entries, cache.as_ref(), ctx)?;
+                    entries.retain(|_, e| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)); // in place: no second map
                     let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(lists).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
@@ -630,7 +655,7 @@ impl Store {
                     Ok(()) => break l,
                     // a split or merge retired the whole cluster: its memories are elsewhere now
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && inner.cluster(l.no).is_none_or(|now| !Arc::ptr_eq(&now, c)) => {
-                        return Ok(Loaded { segs: HashMap::new(), entries: IdMap::default(), cands: Vec::new(), ..l });
+                        return Ok(Loaded { segs: HashMap::new(), entries: IdTable::new(), cands: Vec::new(), ..l });
                     }
                     // compaction retired a segment after the copy: copy the index again
                     Err(e) if e.kind() == std::io::ErrorKind::NotFound && attempt < 3 => attempt += 1,
@@ -876,5 +901,33 @@ impl crate::store::Inner {
             return Err(Error::Trust("provenance must be a JSON object with at least one key"));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod dot_tests {
+    use super::*;
+
+    /// `dot_i8` gives `dot` of the decoded embedding to the bit, at every length's tail.
+    #[test]
+    fn the_fused_int8_dot_is_the_decoded_dot_to_the_bit() {
+        let mut s = 0x2545_F491_4F6C_DD1Du64;
+        let mut r = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s >> 40) as f32 / (1u64 << 24) as f32 - 0.5
+        };
+        for dims in [1usize, 7, 8, 9, 16, 383, 384, 385] {
+            for _ in 0..50 {
+                let x: Vec<f32> = (0..dims).map(|_| r()).collect();
+                let q: Vec<f32> = (0..dims).map(|_| r()).collect();
+                let mut b = Vec::new();
+                Embedding::from_f32_i8(&x).encode(&mut b);
+                let mut d = vec![0f32; dims];
+                Embedding::decode_f32(&b, EmbedSpec { dims: dims as u16, encoding: ENC_I8 }, &mut d).unwrap();
+                assert_eq!(dot_i8(&q, &b).to_bits(), dot(&q, &d).to_bits(), "dims {dims}");
+            }
+        }
     }
 }
