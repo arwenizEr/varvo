@@ -4,7 +4,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Now: finishing the draft format
 
-- **Measure at 3 million memories:** recall quality and time are measured (see `docs/BENCHMARKS.md`, "Scale"). Still to do: RAM during sleep at 3M, and recall times on a quiet machine.
+- **Measured at 3 million memories** (BENCHMARKS, "Scale" and "RAM on open and during sleep"). Left: bring the open's peak RAM at 3M (262 MB) down to the 500k level, and remeasure recall times on a quiet machine.
 
 ## Next: ready to use from other programs
 
