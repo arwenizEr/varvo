@@ -10,7 +10,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 - **A narrower write API:** the stable API is marked (`docs/guide/api.md`, "Stability"), but `Store::append` still writes raw records with no trust check.
 - **Python wheels** for macOS (Apple silicon and Intel) and Linux, so `pip install` works without a Rust toolchain.
-- **More adapters:** LangChain and LlamaIndex have one (`adapters/`); chat history and memory interfaces next, each a small package of its own. Importers from other memory tools through the `silt export` format.
+- **Importers** from other memory tools through the `silt export` format. LangChain and LlamaIndex have adapters for documents and chat history (`adapters/`).
 
 ## Later
 

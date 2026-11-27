@@ -16,7 +16,7 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import VectorStore
 
-__all__ = ["SiltVectorStore"]
+__all__ = ["SiltVectorStore", "SiltChatMessageHistory"]
 
 ORIGIN = "langchain"
 
@@ -119,3 +119,6 @@ class SiltVectorStore(VectorStore):
         vs = cls.open(path, embedding, **kwargs)
         vs.add_texts(texts, metadatas, ids=ids)
         return vs
+
+
+from langchain_silt.chat import SiltChatMessageHistory  # noqa: E402

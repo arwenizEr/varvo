@@ -1,6 +1,6 @@
 # Agent frameworks
 
-Small packages, for LangChain and LlamaIndex, that put Silt behind a framework's own interface, so a program written for that framework uses Silt without changes. Each lives in `adapters/` and depends on the `silt-memory` Python package.
+Small packages, for LangChain and LlamaIndex, that put Silt behind a framework's own interfaces, for documents (vector stores) and for conversations (chat histories),, so a program written for that framework uses Silt without changes. Each lives in `adapters/` and depends on the `silt-memory` Python package.
 
 ## LangChain: `langchain-silt`
 
@@ -35,6 +35,25 @@ store.close()
 - Each document is one Silt memory. Its id is kept as an entity on the memory (`lc:` and the id in hex), and its metadata in the memory's provenance as JSON, so both come back exactly.
 - What Silt does underneath still applies: memories fade (with a helper model), trust rules hold, recall mixes meaning and exact words, and `store.store` is the `silt_memory.Store` for everything else (sleep, snapshot, the brief).
 
+### Chat history: `SiltChatMessageHistory`
+
+A conversation's messages, for `RunnableWithMessageHistory` and anything else that takes a `BaseChatMessageHistory`. Each session is a Silt session (its number is 63 bits of the SHA-256 of the session id), each message a memory in it: `replay` gives them back in order, and they are found by meaning like any memory. What the user said is kept with trust 3, what the model said with trust 2, so a model's reply can't overwrite the user's own words.
+
+```python
+from langchain_core.runnables.history import RunnableWithMessageHistory
+from langchain_silt import SiltChatMessageHistory
+
+history = SiltChatMessageHistory.open("/tmp/lc-chat", "first", my_embeddings)  # opens or makes the store
+chain = RunnableWithMessageHistory(my_chain, lambda sid: SiltChatMessageHistory(history.store, sid, my_embeddings))
+chain.invoke({"input": "I live in Porto"}, config={"configurable": {"session_id": "alice"}})
+```
+
+| Call | What it does |
+| --- | --- |
+| `SiltChatMessageHistory.open(path, session_id, embedding, *, model_id="langchain", passphrase=None, key=None)` | Opens the store at `path` (made if missing) and one session of it |
+| `SiltChatMessageHistory(store, session_id, embedding)` | One session of an open `silt_memory.Store` |
+| `messages`, `add_messages(messages)`, `clear()` | LangChain's interface: the session's messages in order; add some (embedded with `embedding`); delete them all (gone from every file after the store's next sleep) |
+
 ## LlamaIndex: `llama-index-vector-stores-silt`
 
 A LlamaIndex vector store, so a `VectorStoreIndex`, its retrievers and query engines can keep their nodes in a Silt store.
@@ -64,6 +83,24 @@ store.close()
 | `close()` | Closes the store |
 
 Each node is one Silt memory, its node id and source document id kept as entities, and the node itself (metadata, relationships) as LlamaIndex's own node dict in the provenance.
+
+### Chat store: `SiltChatStore`
+
+LlamaIndex's chat store, for `ChatMemoryBuffer` and chat engines, in the same package (`llama_index.storage.chat_store.silt`). Each key's conversation is a Silt session, each message a memory, with the user's at trust 3 and the assistant's at 2. The keys in use are a named state in the store (compare-and-swap, so two programs can share it).
+
+```python
+from llama_index.core.memory import ChatMemoryBuffer
+from llama_index.storage.chat_store.silt import SiltChatStore
+
+chat_store = SiltChatStore.open("/tmp/li-chat", my_embed_model)
+memory = ChatMemoryBuffer.from_defaults(chat_store=chat_store, chat_store_key="alice")
+```
+
+| Call | What it does |
+| --- | --- |
+| `SiltChatStore.open(path, embed_model, *, model_id="llama-index", passphrase=None, key=None)` | Opens the store at `path` (made if missing); `embed_model` embeds each message, so recall finds it by meaning too |
+| `set_messages`, `get_messages`, `add_message`, `delete_messages`, `delete_message`, `delete_last_message`, `get_keys` | LlamaIndex's interface, by key |
+| `client`, `close()` | The `silt_memory.Store`; closing it |
 
 ## Testing an adapter
 
