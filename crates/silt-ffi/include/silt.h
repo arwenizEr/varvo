@@ -86,6 +86,26 @@ int silt_rewrite_on_surprise(SiltStore *store, const uint8_t id[16], const char 
  * and return its length; 0 truncates instead. keep: strings it must keep, joined by newlines. */
 typedef size_t (*SiltGist)(void *user, const char *text, uint8_t level, const char *keep, char *out, size_t cap);
 int silt_sleep_with(SiltStore *store, SiltGist gist, void *user);
+/* Recall with filters: trust at least min_trust; classes and sources as bitmasks (bit 0 normal or
+ * user, 1 pinned or agent, 2 cache or tool, 3 episode or web, 4 derived, 5 system; 0: any);
+ * session_no 0: any. Free with silt_hits_free. */
+SiltHits *silt_recall_filtered(SiltStore *store, const char *text, const float *embedding, size_t dims,
+                               size_t k, uint8_t min_trust, uint32_t classes, uint32_t sources, uint64_t session_no);
+/* A turn's context in budget characters, as JSON: stable, stable_hash, fresh, forms. */
+char *silt_context_json(SiltStore *store, const char *text, const float *embedding, size_t dims, size_t budget);
+/* The tool cache (tools listed in cache.tools). silt_tool_get sets *found; its text is NULL when
+ * the cached call returned nothing. result NULL: it returned nothing. Free texts with silt_string_free. */
+char *silt_tool_get(SiltStore *store, const char *tool, const char *args, const char *env, int *found);
+int silt_tool_put(SiltStore *store, const char *tool, const char *args, const char *result,
+                  const float *embedding, size_t dims, const char *env, const char *const *tags, size_t ntags,
+                  uint8_t out_id[16]);
+int64_t silt_tool_invalidate(SiltStore *store, const char *tag);
+/* The brief: its trusted sources (SiltHits), keeping the summary your model wrote from them
+ * (sources: nsources ids of 16 bytes back to back), and reading it back as JSON (NULL: none). */
+SiltHits *silt_brief_sources(SiltStore *store, const char *scope);
+int silt_brief_put(SiltStore *store, const char *scope, const char *text, const float *embedding, size_t dims,
+                   const uint8_t *sources, size_t nsources, uint8_t out_id[16]);
+char *silt_brief_json(SiltStore *store, const char *scope);
 /* Moves the agent clock forward by micros, as if the agent had worked that long (demos, tests). */
 int silt_advance_agent_clock(SiltStore *store, int64_t micros);
 

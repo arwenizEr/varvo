@@ -24,6 +24,7 @@ int main(int argc, char **argv) {
     SiltStore *s = silt_create(path, "demo-model", 4);
     if (!s || silt_close(s) != 0) return fail("create");
     if (silt_set_setting(path, "helper_model.min_tokens", "0") != 0) return fail("set");
+    if (silt_set_setting(path, "cache.tools.weather", "{\"version\": \"1\", \"ttl_seconds\": 3600}") != 0) return fail("set tools");
     s = silt_open(path);
     if (!s) return fail("open");
 
@@ -47,9 +48,35 @@ int main(int argc, char **argv) {
     printf("now: %s\n", t);
     silt_string_free(t);
 
+    /* recall with filters: trust 3 only, user source only */
+    float web[4] = {0.79f, 0.61f, 0, 0};
+    if (silt_write(s, "a web page says Maya moved to Faro", web, 4, 0, 3, "{\"url\":\"x\"}", NULL) != 0 || silt_flush(s) != 0) return fail("write web");
+    SiltHits *f = silt_recall_filtered(s, "where does Maya live", e2, 4, 5, 3, 0, 1u << 0, 0);
+    int only_trusted = f != NULL;
+    for (size_t i = 0; f && i < f->len; i++) only_trusted &= f->hits[i].trust == 3;
+    printf("filtered: %s, %zu hits\n", only_trusted ? "trusted only" : "not filtered", f ? f->len : 0);
+    silt_hits_free(f);
+    char *ctx = silt_context_json(s, "where does Maya live", e2, 4, 500);
+    printf("context: %s\n", ctx && strstr(ctx, "\"stable\"") && strstr(ctx, "\"fresh\"") ? "json" : "missing");
+    silt_string_free(ctx);
+    /* the tool cache */
+    int found = 1;
+    char *miss = silt_tool_get(s, "weather", "{\"city\":\"Paris\"}", NULL, &found);
+    const char *tags[1] = {"paris"};
+    float te[4] = {1, 0, 0, 0};
+    if (silt_tool_put(s, "weather", "{\"city\":\"Paris\"}", "sunny", te, 4, NULL, tags, 1, NULL) != 0) return fail("tool put");
+    char *hit = silt_tool_get(s, "weather", "{\"city\":\"Paris\"}", NULL, &found);
+    printf("tool: miss %s, hit %s (found %d), invalidated %lld\n", miss ? miss : "none", hit ? hit : "none", found, (long long)silt_tool_invalidate(s, "paris"));
+    silt_string_free(hit);
+    /* the brief: no scope written, so no sources and no brief */
+    SiltHits *bs = silt_brief_sources(s, "project-x");
+    char *brief = silt_brief_json(s, "project-x");
+    printf("brief: %zu sources, %s\n", bs ? bs->len : 99, brief ? brief : "none");
+    silt_hits_free(bs);
+
     int summaries = 0;
-    /* sixty agent hours later the memory is weak: silt_sleep_with fades it through summarize */
-    if (silt_advance_agent_clock(s, 60LL * 3600 * 1000000) != 0 || silt_sleep_with(s, summarize, &summaries) != 0) return fail("sleep with");
+    /* long after its last use (the recalls above count as uses), the memory is weak: silt_sleep_with fades it */
+    if (silt_advance_agent_clock(s, 2000LL * 3600 * 1000000) != 0 || silt_sleep_with(s, summarize, &summaries) != 0) return fail("sleep with");
     t = silt_current_text(s, id);
     printf("faded: %s (summarizer asked %d)\n", t, summaries);
     silt_string_free(t);

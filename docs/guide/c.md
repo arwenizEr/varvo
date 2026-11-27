@@ -28,6 +28,10 @@ cc my_program.c -I crates/silt-ffi/include target/release/libsilt_ffi.a -lpthrea
 | `silt_open_with_key(path, passphrase, key)`, `silt_join_with_key(path, passphrase, key)` | Open an encrypted store. Without its key `silt_open` fails with `KeyNeeded`; a wrong key fails with `WrongKey` |
 | `silt_change_key(path, passphrase, key, new_passphrase, new_key, new_key_id)` | Wraps a closed encrypted store's data key with a new key; the old one stops working |
 | `silt_encrypt_into(path, to, passphrase, key, key_id)` | Copies a closed plain store into `to`, a new folder, as an encrypted store; the plain store is left as it was |
+| `silt_recall_filtered(store, text, embedding, dims, k, min_trust, classes, sources, session_no)` | Recall with filters: trust at least `min_trust`; `classes` and `sources` as bitmasks (classes: bit 0 normal, 1 pinned, 2 cache, 3 episode; sources: bit 0 user, 1 agent, 2 tool, 3 web, 4 derived, 5 system; 0 for any); `session_no` 0 for any |
+| `silt_context_json(store, text, embedding, dims, budget)` | A turn's context in `budget` characters, as JSON: `stable` (every pinned memory: put it first in the prompt), `stable_hash`, `fresh` (hits that fit) and `forms` |
+| `silt_tool_get(store, tool, args, env, found)`, `silt_tool_put(store, tool, args, result, embedding, dims, env, tags, ntags, out_id)`, `silt_tool_invalidate(store, tag)` | The tool cache, for tools listed in `cache.tools`: a cached result's text (sets `*found`; the text is `NULL` when the call returned nothing), keeping one (`result` `NULL`: it returned nothing; `env` may be `NULL`), and deleting every result with a tag (returns how many) |
+| `silt_brief_sources(store, scope)`, `silt_brief_put(store, scope, text, embedding, dims, sources, nsources, out_id)`, `silt_brief_json(store, scope)` | The brief: its trusted sources as `SiltHits`; keeping the summary your model wrote from them (`sources`: `nsources` 16-byte ids back to back); reading it back as JSON (`NULL`: none) |
 | `silt_replay(store, session_no)` | One session's memories in the order they were written, as `SiltHits` (score 0); free with `silt_hits_free` |
 | `silt_get_state(store, name, out_version)`, `silt_put_state(store, name, value, embedding, dims, expected, out_version)` | Named state: its value (free with `silt_string_free`) and 16-byte version, or `NULL` with no error if there is none; set it if its version is still `expected` (`NULL` for a new one), else it fails with `Stale`: read it again and retry |
 | `silt_rewrite_on_surprise(store, id, text, embedding, dims, trust, source_kind, provenance, judge, user)` | New information about a memory. `judge(user, memory, new_text)` returns 0 consistent, 1 adds, 2 contradicts; the result is 0 accessed, 1 noted, 2 rewritten, 3 conflict noted (a less trusted source contradicted it), or -1 |
@@ -57,7 +61,7 @@ silt_hits_free(h);
 silt_close(s);
 ```
 
-`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, fading with a summarizer, replay, a snapshot, settings, stats and the meter. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
+`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, recall with filters, context, the tool cache, the brief, fading with a summarizer, replay, a snapshot, settings, stats and the meter. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
 
 ```c
 SiltStore *s = silt_create_encrypted("/tmp/silt-sealed", "demo-model", 4, "my phrase", NULL, NULL);
@@ -66,6 +70,6 @@ silt_close(s);
 s = silt_open_with_key("/tmp/silt-sealed", "my phrase", NULL);
 ```
 
-## Not in the C ABI yet
+## Not in the C ABI
 
-Recall with filters, versions beyond the current text, context assembly, the tool cache and the brief. Use the Python or Node package for those, or ask. Ask for what you need, or call the Python package, which has all of it.
+Versions beyond the current text (`recall_detail`), encrypted-store creation details beyond a passphrase or key, and the low-level calls. Use the Python or Node package for those. Ask for what you need, or call the Python package, which has all of it.

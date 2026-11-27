@@ -10,14 +10,19 @@ fn run_example(name: &str) -> String {
     // `cargo test` doesn't build it, so build it here, in this test's profile
     let exe_path = std::env::current_exe().unwrap();
     let release = exe_path.components().any(|c| c.as_os_str() == "release");
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-    let mut build = Command::new(cargo);
-    build.args(["build", "-q", "-p", "silt-ffi"]).current_dir(&crate_dir);
-    if release {
-        build.arg("--release");
-    }
-    assert!(build.status().unwrap().success(), "building libsilt_ffi.a");
-    let lib = exe_path.ancestors().map(|a| a.join("libsilt_ffi.a")).find(|p| p.exists()).expect("libsilt_ffi.a beside the test's profile folder");
+    // once for all the tests: builds running at the same time would relink the library under
+    // another test's compiler
+    static BUILT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let lib = BUILT.get_or_init(|| {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let mut build = Command::new(cargo);
+        build.args(["build", "-q", "-p", "silt-ffi"]).current_dir(&crate_dir);
+        if release {
+            build.arg("--release");
+        }
+        assert!(build.status().unwrap().success(), "building libsilt_ffi.a");
+        exe_path.ancestors().map(|a| a.join("libsilt_ffi.a")).find(|p| p.exists()).expect("libsilt_ffi.a beside the test's profile folder")
+    });
     let tmp = std::env::temp_dir().join(format!("silt-ffi-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp).unwrap();
@@ -53,5 +58,7 @@ fn a_c_program_uses_state_rewrites_snapshots_and_the_rest() {
     assert!(text.contains("stale: refused") && text.contains("state: booking, current version yes"), "{text}");
     assert!(text.contains("rewrite: 2 (judge asked 1)") && text.contains("now: Maya moved to Porto"), "{text}");
     assert!(text.contains("faded: Lives in Porto") && !text.contains("summarizer asked 0"), "{text}");
+    assert!(text.contains("filtered: trusted only") && text.contains("context: json"), "{text}");
+    assert!(text.contains("tool: miss none, hit sunny (found 1), invalidated 1") && text.contains("brief: 0 sources, none"), "{text}");
     assert!(text.contains("stats: json") && text.contains("meter: json") && text.contains("snapshot: Lives in Porto"), "{text}");
 }
