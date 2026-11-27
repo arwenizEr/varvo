@@ -60,7 +60,9 @@ The log law misses by 2.5 to 5 probes on average. A power law misses by 0.2 to 0
 - A store could choose its probe from its own size, `p = p₀ (C / C₀)^α`, with α measured once.
 - Silt reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work (SPEC "Spill pointers").
 
-**Open:** whether α comes from the data's intrinsic dimension, and whether spill pointers lower α itself or only the constant.
+**Silt's own scale runs** (BENCHMARKS, "Scale", stores grown by splitting, with spill pointers) suggest spill pointers lower α itself. The probe Silt needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters, interpolated between 12 and 24), 48 at 1M (1,753), and about 59 at 3M (5,292, extrapolated from 85.6% at 24 and 91.2% at 48). That is α ≈ 0.46 from 221k to 1M and about 0.19 from 1M to 3M, both below plain k-means's 0.56 for a lower target. This is three points, one extrapolated: it needs the scale benchmark at more probes (64, 96) at 3M before it is a finding.
+
+**Open:** whether α comes from the data's intrinsic dimension, and whether Silt's α keeps falling as the store grows.
 
 ## Claim 3: the decrypted-page cache thrashed because the benchmark loops over its queries (refuted)
 
