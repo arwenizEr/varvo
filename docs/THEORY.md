@@ -73,9 +73,16 @@ The log law misses by 2.5 to 5 probes on average. A power law misses by 0.2 to 0
 - A store could choose its probe from its own size, `p = p₀ (C / C₀)^α`, with α measured once.
 - Silt reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work (SPEC "Spill pointers").
 
-**Silt's own scale runs** (BENCHMARKS, "Scale", stores grown by splitting, with spill pointers) suggest spill pointers lower α itself. The probe Silt needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters, interpolated between 12 and 24), 48 at 1M (1,753), and about 59 at 3M (5,292, extrapolated from 85.6% at 24 and 91.2% at 48). That is α ≈ 0.46 from 221k to 1M and about 0.19 from 1M to 3M, both below plain k-means's 0.56 for a lower target. This is three points, one extrapolated: it needs the scale benchmark at more probes (64, 96) at 3M before it is a finding.
+**Silt's own stores** (BENCHMARKS, "Scale": grown by splitting, with spill pointers) need far fewer, and fewer and fewer. On the 3M store, measured at more probes (`bench/probes_3m.py`, `bench/results/theory_probes_silt_3m_2026-11-27.json`):
 
-**Open:** whether α comes from the data's intrinsic dimension, and whether Silt's α keeps falling as the store grows.
+| Clusters read | 24 | 48 | 64 | 96 | 128 |
+| --- | --- | --- | --- | --- | --- |
+| Recall@10 at 3M (5,292 clusters) | 85.4% | 91.3% | 93.2% | 95.1% | 96.1% |
+| Typical time | 4.9 ms | 8.6 ms | 11.7 ms | 15.9 ms | 22.1 ms |
+
+The probe Silt needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters), 48 at 1M (1,753) and 62 at 3M (5,292, interpolated between 48 and 64). That is **α ≈ 0.46 from 221k to 1M and 0.23 from 1M to 3M**: it falls, while plain k-means holds at 0.56. Over this range Silt's probe grows more slowly even than a log law, whose slope falls too, from 16 to 12 probes per factor e of clusters. Spill pointers, which put a memory near a boundary in its second cluster as well, are the likely reason: the further the store grows, the more of a query's neighbours are reachable from fewer clusters.
+
+**Open:** whether α comes from the data's intrinsic dimension; where Silt's α settles; and a proof that spill pointers bound the probe for a target recall.
 
 ## Observation 5: where a warm recall's time goes (measured)
 
