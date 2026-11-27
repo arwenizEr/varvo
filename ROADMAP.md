@@ -8,7 +8,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Next: ready to use from other programs
 
-- **Python wheels** for macOS (Apple silicon and Intel) and Linux, so `pip install` works without a Rust toolchain.
+- **Publishing** the Python wheels to PyPI, and the crates and Node package: the wheels are built and checked (`crates/silt-py/build-wheels.sh`); the release itself waits on the owner.
 
 ## Later
 

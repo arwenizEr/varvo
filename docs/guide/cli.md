@@ -117,6 +117,14 @@ colima stop
 
 Runs every test, crash tests included, on Linux in Docker, with test files on an ext4 volume.
 
+## Python wheels
+
+```bash
+crates/silt-py/build-wheels.sh
+```
+
+Builds the `silt-memory` wheels into `target/wheels`: macOS universal2 (Intel and Apple silicon) on this Mac, and Linux x86_64 and aarch64 (manylinux2014) in maturin's Docker image. Each wheel is abi3, so one serves every Python from 3.9. Needs maturin, rustup and Docker. The Linux ones were checked in a clean `python:3.9-slim` container on both machines.
+
 ## Python binding
 
 ```bash
