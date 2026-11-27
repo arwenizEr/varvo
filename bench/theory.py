@@ -256,6 +256,52 @@ def cache(probe="12"):
     return out
 
 
+def two_level():
+    """Claim 1b inside clusters, as Silt would use it: for each probe, (a) score every candidate in
+    the clusters read from int8, as today, against (b) 1-bit RaBitQ estimates over the same
+    candidates, then int8 rescoring in order of upper bound until the per-vector stop rule. Recall@10
+    against the global exact top 10, and the bytes each reads per recall."""
+    from sklearn.cluster import MiniBatchKMeans
+
+    _, emb, _, _, qemb, exact = setup()
+    X, Q = emb.astype(np.float32), qemb.astype(np.float32)
+    n, d = X.shape
+    km = MiniBatchKMeans(n_clusters=n // 576, batch_size=8192, n_init=1, random_state=0, max_iter=50).fit(X)
+    labels, cents = km.labels_, km.cluster_centers_.astype(np.float32)
+    members = [np.flatnonzero(labels == c) for c in range(len(cents))]
+    R = rotation(d)
+    Y, QR = X @ R.T, Q @ R.T
+    i8 = int8_codes(Y)
+    sign = np.sign(Y).astype(np.float32) / np.sqrt(d)
+    norm = (sign * Y).sum(1)
+    bound = 1.9 * np.sqrt(np.maximum(1 - norm**2, 0)) / (norm * np.sqrt(d - 1))
+    order_c = np.argsort(-(Q @ cents.T), axis=1)
+    rows = []
+    for p in (6, 12, 24, 48, 96):
+        a_found = b_found = 0
+        a_bytes = b_bytes = 0
+        for qi in range(len(Q)):
+            cand = np.concatenate([members[c] for c in order_c[qi, :p]])
+            want = set(exact[qi].tolist())
+            sc = QR[qi] @ i8[cand].T  # (a): every candidate from int8
+            a_found += len(want & set(cand[np.argsort(-sc)[:K]].tolist()))
+            a_bytes += len(cand) * (d + 4)
+            est = (QR[qi] @ sign[cand].T) / norm[cand]  # (b): 1-bit estimates, then the stop rule
+            upper = est + bound[cand]
+            best, picked = [], []
+            for j in np.argsort(-upper):
+                if len(best) == K and upper[j] < best[0][0]:
+                    break
+                s_j = float(QR[qi] @ i8[cand[j]])
+                heapq.heappush(best, (s_j, int(cand[j]))) if len(best) < K else heapq.heappushpop(best, (s_j, int(cand[j])))
+                picked.append(j)
+            b_found += len(want & {i for _, i in best})
+            b_bytes += len(cand) * (d // 8 + 4) + len(picked) * (d + 4)
+        rows.append({"probe": p, "int8_scan": {"recall_at_10": round(a_found / (K * len(Q)), 4), "kb_read": round(a_bytes / len(Q) / 1e3, 1)}, "rabitq_then_int8": {"recall_at_10": round(b_found / (K * len(Q)), 4), "kb_read": round(b_bytes / len(Q) / 1e3, 1)}})
+        print(rows[-1], flush=True)
+    return {"clusters": len(cents), "queries": len(Q), "by_probe": rows}
+
+
 def theory(which="estimators", *args):
-    """bench/run.py theory estimators | probes [cluster_size] | cache [probe]"""
-    return {"estimators": estimators, "probes": probes, "cache": cache}[which](*args)
+    """bench/run.py theory estimators | probes [cluster_size] | cache [probe] | two_level"""
+    return {"estimators": estimators, "probes": probes, "cache": cache, "two_level": two_level}[which](*args)

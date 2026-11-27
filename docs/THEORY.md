@@ -37,7 +37,20 @@ RaBitQ gives such a bound for each vector from its code alone: 1.9 · √(1 − 
 
 **What it means.** At 12 clusters read, Silt now scans about 2.6 MB of int8 vectors a recall. 1-bit codes for the same clusters (about 0.36 MB) plus about 1,000 int8 reranks (about 0.39 MB) give the same recall from about 0.75 MB: roughly 3.5 times less to read, or room to read more clusters for more recall.
 
-**Next:** 1-bit codes in `vectors.silt` beside the int8 rows, with this rule, measured end to end in the store.
+**Inside clusters** (`theory two_level`, plain k-means, 384 clusters), as a store would use it: 1-bit estimates for the candidates in the clusters read, then int8 rescoring until the rule stops, against today's int8 scan of every candidate.
+
+| Clusters read | int8 scan: recall@10, KB read | 1-bit, then int8: recall@10, KB read |
+| --- | --- | --- |
+| 12 | 73.3%, 2,835 | 73.2%, 621 |
+| 24 | 84.1%, 5,639 | 84.1%, 1,049 |
+| 48 | 91.6%, 11,121 | 91.6%, 1,828 |
+| 96 | 96.7%, 21,965 | 96.6%, 3,319 |
+
+With ε₀ 2.5 instead of 1.9, the top 10 was identical to the int8 scan's on all 500 queries at 12 and at 48 clusters, rescoring 16% and 6.5% of the candidates.
+
+**In the store (measured, and not kept).** The codes were built into the vectors files, and recall scored rows exactly only until the rule stopped. It gave the same hits, order and similarities as before on every query of a test store. But warm recall got slower on the 221k store: 3.20 ms against 2.91 at 12 clusters, 5.57 against 5.36 at 24, 10.36 against 9.70 at 48. A profile of warm recall showed why. The scoring the codes save is a small part of a recall. About 30% goes to reading the hits' records from their segments, and much of the workers' time to copying each cluster's whole vectors section, which the codes made 12% larger. So the codes pay only if recall reads the codes and then just the rows it rescores, instead of whole sections. That is a cold read, an encrypted store or a page cache too small for the vectors, not a warm one. The change is kept aside for that read path.
+
+**Next:** a read path that takes a cluster's codes and then only the rows it rescores, measured cold, encrypted and warm.
 
 ## Conjecture 2: clusters read for a target recall grow with the log of the clusters (refuted)
 
@@ -63,6 +76,10 @@ The log law misses by 2.5 to 5 probes on average. A power law misses by 0.2 to 0
 **Silt's own scale runs** (BENCHMARKS, "Scale", stores grown by splitting, with spill pointers) suggest spill pointers lower α itself. The probe Silt needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters, interpolated between 12 and 24), 48 at 1M (1,753), and about 59 at 3M (5,292, extrapolated from 85.6% at 24 and 91.2% at 48). That is α ≈ 0.46 from 221k to 1M and about 0.19 from 1M to 3M, both below plain k-means's 0.56 for a lower target. This is three points, one extrapolated: it needs the scale benchmark at more probes (64, 96) at 3M before it is a finding.
 
 **Open:** whether α comes from the data's intrinsic dimension, and whether Silt's α keeps falling as the store grows.
+
+## Observation 5: where a warm recall's time goes (measured)
+
+A sampling profile of warm recall at 12 clusters on the 221k store: about 30% of the time reads the hits' records from their segments, one `pread` per record. The workers spend much of theirs copying each cluster's vectors section out of the page cache, and the main thread waits for them. Scoring vectors is a small share. So the next speedups are in the reads: holding each hit's text where recall already reads, or reading fewer bytes per cluster, not faster arithmetic.
 
 ## Claim 3: the decrypted-page cache thrashed because the benchmark loops over its queries (refuted)
 
