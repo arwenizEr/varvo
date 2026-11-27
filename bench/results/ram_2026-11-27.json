@@ -19,7 +19,18 @@
       "replay_other_sessions_us": 11639,
       "sleep_after_adding_a_quarter_peak_mb": 106.9,
       "sleep_ms": 1650761
+    },
+    "sessions_after_155_156": {
+      "memories": 3000000,
+      "open_heap_mb": 7.0,
+      "open_peak_mb": 54.9,
+      "locator_bytes": 94284,
+      "replay_found": 50,
+      "replay_us": 30240,
+      "replay_other_sessions_us": 29375,
+      "sleep_after_adding_a_quarter_peak_mb": 106.8,
+      "sleep_ms": 1960734
     }
   },
-  "note": "3M memories in sessions of 50; run with target/release/examples/open_ram directly. The machine also ran other builds and tests, so sleep_ms is high."
+  "note": "3M memories in sessions of 50; run with target/release/examples/open_ram directly. The machine also ran other builds and tests, so sleep_ms is high. sessions_after_155_156: the same run after the slot-digest check (SPEC #155) and the cap on unsaved records (SPEC #156); other experiments ran meanwhile, so its times are high too."
 }
