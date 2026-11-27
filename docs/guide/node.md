@@ -1,6 +1,6 @@
 # Node.js and TypeScript
 
-`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the API that Python has, with one limit: a summarizer for fading (`sleepWith`) and a judge (`rewriteOnSurprise`) are JavaScript functions called synchronously, so a summarizer that must await a network call can't be one; run such a model's summaries from Python, or give `sleep()` none (then nothing fades, as in every binding without a helper). Counting tokens with your own tokenizer is Python only.
+`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the API that Python has. A summarizer for fading may be async, as a model behind a network call is: `await store.sleep(gist)`. A judge for `rewriteOnSurprise` is called synchronously. Counting tokens with your own tokenizer is Python only.
 
 ## Build it
 
@@ -29,7 +29,7 @@ store.flush()                                   // durable from here
 for (const hit of store.recall('where does Maya live', embed('where does Maya live'), 3)) {
   console.log(hit.text, hit.score.toFixed(3), hit.trust)
 }
-await store.sleep()                             // maintenance, off the main thread
+await store.sleep(summarize)                    // maintenance off the main thread; summarize may be async
 store.close()
 ```
 
@@ -64,11 +64,11 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `store.recallDetail(id, level?)` | A fuller version of a faded memory (`level` 0, the default, is verbatim) |
 | `store.delete(id)` | Hides the memory at once; the next `sleep` removes it from every file |
 | `store.rewriteOnSurprise(id, text, embedding, judge, options?)` | New information about a memory. `judge(memory, new)` answers `"consistent"`, `"contradicts"` or `"adds"` (anything else, or an error, counts as `"adds"`: nothing is overwritten). Returns `"accessed"`, `"noted"`, `"rewritten"` or `"conflict_noted"` (a less trusted source contradicted it: kept as a note). `options` as for `write` |
-| `store.sleepWith(gist)` | `sleep` with `gist(text, level, keep)` writing the shorter versions (level 1 trims, 2 gists, 3 merges texts joined by newlines). Runs on the calling thread and blocks the event loop meanwhile; an error or an empty answer falls back to truncation. Returns what `sleep()` returns |
+| `store.sleepWith(gist)` | `sleep` with a synchronous `gist`, on the calling thread: it blocks the event loop meanwhile. Use `sleep(gist)` unless you need the report at once |
 | `store.focus()`, `store.focusPin(id, until?)`, `store.focusRemove(id)` | The working-memory list (ids, oldest first; recall adds what it returns); keep one in it until agent time `until` (microseconds) or for good; take one out |
 | `store.toolGet(tool, args, env?)`, `store.toolPut(tool, args, result, embedding, options?)`, `store.toolInvalidate(tag)` | The tool cache, for tools listed in `cache.tools` (see [Settings](settings.md)): a cached result `{ text, id }` or `null`; keep a result (`null`: the call returned nothing), with `options` `env`, `dependsOn` (files: stale once one changes) and `tags`; delete every result holding a tag, returning how many |
 | `store.meter()` | What the store saved and spent, over every program that used it: `{ counters, tokenizers, recallCost, helperCost }` (costs `null` without prices in `MANIFEST`) |
-| `store.sleep()` | A promise of `{ faded, merged, expired, compacted, purged }`: compaction, expiry and purging, on the libuv thread pool. Nothing fades from Node: that needs a helper model, which only Rust and Python can give for now |
+| `store.sleep(gist?)` | A promise of `{ faded, merged, expired, compacted, purged }`: compaction, expiry, purging, and with `gist(text, level, keep)` fading, which it shortens with (level 1 trims, 2 gists, 3 merges texts joined by newlines). `gist` may return a string or a promise of one: sleep runs on the libuv thread pool and waits for each answer while your event loop goes on. A thrown error, a rejected promise or an empty answer falls back to truncation. Without `gist` nothing fades |
 | `store.flush()` | Makes every write so far durable |
 | `store.close()` | Flushes and closes; the store can't be used after |
 | `store.isOwner()` | Whether this program owns the store |

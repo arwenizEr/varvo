@@ -153,3 +153,33 @@ test('rewrite on surprise with a JS judge, fading with a JS summarizer, focus, t
   assert.ok(Object.keys(m.counters).length > 0 && Array.isArray(m.tokenizers), JSON.stringify(m))
   s.close()
 })
+
+test('sleep with an async summarizer: the event loop runs while it is asked', async () => {
+  const path = folder()
+  let s = Store.create(path, 'test-model', 4)
+  s.close()
+  Store.setSetting(path, 'helper_model.min_tokens', '0')
+  s = Store.open(path)
+  const a = s.write('The quarterly review moved from Monday the third to Thursday the sixth at ten', [0, 1, 0, 0], { keep: ['Thursday'] })
+  const b = s.write('The office plant needs water twice a week in summer and once in winter', [1, 0, 0, 0])
+  s.flush()
+  s.advanceAgentClock(60 * 3600)
+  let ticks = 0
+  const timer = setInterval(() => ticks++, 1)
+  const r = await s.sleep(async (text, level, keep) => {
+    await new Promise((done) => setTimeout(done, 20)) // as a model's network call would
+    return text.startsWith('The quarterly') ? 'Review: Thursday the sixth' : 'Water the plant weekly'
+  })
+  clearInterval(timer)
+  assert.ok(r.faded >= 2, JSON.stringify(r))
+  assert.ok(ticks > 0, 'the event loop ran during the sleep')
+  assert.equal(s.current(a).text, 'Review: Thursday the sixth')
+  assert.equal(s.current(b).text, 'Water the plant weekly')
+  // a summarizer that answers at once, or fails, works the same way
+  const c = s.write('A third memory that will fade in its turn after many hours pass', [0, 0, 1, 0])
+  s.flush()
+  s.advanceAgentClock(60 * 3600)
+  await s.sleep(() => { throw new Error('model down') })
+  assert.ok(s.current(c).level > 0, 'a failing summarizer falls back to truncation')
+  s.close()
+})
