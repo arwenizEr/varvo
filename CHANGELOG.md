@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **A LlamaIndex adapter** (`adapters/llama-index-vector-stores-silt`, imported as `llama_index.vector_stores.silt`): a vector store for `VectorStoreIndex`, with metadata filters (`==`, `!=`), delete by document and nodes by id.
 - **A LangChain adapter** (`adapters/langchain-silt`): `SiltVectorStore`, a LangChain vector store over a Silt store, ids chosen by the caller and metadata kept; it passes LangChain's standard vector store tests. Python gains `store.get(id)`.
 - **More of the API in Node:** `search` (filters, citable hits), `related`, `getState` and `putState`, `assembleContext`, `replay`, `cacheGet`, the brief (`briefSources`, `briefPut`, `brief`), `snapshot` and `embeddingFor`.
 - **Encryption in the C ABI:** `silt_create_encrypted`, `silt_open_with_key`, `silt_join_with_key`, `silt_change_key`, `silt_encrypt_into`; and `silt_current_text` with `silt_string_free`. `examples/encrypted.c` runs them in the tests.

@@ -260,7 +260,7 @@ Input: memory M and new information C.
 
 ### 16. Framework adapters
 
-`adapters/` holds small Python packages over `silt-memory`, one per framework. `langchain-silt` is a LangChain `VectorStore`: each document is one memory, its LangChain id kept as an entity term (`lc:` and the id's bytes in hex, so ids that differ only in case stay apart) and its metadata in the provenance JSON. Adding an id that is there deletes the old memory first, so ids upsert. It is tested with LangChain's own `VectorStoreIntegrationTests`.
+`adapters/` holds small Python packages over `silt-memory`, one per framework. `langchain-silt` is a LangChain `VectorStore`: each document is one memory, its LangChain id kept as an entity term (`lc:` and the id's bytes in hex, so ids that differ only in case stay apart) and its metadata in the provenance JSON. Adding an id that is there deletes the old memory first, so ids upsert. It is tested with LangChain's own `VectorStoreIntegrationTests`. `llama-index-vector-stores-silt` (the module `llama_index.vector_stores.silt`, in LlamaIndex's namespace) is a `BasePydanticVectorStore` the same way: node id and source document id as entity terms, the node as LlamaIndex's node dict in the provenance. Its metadata filters run over eight times `k` candidates, since Silt's own filters don't know LlamaIndex metadata.
 
 ## Data flow examples
 
