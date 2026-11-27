@@ -25,6 +25,7 @@ Every command but `verify` and `repair` opens the store with `Store::join`: as a
 | `silt set <store> <setting> <value>` | Changes one setting in `MANIFEST` by its dotted path, for example `cost.input_per_million_tokens 3.0` or `cache.tools.search '{"version":"1","ttl_seconds":3600}'`. Refuses while another program has the store open, refuses the store's identity (format, id, embedding model) and unknown settings, and checks the new manifest before writing it |
 | `silt meter <store>` | The store's usage counters, summed over every program that used it: recalls and the tokens they returned, cache hits and misses, contexts and stable-prefix reuse, helper-model calls and tokens; with amounts only if `MANIFEST` sets prices. Reads the meter files without opening the store |
 | `silt change-key <store>` | Wraps an encrypted store's data key with a new key: the old one from `SILT_PASSPHRASE` or `SILT_KEY_FILE`, the new one from `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE` (named by `SILT_NEW_KEY_ID`). Only `MANIFEST` and its copy change; the old key stops working. Refuses while another program has the store open |
+| `silt encrypt <store> <new-folder>` | Copies a plain store into a new folder as an encrypted one, with the key in `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`. Every memory keeps its id; the plain store is left as it was, for you to delete once you have checked the copy. Refuses while another program has the store open |
 | `silt repair <store>` | Rebuilds every cache (each cluster's `cache.silt`, the centroids, the locator, `words.silt`, `places.silt`) from the segments and the archive. Refuses while another program has the store open |
 
 ```bash
@@ -39,6 +40,7 @@ silt set ~/.silt/memory recall.meaning_weight 0.5   # "recall.meaning_weight = 0
 silt meter ~/.silt/memory           # "recalls  412 ... tokens_returned  51230 ... recall cost  no price set"
 SILT_PASSPHRASE='my phrase' silt ls ~/.silt/secret   # an encrypted store
 SILT_PASSPHRASE='my phrase' SILT_NEW_KEY_FILE=~/.silt/key silt change-key ~/.silt/secret   # "key changed: ..."
+SILT_NEW_PASSPHRASE='my phrase' silt encrypt ~/.silt/memory ~/.silt/sealed   # "encrypted copy in ...: 1203 memories, ..."
 ```
 
 ## Build

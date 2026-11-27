@@ -187,6 +187,20 @@ fn an_encrypted_store_is_read_with_its_key_from_the_environment_and_rekeyed() {
     let (ok, out) = run(&["search", r, "qx5521"], &[("SILT_KEY_FILE", kf)]);
     assert!(ok && out.contains("qx5521"), "{out}");
     assert!(run(&["verify", r], &[("SILT_KEY_FILE", kf)]).0);
-    std::fs::remove_dir_all(&root).unwrap();
+    // a plain store, copied into an encrypted one
+    let plain = root.with_extension("plain");
+    let s = Store::create(&plain, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_many(&[NewMemory { text: "a plain note pz8871".into(), embedding: vec![0.0, 1.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
+    s.close().unwrap();
+    let (p, sealed) = (plain.to_str().unwrap(), root.with_extension("sealed"));
+    assert!(!run(&["encrypt", p, sealed.to_str().unwrap()], &[]).0, "needs the new key");
+    let (ok, out) = run(&["encrypt", p, sealed.to_str().unwrap()], &[("SILT_NEW_KEY_FILE", kf)]);
+    assert!(ok && out.contains("1 memories"), "{out}");
+    assert!(silt_core::files_holding(&sealed, b"pz8871").unwrap().is_empty());
+    let (ok, out) = run(&["search", sealed.to_str().unwrap(), "pz8871"], &[("SILT_KEY_FILE", kf)]);
+    assert!(ok && out.contains("a plain note pz8871"), "{out}");
+    for d in [&root, &plain, &sealed] {
+        std::fs::remove_dir_all(d).unwrap();
+    }
     std::fs::remove_file(&keyfile).unwrap();
 }

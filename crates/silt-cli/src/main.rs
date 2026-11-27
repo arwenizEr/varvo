@@ -21,9 +21,10 @@ const USAGE: &str = "usage:
   silt import <store> <file.jsonl> [--max-trust N]
   silt snapshot <store> <folder>
   silt change-key <store>
+  silt encrypt <store> <new-folder>
 
 An encrypted store's key comes from SILT_PASSPHRASE, or from SILT_KEY_FILE (32 bytes, or 64 hex
-digits); change-key takes the new one from SILT_NEW_PASSPHRASE or SILT_NEW_KEY_FILE.";
+digits); change-key and encrypt take the new one from SILT_NEW_PASSPHRASE or SILT_NEW_KEY_FILE.";
 
 const CLASSES: [&str; 4] = ["normal", "pinned", "cache", "episode"];
 const SOURCES: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
@@ -73,6 +74,10 @@ fn main() -> ExitCode {
         },
         "verify" => return verify(&root),
         "change-key" => change_key(&root),
+        "encrypt" => match args.get(2) {
+            Some(to) => encrypt(&root, Path::new(to)),
+            None => Err("encrypt needs a new folder".into()),
+        },
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -159,6 +164,16 @@ fn why(e: &silt_core::Error) -> String {
         silt_core::Error::WrongKey => "that key doesn't open it".into(),
         e => format!("{e:?}"),
     }
+}
+
+/// Copies a plain store into a new folder as an encrypted one, with the key in
+/// `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`.
+fn encrypt(root: &Path, to: &Path) -> Res {
+    let new = env_key("SILT_NEW_")?.ok_or("set SILT_NEW_PASSPHRASE or SILT_NEW_KEY_FILE to the new store's key")?;
+    let r = Store::encrypt_into(root, to, new.key()).map_err(|e| why(&e))?;
+    println!("encrypted copy in {}: {} memories, {} segments, {} archive blocks{}", to.display(), r.memories, r.segments, r.archive_blocks, if r.damaged_skipped > 0 { format!("; {} damaged stretches left out (still in the plain store)", r.damaged_skipped) } else { String::new() });
+    println!("the plain store at {} is unchanged: delete it once you have checked the copy", root.display());
+    Ok(())
 }
 
 /// Wraps an encrypted store's data key with the key in `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`.

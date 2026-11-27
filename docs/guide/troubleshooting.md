@@ -6,6 +6,8 @@ What each error means and what to do about it. In Rust these are the `silt_core:
 | --- | --- | --- |
 | `Locked` | Another program holds the store's lock. `open` wants to be the only owner, and so do `silt set` and `silt repair`. | Use `join` instead: it becomes a guest when someone else owns the store. Or close the other program. `silt repair` and changing the embedding model also need the store to themselves. |
 | `Guest` | This program is a guest, and only the owner can do this (sleep, creating clusters, changing the model). | Run it in the program that owns the store, or call `take_over` once the owner has exited. |
+| `KeyNeeded` | The store is encrypted, and it was opened without its key. | Give the passphrase or key: `Store::open_with_key` in Rust, `passphrase=` or `key=` in Python and Node, `SILT_PASSPHRASE` or `SILT_KEY_FILE` for `silt` and `silt-mcp`. |
+| `WrongKey` | That passphrase or key doesn't open this store. Nothing was read or changed. | Use the store's own. If the key was changed with `change_key`, the old one no longer works. A lost key can't be recovered: Silt keeps no copy of it. |
 | `Exists` | `create` was given a folder that isn't empty. | Point it at a new or empty folder, or `open` the existing store. |
 | `NotFound` | No live memory has that id. It was deleted, or the id is wrong. | Check the id with `silt ls` or `silt show`. |
 | `Stale` | A compare-and-swap lost: `put_state` named a version that isn't the state's current one any more. | Read again with `get_state`, decide again, and retry with the new version. |

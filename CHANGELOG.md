@@ -5,6 +5,7 @@ Silt has no releases yet. The format is a draft (v0.1) and changes between versi
 ## Unreleased
 
 ### Format
+- **Encrypting an existing store** (SPEC #154): `Store::encrypt_into`, `silt encrypt <store> <new-folder>`, Python `Store.encrypt_into` and Node `Store.encryptInto` copy a plain store into a new folder as an encrypted one, every memory under its own id, the plain store left as it was. A kill -9 test covers it.
 - **A Node.js and TypeScript package** (`crates/silt-node`, a native module built with napi-rs): create, open, join and rekey a store (encrypted or not), write, recall, read, delete, `sleep` (a promise, off the main thread), flush, close and stats, with generated TypeScript types. See `docs/guide/node.md`.
 - **Encrypted stores keep decrypted pages** (SPEC #152, #153): up to `recall.decrypted_pages_mb` (256 by default) of decrypted cache pages, so recall no longer decrypts the same pages every time. Encrypted recall went from 2.4 times as slow as plain to 1.36 times, and an open from 7.6 s to 3.6 s at 221k memories (BENCHMARKS, "What encryption costs"). A new benchmark, `bench/run.py encryption`.
 - **Encryption at rest from Python, MCP and the `silt` command:** `Store.create`, `open` and `join` take `passphrase=` or `key=`, and `Store.change_key` rekeys. `silt-mcp` and `silt` read `SILT_PASSPHRASE` or `SILT_KEY_FILE`; `silt change-key` rekeys from `SILT_NEW_PASSPHRASE` or `SILT_NEW_KEY_FILE`; `silt verify` and `log` decode an encrypted store's files; `silt info` says whether a store is encrypted.

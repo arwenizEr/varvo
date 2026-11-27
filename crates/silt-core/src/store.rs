@@ -2222,7 +2222,7 @@ impl Store {
     }
 }
 
-fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
+pub(crate) fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
     let f = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("OWNER"))?;
     Ok(try_lock(&f)?.then_some(f))
 }

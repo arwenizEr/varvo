@@ -253,6 +253,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 144 | 8 | session\_no | Session this version was written in; zero if none |
 | 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156 up to header\_len |
 | 153 | Measured: at 64 MiB the decrypted pages of a 221k-memory store (85 MB of vectors alone) were evicted before their next use, and encrypted recall stayed 2.4 times as slow; at 256 MiB it was 1.4 times | The default is 256 MiB |
+| 154 | Turning encryption on in place, through compaction behind the journal, would leave a store half plain and half sealed for as long as it takes, with a journal step for every file | A copy into a new folder: the plain store is untouched, the copy is checked by reopening it, and a crash leaves only a folder to delete |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -793,7 +794,7 @@ Written now so v0.1 leaves room for it: nothing below changes a v0.1 byte. A v0.
 - **What it protects:** a lost disk, a backup or a copied folder, read without the key. Not a running program that holds the key, and not what leaves Silt in recall results or prompts.
 - **What it leaves visible:** file sizes and names, the number of clusters, segments and records, record lengths, store ids, and when files change. Padding records to fixed sizes would hide lengths at a cost in disk; it is left out.
 - **Delete** stays as it is: the purge removes the ciphertext. Destroying a memory's key instead (crypto-shredding) would need one key per memory; it is left out.
-- **Turning it on** for an existing store rewrites every file through compaction and cache writes, behind the same journal as any rewrite; until every file is done, both kinds coexist, each telling which it is by its header bit.
+- **Turning it on** for an existing store copies it into a new, empty folder. The plain store's owner opens and closes it first, which runs recovery and drains every inbox, and then holds its lock for the whole copy. The copy takes every record of every segment, in the same order and sealed, every archive block opened and sealed again, `focus.silt` and `clock.silt` sealed, and the meter as it is. The other caches aren't copied: the new store rebuilds them when it first opens, and it must then hold as many memories as the plain one. Ids and versions don't change. A segment's damaged stretches can't be sealed as records, so they are left out and counted in the report (the plain store keeps them). A crash leaves the plain store as it was and the new folder incomplete, to be deleted. The plain files stay on disk until they are deleted, and a deleted file can stay readable on an SSD, so a store that must never be readable should start encrypted. Readers still accept a plain cache file in an encrypted store, each file telling which it is by its header bit.
 
 ## Concurrency and versioning
 
