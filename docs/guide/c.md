@@ -28,6 +28,14 @@ cc my_program.c -I crates/silt-ffi/include target/release/libsilt_ffi.a -lpthrea
 | `silt_open_with_key(path, passphrase, key)`, `silt_join_with_key(path, passphrase, key)` | Open an encrypted store. Without its key `silt_open` fails with `KeyNeeded`; a wrong key fails with `WrongKey` |
 | `silt_change_key(path, passphrase, key, new_passphrase, new_key, new_key_id)` | Wraps a closed encrypted store's data key with a new key; the old one stops working |
 | `silt_encrypt_into(path, to, passphrase, key, key_id)` | Copies a closed plain store into `to`, a new folder, as an encrypted store; the plain store is left as it was |
+| `silt_replay(store, session_no)` | One session's memories in the order they were written, as `SiltHits` (score 0); free with `silt_hits_free` |
+| `silt_get_state(store, name, out_version)`, `silt_put_state(store, name, value, embedding, dims, expected, out_version)` | Named state: its value (free with `silt_string_free`) and 16-byte version, or `NULL` with no error if there is none; set it if its version is still `expected` (`NULL` for a new one), else it fails with `Stale`: read it again and retry |
+| `silt_rewrite_on_surprise(store, id, text, embedding, dims, trust, source_kind, provenance, judge, user)` | New information about a memory. `judge(user, memory, new_text)` returns 0 consistent, 1 adds, 2 contradicts; the result is 0 accessed, 1 noted, 2 rewritten, 3 conflict noted (a less trusted source contradicted it), or -1 |
+| `silt_sleep_with(store, gist, user)` | A sleep that fades with your summarizer: `gist(user, text, level, keep, out, cap)` writes the shorter text into `out` (at most `cap` bytes) and returns its length; 0 truncates instead. `keep` lists, joined by newlines, strings it must keep |
+| `silt_advance_agent_clock(store, micros)` | Moves the agent clock forward, for demos and tests |
+| `silt_snapshot(store, dir)` | A consistent copy into `dir`, a folder that becomes a store; again into the same folder, only what changed |
+| `silt_set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path; `value` as JSON |
+| `silt_stats_json(store)`, `silt_meter_json(store)` | The store at a glance, and what it saved and spent, as JSON strings; free with `silt_string_free` |
 | `silt_last_error()` | Why the last call on this thread failed, or `NULL` |
 
 Every call that can fail returns 0 on success and -1 on failure (`NULL` for the constructors and `silt_recall`); `silt_last_error()` then has the reason, until your next call on that thread. Strings are UTF-8 and NUL-terminated. A `NULL` pointer where one is needed is refused, not followed.
@@ -49,7 +57,7 @@ silt_hits_free(h);
 silt_close(s);
 ```
 
-`crates/silt-ffi/examples/encrypted.c` does the same with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
+`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, fading with a summarizer, replay, a snapshot, settings, stats and the meter. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
 
 ```c
 SiltStore *s = silt_create_encrypted("/tmp/silt-sealed", "demo-model", 4, "my phrase", NULL, NULL);
@@ -60,4 +68,4 @@ s = silt_open_with_key("/tmp/silt-sealed", "my phrase", NULL);
 
 ## Not in the C ABI yet
 
-Everything else the Rust API has: filters, versions and detail beyond the current text, contexts, state, the caches, briefs, snapshots, settings and the meter. Ask for what you need, or call the Python package, which has all of it.
+Recall with filters, versions beyond the current text, context assembly, the tool cache and the brief. Use the Python or Node package for those, or ask. Ask for what you need, or call the Python package, which has all of it.

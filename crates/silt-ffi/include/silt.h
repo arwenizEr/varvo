@@ -62,6 +62,33 @@ int silt_sleep(SiltStore *store);
 char *silt_current_text(SiltStore *store, const uint8_t id[16]);
 void silt_string_free(char *s);
 
+/* A consistent copy into dir, a folder that becomes a store; again into it, only what changed. */
+int silt_snapshot(SiltStore *store, const char *dir);
+/* Changes one setting of a closed store by dotted path ("recall.meaning_weight"); value as JSON. */
+int silt_set_setting(const char *path, const char *key, const char *value);
+/* The store at a glance, and what it saved and spent, as JSON. Free with silt_string_free. */
+char *silt_stats_json(SiltStore *store);
+char *silt_meter_json(SiltStore *store);
+/* One session's memories in the order they were written (score 0). Free with silt_hits_free. */
+SiltHits *silt_replay(SiltStore *store, uint64_t session_no);
+/* A named state's value (free with silt_string_free) and its version, or NULL with no error. */
+char *silt_get_state(SiltStore *store, const char *name, uint8_t out_version[16]);
+/* Sets a named state if its version is still expected (NULL for a new one); "Stale" if not. */
+int silt_put_state(SiltStore *store, const char *name, const char *value, const float *embedding,
+                   size_t dims, const uint8_t *expected, uint8_t out_version[16]);
+/* New information about a memory: judge returns 0 consistent, 1 adds, 2 contradicts. Returns
+ * 0 accessed, 1 noted, 2 rewritten, 3 conflict noted (a less trusted source), or -1. */
+typedef int (*SiltJudge)(void *user, const char *memory, const char *new_text);
+int silt_rewrite_on_surprise(SiltStore *store, const uint8_t id[16], const char *text,
+                             const float *embedding, size_t dims, uint8_t trust, uint8_t source_kind,
+                             const char *provenance, SiltJudge judge, void *user);
+/* A sleep that fades with your summarizer: write the shorter text into out (at most cap bytes)
+ * and return its length; 0 truncates instead. keep: strings it must keep, joined by newlines. */
+typedef size_t (*SiltGist)(void *user, const char *text, uint8_t level, const char *keep, char *out, size_t cap);
+int silt_sleep_with(SiltStore *store, SiltGist gist, void *user);
+/* Moves the agent clock forward by micros, as if the agent had worked that long (demos, tests). */
+int silt_advance_agent_clock(SiltStore *store, int64_t micros);
+
 /* Why the last call on this thread failed, or NULL. Valid until the next call. */
 const char *silt_last_error(void);
 
