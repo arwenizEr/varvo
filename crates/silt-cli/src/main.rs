@@ -608,6 +608,7 @@ fn verify(root: &Path) -> ExitCode {
                 }
                 if o == b.len() { Ok(format!("{blocks} blocks")) } else { Err(format!("{} bytes after the last good block", b.len() - o)) }
             }),
+            n if rel.starts_with("archive") && n.ends_with(".cold") => silt_core::cold::stub_info(&p).map(|(_, len, at)| format!("offloaded, {len} bytes at {at}")).map_err(|e| why(&e)),
             _ => continue, // MANIFEST (checked above), locks, the journal, inboxes, tmp
         };
         checked += 1;

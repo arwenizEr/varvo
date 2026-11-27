@@ -69,6 +69,23 @@ int silt_set_cold_folder(SiltStore *store, const char *folder);
 /* The cold folder every store opened from now on starts with (open may need it to rebuild);
  * NULL for none. */
 int silt_set_default_cold_folder(const char *folder);
+/* A cold archive of your own (a database, a service): Silt calls these from any thread that
+ * calls into the store, so they must be safe there; user and the functions stay valid while a
+ * store uses them.
+ * put: keep data (len bytes, the archive file `name`); write where it went, NUL-terminated, into
+ *      location (at most cap bytes); return 0, or nonzero on failure.
+ * get: the bytes at location: return their length, copying them into out only if they fit in
+ *      cap (Silt then calls again with room); SIZE_MAX on failure.
+ * remove: remove them; 0 also when they are already gone. */
+typedef struct {
+    void *user;
+    int (*put)(void *user, const char *name, const uint8_t *data, size_t len, char *location, size_t cap);
+    size_t (*get)(void *user, const char *location, uint8_t *out, size_t cap);
+    int (*remove)(void *user, const char *location);
+} SiltCold;
+int silt_set_cold_archive(SiltStore *store, const SiltCold *cold);
+/* The cold archive every store opened from now on starts with; NULL for none. */
+int silt_set_default_cold_archive(const SiltCold *cold);
 /* Moves every archive file but the newest to the cold folder; how many in *files (may be NULL). */
 int silt_offload_archive(SiltStore *store, uint64_t *files);
 /* Brings every offloaded archive file back and removes its copy; how many in *files. */

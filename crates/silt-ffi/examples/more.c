@@ -1,6 +1,7 @@
 /* The rest of the C ABI: named state, rewrite on surprise with a judge, fading with a summarizer,
  * replay, snapshots, settings, stats, the meter and the cold archive. */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "silt.h"
 
@@ -14,6 +15,38 @@ static size_t summarize(void *user, const char *text, uint8_t level, const char 
     size_t n = strlen(g) < cap ? strlen(g) : cap;
     memcpy(out, g, n);
     return n;
+}
+
+/* A cold archive in memory: the shape of one kept in a database or a service. */
+typedef struct { char names[8][64]; uint8_t *data[8]; size_t len[8]; int puts, gets; } Shelf;
+
+static int shelf_put(void *user, const char *name, const uint8_t *data, size_t len, char *location, size_t cap) {
+    Shelf *s = user;
+    for (int i = 0; i < 8; i++) if (!s->data[i]) {
+        snprintf(s->names[i], sizeof s->names[i], "shelf:%s", name);
+        s->data[i] = malloc(len);
+        memcpy(s->data[i], data, len);
+        s->len[i] = len;
+        snprintf(location, cap, "%s", s->names[i]);
+        s->puts++;
+        return 0;
+    }
+    return 1;
+}
+
+static size_t shelf_get(void *user, const char *location, uint8_t *out, size_t cap) {
+    Shelf *s = user;
+    for (int i = 0; i < 8; i++) if (s->data[i] && !strcmp(s->names[i], location)) {
+        if (s->len[i] <= cap) { memcpy(out, s->data[i], s->len[i]); s->gets++; }
+        return s->len[i];
+    }
+    return SIZE_MAX;
+}
+
+static int shelf_remove(void *user, const char *location) {
+    Shelf *s = user;
+    for (int i = 0; i < 8; i++) if (s->data[i] && !strcmp(s->names[i], location)) { free(s->data[i]); s->data[i] = NULL; }
+    return 0;
 }
 
 int main(int argc, char **argv) {
@@ -96,6 +129,12 @@ int main(int argc, char **argv) {
     uint64_t off = 0, back = 0;
     if (silt_set_cold_folder(s, far) != 0 || silt_offload_archive(s, &off) != 0 || silt_fetch_archive(s, &back) != 0) return fail("cold");
     printf("cold: %s\n", off > 0 && off == back ? "offloaded and fetched back" : "nothing moved");
+    Shelf shelf = {0};
+    SiltCold own = { &shelf, shelf_put, shelf_get, shelf_remove };
+    if (silt_set_cold_archive(s, &own) != 0 || silt_offload_archive(s, &off) != 0 || silt_fetch_archive(s, &back) != 0) return fail("own cold");
+    int left = 0;
+    for (int i = 0; i < 8; i++) left += shelf.data[i] != NULL;
+    printf("own cold: %s\n", off > 0 && off == back && shelf.puts == (int)off && shelf.gets >= (int)off && left == 0 ? "put, checked, fetched back, removed" : "wrong");
     if (silt_close(s) != 0) return fail("close");
     SiltStore *c = silt_open(snap);
     if (!c) return fail("open snapshot");

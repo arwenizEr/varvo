@@ -271,6 +271,13 @@ fn archive_offload_fetch_and_forget_through_the_cold_archive() {
         let (ok, out) = silt(&["archive-offload", r, target]);
         assert!(ok && out.contains("offloaded 1 archive files"), "{target}: {out}");
         assert!(root.join("archive/a00000001.cold").exists());
+        let (ok, out) = silt(&["verify", r]);
+        assert!(ok && out.contains("archive/a00000001.cold  offloaded"), "{out}");
+        let stub = std::fs::read(root.join("archive/a00000001.cold")).unwrap();
+        std::fs::write(root.join("archive/a00000001.cold"), String::from_utf8_lossy(&stub).replace("\"len\":", "\"len\":1")).unwrap();
+        let (ok, out) = silt(&["verify", r]);
+        assert!(!ok && out.contains("DAMAGED  archive/a00000001.cold"), "a changed stub fails its checksum: {out}");
+        std::fs::write(root.join("archive/a00000001.cold"), stub).unwrap();
         std::fs::remove_file(root.join("locator.silt")).unwrap();
         assert!(silt(&["info", r]).0, "{target}: opening rebuilds the locator through the stub");
         let id: String = ids[0].iter().map(|b| format!("{b:02x}")).collect();

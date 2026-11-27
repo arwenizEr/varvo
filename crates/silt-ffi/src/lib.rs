@@ -368,6 +368,85 @@ pub unsafe extern "C" fn silt_set_cold_folder(store: *mut SiltStore, folder: *co
     status(unsafe { text(folder, "folder") }.and_then(|f| s.0.set_cold_archive(std::sync::Arc::new(silt_core::ColdFolder(f.into()))).map_err(|e| format!("{e:?}"))))
 }
 
+/// A cold archive of the program's own (`silt.h`, `SiltCold`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct SiltCold {
+    pub user: *mut std::ffi::c_void,
+    pub put: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char, *const u8, usize, *mut c_char, usize) -> i32>,
+    pub get: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char, *mut u8, usize) -> usize>,
+    pub remove: Option<unsafe extern "C" fn(*mut std::ffi::c_void, *const c_char) -> i32>,
+}
+
+struct CCold(SiltCold);
+// the program promises (silt.h) its callbacks may be called from any thread that calls into the store
+unsafe impl Send for CCold {}
+unsafe impl Sync for CCold {}
+
+fn c_text(s: &str) -> std::io::Result<CString> {
+    CString::new(s).map_err(|_| std::io::Error::other("a NUL inside"))
+}
+
+impl silt_core::ColdArchive for CCold {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+        let (n, mut out) = (c_text(name)?, vec![0u8; 4096]);
+        if unsafe { (self.0.put.unwrap())(self.0.user, n.as_ptr(), bytes.as_ptr(), bytes.len(), out.as_mut_ptr() as *mut c_char, out.len() - 1) } != 0 {
+            return Err(std::io::Error::other(format!("put {name} failed")));
+        }
+        let end = out.iter().position(|b| *b == 0).unwrap_or(out.len());
+        Ok(String::from_utf8_lossy(&out[..end]).into_owned())
+    }
+    fn get(&self, location: &str) -> std::io::Result<Vec<u8>> {
+        let l = c_text(location)?;
+        let mut buf = Vec::new();
+        loop {
+            let n = unsafe { (self.0.get.unwrap())(self.0.user, l.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+            if n == usize::MAX {
+                return Err(std::io::Error::other(format!("get {location} failed")));
+            }
+            if n <= buf.len() {
+                buf.truncate(n);
+                return Ok(buf);
+            }
+            buf = vec![0u8; n]; // too small: again with the size it said
+        }
+    }
+    fn remove(&self, location: &str) -> std::io::Result<()> {
+        let l = c_text(location)?;
+        match unsafe { (self.0.remove.unwrap())(self.0.user, l.as_ptr()) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::other(format!("remove {location} failed"))),
+        }
+    }
+}
+
+fn c_cold(cold: *const SiltCold) -> Result<std::sync::Arc<dyn silt_core::ColdArchive>, String> {
+    let c = unsafe { cold.as_ref() }.ok_or("cold is NULL")?;
+    if c.put.is_none() || c.get.is_none() || c.remove.is_none() {
+        return Err("put, get and remove are all needed".into());
+    }
+    Ok(std::sync::Arc::new(CCold(*c)))
+}
+
+/// # Safety
+/// `store` is a live store; `cold`'s callbacks and `user` stay valid while any store uses them.
+#[no_mangle]
+pub unsafe extern "C" fn silt_set_cold_archive(store: *mut SiltStore, cold: *const SiltCold) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(c_cold(cold).and_then(|c| s.0.set_cold_archive(c).map_err(|e| format!("{e:?}"))))
+}
+
+/// # Safety
+/// `cold` is NULL, or its callbacks and `user` stay valid while any store uses them.
+#[no_mangle]
+pub unsafe extern "C" fn silt_set_default_cold_archive(cold: *const SiltCold) -> i32 {
+    if cold.is_null() {
+        silt_core::cold::set_default(None);
+        return 0;
+    }
+    status(c_cold(cold).map(|c| silt_core::cold::set_default(Some(c))))
+}
+
 /// # Safety
 /// `folder` is NULL or NUL-terminated.
 #[no_mangle]
