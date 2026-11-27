@@ -13,3 +13,4 @@ bench/demo/dashboard_artifact.html
 *.so
 docs/AUDIT.md
 .claude/settings.local.json
+*.egg-info/
