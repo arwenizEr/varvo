@@ -132,6 +132,13 @@ pub(crate) fn entity_terms(body: &Body) -> Vec<String> {
     body.keywords.iter().flatten().filter(|k| k.starts_with("entity:")).cloned().collect()
 }
 
+/// The exact terms a version carries beside its text's words, entities left out: `scope:`, a keyed
+/// fact's `subject:` and `key:`, a caller's tags. A text token never holds `:`, so these are all
+/// the keywords that do.
+pub(crate) fn special_terms(body: &Body) -> Vec<String> {
+    body.keywords.iter().flatten().filter(|k| k.contains(':') && !k.starts_with("entity:")).cloned().collect()
+}
+
 /// The keywords of a version with these entity terms: its text's tokens and the terms, or none
 /// (the index then takes the text's tokens) when there are no entities.
 pub(crate) fn keywords_with(text: &str, entity_terms: &[String]) -> Option<Vec<String>> {

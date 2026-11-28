@@ -1,6 +1,6 @@
 # MCP server
 
-`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets fifteen tools, `remember`, `remember_document`, `recall`, `context`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status` and `sleep`, over one Silt store on your disk.
+`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets sixteen tools, `remember`, `remember_document`, `recall`, `facts`, `context`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status` and `sleep`, over one Silt store on your disk.
 
 The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB. The server keeps the last 1,024 texts and queries it embedded, so a repeated cue costs microseconds instead of a model call (5.5 ms on an M1).
 
@@ -44,14 +44,24 @@ The store's folder is created on first use. One store per agent or project is a 
 | --- | --- | --- |
 | `--store PATH` | `$SILT_STORE`, else `~/.silt/memory` | The store's folder |
 | `--model NAME` | `$SILT_MODEL`, else `BAAI/bge-small-en-v1.5` | The fastembed model that embeds text |
-| `--read-only` | off | Only the tools that read: `recall`, `context`, `detail`, `related`, `state_get`, `brief`, `brief_sources`, `status`. For an agent that should consult the memory but never change it, whatever text it reads tells it |
+| `--read-only` | off | Only the tools that read: `recall`, `facts`, `context`, `detail`, `related`, `state_get`, `brief`, `brief_sources`, `status`. For an agent that should consult the memory but never change it, whatever text it reads tells it |
 | `--rerank NAME` | `$SILT_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU; the larger bge-reranker-base lowered it more, to 0.347, at about 24 s |
+| `--fade dialogue` | `$SILT_FADE`, else `none` | How `sleep` shortens weak memories: `none` keeps every memory whole; `dialogue` fades conversation memories with no model, keeping the user's words whole and losing the replies first (see the API guide, `Dialogue`) |
+| `--http HOST:PORT` | off (stdio) | Serve over HTTP (MCP's streamable HTTP, at `/mcp`), so agents on other machines share this one store. Needs `SILT_MCP_TOKEN` (at least 16 characters), which every request must send as `Authorization: Bearer <token>`; others get 401. Use HTTPS in front of it (a reverse proxy) beyond your own network |
 | `--agent NAME` | `$SILT_AGENT`, else none | This agent's name, for a store several agents share. Every write carries it in its provenance; another named agent's contradiction of it is kept as a conflict note, and `recall` can ask for one agent's memories with `agents` |
 
 **Encryption.** Set `SILT_PASSPHRASE`, or `SILT_KEY_FILE` (a file of 32 raw bytes or 64 hex digits, for example from your keychain), and the server opens an encrypted store with it, or makes a new store encrypted. `SILT_KEY_ID` names an outside key in the store's `MANIFEST` (default: the file's path). Without them, an encrypted store is refused. Put the passphrase in your MCP client's environment settings, not in a file others can read.
 
 ```json
 { "mcpServers": { "silt": { "command": "silt-mcp", "env": { "SILT_KEY_FILE": "/Users/me/.silt/key" } } } }
+```
+
+**Over HTTP**, one server owns the store and any number of agents, on this machine or others, connect to it:
+
+```bash
+export SILT_MCP_TOKEN=$(openssl rand -hex 32)
+silt-mcp --store ~/.silt/team --http 0.0.0.0:8765            # agents connect to http://<host>:8765/mcp
+claude mcp add --transport http silt http://myhost:8765/mcp --header "Authorization: Bearer $SILT_MCP_TOKEN"
 ```
 
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.
@@ -61,8 +71,9 @@ A store records the model that made it. Opened with another model, the server st
 | Tool | Arguments | What it does |
 | --- | --- | --- |
 | `remember` | `text`, `source` (`"agent"`, the default, `"tool"` or `"web"`), `origin` (the URL, tool or file), `importance` (0 normal, 1 important, 2 critical; agent only), `pinned` (never fades: the agent's own exact state, such as task progress; agent only), `entities` (the people, places, projects it is about; memories sharing one are connected), `scope` (a project or topic, so it can feed that scope's brief), `keep` (exact strings), `key` (for a fact that can change: what it is about without its value, `"Maya | city"`) | Stores a memory and returns its id once it is on disk. With a `key`, a later `remember` with the same key replaces that memory, and the old text stays in its history (`detail`), so recall finds only the newest; a less trusted source can't replace it. A `key` can't go with `pinned`, `keep`, `entities` or `scope`. `source` sets its trust: agent 2, tool 1, web 0. There is no `"user"`: the model can't claim the user's trust. `keep` lists names, numbers or codes that every shorter version must still contain if the memory fades. The same text again (case and spacing aside) is the same memory: its id comes back, and it isn't embedded twice |
+| `facts` | `subject` | The facts remembered with a key about that subject (`"Maya"`): each one's key, text and id, newest value only. Check it before remembering a fact that can change, and reuse the key. A key written a little differently (`Maya | home city` for `Maya | city`) still finds the same fact, when one property's words hold the other's |
 | `remember_document` | `text`, `source` (`"web"`, the default, `"tool"` or `"agent"`), `origin` | A long document (a page, a file, a report), split into parts of about 1,500 characters at paragraph and sentence breaks, each stored as its own memory with `{"part": i, "of": n}` in its provenance, so recall finds the part that answers. Returns `parts` and their `ids` |
-| `recall` | `query`, `k` (default 5, at most 100), `min_trust`, `sources`, `agents` (only what these named agents wrote) | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`, and for citing: `source`, `provenance`, `created_at`. `min_trust=3` returns only what the user said; `sources=["web"]` only outside content. A `level` above 0 means the text was shortened as the memory faded |
+| `recall` | `query`, `k` (default 5, at most 100), `min_trust`, `sources`, `agents` (only what these named agents wrote), `walk` (also the keyed facts about what the hits name, two steps on, marked `via: "walk"`: for a question that goes through another thing, "the capital of the country where X was born") | The best matches by meaning and by exact words: `id`, `text`, `score`, `trust`, `level`, and for citing: `source`, `provenance`, `created_at`. `min_trust=3` returns only what the user said; `sources=["web"]` only outside content. A `level` above 0 means the text was shortened as the memory faded |
 | `context` | `query`, `budget` (characters, default 4000) | What to have in mind this turn: `stable`, every pinned memory as `[trust N] text` lines that stay the same while the pins do (keep it at the start of the context), with its `stable_hash`; and `fresh`, the best matches that fit the rest of the budget (`id`, `text`, `trust`, `level`). Each fresh memory has a `form`: `full`, `short` (a faded version) or `cut` (cut to fit); call `detail` for the whole text |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
@@ -74,7 +85,7 @@ A store records the model that made it. Opened with another model, the server st
 | `brief_sources` | `scope` | What a brief may be made from: the scope's trusted memories (the agent's and the user's, never web or tool content), strongest first |
 | `brief_put` | `scope`, `text`, `sources` | Saves the brief the agent wrote from `brief_sources`, cut to `brief.max_tokens` |
 | `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours`, and `meter` (the usage counters, as `store.meter()` gives them) |
-| `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. The server has no summarizer, so memories keep their full text: nothing fades |
+| `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. With `--fade dialogue`, conversation memories (`user: ...` / `assistant: ...` turns) fade with no model, keeping the user's words whole; otherwise memories keep their full text: nothing fades |
 
 What an MCP client writes is trusted by where it came from: the agent's own conclusions 2, a tool's output 1, a web page or someone else's file 0 (see [Concepts](concepts.md), trust). A lower-trust memory can never overwrite a higher-trust one.
 

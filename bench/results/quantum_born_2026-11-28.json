@@ -1,0 +1,56 @@
+{
+  "benchmark": "quantum",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 470,
+    "answer sessions found in the top k sessions": {
+      "best round (max)": {
+        "top 1": 0.5529,
+        "top 3": 0.8669,
+        "top 5": 0.925
+      },
+      "mean": {
+        "top 1": 0.507,
+        "top 3": 0.8323,
+        "top 5": 0.8963
+      },
+      "density q\u00b7\u03c1\u00b7q": {
+        "top 1": 0.5103,
+        "top 3": 0.8345,
+        "top 5": 0.9002
+      },
+      "born, rank 1": {
+        "top 1": 0.5384,
+        "top 3": 0.8493,
+        "top 5": 0.9121
+      },
+      "born, rank 2": {
+        "top 1": 0.5494,
+        "top 3": 0.8665,
+        "top 5": 0.9198
+      },
+      "born, rank 4": {
+        "top 1": 0.5651,
+        "top 3": 0.8693,
+        "top 5": 0.9251
+      },
+      "born, rank 8": {
+        "top 1": 0.5712,
+        "top 3": 0.8728,
+        "top 5": 0.93
+      },
+      "born, full span": {
+        "top 1": 0.5641,
+        "top 3": 0.8728,
+        "top 5": 0.9285
+      }
+    }
+  }
+}

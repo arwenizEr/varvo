@@ -1,0 +1,43 @@
+{
+  "benchmark": "quantum",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "sizes": {
+      "1000": {
+        "top1_oracle_calls_mean": 98,
+        "top1_per_sqrtN": 3.09,
+        "top10_upper": 977,
+        "classical_exhaustive": 1000,
+        "silt_scored_at_3.9pct": 39
+      },
+      "10000": {
+        "top1_oracle_calls_mean": 292,
+        "top1_per_sqrtN": 2.92,
+        "top10_upper": 2919,
+        "classical_exhaustive": 10000,
+        "silt_scored_at_3.9pct": 390
+      },
+      "100000": {
+        "top1_oracle_calls_mean": 806,
+        "top1_per_sqrtN": 2.55,
+        "top10_upper": 8058,
+        "classical_exhaustive": 100000,
+        "silt_scored_at_3.9pct": 3900
+      },
+      "1000000": {
+        "top1_oracle_calls_mean": 2854,
+        "top1_per_sqrtN": 2.85,
+        "top10_upper": 28537,
+        "classical_exhaustive": 1000000,
+        "silt_scored_at_3.9pct": 39000
+      }
+    }
+  }
+}

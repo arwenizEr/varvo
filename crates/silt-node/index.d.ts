@@ -96,6 +96,11 @@ export declare class Store {
    * shortened by it; without, nothing fades.
    */
   sleep(gist?: (text: string, level: number, keep: string[]) => string | Promise<string>): Promise<SleepReport>
+  /**
+   * `sleep` with the built-in Dialogue fade, no model needed: conversation memories written as
+   * `user: ...` / `assistant: ...` turns keep the user's words whole and lose the replies first.
+   */
+  sleepDialogue(): Promise<SleepReport>
   /** Makes every write so far durable. */
   flush(): void
   /** Flushes and closes the store; it can't be used after. */

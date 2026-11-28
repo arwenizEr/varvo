@@ -35,7 +35,7 @@ def main():
     silt_memory.Store.set_setting(path, "helper_model.min_tokens", "0")
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts"}
     assert "recalls" in memory.status()["meter"] or memory.status()["meter"]["tokenizers"] == ["chars/4"]
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
@@ -44,6 +44,10 @@ def main():
     assert call(mcp, "remember", {"text": "Maya moved to Porto", "key": "maya | city"}) == city, "the same key, the same memory"
     found = [h["text"] for h in call(mcp, "recall", {"query": "where does Maya live", "k": 5})]
     assert "Maya moved to Porto" in found and "Maya lives in Lisbon" not in found, found
+    assert [f["text"] for f in call(mcp, "facts", {"subject": "maya"})] == ["Maya moved to Porto"]
+    call(mcp, "remember", {"text": "Porto is in Portugal", "key": "Porto | country"})
+    walked = [h["text"] for h in call(mcp, "recall", {"query": "Maya moved where", "k": 1, "walk": True}) if h.get("via") == "walk"]
+    assert "Porto is in Portugal" in walked, walked
     call(mcp, "remember", {"text": "The deploy runs every Friday at noon"})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits

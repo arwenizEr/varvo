@@ -64,6 +64,20 @@ pip install ./crates/silt-py                                  # or build from th
 
 Setup for the benchmarks: [`bench/README.md`](../../bench/README.md).
 
+The simplest way in is `Memory`: it embeds text itself, with fastembed on the CPU (the model is downloaded once), so you pass words, not vectors. It has the MCP server's tools as methods.
+
+```python
+import silt_memory, tempfile
+
+memory = silt_memory.Memory.open(tempfile.mkdtemp() + "/memory")
+memory.remember("Maya lives in Lisbon", key="Maya | city")
+memory.remember("Maya moved to Porto", key="Maya | home city")   # the same fact: replaced, Lisbon archived
+print(memory.recall("where does Maya live", k=1)[0]["text"])     # Maya moved to Porto
+memory.close()
+```
+
+`Store`, below, is the layer under it: you bring the embeddings, and every setting and lookup is there.
+
 ```python
 import silt_memory, tempfile
 

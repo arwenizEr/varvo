@@ -21,7 +21,8 @@ cc my_program.c -I crates/silt-ffi/include target/release/libsilt_ffi.a -lpthrea
 | `silt_flush(store)` | Waits until every write so far is on disk |
 | `silt_recall(store, text, embedding, dims, k)` | The `k` best matches by meaning and exact words, as a `SiltHits*`: `hits[i].id`, `.text`, `.score`, `.trust`, `.level`. Free it with `silt_hits_free` |
 | `silt_delete(store, id)` | Deletes a memory; the next sleep removes its bytes from every file |
-| `silt_sleep(store)` | Housekeeping when idle: expiry, purges, compaction, pointer repair. Nothing fades: the C ABI has no summarizer yet |
+| `silt_sleep(store)` | Housekeeping when idle: expiry, purges, compaction, pointer repair. Nothing fades (see `silt_sleep_with` and `silt_sleep_dialogue`) |
+| `silt_sleep_dialogue(store)` | A sleep with the built-in `Dialogue` fade, no model: conversation memories (`user: ...` / `assistant: ...` turns) keep the user's words whole and lose the replies first |
 | `silt_current_text(store, id)` | A memory's current text, as a string you free with `silt_string_free`; `NULL` if the memory is gone |
 | `silt_close(store)` | Waits for every write, saves the caches and frees the store |
 | `silt_create_encrypted(path, model_id, dims, passphrase, key, key_id)` | Creates an encrypted store. Give a passphrase (`key` `NULL`), or 32 key bytes from your keychain (`passphrase` `NULL`) named `key_id` |

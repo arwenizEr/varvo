@@ -54,6 +54,22 @@ fn answer_key(model: &str, question: &str) -> [u8; 32] {
     cache_key("silt.answer", &format!("{model}\0{q}"))
 }
 
+/// Whether a cue asks what the assistant said (SPEC "Assemble context"): then a faded memory,
+/// which kept the user's words, is given whole.
+pub fn asks_what_was_said(cue: &str) -> bool {
+    let l = format!(" {} ", cue.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ").replace(['?', '!', ',', '.', ';'], " "));
+    let has = |p: &str| l.contains(&format!(" {p} "));
+    let any = |head: &str, tails: &[&str]| tails.iter().any(|t| has(&format!("{head} {t}")));
+    any("you", &["told", "said", "recommended", "suggested", "mentioned", "gave", "provided", "listed", "wrote", "explained", "shared"])
+        || has("did you")
+        || has("remind me what you")
+        || has("remind me of what you")
+        || any("your", &["previous", "last", "earlier", "answer", "suggestion", "recommendation", "response", "advice"])
+        || any("in our", &["previous", "last", "earlier"])
+        || ["previous", "last", "earlier"].iter().any(|w| has(&format!("our {w} chat")) || has(&format!("our {w} conversation")))
+        || ["what was the ", "what were the "].iter().any(|w| l.find(w).is_some_and(|i| l[i..].contains(" you ")))
+}
+
 impl Store {
     /// The cached result of a tool call, if one is stored and has not expired.
     pub fn cache_get(&self, tool: &str, args: &str) -> Result<Option<VersionRecord>> {
@@ -298,10 +314,17 @@ impl Store {
             *e = (*e).max(h.trust);
         }
         let (mut left, mut fresh, mut forms) = (budget.saturating_sub(used), Vec::new(), Vec::new());
+        let whole = asks_what_was_said(text);
         for mut h in hits {
             let n = norm(&h.text);
             if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) {
                 continue;
+            }
+            if whole && h.level > 0 {
+                // a fade kept the user's words: the verbatim text has what the assistant said
+                if let Some(t) = self.archived_version(h.memory_id, Some(0))?.and_then(|v| v.body.text) {
+                    (h.text, h.level) = (t, 0);
+                }
             }
             let cost = size(&h.text) + 1; // the line and its break
             let form = if cost <= left {

@@ -59,3 +59,54 @@ fn a_keyed_fact_is_replaced_by_its_key_and_keeps_its_history() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn a_key_written_a_little_differently_finds_the_same_fact_and_terms_survive_a_rewrite() {
+    let root = scratch("fuzzy");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let e = [0.0, 1.0, 0.0, 0.0];
+    let (id, _) = s.write_keyed("Hines Ward | position", &fact("Hines Ward plays the position of wide receiver", e, 3)).unwrap();
+    // the property's words held by the other's: the same key
+    assert_eq!(s.write_keyed("hines ward | position played", &fact("Hines Ward plays the position of cornerback", e, 3)).unwrap(), (id, Keyed::Replaced));
+    // another property of the subject, or the same property of another subject: other facts
+    let (team, w) = s.write_keyed("Hines Ward | team", &fact("Hines Ward plays for the Steelers", e, 3)).unwrap();
+    assert!(w == Keyed::Written && team != id);
+    let (other, w) = s.write_keyed("Rogerio Ceni | position", &fact("Rogerio Ceni plays the position of goalkeeper", e, 3)).unwrap();
+    assert!(w == Keyed::Written && other != id);
+    let mut about: Vec<(String, String)> = s.facts_about("HINES ward").unwrap().into_iter().map(|(k, v)| (k, v.body.text.unwrap())).collect();
+    about.sort();
+    assert_eq!(about, [("hines ward | position".to_string(), "Hines Ward plays the position of cornerback".to_string()), ("hines ward | team".into(), "Hines Ward plays for the Steelers".into())], "the held key, not the new spelling");
+    // a judged rewrite keeps the terms the memory was found by: its key, and a scope
+    s.rewrite_on_surprise(team, &fact("Hines Ward retired from the Steelers", [0.0, 0.0, 1.0, 0.0], 3), &Contradicts).unwrap();
+    assert_eq!(s.facts_about("hines ward").unwrap().len(), 2);
+    let (scoped, p) = s.write(&NewMemory { terms: vec![silt_core::scope_term("billing")], ..fact("Invoices go out on the 3rd", [0.5, 0.5, 0.0, 0.0], 3) }).unwrap();
+    p.wait().unwrap();
+    s.rewrite_on_surprise(scoped, &fact("Invoices go out on the 5th", [0.0, 0.5, 0.5, 0.0], 3), &Contradicts).unwrap();
+    assert!(s.brief_sources("billing").unwrap().iter().any(|(id, _)| *id == scoped), "still in its scope");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn the_walk_follows_a_chain_of_keyed_facts() {
+    let root = scratch("walk");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let e = [0.3, 0.3, 0.3, 0.3];
+    for (key, text) in [
+        ("Our Mutual Friend | author", "The author of Our Mutual Friend is Charles Darwin."),
+        ("Charles Darwin | spouse", "Charles Darwin is married to Amala Paul."),
+        ("Amala Paul | citizenship", "Amala Paul is a citizen of Belgium."),
+        ("Belgium | capital", "The capital of Belgium is Brussels."),
+        ("Thomas Kyd | city of birth", "Thomas Kyd was born in the city of Leeds."),
+    ] {
+        s.write_keyed(key, &fact(text, e, 3)).unwrap();
+    }
+    let texts = |hops| -> Vec<String> { s.facts_named_in(&["The author of Our Mutual Friend is Charles Darwin.".into()], hops).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect() };
+    let two = texts(2);
+    assert!(two.contains(&"Charles Darwin is married to Amala Paul.".to_string()) && two.contains(&"Amala Paul is a citizen of Belgium.".to_string()), "{two:?}");
+    assert!(!two.iter().any(|t| t.contains("Brussels") || t.contains("Leeds")), "three hops away, or not named: {two:?}");
+    assert!(texts(3).iter().any(|t| t.contains("Brussels")), "a third hop reaches it");
+    assert!(texts(1).iter().all(|t| !t.contains("Belgium")), "one hop stops at the spouse");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

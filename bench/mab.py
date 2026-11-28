@@ -12,6 +12,8 @@ Systems:
                   recall only finds the newest
   silt_key      - keyed facts: the local model writes each fact's key (subject | property), and a
                   fact whose key is already held replaces that memory (the old one is archived)
+  silt_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
+                  entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
 
 The reader (and silt_rewrite's judge) is the model in SILT_LLM, a local MLX one for free runs.
@@ -82,6 +84,30 @@ def readout(store, question, k, lookups=3):
     return answer.ask(prompt(listed, question), 300)[0]
 
 
+def walk(store, about, hits, hops=2, per=3):
+    """Follows recalled facts to the facts about what they name: a held subject that appears in a
+    recalled fact's value brings in that subject's facts (newest versions), up to `hops` times. A
+    multi-hop question names only the first entity of its chain."""
+    names = sorted(about, key=len, reverse=True)
+    found = dict(hits)
+    frontier = list(hits.values())
+    for _ in range(hops):
+        nxt = []
+        for f in frontier:
+            low = norm(f)
+            for name in names:
+                if len(name) > 3 and f" {name} " in f" {low} " and not low.startswith(name):
+                    for mid in about[name][:per]:
+                        cur = store.current(mid)
+                        if cur:
+                            n, _, text = cur[0].partition(". ")
+                            if int(n) not in found:
+                                found[int(n)] = text
+                                nxt.append(text)
+        frontier = nxt
+    return sorted(found.items())
+
+
 def norm(s):
     s = "".join(c for c in s.lower() if c not in string.punctuation)
     return " ".join(w for w in s.split() if w not in ("a", "an", "the"))
@@ -132,7 +158,7 @@ def build_keyed(name, fs, e):
     store = fresh_store(name)
     keys = [key_of(f) for _, f in fs]
     props = embed([k.split(" | ")[-1] for k in keys])
-    serial, held, matched, replaced = {}, {}, 0, 0  # held: subject -> [(property embedding, key)]
+    serial, held, matched, replaced, about = {}, {}, 0, 0, {}  # held: subject -> [(property embedding, key)]
     for (n, f), v, k, p in zip(fs, e, keys, props):
         subject = k.split(" | ")[0]
         same = [h for h in held.get(subject, []) if h[1] == k]
@@ -144,8 +170,9 @@ def build_keyed(name, fs, e):
         replaced += what == "replaced"
         if what == "written":
             held.setdefault(subject, []).append((p, k))
+            about.setdefault(subject, []).append(mid)
     store.flush()
-    return store, serial, matched, replaced
+    return store, serial, matched, replaced, about
 
 
 def build(name, fs, e, rewrite):
@@ -189,7 +216,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
         e = embed([f for _, f in fs])
         qe = embed(list(r["questions"]), QUERY_PREFIX)
         for system in systems.split(","):
-            base = system.removesuffix("_iter")
+            base = "silt_key" if system == "silt_key_walk" else system.removesuffix("_iter")
             if base.startswith("silt") and base not in built:
                 make = build_keyed if base == "silt_key" else lambda n, f, x: build(n, f, x, base == "silt_rewrite")
                 built[base] = make(f"mab-{size}-{base}", fs, e)
@@ -203,6 +230,9 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                     pick = fs
                 elif system == "rag":
                     pick = sorted(fs[j] for j in np.argsort(-(e @ v))[:k])
+                elif system == "silt_key_walk":
+                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
+                    pick = walk(built["silt_key"][0], built["silt_key"][4], hits)
                 else:
                     pick = listed_from(h[1] for h in built[base][0].recall(q, v.tolist(), k=k))
                 prompts[str(i)] = prompt(pick, q)

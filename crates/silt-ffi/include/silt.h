@@ -112,6 +112,9 @@ int silt_rewrite_on_surprise(SiltStore *store, const uint8_t id[16], const char 
  * and return its length; 0 truncates instead. keep: strings it must keep, joined by newlines. */
 typedef size_t (*SiltGist)(void *user, const char *text, uint8_t level, const char *keep, char *out, size_t cap);
 int silt_sleep_with(SiltStore *store, SiltGist gist, void *user);
+/* A sleep with the built-in Dialogue fade, no model: conversation memories written as "user: ..." /
+ * "assistant: ..." turns keep the user's words whole and lose the replies first. */
+int silt_sleep_dialogue(SiltStore *store);
 /* Recall with filters: trust at least min_trust; classes and sources as bitmasks (bit 0 normal or
  * user, 1 pinned or agent, 2 cache or tool, 3 episode or web, 4 derived, 5 system; 0: any);
  * session_no 0: any. Free with silt_hits_free. */

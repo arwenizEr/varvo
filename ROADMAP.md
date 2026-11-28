@@ -14,6 +14,9 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 - **More benchmarks:** MemoryAgentBench's other splits (accurate retrieval, test-time learning, long-range understanding) and other memory systems as baselines; its conflict split is measured on a local model (BENCHMARKS, "MemoryAgentBench: facts that change"). Mem0 on a local model would take about 30 hours for LoCoMo on the M1. Deleted facts staying unrecoverable and poisoning against the trust rules are measured (BENCHMARKS, "Deleted means gone, and trust holds under attack").
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
+- **Multi-hop recall:** keyed facts lifted it (33% against 18% for plain vector search at 6k facts) but it stays low; a walk from a recalled fact to the facts about the entities it names is being measured (`bench/mab.py`, `silt_key_walk`).
+- **Caches without vectors:** in a 221k-memory store the rebuildable caches are 48% of the disk. LEANN (MLSys) keeps a pruned graph and recomputes embeddings at search time; Silt's core has no embedder, but `Memory` does, so the clusters rarely read could keep no vectors section and embed when read. Not measured yet.
+- **Keys from a model trained for it:** keyed facts take their keys from the caller's model; a small model adapted to write keys (a LoRA, trained on data apart from the benchmarks) could find more of the conflicts than the 83–90% a general 7B model finds.
 
 ## Settled by measurement
 

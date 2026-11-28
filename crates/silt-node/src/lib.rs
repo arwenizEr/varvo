@@ -660,7 +660,14 @@ impl Store {
     #[napi(ts_return_type = "Promise<SleepReport>", ts_args_type = "gist?: (text: string, level: number, keep: string[]) => string | Promise<string>")]
     pub fn sleep(&self, gist: Option<Function<FnArgs<(String, u8, Vec<String>)>, Either<String, Promise<String>>>>) -> Result<AsyncTask<Sleep>> {
         let gist = gist.map(|f| f.build_threadsafe_function().callee_handled::<false>().build()).transpose()?;
-        Ok(AsyncTask::new(Sleep(self.store()?.clone(), gist)))
+        Ok(AsyncTask::new(Sleep(self.store()?.clone(), gist, false)))
+    }
+
+    /// `sleep` with the built-in Dialogue fade, no model needed: conversation memories written as
+    /// `user: ...` / `assistant: ...` turns keep the user's words whole and lose the replies first.
+    #[napi(ts_return_type = "Promise<SleepReport>")]
+    pub fn sleep_dialogue(&self) -> Result<AsyncTask<Sleep>> {
+        Ok(AsyncTask::new(Sleep(self.store()?.clone(), None, true)))
     }
 
     /// Makes every write so far durable.
@@ -774,7 +781,8 @@ impl Store {
     }
 }
 
-pub struct Sleep(Arc<silt_core::Store>, Option<GistFn>);
+/// A sleep off the main thread: with a JS summarizer, the built-in Dialogue fade, or neither.
+pub struct Sleep(Arc<silt_core::Store>, Option<GistFn>, bool);
 
 impl Task for Sleep {
     type Output = silt_core::SleepReport;
@@ -783,6 +791,7 @@ impl Task for Sleep {
     fn compute(&mut self) -> Result<Self::Output> {
         match self.1.take() {
             Some(f) => self.0.sleep(&AsyncGister(f)).map_err(err),
+            None if self.2 => self.0.sleep(&silt_core::Dialogue).map_err(err),
             None => self.0.sleep(&silt_core::Keep).map_err(err),
         }
     }
