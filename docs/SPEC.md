@@ -261,6 +261,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 156 | Measured: a 1.25M-memory store that grew by a fifth everywhere rewrote no cluster's caches, so 237 MB of index entries and terms stayed in RAM and were replayed on every open (14 s) | A store-wide cap, `segments.cache_unsaved_mb`: past it, the clusters with the largest share of new data are written until the sum is below half |
 | 158 | The archive grew in one file forever, and could live only on the store's disk | Archive files roll at `archive.file_mb`; any but the newest can be offloaded to a cold archive, read back on demand through a program's get, checked, and purged there too by Delete |
 | 159 | Building #158: a copy left after fetching back could keep deleted text once a purge rewrote the file; removing the stub before the copy could lose the copy's name in a crash; a locator rebuilt at open needed the cold archive before the program could give one | Fetching back removes the copy; a purge removes the copy before the stub; a cold archive can be given before open; a purge fetches only the cold files the locator says hold a removed version |
+| 160 | On MemoryAgentBench's conflicts, a judge asked whether each new fact contradicts its nearest stored one replaced true facts in 19% of its replacements, and recall then hid them | Keyed facts: a fact written with a key (its subject and property) replaces the memory holding that key, with no judge; keys written by a local 7B model were right in 97% of matches |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -693,6 +694,14 @@ Named state an agent must keep exactly and update safely: a workflow's step, a c
 - **Get:** by name, the state's current text and its version\_id, or none.
 - **Put:** by name, a new text, and the version\_id the caller last read (none for a new state). If the state's current version is not that one, the put is refused as stale and nothing changes, so of two writers racing, one wins and the other learns it lost (compare-and-swap). Otherwise a new version is written by the journal, as a rewrite is, with the old version archived: every value a state held stays retrievable. The trust rules apply: a lower-trust put to a state is refused.
 - A state is not a cache: cache lookup ignores it, and it never expires.
+
+### Keyed facts
+
+A fact about something that can change, such as where a person lives or a project's deadline, may be written with a **key**: what the fact is about, without its value, for example `maya | city`. Its `cache_key` is SHA-256 of `silt.fact`, one zero byte, then the key lowercased with its whitespace collapsed; the locator's cache keys find it.
+
+- **Write keyed:** with no live memory holding the key, an ordinary write that carries it. With one, the same text (case and spacing ignored) counts one access on it. A different text replaces it, if the trust rules let the new source replace the old (as for rewrite on surprise): a new version of the same memory, written by the journal as a rewrite is, with the old version archived and the key kept. A source that may not replace it leaves a conflict note on it instead, and the memory is unchanged.
+- **The key is the caller's,** matched exactly. A program that has a model write keys should map a new key to a held one that means the same before writing: the model writes `sport` once and `sport associated` the next time.
+- No judge is asked, and the newest write wins: unlike a state, there is no compare-and-swap. Otherwise a keyed fact is an ordinary memory: it is recalled, fades and is deleted like any other. Once it is deleted, the key is free again.
 
 ### Meter
 
