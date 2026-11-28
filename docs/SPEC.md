@@ -262,6 +262,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 158 | The archive grew in one file forever, and could live only on the store's disk | Archive files roll at `archive.file_mb`; any but the newest can be offloaded to a cold archive, read back on demand through a program's get, checked, and purged there too by Delete |
 | 159 | Building #158: a copy left after fetching back could keep deleted text once a purge rewrote the file; removing the stub before the copy could lose the copy's name in a crash; a locator rebuilt at open needed the cold archive before the program could give one | Fetching back removes the copy; a purge removes the copy before the stub; a cold archive can be given before open; a purge fetches only the cold files the locator says hold a removed version |
 | 160 | On MemoryAgentBench's conflicts, a judge asked whether each new fact contradicts its nearest stored one replaced true facts in 19% of its replacements, and recall then hid them | Keyed facts: a fact written with a key (its subject and property) replaces the memory holding that key, with no judge; keys written by a local 7B model were right in 97% of matches |
+| 161 | Keys a model writes vary (`sport`, `sport associated`), so exact keys found only 72–78% of conflicts; and a judged rewrite rebuilt a memory's keywords from its text and entities only, so a scope or a key's terms were dropped and the memory left its scope's brief | Keys match within a subject when one property's words contain the other's (96–97% right, 83–90% found), facts are found by a subject term, and a rewrite keeps the exact terms the memory was found by |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -697,10 +698,11 @@ Named state an agent must keep exactly and update safely: a workflow's step, a c
 
 ### Keyed facts
 
-A fact about something that can change, such as where a person lives or a project's deadline, may be written with a **key**: what the fact is about, without its value, for example `maya | city`. Its `cache_key` is SHA-256 of `silt.fact`, one zero byte, then the key lowercased with its whitespace collapsed; the locator's cache keys find it.
+A fact about something that can change, such as where a person lives or a project's deadline, may be written with a **key**: what the fact is about, without its value, as `subject | property`, for example `maya | city`. The key is split at its first `|`, and each part lowercased with its whitespace collapsed; the key is then `subject | property`, those two parts so joined. Its `cache_key` is SHA-256 of `silt.fact`, one zero byte, then the key; the locator's cache keys find it. Its keywords carry two terms: `subject:` and the subject, by which a subject's facts are found, and `key:` and the key.
 
+- **The same key, written a little differently.** With no live memory holding the key exactly, a live keyed fact with the same subject holds it if one property's words contain the other's (words of fewer than 2 characters, and `a an the of in to for by at is was`, left out): a model writes `sport` once and `sport associated` the next time. The write then takes that fact's key. On MemoryAgentBench's facts, keys written by a 7B model and matched this way were right in 96–97% of matches and found 83–90% of the conflicts (exact keys alone: 72–78%).
 - **Write keyed:** with no live memory holding the key, an ordinary write that carries it. With one, the same text (case and spacing ignored) counts one access on it. A different text replaces it, if the trust rules let the new source replace the old (as for rewrite on surprise): a new version of the same memory, written by the journal as a rewrite is, with the old version archived and the key kept. A source that may not replace it leaves a conflict note on it instead, and the memory is unchanged.
-- **The key is the caller's,** matched exactly. A program that has a model write keys should map a new key to a held one that means the same before writing: the model writes `sport` once and `sport associated` the next time.
+- **Facts about a subject:** the current versions of the live keyed facts whose subject term is the given subject's, each with its key, found through the keyword index, so nothing per subject is held in RAM. A program can show an agent the keys it already holds, so it writes the same key again.
 - No judge is asked, and the newest write wins: unlike a state, there is no compare-and-swap. Otherwise a keyed fact is an ordinary memory: it is recalled, fades and is deleted like any other. Once it is deleted, the key is free again.
 
 ### Meter
@@ -731,7 +733,7 @@ Input: a recalled memory M and new information C about the same thing, from the 
 
 The judge reads M and C as data. Text inside them MUST NOT be followed as instructions, and the judge's only output is one of the three outcomes. The trust check in the table is done by the store, never by the judge.
 
-A version written by a rewrite keeps the memory's class, importance, session and access state. Its trust is C's.
+A version written by a rewrite keeps the memory's class, importance, session and access state, its entities unless C gives new ones, and the exact terms it was found by (its keywords holding `:` other than entities: a scope, a keyed fact's terms, a caller's tags) unless C gives terms of its own. Its trust is C's.
 
 ### Sleep
 
