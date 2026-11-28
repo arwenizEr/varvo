@@ -175,3 +175,20 @@ Quantum minimum finding (Dürr and Høyer, built on Grover search with an unknow
 | 1,000,000 | 2,854 | 2.9 | 28,537 | 39,000 |
 
 The counts meet only near a million memories, and Silt reads a smaller share as a store grows (Conjecture 2: its probe exponent falls to 0.23), so the meeting point moves further out. Each oracle call is also a coherent 384-dimensional distance computation over all N memories held in quantum RAM, which does not exist, and loading the memories into a quantum state costs about N steps each time. Under the same data-access assumptions, the exponential quantum speedups once claimed for recommendation were matched classically (Tang, 2018). So Grover search would not make recall faster, not because the idea is wrong, but because Silt already avoids the linear scan it improves on.
+
+## Latent and 4-bit vectors: what a KV cache's tricks do for Silt's vectors (measured)
+
+A model's KV cache is shrunk two ways: multi-head latent attention keeps one small learned vector per token instead of full keys and values, and KV quantization stores them in fewer bits, usually after a rotation that spreads each vector's energy. Silt's vectors section is the same kind of cache: in a 221k-memory store it is 182 MB of 667 MB (spill pointers keep a second copy of many vectors), more than the index (34 MB) or the keyword lists (105 MB). Both tricks, tested on 200,000 real LongMemEval-M rounds searched with its 470 questions, scoring how much of the exact top 10 each finds (`bench/run.py latent`), each scanning with the small vectors and rescoring the best R candidates with the full int8 vectors every record already holds:
+
+| Vector bytes | Scan only | Rescoring 20 | Rescoring 50 | Rescoring 100 |
+| --- | --- | --- | --- | --- |
+| 384, int8 (today) | 96.2% | — | — | — |
+| 192, 4 bits per dimension, rotated first | 82.8% | 94.9% | **96.2%** | — |
+| 192, 4 bits, not rotated | 61.5% | 80.2% | 92.6% | — |
+| 192, top principal directions (latent) | 75.7% | 91.4% | 95.5% | 95.9% |
+| 128, latent | 63.8% | 82.0% | 92.2% | 94.8% |
+| 64, latent | 40.5% | 55.7% | 73.3% | 82.9% |
+
+- **Rotated 4-bit vectors with a rescore of 50 lose nothing** at half the bytes: the rotation matters most, as it does for quantized KV caches. A latent projection of the same size loses more, since a store's embeddings spread their energy over many directions.
+- **What it would buy:** the vectors section halved (about 13% of this store's disk), twice the clusters in the page cache, half the bytes scanned per recall.
+- **What it would cost:** about 40 more record reads per recall to rescore, and reading hits' records is already the largest single cost of a warm recall (Observation 5). So it is a trade of disk and memory against warm speed, to be measured once built: an opt-in `int4` encoding for the vectors section, with the records keeping int8 for the rescore.
