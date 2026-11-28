@@ -21,3 +21,39 @@
 {"label": "demo-live", "batch": null, "requests": 96, "input_tokens": 27520, "output_tokens": 5178, "cost": 0.00601}
 {"label": "demo-live", "batch": null, "requests": 100, "input_tokens": 29441, "output_tokens": 5525, "cost": 0.00659}
 {"label": "demo-live", "batch": null, "requests": 100, "input_tokens": 29441, "output_tokens": 4905, "cost": 0.00676}
+{"label": "locomo-silt-answer-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 300, "input_tokens": 321034, "output_tokens": 30849, "seconds": 4530, "cost": 0.0}
+{"label": "locomo-silt-judge-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 300, "input_tokens": 43357, "output_tokens": 373, "seconds": 407, "cost": 0.0}
+{"label": "locomo-rag-answer-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 300, "input_tokens": 310568, "output_tokens": 31656, "seconds": 4512, "cost": 0.0}
+{"label": "locomo-rag-judge-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 295, "input_tokens": 43744, "output_tokens": 364, "seconds": 407, "cost": 0.0}
+{"label": "locomo-full-answer-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 300, "input_tokens": 202523, "output_tokens": 35251, "seconds": 5349, "cost": 0.0}
+{"label": "locomo-full-judge-300", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 300, "generated": 300, "input_tokens": 47776, "output_tokens": 383, "seconds": 439, "cost": 0.0}
+{"label": "mab-sh-6k-full", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 11606, "output_tokens": 14390, "seconds": 1268, "cost": 0.0}
+{"label": "mab-sh-6k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 19151, "output_tokens": 15416, "seconds": 1263, "cost": 0.0}
+{"label": "mab-sh-6k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 78, "input_tokens": 14409, "output_tokens": 11842, "seconds": 969, "cost": 0.0}
+{"label": "mab-sh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 17705, "output_tokens": 12324, "seconds": 1030, "cost": 0.0}
+{"label": "mab-mh-6k-full", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 12506, "output_tokens": 16876, "seconds": 1462, "cost": 0.0}
+{"label": "mab-mh-6k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 20371, "output_tokens": 21491, "seconds": 1710, "cost": 0.0}
+{"label": "mab-mh-6k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 94, "input_tokens": 19123, "output_tokens": 20476, "seconds": 1628, "cost": 0.0}
+{"label": "mab-mh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 19441, "output_tokens": 17761, "seconds": 1434, "cost": 0.0}
+{"label": "mab-sh-6k-full", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 3, "cost": 0.0}
+{"label": "mab-sh-6k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0, "cost": 0.0}
+{"label": "mab-sh-6k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 9, "input_tokens": 1852, "output_tokens": 1419, "seconds": 117, "cost": 0.0}
+{"label": "mab-sh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 17, "input_tokens": 2949, "output_tokens": 1860, "seconds": 158, "cost": 0.0}
+{"label": "mab-mh-6k-full", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0, "cost": 0.0}
+{"label": "mab-mh-6k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 0, "input_tokens": 0, "output_tokens": 0, "seconds": 0, "cost": 0.0}
+{"label": "mab-mh-6k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 11, "input_tokens": 2228, "output_tokens": 2452, "seconds": 194, "cost": 0.0}
+{"label": "mab-mh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 9, "input_tokens": 1771, "output_tokens": 1881, "seconds": 149, "cost": 0.0}
+{"label": "mab-sh-32k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 21278, "output_tokens": 13862, "seconds": 1160, "cost": 0.0}
+{"label": "mab-sh-32k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 92, "input_tokens": 19277, "output_tokens": 12468, "seconds": 1044, "cost": 0.0}
+{"label": "mab-sh-32k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 21190, "output_tokens": 11645, "seconds": 1000, "cost": 0.0}
+{"label": "mab-mh-32k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 22093, "output_tokens": 22920, "seconds": 1815, "cost": 0.0}
+{"label": "mab-mh-32k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 93, "input_tokens": 20357, "output_tokens": 20301, "seconds": 1615, "cost": 0.0}
+{"label": "mab-mh-32k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 22062, "output_tokens": 18208, "seconds": 1476, "cost": 0.0}
+{"label": "mab-sh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 74, "input_tokens": 13774, "output_tokens": 9284, "seconds": 775, "cost": 0.0}
+{"label": "mab-mh-6k-silt_rewrite", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 82, "input_tokens": 16457, "output_tokens": 15629, "seconds": 1251, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 47, "input_tokens": 8396, "output_tokens": 6353, "seconds": 523, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 61, "input_tokens": 12246, "output_tokens": 11486, "seconds": 912, "cost": 0.0}
+{"label": "mab-sh-32k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 81, "input_tokens": 17095, "output_tokens": 9596, "seconds": 821, "cost": 0.0}
+{"label": "mab-mh-32k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 87, "input_tokens": 18947, "output_tokens": 15886, "seconds": 1287, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 3, "input_tokens": 669, "output_tokens": 204, "seconds": 21, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 8, "input_tokens": 1710, "output_tokens": 1529, "seconds": 123, "cost": 0.0}

@@ -1,0 +1,225 @@
+"""MemoryAgentBench, Conflict Resolution (FactConsolidation, arXiv 2507.05257): numbered facts
+arrive in order, and a later fact can overwrite an earlier one about the same thing; every answer
+follows the newest fact. Scored the benchmark's way, by the answer text (substring match against
+any accepted answer), so no judge model is needed.
+
+Systems:
+  full          - every fact in the prompt
+  rag           - plain vector search: the k facts nearest the question
+  silt          - every fact written to a Silt store; recall fuses meaning and keywords
+  silt_rewrite  - the same, but each new fact goes through rewrite on surprise: the local model
+                  judges it against the nearest stored fact, and a contradiction replaces it, so
+                  recall only finds the newest
+  silt_key      - keyed facts: the local model writes each fact's key (subject | property), and a
+                  fact whose key is already held replaces that memory (the old one is archived)
+  <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
+
+The reader (and silt_rewrite's judge) is the model in SILT_LLM, a local MLX one for free runs.
+    SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mab 6k sh,mh
+"""
+
+import json
+import re
+import string
+
+import numpy as np
+
+import answer
+from retrieval import DATA, MODEL, QUERY_PREFIX, embed, fresh_store
+
+URL = "https://huggingface.co/datasets/ai-hyz/MemoryAgentBench/resolve/main/data/Conflict_Resolution-00000-of-00001.parquet"
+FILE = DATA / "memoryagentbench" / "Conflict_Resolution.parquet"
+JUDGE_COS = 0.7  # below this, the nearest stored fact is about something else: no judge call
+
+
+def rows():
+    if not FILE.exists():
+        import urllib.request
+
+        FILE.parent.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(URL, FILE)
+    import pyarrow.parquet as pq
+
+    return {r["metadata"]["source"].removeprefix("factconsolidation_"): r for r in pq.read_table(FILE).to_pylist()}
+
+
+def facts(context):
+    return [(int(n), f) for n, f in re.findall(r"^(\d+)\. (.*)$", context, re.M)]
+
+
+def prompt(listed, question):
+    return (
+        "Here is a knowledge pool of facts, each with its serial number. Newer facts have larger serial "
+        "numbers, and when two facts conflict, the newer one is true.\n\n"
+        + "\n".join(f"{n}. {f}" for n, f in listed)
+        + f"\n\nQuestion: {question}\n"
+        "Use the facts above, the newest where they conflict; for a question that needs several facts, "
+        "follow them step by step. End with a line 'Answer: <the answer>'."
+    )
+
+
+def readout(store, question, k, lookups=3):
+    """Iterative readout: the reader sees what recall found and may ask for up to `lookups` more
+    searches (a multi-hop question needs facts about entities the question doesn't name) before it
+    answers. Returns the final response."""
+    found, query = {}, question
+    for step in range(lookups + 1):
+        v = embed([query], QUERY_PREFIX)[0]
+        for n, f in listed_from(h[1] for h in store.recall(query, v.tolist(), k=k)):
+            found[n] = f
+        listed = sorted(found.items())
+        if step == lookups:
+            break
+        text, _, _ = answer.ask(
+            prompt(listed, question) + "\nIf these facts are not enough, reply with only one line "
+            "'Lookup: <what to search for next>' instead of answering.",
+            300,
+        )
+        ask = re.search(r"^Lookup:\s*(.+)$", text.strip(), re.M)
+        if not ask or "Answer:" in text:
+            return text
+        query = ask.group(1).strip()
+    return answer.ask(prompt(listed, question), 300)[0]
+
+
+def norm(s):
+    s = "".join(c for c in s.lower() if c not in string.punctuation)
+    return " ".join(w for w in s.split() if w not in ("a", "an", "the"))
+
+
+def right(response, accepted):
+    final = norm(response.rsplit("Answer:", 1)[-1])
+    return any(norm(a) and norm(a) in final for a in accepted)
+
+
+def judge(old, new):
+    # The model names each fact's subject and property before deciding. A plain yes-or-no question
+    # replaced too much: on the 6k facts it was right in 81% of its replacements (this wording: 98%),
+    # and a wrong replacement hides a true fact, while a missed one leaves the reader both.
+    text, _, _ = answer.ask(
+        "Two statements, the second newer:\n"
+        f"1. {old}\n2. {new}\n"
+        "First write the subject and the property of each statement, then say whether both the subject and the "
+        "property are the same and only the value differs. End with 'Conflict: yes' or 'Conflict: no'.",
+        80,
+    )
+    return "contradicts" if "conflict: yes" in text.lower() else "adds"
+
+
+def key_of(fact):
+    """The fact's key, what it is about without the value: 'subject | property', normalized."""
+    text, _, _ = answer.ask(
+        f"Fact: {fact}\n"
+        "Write what this fact is about, without its value, as 'subject | property'. The value is the answer the "
+        "fact gives; the subject is what it is about. Examples: 'The capital of France is Paris.' -> 'France | "
+        "capital'; 'The author of Hamlet is William Shakespeare.' -> 'Hamlet | author'; 'John was born in the city "
+        "of Leeds.' -> 'John | city of birth'; 'Rugby was created in the country of England.' -> 'Rugby | "
+        "country of origin'. Write only that line.",
+        24,
+    )
+    line = text.strip().splitlines()[0] if text.strip() else ""
+    return " | ".join(norm(x) for x in line.split("|")[:2])
+
+
+KEY_COS = 0.8  # a new key's property this close to a held one of the same subject is the same key
+
+
+def build_keyed(name, fs, e):
+    """A store of keyed facts (SPEC "Keyed facts"): Silt's write_keyed replaces the memory holding a
+    fact's key. The key is the caller's, so here a new key is first mapped to a held one of the same
+    subject whose property's embedding is this close (the model writes 'sport' once and 'sport
+    associated' the next time). Returns (store, memory id -> serial, keys matched, replaced)."""
+    store = fresh_store(name)
+    keys = [key_of(f) for _, f in fs]
+    props = embed([k.split(" | ")[-1] for k in keys])
+    serial, held, matched, replaced = {}, {}, 0, 0  # held: subject -> [(property embedding, key)]
+    for (n, f), v, k, p in zip(fs, e, keys, props):
+        subject = k.split(" | ")[0]
+        same = [h for h in held.get(subject, []) if h[1] == k]
+        near = max(((float(p @ q), key) for q, key in held.get(subject, [])), default=(0, None))
+        k = same[0][1] if same else near[1] if near[0] >= KEY_COS else k
+        mid, what = store.write_keyed(k, f"{n}. {f}", v.tolist())
+        serial[mid] = n
+        matched += what != "written"
+        replaced += what == "replaced"
+        if what == "written":
+            held.setdefault(subject, []).append((p, k))
+    store.flush()
+    return store, serial, matched, replaced
+
+
+def build(name, fs, e, rewrite):
+    """A store holding the facts in order; with rewrite, each new one goes through rewrite on
+    surprise against the nearest stored fact. Returns (store, memory id -> serial, judge calls, rewrites)."""
+    store = fresh_store(name)
+    serial, emb, calls, rewrites = {}, {}, 0, 0
+    for (n, f), v in zip(fs, e):
+        if rewrite and serial:
+            hit = store.recall(f, v.tolist(), k=1)
+            if hit:
+                mid = hit[0][0]
+                if float(v @ emb[mid]) >= JUDGE_COS:
+                    calls += 1
+                    # the memory's text becomes the new fact's: it reads "n. fact" so the reader sees its serial
+                    if store.rewrite_on_surprise(mid, f"{n}. {f}", v.tolist(), judge) == "rewritten":
+                        rewrites += 1
+                        serial[mid], emb[mid] = n, v
+                        continue
+        mid = store.write(f"{n}. {f}", v.tolist())
+        serial[mid], emb[mid] = n, v
+    store.flush()
+    return store, serial, calls, rewrites
+
+
+def listed_from(texts):
+    out = []
+    for t in texts:
+        n, _, f = t.partition(". ")
+        out.append((int(n), f))
+    return sorted(out)
+
+
+def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
+    data, k = rows(), int(k)
+    report = {"model": MODEL, "llm": answer.LLM, "k": k, "runs": {}}
+    built = {}  # single- and multi-hop share each size's facts, so one store serves both
+    for kind in kinds.split(","):
+        r = data[f"{kind}_{size}"]
+        fs = facts(r["context"])
+        e = embed([f for _, f in fs])
+        qe = embed(list(r["questions"]), QUERY_PREFIX)
+        for system in systems.split(","):
+            base = system.removesuffix("_iter")
+            if base.startswith("silt") and base not in built:
+                make = build_keyed if base == "silt_key" else lambda n, f, x: build(n, f, x, base == "silt_rewrite")
+                built[base] = make(f"mab-{size}-{base}", fs, e)
+            prompts = {}
+            if system.endswith("_iter"):
+                out = {str(i): readout(built[base][0], q, k) for i, q in enumerate(r["questions"])}
+            for i, (q, v) in enumerate(zip(r["questions"], qe)):
+                if system.endswith("_iter"):
+                    break
+                if system == "full":
+                    pick = fs
+                elif system == "rag":
+                    pick = sorted(fs[j] for j in np.argsort(-(e @ v))[:k])
+                else:
+                    pick = listed_from(h[1] for h in built[base][0].recall(q, v.tolist(), k=k))
+                prompts[str(i)] = prompt(pick, q)
+            if prompts:
+                out = answer.run_batch(f"mab-{kind}-{size}-{system}", prompts, 300, "low")
+            score = [right(out[str(i)], a) for i, a in enumerate(r["answers"])]
+            # per question, for paired comparisons (kept out of git with the rest of bench/data)
+            (FILE.parent / f"details_{kind}_{size}_{system}.json").write_text(json.dumps([
+                {"question": q, "answers": list(a), "response": out[str(i)], "right": ok} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
+            ], indent=1))
+            run = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "facts": len(fs)}
+            if base == "silt_rewrite":
+                run["judge_calls"], run["rewrites"] = built[base][2], built[base][3]
+            if base == "silt_key":
+                run["key_matches"], run["replaced"] = built[base][2], built[base][3]
+            report["runs"][f"{kind}_{size}_{system}"] = run
+            print(kind, size, system, run, flush=True)
+    for s, *_ in built.values():
+        s.close()
+    return report

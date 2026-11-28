@@ -265,6 +265,23 @@ impl PyStore {
         Ok(hex(&id))
     }
 
+    /// A fact with a key, what it is about without its value ("maya | city"): a memory already
+    /// holding the key is replaced, trust rules allowing, with the old version archived. Returns
+    /// `(id, what)`: "written", "seen" (it said this already), "replaced", or "noted" (a less
+    /// trusted source: a conflict note, the memory unchanged).
+    #[pyo3(signature = (key, text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", session_no=0, importance=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn write_keyed(&mut self, key: &str, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, session_no: u64, importance: u8) -> PyResult<(String, &'static str)> {
+        let m = NewMemory { session_no, importance, ..memory(text, embedding, trust, source_kind, provenance) };
+        let (id, what) = self.store()?.write_keyed(key, &m).map_err(err)?;
+        Ok((hex(&id), match what {
+            silt_core::Keyed::Written => "written",
+            silt_core::Keyed::Seen => "seen",
+            silt_core::Keyed::Replaced => "replaced",
+            silt_core::Keyed::Noted => "noted",
+        }))
+    }
+
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn write_many(&mut self, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
         if texts.len() != embeddings.len() {
