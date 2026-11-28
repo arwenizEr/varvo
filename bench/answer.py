@@ -6,6 +6,10 @@ Systems:
   rag   - plain vector search over the same embeddings (exact cosine top k)
   full  - the whole chat history in the prompt (no memory system)
 
+SILT_LLM=mlx:<model> (for example mlx:mlx-community/Qwen2.5-7B-Instruct-4bit) runs the reader and
+the judge on this machine instead, with MLX: free, greedy, one prompt at a time, each answer cached
+in bench/data/llm_cache so a stopped run resumes.
+
 The Anthropic key comes from ANTHROPIC_API_KEY or from the repo's .env (never printed). Requests
 go through the Message Batches API. Every batch's real token use is appended to
 bench/results/llm_spend.jsonl, and a batch whose estimated cost would take the total past
@@ -28,7 +32,8 @@ ROOT = DATA.parent.parent
 LME = DATA / "longmemeval"
 LME_URL = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json"
 JUDGE_URL = "https://raw.githubusercontent.com/xiaowu0162/LongMemEval/main/src/evaluation/evaluate_qa.py"
-LLM = "claude-haiku-5-5"
+LLM = os.environ.get("SILT_LLM", "claude-haiku-5-5")
+LOCAL_MAX_TOKENS = int(os.environ.get("SILT_LOCAL_MAX_TOKENS", "300"))  # a local reader thinks briefly
 SPEND_CAP = float(os.environ.get("SILT_SPEND_CAP", "10.0"))
 LEDGER = ROOT / "bench/results/llm_spend.jsonl"
 # Batch prices per million tokens (half the standard rate); prompts over 100K tokens cost more.
@@ -57,8 +62,63 @@ def cost(inp, out, long=False):
     return (inp * (p["in_long"] if long else p["in"]) + out * (p["out_long"] if long else p["out"])) / 1e6
 
 
+_local = {}
+
+
+def ask(prompt, max_tokens):
+    """One prompt through the local MLX model (greedy), cached on disk by prompt. Returns
+    (text, tokens read, tokens written); both 0 for a cached answer. The model's KV cache is kept
+    for the prefix the next prompt shares, so a shared history (a conversation before each of its
+    questions) is read once."""
+    from mlx_lm import load, stream_generate
+    from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
+    from mlx_lm.sample_utils import make_sampler
+
+    name = LLM.split(":", 1)[1]
+    if name not in _local:
+        m, tok = load(name)
+        cache = DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12]
+        cache.mkdir(parents=True, exist_ok=True)
+        _local[name] = {"m": m, "tok": tok, "kv": make_prompt_cache(m), "tokens": [], "dir": cache}
+    st = _local[name]
+    f = st["dir"] / (hashlib.sha256(f"{max_tokens}\0{prompt}".encode()).hexdigest() + ".txt")
+    if f.exists():
+        return f.read_text(), 0, 0
+    tok = st["tok"]
+    ids = tok.encode(tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False))
+    same = 0
+    while same < min(len(ids) - 1, len(st["tokens"])) and ids[same] == st["tokens"][same]:
+        same += 1
+    trim_prompt_cache(st["kv"], st["kv"][0].offset - same)
+    text, made = "", []
+    for r in stream_generate(st["m"], tok, ids[same:], max_tokens=max_tokens, sampler=make_sampler(temp=0.0), prompt_cache=st["kv"]):
+        text += r.text
+        made.append(r.token)
+    st["tokens"] = (ids + made)[: st["kv"][0].offset]
+    f.write_text(text)
+    return text, len(ids) - same, len(made)
+
+
+def run_local(label, prompts, max_tokens):
+    """{custom_id: prompt} through `ask`, sorted so shared prefixes come together; the ledger gets
+    tokens and time."""
+    out, usage, t0 = {}, [0, 0, 0], time.time()
+    for n, (k, p) in enumerate(sorted(prompts.items(), key=lambda kv: kv[1])):
+        out[k], read, wrote = ask(p, max_tokens)
+        usage = [usage[0] + read, usage[1] + wrote, usage[2] + (read > 0)]
+        if usage[2] and n % 25 == 24:
+            print(f"  {label}: {n + 1}/{len(prompts)}, {time.time() - t0:.0f} s", flush=True)
+    LEDGER.parent.mkdir(exist_ok=True)
+    with LEDGER.open("a") as f:
+        f.write(json.dumps({"label": label, "batch": LLM, "requests": len(prompts), "generated": usage[2], "input_tokens": usage[0], "output_tokens": usage[1], "seconds": round(time.time() - t0), "cost": 0.0}) + "\n")
+    print(f"  {label} done: {usage[2]} generated, {usage[0]} in, {usage[1]} out tokens, {time.time() - t0:.0f} s, $0", flush=True)
+    return out
+
+
 def run_batch(label, prompts, max_tokens, effort):
     """Sends {custom_id: prompt} as one batch and returns {custom_id: text}. Refuses to go over the cap."""
+    if LLM.startswith("mlx:"):
+        return run_local(label, prompts, min(max_tokens, LOCAL_MAX_TOKENS))
     from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
     from anthropic.types.messages.batch_create_params import Request
 

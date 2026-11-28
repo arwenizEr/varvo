@@ -612,6 +612,42 @@ Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points w
 
 With a fifth of the full conversation's text, Silt closes about 60% of the gap; multi-hop questions gain most (33% to 58%). The guide now says to size `k` by the prompt's budget. Cost: $0.55 for both systems.
 
+## Free runs on a local model (2026-11-28)
+
+The answer benchmarks can run with no API: `SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit` puts the reader and the judge on this Mac (M1, 16 GB) with MLX, greedy, at most 300 tokens per answer. Every answer is cached in `bench/data/llm_cache`, so a stopped run resumes, and prompts that share a prefix (a conversation's whole history before each of its questions) reuse the model's KV cache, so that history is read once. About 15 s per answer; cost $0. Stop the Docker VM first: with it running, the model was swapped out.
+
+### LoCoMo, 300 questions, 20 turns recalled
+
+`bench/run.py locomo_qa silt,rag,full 300 20` (`bench/results/locomo_qa_2026-11-27.json`). The 300 are a subset of the 600 above, so the Claude column is the same questions.
+
+| System | Local 7B | Claude Haiku 5.5, same questions |
+| --- | --- | --- |
+| Silt | 43.3% | 59.7% |
+| Plain vector search | 45.0% | 56.7% |
+| Full conversation | 42.3% | 64.7% |
+
+- Silt and plain vector search are level: each answered questions the other missed (29 against 34, McNemar p = 0.62). With Claude, Silt's 3 points were not significant either (p = 0.23).
+- The full conversation lost most with the small model (64.7% to 42.3%): it reads 80,000 characters per question, Silt 3,500. A small model needs memory more.
+
+## MemoryAgentBench: facts that change (2026-11-28)
+
+The Conflict Resolution split of MemoryAgentBench (FactConsolidation): a numbered list of facts in which a later fact may replace an earlier one about the same thing ("Thomas Kyd was born in London" ... "Thomas Kyd was born in Leeds"), and every answer follows the newest. 100 single-hop and 100 multi-hop questions per size, scored the benchmark's way by the answer text. 455 facts at 6k, 2,310 at 32k, of which 157 and 823 restate an earlier subject and property. Local 7B reader, k = 10 facts recalled (`bench/run.py mab 6k sh,mh`; `bench/results/mab_*_2026-11-28.json`).
+
+| System | 6k single | 6k multi | 32k single | 32k multi |
+| --- | --- | --- | --- | --- |
+| **Keyed facts** (`write_keyed`) | **94%** | 33% | **92%** | **14%** |
+| Rewrite on surprise, a judge on each new fact | 89% | **35%** | 86% | 13% |
+| Silt | 80% | 13% | 91% | 7% |
+| Plain vector search | 79% | 18% | 89% | 4% |
+| Every fact in the prompt | 39% | 1% | too long for the model | — |
+
+- **Keyed facts** (SPEC "Keyed facts"): the model writes each fact's key, `subject | property` without the value, and a fact whose key is held replaces that memory, with no judge. A new key is first mapped to a held one of the same subject when their properties' embeddings are at least 0.8 alike. On the 6k facts the keys were right in 97% of matches and found 91% of the conflicts. Against plain vector search: single-hop p = 0.003 at 6k, multi-hop p = 0.004 at 6k and p = 0.006 at 32k; single-hop at 32k is level (p = 0.61).
+- **Rewrite on surprise** asked the model whether each new fact contradicts its nearest stored one (Silt's recall finds it; asked when their cosine is at least 0.7). It said yes too easily: right in 81% of its replacements at 6k, and 918 replacements against 823 conflicts at 32k. A wrong replacement hides a true fact from recall, which is why single-hop fell to 86% at 32k. A stricter wording (name each fact's subject and property first) was right in 98% but found only 75%, and multi-hop fell to 29% at 6k; it was not run at 32k. Keyed facts make fewer mistakes than either, with no judge call per fact.
+- **Held out:** the key prompt and the 0.8 threshold were chosen on the 6k facts; 32k was run once after.
+- **Noise:** two builds of the same store recall slightly differently (each store's int8 rounding depends on its random id). A first 6k run gave Silt 82% and rewrite on surprise 91% and 34%; the keyed run through `write_keyed` gave 31% multi-hop against 33% for the prototype. Read differences of 2 points as noise.
+- **Not adopted:** iterative readout (the reader may ask for up to 3 more lookups) gained 2 points on multi-hop with keyed facts and lost 4 on single-hop; on plain Silt it lost 13 single-hop.
+- **Published, for scale** (other models, so not comparable): Memory of Memory (arXiv 2609.25054) reports 95% single-hop and 41% multi-hop at 6k with Qwen3-4B and a 4B embedding model, by resolving each key at write time, as keyed facts do. The deterministic recipe of arXiv 2606.01435 reports 71% single-hop at 6k with gpt-4o-mini.
+
 ## LongMemEval-M retrieval (2026-11-25)
 
 All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB file holds 1,233,137 unique rounds, each embedded once with bge-small-en-v1.5; each question then gets its own store of its rounds. The score is the share of a question's answer sessions found among the top 5 or 10 rounds recalled. No LLM is asked, so it costs nothing (`bench/run.py lme_m`, `bench/results/lme_m_2026-11-24.json`).
@@ -839,6 +875,8 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 10. ~~**float16 vs int8**~~: no measurable recall loss on LongMemEval-S, half the bytes, 18% faster recall; see "float16 vs int8".
 
 ## Sources
+
+- MemoryAgentBench (Hu et al., arXiv 2507.05257): https://huggingface.co/datasets/ai-hyz/MemoryAgentBench
 
 - NLTK corpora: https://github.com/nltk/nltk_data
 - spaCy vectors (`en_core_web_md`, `en_core_web_lg`): https://github.com/explosion/spacy-models

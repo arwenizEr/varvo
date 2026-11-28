@@ -110,6 +110,21 @@ durable.wait()?;
 
 Optional `NewMemory` fields beyond the ones above: `class` and `importance`; `entities` and `links` (see `related`); `sources` (what it was made from, so deleting one deletes it); `cache_key`; `terms`, exact terms to index beside the text's own words, as given (`"tag:orders"`); and `ttl_seconds`, a `cache` memory's own lifetime instead of `cache.default_ttl_seconds`.
 
+### `store.write_keyed(key, &memory) -> Result<(Id, Keyed)>`
+
+For a fact that can change: where someone lives, a deadline, a setting. The key says what the fact is about without its value, as `subject | property` (`"maya | city"`). A memory already holding the key is replaced, with no judge asked:
+- **no memory holds the key:** an ordinary write that carries it, `Keyed::Written`;
+- **it says the same** (case and spacing ignored): one access, `Keyed::Seen`;
+- **it says something else:** a new version of the same memory, with the old one archived (`recall_detail` finds it), `Keyed::Replaced`;
+- **the new source may not replace it** (the trust rules: a web page against the user's word): a conflict note on it, the memory unchanged, `Keyed::Noted`.
+
+The key is matched exactly, after lowercasing and collapsing spaces. If a model writes your keys, map a new key to a held one that means the same before writing ("sport" and "sport associated"); `bench/mab.py` does this by comparing the property's embedding within the same subject. A keyed fact is otherwise an ordinary memory, and once deleted its key is free again. On MemoryAgentBench's conflicts, keyed facts beat asking a judge about each new fact; see BENCHMARKS, "MemoryAgentBench: facts that change".
+
+```rust
+let (id, what) = store.write_keyed("maya | city", &NewMemory { text: "Maya moved to Porto".into(), embedding: emb, ..memory })?;
+assert_eq!(what, silt_core::Keyed::Replaced); // "Maya lives in Lisbon" is in the archive now
+```
+
 ### `store.write_unique(&memory) -> Result<(Id, Unique)>`, `store.find_text(text)`, `store.embedding_for(text)`
 
 The same fact written twice shouldn't make two memories. `write_unique` first looks for a live memory of the same class (and scope) holding exactly this text, ignoring case and spacing, without counting a use:
@@ -614,6 +629,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Guest` | `sleep` or `create_cluster` from a guest | Let the owner do it, or `take_over` once it has gone |
 | `KeyNeeded` | `open` or `join` on an encrypted store | Use `open_with_key` or `join_with_key` |
 | `WrongKey` | The key doesn't open this store | Use the store's passphrase or outside key; nothing was changed |
+| `BadInput("only cache memories and named state have a cache key")` | `write` with a `cache_key` on a normal memory | Use `write_keyed` for a fact with a key |
 | `Cold(msg)` | An offloaded archive file was needed and no cold archive is set, or its copy is missing or isn't the file that was offloaded; `msg` names it | `set_cold_archive` (or `cold::set_default` before opening), or put the copy back where the stub says |
 
 ## Python binding (`silt_memory`)
@@ -652,6 +668,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
 | `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
+| `store.write_keyed(key, text, embedding, trust=3, source_kind=0, provenance=..., session_no=0, importance=0)` | A fact that can change, with its key (`"maya | city"`): the memory holding the key is replaced, the old version archived. Returns `(id, what)`, `what` being `"written"`, `"seen"`, `"replaced"` or `"noted"` (a less trusted source: a conflict note, unchanged). See `write_keyed` above |
 | `store.write(..., unique=True)`, `store.embedding_for(text)` | A write that returns the existing memory's id when one already holds exactly this text (trust rules apply, see `write_unique`); the stored embedding of a text, or None |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
 | `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |

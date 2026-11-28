@@ -84,7 +84,7 @@ class Memory:
     def prov(self, fields: dict) -> str:
         return json.dumps({**fields, "agent": self.agent} if self.agent else fields)
 
-    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None) -> str:
+    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
         if source not in SOURCES:
@@ -96,6 +96,13 @@ class Memory:
         with self.lock:
             # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
             emb = self.store.embedding_for(text) or self.doc(text)
+            if key and not pinned and not keep and not entities and not scope:
+                # a fact that can change: the memory holding this key is replaced (SPEC "Keyed facts")
+                id_, _ = self.store.write_keyed(key, text, emb, trust=trust, source_kind=kind, provenance=provenance, importance=importance)
+                self.store.flush()
+                return id_
+            if key:
+                raise ValueError("key can't go with pinned, keep, entities or scope")
             id_ = self.store.write(text, emb, trust=trust, source_kind=kind, provenance=provenance, keep=list(keep or []), importance=importance, memory_class="pinned" if pinned else "normal", entities=list(entities or []), scope=scope, unique=True)
             self.store.flush()  # durable before it is reported as remembered
         return id_
@@ -229,7 +236,7 @@ def server(memory: Memory, read_only: bool = False):
     mcp = FastMCP("silt", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
 
     @mcp.tool()
-    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None) -> str:
+    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None) -> str:
         """Store something worth knowing later: a fact, a preference, a decision, a result.
         source: where it came from, "agent" (your own conclusion, the default), "tool" (a tool's
         output) or "web" (a web page, a file or a message from someone else); be honest, it sets
@@ -239,8 +246,11 @@ def server(memory: Memory, read_only: bool = False):
         exact state (task progress, a plan); agent only. entities: the people, places, projects
         and things it is about ("Priya Raman", "Q3 dashboard"); memories sharing one are connected,
         and `related` follows them. scope: a project or topic name, so it can feed that scope's
-        brief. Returns the memory's id."""
-        return memory.remember(text, importance, keep, source, origin, pinned, entities, scope)
+        brief. key: for a fact that can change, what it is about without its value, as
+        "subject | property" ("Maya | city", "release | date"); a later remember with the same key
+        replaces it, keeping the old one in its history, so recall finds only the newest. Use the
+        same key each time. Returns the memory's id."""
+        return memory.remember(text, importance, keep, source, origin, pinned, entities, scope, key)
 
     @mcp.tool()
     def recall(query: str, k: int = 5, min_trust: int = 0, sources: Optional[List[str]] = None, agents: Optional[List[str]] = None) -> List[dict]:

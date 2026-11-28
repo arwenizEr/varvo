@@ -25,6 +25,8 @@ All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [
 
 A small model answers here, so compare the columns with each other, not with published scores.
 
+**Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop at 6k: **94%** against 79% for plain vector search and 39% with every fact in the prompt; multi-hop: **33%** against 18%. On LoCoMo the same 7B model scores Silt and plain vector search level (43.3% and 45.0%, not a significant difference).
+
 **Finding the answer sessions** (no LLM): on LongMemEval-M, all 500 questions over 1.23 million rounds, Silt's top 5 holds **71.2%** of the answer sessions against 67.7% for exact vector search; its top 10, **80.9%** against 76.9%.
 
 **Speed and resources**
@@ -58,6 +60,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 
 - **Store:** checksummed append-only segments, crash recovery, a journal for every multi-file change, int8 embeddings (rotated first, so they lose less) or float16.
 - **Write and recall:** placement by meaning, recall that fuses meaning and exact words (BM25), parallel per-cluster reads, a group-committed write path.
+- **Facts that change:** keyed facts (`write_keyed`, or `key` on the MCP `remember` tool): a fact written with its subject and property replaces the memory holding them, with the old version archived and the trust rules applied, and no judge call.
 - **Lookups:** by id, an older version from the archive, a tool cache (opt-in tools, reused for the same call until a file or tag it depends on changes), a model's answer reused only while every memory it came from is unchanged, a meter of what recall returned and what caches and helpers saved or spent (`silt meter`), a session replayed in order, and a working-memory list (focus).
 - **Context assembly:** one call returns a turn's context within a budget: the pinned memories first, in bytes that stay the same while they do (so a provider's prompt cache keeps hitting), then what recall finds.
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
@@ -68,7 +71,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.
 
-**Not built yet:** prefetch hints, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: MemoryAgentBench, MemCut, MemPoison.
+**Not built yet:** prefetch hints, Windows. A store-wide commit log was measured and left out: with fading on, it saves no disk writes (see BENCHMARKS). Still to benchmark: the rest of MemoryAgentBench (its conflict split is measured), MemCut, MemPoison.
 
 ## Quick start (Rust)
 

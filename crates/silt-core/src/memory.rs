@@ -458,6 +458,11 @@ impl Store {
 
     pub fn write(&self, m: &NewMemory) -> Result<(Id, Pending)> {
         self.check(m)?;
+        self.write_checked(m)
+    }
+
+    /// `write` once `m` is checked (a keyed fact is checked without the key it then carries).
+    pub(crate) fn write_checked(&self, m: &NewMemory) -> Result<(Id, Pending)> {
         let e = self.stored_space(&m.embedding);
         if !self.is_owner() {
             return self.place(m, &e, (0, 0.0), None); // queued; the owner picks its cluster

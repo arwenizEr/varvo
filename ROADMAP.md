@@ -12,7 +12,7 @@ Where Silt is going. The format is a draft (v0.1); everything here can change, a
 
 ## Later
 
-- **More benchmarks:** MemoryAgentBench (forgetting, conflicts) and other memory systems as baselines, both needing a paid answering model. Deleted facts staying unrecoverable and poisoning against the trust rules are measured (BENCHMARKS, "Deleted means gone, and trust holds under attack").
+- **More benchmarks:** MemoryAgentBench's other splits (accurate retrieval, test-time learning, long-range understanding) and other memory systems as baselines; its conflict split is measured on a local model (BENCHMARKS, "MemoryAgentBench: facts that change"). Mem0 on a local model would take about 30 hours for LoCoMo on the M1. Deleted facts staying unrecoverable and poisoning against the trust rules are measured (BENCHMARKS, "Deleted means gone, and trust holds under attack").
 - **A cost benchmark:** full context, plain vector search and Silt, with the same answering model and every cost counted.
 
 ## Settled by measurement

@@ -40,6 +40,10 @@ def main():
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
     call(mcp, "remember", {"text": "Maya prefers tea over coffee"})
+    city = call(mcp, "remember", {"text": "Maya lives in Lisbon", "key": "Maya | city"})
+    assert call(mcp, "remember", {"text": "Maya moved to Porto", "key": "maya | city"}) == city, "the same key, the same memory"
+    found = [h["text"] for h in call(mcp, "recall", {"query": "where does Maya live", "k": 5})]
+    assert "Maya moved to Porto" in found and "Maya lives in Lisbon" not in found, found
     call(mcp, "remember", {"text": "The deploy runs every Friday at noon"})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits

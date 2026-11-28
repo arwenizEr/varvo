@@ -53,7 +53,7 @@ pub use unique::Unique;
 pub use memory::{Filter, Hit, NewMemory, RecallOpts, Reranker};
 pub use store::{ClusterInfo, Pending, Store};
 pub use sleep::{Gister, Keep, SleepReport, Truncate};
-pub use surprise::{Action, Judge, Outcome};
+pub use surprise::{Action, Judge, Keyed, Outcome};
 
 use std::fmt;
 
