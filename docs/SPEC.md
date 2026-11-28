@@ -10,7 +10,7 @@ This spec defines how an agent's memory is stored on an ordinary filesystem and 
 
 **Covered since the first draft:** reusing an embedding already made for a text (Exact text), a reranking hook (Recall), derived content that cites its sources (Answer cache, Brief), and task state kept exactly (State). **Not yet covered:** splitting documents (the MCP server does it before writing).
 
-**Not covered in v0.1:** the model's KV cache, replication across machines, encryption at rest (designed for v0.2, see "Encryption at rest", not built), a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded).
+**Not covered in v0.1:** managing the model's KV cache (Silt shapes what fills it, see "Context and the model's KV cache"), replication across machines, a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded). Encryption at rest is covered ("Encryption at rest").
 
 **Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Silt: memories settle in layers, like silt in a river.
 
@@ -263,6 +263,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 159 | Building #158: a copy left after fetching back could keep deleted text once a purge rewrote the file; removing the stub before the copy could lose the copy's name in a crash; a locator rebuilt at open needed the cold archive before the program could give one | Fetching back removes the copy; a purge removes the copy before the stub; a cold archive can be given before open; a purge fetches only the cold files the locator says hold a removed version |
 | 160 | On MemoryAgentBench's conflicts, a judge asked whether each new fact contradicts its nearest stored one replaced true facts in 19% of its replacements, and recall then hid them | Keyed facts: a fact written with a key (its subject and property) replaces the memory holding that key, with no judge; keys written by a local 7B model were right in 97% of matches |
 | 161 | Keys a model writes vary (`sport`, `sport associated`), so exact keys found only 72–78% of conflicts; and a judged rewrite rebuilt a memory's keywords from its text and entities only, so a scope or a key's terms were dropped and the memory left its scope's brief | Keys match within a subject when one property's words contain the other's (96–97% right, 83–90% found), facts are found by a subject term, and a rewrite keeps the exact terms the memory was found by |
+| 162 | The spec put the model's KV cache out of scope without saying how Silt's output fills it, though a context's size in KV memory depends on the model, and the scope line still called encryption at rest unbuilt | An informative section on the KV cost of a context (per-token bytes, measured: 49 MB against 1.1 GB a LoCoMo question) and on the reusable stable prefix; the scope line corrected |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -647,6 +648,13 @@ Input: a cue (text and embedding) and a budget in characters. Output, in this or
 2. **Fresh part:** recall's results for the cue, best first, skipping memories in the stable part and any whose text (lowercased, whitespace collapsed) equals one already taken, which keeps the more trusted copy. They are taken in rank order while they fit in what the stable part left of the budget. One that doesn't fit is cut at a word boundary to what is left, with `…` after it, if at least 8 of its words fit; otherwise it is skipped. Later, shorter ones may still fit either way. Each carries its trust and level, as recall returns them, and its form: `full` (all of a level-0 version), `short` (all of a faded version, level 1 or more: the full text is in the archive), or `cut` (cut here to fit). A caller that needs a `short` or `cut` memory whole asks for its detail.
 
 The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
+
+### Context and the model's KV cache
+
+Silt does not hold or manage the model's KV cache, the per-token keys and values a model keeps for what it has read. It decides what fills it: the context it assembles is the part of every prompt that grows with what is remembered. This section is informative.
+
+- **What a token costs.** With grouped-query attention, a token held in the KV cache takes 2 × layers × KV heads × head dimension × bytes per value. It depends on the model, not on its size: Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 57,344 bytes a token, and a model with multi-head latent attention, which stores one compressed vector per token and layer, takes much less at a larger parameter count. So a context budget is best set in tokens from the model's KV bytes per token and the memory a session may spend, not from its context window. Measured on LoCoMo with Qwen2.5-7B (BENCHMARKS, "Free runs on a local model"): Silt's 20 recalled turns are about 860 tokens, 49 MB of KV a question, against about 19,900 tokens, 1.1 GB, for the whole conversation.
+- **What can be reused.** A model or provider reuses the KV cache of a prompt's prefix when its bytes repeat. The stable part comes first and keeps the same bytes while the pins don't change, and the meter counts the contexts whose stable part matched the previous one (`stable_prefix_reused`), so a caller can see how often that prefix was reusable. The fresh part changes with every cue and is not reusable; keep it after the stable part.
 
 ### Related
 
