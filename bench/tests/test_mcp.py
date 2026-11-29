@@ -6,8 +6,8 @@ import json
 import tempfile
 import time
 
-import silt_memory
-from silt_memory.mcp_server import Memory, server
+import varvo
+from varvo.mcp_server import Memory, server
 
 
 def embed(text):
@@ -31,8 +31,8 @@ def main():
     path = tempfile.mkdtemp() + "/s"
     cut = lambda text, level, keep: " ".join(text.split()[:4])  # a stand-in summarizer
     # the stand-in counts as a model, and these memories are under helper_model.min_tokens
-    silt_memory.Store.create(path, "stand-in", len(embed("x"))).close()
-    silt_memory.Store.set_setting(path, "helper_model.min_tokens", "0")
+    varvo.Store.create(path, "stand-in", len(embed("x"))).close()
+    varvo.Store.set_setting(path, "helper_model.min_tokens", "0")
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
     assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts"}
@@ -108,7 +108,7 @@ def main():
     assert hit["level"] > 0 and hit["text"] != long, hit
     assert call(mcp, "detail", {"memory_id": rid}) == {"id": rid, "text": long, "level": 0, "trust": 2}
     # a long document is split at paragraph and sentence breaks; recall finds the part that answers
-    from silt_memory.mcp_server import chunks
+    from varvo.mcp_server import chunks
     doc = "\n\n".join(f"Section {k}. " + " ".join(f"filler{k}x{j}" for j in range(60)) + f" The key for section {k} is K{k}Q." for k in range(8))
     parts = chunks(doc, 600)
     assert all(len(p) <= 600 for p in parts) and len(parts) > 4 and "".join(parts).count("K3Q") == 1, [len(p) for p in parts]

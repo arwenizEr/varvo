@@ -1,8 +1,8 @@
 """The examples in README.md and docs/guide run, and print what their comments say.
 
-Python blocks that import silt_memory run in a fresh interpreter; on each `print(...)  # text`
+Python blocks that import varvo run in a fresh interpreter; on each `print(...)  # text`
 line, the printed line must equal `text`. Rust blocks holding `fn main` are built as a small
-crate against crates/silt-core (sharing the repo's target folder) and run. Fragments that are
+crate against crates/varvo-core (sharing the repo's target folder) and run. Fragments that are
 not whole programs (most of api.md) are not run.
 
     bench/.venv/bin/python bench/tests/test_docs.py
@@ -44,7 +44,7 @@ def run_rust(where, code):
         (crate / "src/main.rs").write_text(code)
         (crate / "Cargo.toml").write_text(
             '[package]\nname = "doc-example"\nversion = "0.0.0"\nedition = "2021"\n\n'
-            f'[dependencies]\nsilt-core = {{ path = "{ROOT / "crates/silt-core"}" }}\n\n[workspace]\n'
+            f'[dependencies]\nvarvo-core = {{ path = "{ROOT / "crates/varvo-core"}" }}\n\n[workspace]\n'
         )
         out = subprocess.run(["cargo", "run", "-q", "--release"], cwd=crate, capture_output=True, text=True, timeout=1800,
                              env={**__import__("os").environ, "CARGO_TARGET_DIR": str(ROOT / "target/doc-examples")})
@@ -54,7 +54,7 @@ def run_rust(where, code):
 def main():
     n = 0
     for where, code in blocks("python"):
-        if "import silt_memory" in code:
+        if "import varvo" in code:
             run_python(where, code)
             n += 1
     for where, code in blocks("rust"):

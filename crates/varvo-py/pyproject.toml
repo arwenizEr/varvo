@@ -1,0 +1,21 @@
+[build-system]
+requires = ["maturin>=1.0,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "varvo"
+description = "Disk-native memory for AI agents"
+requires-python = ">=3.9"
+dynamic = ["version"]
+license = "Apache-2.0"
+
+[project.optional-dependencies]
+# the MCP server embeds text itself, with fastembed (ONNX on the CPU, no PyTorch)
+mcp = ["mcp>=1.2,<2", "fastembed>=0.5,<1"]
+
+[project.scripts]
+varvo-mcp = "varvo.mcp_server:main"
+
+[tool.maturin]
+python-source = "python"
+module-name = "varvo._native"

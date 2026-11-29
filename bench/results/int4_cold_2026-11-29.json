@@ -1,0 +1,27 @@
+{
+  "benchmark": "int4_cold",
+  "date": "2026-11-29",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "queries": 60,
+    "probe": 12,
+    "runs": {
+      "8 bits": {
+        "vectors_mb": 183.6,
+        "typical_ms": 71.02,
+        "slowest_1pct_ms": 141.65
+      },
+      "4 bits": {
+        "vectors_mb": 100.5,
+        "typical_ms": 79.7,
+        "slowest_1pct_ms": 164.97
+      }
+    }
+  }
+}

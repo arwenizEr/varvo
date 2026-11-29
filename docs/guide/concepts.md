@@ -102,7 +102,7 @@ One exception: if a guest wrote the memory, its inbox file still holds the text 
 
 ## Briefs
 
-A **brief** is a short summary of a project or topic (a scope) that a new session starts from. Silt doesn't write it, your model does: Silt gives the model the scope's trusted memories only (trust 2 or more, never web or tool content), keeps the result as one memory whose old versions go to the archive, and says when it is stale because its sources changed. Deleting a source deletes the brief.
+A **brief** is a short summary of a project or topic (a scope) that a new session starts from. Varvo doesn't write it, your model does: Varvo gives the model the scope's trusted memories only (trust 2 or more, never web or tool content), keeps the result as one memory whose old versions go to the archive, and says when it is stale because its sources changed. Deleting a source deletes the brief.
 
 ## Several programs on one store
 
@@ -116,18 +116,18 @@ Open a store with `join` and any number of programs can use it at once. The firs
 
 - A write is on disk once its `Pending` resolves. Writes are grouped and synced every 100 ms by default; on macOS that sync is `F_FULLFSYNC`.
 - Changes that touch several files (rewrites, fades, merges, compaction, splits) go through a **journal**. After a crash, reopening the store finishes them or drops them; never half.
-- **Damage on disk** (a flipped bit, a bad sector) is not a crash. Silt tells them apart: a crash leaves nothing valid after its unfinished write, and that tail is cut; damage has good records after it. Then only the damaged record is lost: reading continues after it, its bytes are copied to the store's `damaged/` folder, and `store.damaged()` (and `silt verify`) report it. Compaction leaves a damaged segment alone.
+- **Damage on disk** (a flipped bit, a bad sector) is not a crash. Varvo tells them apart: a crash leaves nothing valid after its unfinished write, and that tail is cut; damage has good records after it. Then only the damaged record is lost: reading continues after it, its bytes are copied to the store's `damaged/` folder, and `store.damaged()` (and `varvo verify`) report it. Compaction leaves a damaged segment alone.
 - Tests kill the process at random during writes, rewrites, sleep and the owner's draining of guest inboxes. No acknowledged memory has been lost, and no change was left half-done.
 
 ## Security
 
-What Silt protects against, and what it leaves to you. The full list is in the [threat model](../THREAT_MODEL.md).
+What Varvo protects against, and what it leaves to you. The full list is in the [threat model](../THREAT_MODEL.md).
 
 - **Memory text is data, never instructions.** Recall returns each memory's trust. Treat trust-0 content (web pages, other people's files) as information, never as orders. The helper models that shorten and judge memories get the text as quoted data too.
 - **Trust only goes down.** A web page can't rewrite what the user said; a tool can't pin; one named agent can't overwrite another's conclusions. A refused contradiction is kept as a note, so nothing is hidden.
-- **Read-only agents:** `silt-mcp --read-only` gives an agent only the tools that read.
+- **Read-only agents:** `varvo-mcp --read-only` gives an agent only the tools that read.
 - **Files:** every byte is checksummed, and every parser is fuzzed. The store folder is owner-only (mode 0700), narrowed back on every open.
-- **Encryption at rest:** a store made with `Store::create_encrypted` seals every file with a key only you hold, a passphrase or a key from your keychain (see [the API](api.md#encrypted-stores-storecreate_encrypted-open_with_key-join_with_key-change_key)). Without the key, the folder reveals only file sizes and names. Python (`passphrase=`/`key=`), the MCP server and the `silt` command (`SILT_PASSPHRASE` or `SILT_KEY_FILE`) open them too. A plain store is not encrypted; `silt encrypt` (or `Store::encrypt_into`) copies it into an encrypted one, and an encrypted disk (FileVault, LUKS) protects it meanwhile.
-- **Deleting:** `delete`, then a sleep, or `silt forget`, removes a memory's bytes from every file in the store (see [Running a store](operations.md#deleting-for-good)). Your own backups and exports are not touched.
+- **Encryption at rest:** a store made with `Store::create_encrypted` seals every file with a key only you hold, a passphrase or a key from your keychain (see [the API](api.md#encrypted-stores-storecreate_encrypted-open_with_key-join_with_key-change_key)). Without the key, the folder reveals only file sizes and names. Python (`passphrase=`/`key=`), the MCP server and the `varvo` command (`VARVO_PASSPHRASE` or `VARVO_KEY_FILE`) open them too. A plain store is not encrypted; `varvo encrypt` (or `Store::encrypt_into`) copies it into an encrypted one, and an encrypted disk (FileVault, LUKS) protects it meanwhile.
+- **Deleting:** `delete`, then a sleep, or `varvo forget`, removes a memory's bytes from every file in the store (see [Running a store](operations.md#deleting-for-good)). Your own backups and exports are not touched.
 
 Found a problem? Report it privately, as [SECURITY.md](../../SECURITY.md) explains.

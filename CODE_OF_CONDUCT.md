@@ -1,6 +1,6 @@
 # Code of conduct
 
-Silt is built in the open, and everyone who takes part is expected to make that pleasant.
+Varvo is built in the open, and everyone who takes part is expected to make that pleasant.
 
 - Be respectful. Disagree about ideas, never about people.
 - Assume good faith, and ask before you conclude.

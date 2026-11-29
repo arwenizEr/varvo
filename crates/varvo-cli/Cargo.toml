@@ -1,0 +1,20 @@
+[package]
+name = "varvo-cli"
+description = "The varvo command: look inside a Varvo store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "varvo"
+path = "src/main.rs"
+
+[dependencies]
+varvo-core = { version = "0.1.0", path = "../varvo-core" }
+serde_json = "1.0.154"
+ureq = "=3.5.1"
+http = "1"
+hmac = "0.13.0"
+sha2 = "0.11.1"
+zeroize = "1.9"

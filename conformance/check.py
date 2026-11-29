@@ -1,8 +1,8 @@
-"""A second, minimal reader of Silt segments, written from docs/SPEC.md alone (no Rust code).
+"""A second, minimal reader of Varvo segments, written from docs/SPEC.md alone (no Rust code).
 
     python3 conformance/check.py
 
-Decodes every `segments/*.silt` by the spec and compares the result with the `.json` beside it.
+Decodes every `segments/*.vv` by the spec and compares the result with the `.json` beside it.
 Anything it had to guess is a spec bug. The kit's store uses embeddings of 4 dimensions, int8.
 """
 import json
@@ -131,7 +131,7 @@ def record(r):
 
 def segment(b):
     """SPEC "Segment": the torn-write rule, and damage read past."""
-    if b[:8] != b"\x89SLT\r\n\x1a\n" or crc32c(b[0:32]) != u32(b, 32) or crc32c(b[0:56]) != u32(b, 56):
+    if b[:8] != b"\x89VRV\r\n\x1a\n" or crc32c(b[0:32]) != u32(b, 32) or crc32c(b[0:56]) != u32(b, 56):
         raise Unreadable("header")
     if b[13] or any(b[14:16]) or any(b[36:40]):
         raise Unreadable("header flags or reserved bytes")
@@ -159,7 +159,7 @@ def segment(b):
 
 def common(b, file_type):
     """The 40-byte common header (SPEC "Encoding basics"), and a whole-file CRC32C at the end."""
-    if b[:8] != b"\x89SLT\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
+    if b[:8] != b"\x89VRV\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
         raise Unreadable("common header")
     # no flag is defined in v0.1, so any set bit is unknown: refused, never read past (an
     # encrypted v0.2 file sets bit 7)
@@ -511,12 +511,12 @@ def journal(b):
     return {"entries": out, "read_through": o, "committed": done("COMMIT"), "applied": done("APPLIED")}
 
 
-FILES = {"clock.silt": clock, "cache.silt": cache, "archive.silt": archive, "journal.silt": journal, "locator.silt": locator, "locator-older.silt": locator, "focus.silt": focus, "centroids.silt": centroids, "places.silt": places, "words.silt": words}
+FILES = {"clock.vv": clock, "cache.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words}
 
 
 def main():
     failed = 0
-    for p in sorted((pathlib.Path(__file__).parent / "files").glob("*.silt")):
+    for p in sorted((pathlib.Path(__file__).parent / "files").glob("*.vv")):
         want = json.loads(p.with_suffix(".json").read_text())
         try:
             got = FILES[p.name](p.read_bytes())
@@ -528,7 +528,7 @@ def main():
         failed += got != want
         print(("ok    " if got == want else "FAIL  ") + "files/" + p.name + ("" if got == want else f"\n  got  {json.dumps(got)[:300]}\n  want {json.dumps(want)[:300]}"))
     root = pathlib.Path(__file__).parent / "segments"
-    for p in sorted(root.glob("*.silt")):
+    for p in sorted(root.glob("*.vv")):
         want = json.loads(p.with_suffix(".json").read_text())
         try:
             got = segment(p.read_bytes())

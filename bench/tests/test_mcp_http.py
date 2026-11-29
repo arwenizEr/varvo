@@ -1,4 +1,4 @@
-"""silt-mcp over HTTP: a request without the bearer token is refused; with it, an MCP client on
+"""varvo-mcp over HTTP: a request without the bearer token is refused; with it, an MCP client on
 another connection remembers and recalls through the server. Run with
 bench/.venv/bin/python bench/tests/test_mcp_http.py"""
 import asyncio
@@ -13,7 +13,7 @@ import uvicorn
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from silt_memory.mcp_server import Memory, server, with_token
+from varvo.mcp_server import Memory, server, with_token
 
 TOKEN = "test-token-0123456789abcdef"
 

@@ -13,7 +13,7 @@ import urllib.request
 
 import numpy as np
 
-import silt_memory
+import varvo
 
 DATA = pathlib.Path(__file__).resolve().parent / "data"
 MODEL = "BAAI/bge-small-en-v1.5"
@@ -65,7 +65,7 @@ def fresh_store(name, **kw):
     shutil.rmtree(path, ignore_errors=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     # these benchmarks measure the index and keyword fusion, so strength stays out of the ranking
-    return silt_memory.Store.create(str(path), MODEL, 384, strength_weight=0.0, **kw)
+    return varvo.Store.create(str(path), MODEL, 384, strength_weight=0.0, **kw)
 
 
 def ms(xs):

@@ -2,7 +2,7 @@
 Run with bench/.venv/bin/python bench/tests/test_cold.py"""
 import os
 import tempfile
-import silt_memory
+import varvo
 
 
 class Shelf:
@@ -23,9 +23,9 @@ class Shelf:
 
 
 def make(path):
-    silt_memory.Store.create(path, "m", 4).close()
-    silt_memory.Store.set_setting(path, "archive.file_mb", "0")  # a file per archiving sleep
-    s = silt_memory.Store.open(path)
+    varvo.Store.create(path, "m", 4).close()
+    varvo.Store.set_setting(path, "archive.file_mb", "0")  # a file per archiving sleep
+    s = varvo.Store.open(path)
     a = s.write("the old code is vk52", [1.0, 0.0, 0.0, 0.0])
     b = s.write("an old place", [0.0, 1.0, 0.0, 0.0])
     s.flush()
@@ -41,30 +41,30 @@ def main():
     s, a = make(root)
     shelf = Shelf()
     s.set_cold_archive(shelf)
-    assert s.offload_archive() ["files"] == 1 and list(shelf.items) == ["shelf:a00000001.silt"]
+    assert s.offload_archive() ["files"] == 1 and list(shelf.items) == ["shelf:a00000001.vv"]
     assert os.path.exists(root + "/archive/a00000001.cold")
     assert s.recall_detail(a)[0] == "the old code is vk52", "fetched through the object"
     s.close()
-    os.remove(root + "/locator.silt")
+    os.remove(root + "/locator.vv")
     try:
-        silt_memory.Store.open(root)
+        varvo.Store.open(root)
         raise AssertionError("a rebuild needs the cold archive")
     except RuntimeError as e:
-        assert "Cold" in str(e) and "a00000001.silt" in str(e), e
-    silt_memory.set_default_cold_archive(shelf)
-    s = silt_memory.Store.open(root)
-    silt_memory.set_default_cold_archive(None)
+        assert "Cold" in str(e) and "a00000001.vv" in str(e), e
+    varvo.set_default_cold_archive(shelf)
+    s = varvo.Store.open(root)
+    varvo.set_default_cold_archive(None)
     s.delete(a)
     s.sleep()
     assert shelf.items == {}, "the purge removed the copy"
-    assert silt_memory.files_holding(root, "vk52") == []
+    assert varvo.files_holding(root, "vk52") == []
     s.close()
 
     # a folder
     root, far = tempfile.mkdtemp() + "/s", tempfile.mkdtemp() + "/far"
     s, a = make(root)
     s.set_cold_archive(far)
-    assert s.offload_archive() == {"files": 1, "bytes": os.path.getsize(far + "/a00000001.silt")}
+    assert s.offload_archive() == {"files": 1, "bytes": os.path.getsize(far + "/a00000001.vv")}
     assert s.recall_detail(a)[0] == "the old code is vk52"
     assert s.fetch_archive()["files"] == 1 and os.listdir(far) == []
     s.close()

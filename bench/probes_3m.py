@@ -1,8 +1,8 @@
 """Recall@10 at more probes on the 3M scale store (bench/data/stores/scale, left by `bench/run.py scale
-3000000`), to settle THEORY's Conjecture 2 for Silt: bench/.venv/bin/python bench/probes_3m.py out.json
+3000000`), to settle THEORY's Conjecture 2 for Varvo: bench/.venv/bin/python bench/probes_3m.py out.json
 (run from bench/)."""
 import json, sys, time
-import numpy as np, silt_memory
+import numpy as np, varvo
 sys.path.insert(0, ".")
 import scale
 from retrieval import DATA, setup
@@ -12,7 +12,7 @@ nb = scale.neighbours(X)
 V = scale.grow(X, nb, 3_000_000)
 truth = scale.exact_top10(V, Q)
 del V
-s = silt_memory.Store.open(str(DATA / "stores" / "scale"))
+s = varvo.Store.open(str(DATA / "stores" / "scale"))
 out = {}
 for probe in (24, 48, 64, 96, 128):
     for qi in range(len(Q)):

@@ -8,7 +8,7 @@ it asks for the password once.
 import subprocess
 import time
 
-import silt_memory
+import varvo
 from int4 import PATH, rebuild, vectors_bytes
 from retrieval import keep_sudo, ms
 from encryption import setup
@@ -20,7 +20,7 @@ def int4_cold(queries="60", probe="12"):
     out = {"queries": int(queries), "probe": int(probe), "runs": {}}
     for bits in (8, 4):
         rebuild(bits)
-        s = silt_memory.Store.open(str(PATH))
+        s = varvo.Store.open(str(PATH))
         times = []
         for qi in range(int(queries)):
             subprocess.run(["sudo", "-n", "purge"], check=True)

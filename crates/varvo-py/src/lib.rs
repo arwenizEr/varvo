@@ -1,0 +1,716 @@
+//! Python bindings for Varvo: just enough for the benchmarks.
+
+use pyo3::exceptions::PyRuntimeError;
+use pyo3::prelude::*;
+use varvo_core::format::{new_id, Id};
+use varvo_core::{Manifest, NewMemory, Pending, RecallOpts};
+use std::path::PathBuf;
+
+fn err(e: varvo_core::Error) -> PyErr {
+    PyRuntimeError::new_err(e.to_string())
+}
+
+fn hex(id: &Id) -> String {
+    id.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn parse_hex(s: &str) -> Option<Id> {
+    let mut id = [0u8; 16];
+    for (i, b) in id.iter_mut().enumerate() {
+        *b = u8::from_str_radix(s.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    (s.len() == 32).then_some(id)
+}
+
+fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None }
+}
+
+/// (id, text, score, similarity, trust, level) of one recalled memory.
+type HitRow = (String, String, f64, f32, u8, u8);
+
+/// A class by name (SPEC "Terms").
+fn class_no(name: &str) -> PyResult<u8> {
+    Ok(match name {
+        "normal" => 0,
+        "pinned" => 1,
+        "cache" => 2,
+        "episode" => 3,
+        _ => return Err(PyRuntimeError::new_err("memory_class is normal, pinned, cache or episode")),
+    })
+}
+
+/// (id, text, trust) of a version.
+fn brief(v: varvo_core::format::VersionRecord) -> (String, String, u8) {
+    (hex(&v.memory_id), v.body.text.unwrap_or_default(), v.trust)
+}
+
+/// A Python callable `judge(memory_text, new_text)` returning "consistent", "adds" or
+/// "contradicts". Anything else, or a raised error, counts as "adds": kept as a note, nothing
+/// overwritten.
+struct PyJudge(Py<PyAny>);
+
+impl varvo_core::Judge for PyJudge {
+    fn judge(&self, memory: &str, new: &str) -> varvo_core::Outcome {
+        let said = Python::attach(|py| self.0.call1(py, (memory, new)).and_then(|r| r.extract::<String>(py)).unwrap_or_default());
+        match said.as_str() {
+            "consistent" => varvo_core::Outcome::Consistent,
+            "contradicts" => varvo_core::Outcome::Contradicts,
+            _ => varvo_core::Outcome::Adds,
+        }
+    }
+}
+
+/// A Python callable `gist(text, level, keep)` that writes a shorter version (level 1 trims,
+/// 2 gists, 3 merges several texts joined by newlines). An error or an empty reply falls back to
+/// truncation; sleep itself checks that every keep string survived.
+struct PyGister(Py<PyAny>);
+
+impl PyGister {
+    fn ask(&self, text: &str, level: u8, keep: &[String]) -> Option<String> {
+        Python::attach(|py| self.0.call1(py, (text, level, keep.to_vec())).and_then(|r| r.extract::<String>(py)).ok()).filter(|t| !t.trim().is_empty())
+    }
+}
+
+impl varvo_core::Gister for PyGister {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        self.ask(text, level, keep).unwrap_or_else(|| varvo_core::Truncate.shorten(text, level, keep))
+    }
+    fn merge(&self, texts: &[String], keep: &[String]) -> String {
+        self.ask(&texts.join("\n"), 3, keep).unwrap_or_else(|| varvo_core::Truncate.merge(texts, keep))
+    }
+}
+
+/// A cold archive written in Python: an object with `put(name, data) -> location`,
+/// `get(location) -> bytes` and `remove(location)`.
+struct PyCold(Py<PyAny>);
+
+impl varvo_core::ColdArchive for PyCold {
+    fn put(&self, name: &str, bytes: &[u8]) -> std::io::Result<String> {
+        Python::attach(|py| self.0.call_method1(py, "put", (name, pyo3::types::PyBytes::new(py, bytes))).and_then(|r| r.extract::<String>(py))).map_err(std::io::Error::other)
+    }
+    fn get(&self, location: &str) -> std::io::Result<Vec<u8>> {
+        Python::attach(|py| self.0.call_method1(py, "get", (location,)).and_then(|r| r.extract::<Vec<u8>>(py))).map_err(std::io::Error::other)
+    }
+    fn remove(&self, location: &str) -> std::io::Result<()> {
+        Python::attach(|py| self.0.call_method1(py, "remove", (location,)).map(|_| ())).map_err(std::io::Error::other)
+    }
+}
+
+/// A folder path, or an object with put, get and remove.
+fn cold_archive(py: Python<'_>, cold: Py<PyAny>) -> std::sync::Arc<dyn varvo_core::ColdArchive> {
+    match cold.extract::<PathBuf>(py) {
+        Ok(folder) => std::sync::Arc::new(varvo_core::ColdFolder(folder)),
+        Err(_) => std::sync::Arc::new(PyCold(cold)),
+    }
+}
+
+fn cold_report(r: varvo_core::ColdReport) -> std::collections::HashMap<&'static str, u64> {
+    [("files", r.files as u64), ("bytes", r.bytes)].into()
+}
+
+#[pyclass(name = "Store")]
+struct PyStore {
+    inner: Option<varvo_core::Store>,
+    /// Writes not yet known durable; `flush` waits for them and reports the first failure.
+    pending: std::sync::Mutex<Vec<Pending>>,
+}
+
+impl PyStore {
+    fn store(&mut self) -> PyResult<&mut varvo_core::Store> {
+        self.inner.as_mut().ok_or_else(|| PyRuntimeError::new_err("store is closed"))
+    }
+}
+
+/// A key from Python's arguments, held for one call and zeroed after it.
+enum OwnedKey {
+    Pass(zeroize::Zeroizing<Vec<u8>>),
+    Ext(String, zeroize::Zeroizing<[u8; 32]>),
+}
+
+impl OwnedKey {
+    fn key(&self) -> varvo_core::Key<'_> {
+        match self {
+            OwnedKey::Pass(p) => varvo_core::Key::Passphrase(p),
+            OwnedKey::Ext(id, k) => varvo_core::Key::External { id, key: k },
+        }
+    }
+}
+
+/// `passphrase`, or `key` (32 bytes) named `key_id`: at most one; none for a plain store.
+fn owned_key(passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<Option<OwnedKey>> {
+    match (passphrase, key) {
+        (None, None) => Ok(None),
+        (Some(p), None) => Ok(Some(OwnedKey::Pass(zeroize::Zeroizing::new(p.into_bytes())))),
+        (None, Some(k)) => {
+            let k: [u8; 32] = k.as_slice().try_into().map_err(|_| PyRuntimeError::new_err("key is 32 bytes"))?;
+            Ok(Some(OwnedKey::Ext(key_id.unwrap_or_else(|| "external".into()), zeroize::Zeroizing::new(k))))
+        }
+        (Some(_), Some(_)) => Err(PyRuntimeError::new_err("give passphrase or key, not both")),
+    }
+}
+
+#[pymethods]
+impl PyStore {
+    #[staticmethod]
+    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None))]
+    #[allow(clippy::too_many_arguments)]
+    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<Self> {
+        let mut m = Manifest::new(model_id, dims, new_id(), varvo_core::store::now_micros());
+        match encoding {
+            None => {}
+            Some(e @ ("float16" | "int8")) => m.embedding.encoding = e.into(),
+            Some(_) => return Err(PyRuntimeError::new_err("encoding is float16 or int8")),
+        }
+        if let Some(t) = target_records {
+            m.clusters.target_records = t;
+        }
+        if let Some(w) = strength_weight {
+            m.recall.strength_weight = w;
+        }
+        let s = match owned_key(passphrase, key, key_id)? {
+            Some(k) => varvo_core::Store::create_encrypted(&path, &m, k.key()),
+            None => varvo_core::Store::create(&path, &m),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
+    }
+
+    /// Copies the plain store at `path` into `to`, a new folder, as an encrypted store that the
+    /// passphrase or key opens. Returns `memories`, `segments`, `records`, `archive_blocks` and
+    /// `damaged_skipped`. The plain store is left as it was.
+    #[staticmethod]
+    #[pyo3(signature = (path, to, passphrase=None, key=None, key_id=None))]
+    fn encrypt_into(path: PathBuf, to: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let k = owned_key(passphrase, key, key_id)?.ok_or_else(|| PyRuntimeError::new_err("give passphrase or key"))?;
+        let r = varvo_core::Store::encrypt_into(&path, &to, k.key()).map_err(err)?;
+        Ok([("memories", r.memories), ("segments", r.segments), ("records", r.records), ("archive_blocks", r.archive_blocks), ("damaged_skipped", r.damaged_skipped)].into())
+    }
+
+    /// Copies the store at `path`, in Silt's format (Varvo's first name), into `to`, a new folder,
+    /// in Varvo's; an encrypted one needs its passphrase or key, which opens the copy too. Returns
+    /// `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. The Silt store
+    /// is left as it was.
+    #[staticmethod]
+    #[pyo3(signature = (path, to, passphrase=None, key=None))]
+    fn migrate(path: PathBuf, to: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let k = owned_key(passphrase, key, None)?;
+        let r = varvo_core::Store::migrate(&path, &to, k.as_ref().map(|k| k.key())).map_err(err)?;
+        Ok([("memories", r.memories), ("segments", r.segments), ("records", r.records), ("archive_blocks", r.archive_blocks), ("keys_recomputed", r.keys_recomputed)].into())
+    }
+
+    /// Wraps an encrypted store's data key with a new passphrase or key; the store must be closed.
+    #[staticmethod]
+    #[pyo3(signature = (path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None))]
+    fn change_key(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>, new_passphrase: Option<String>, new_key: Option<Vec<u8>>, new_key_id: Option<String>) -> PyResult<()> {
+        let old = owned_key(passphrase, key, None)?.ok_or_else(|| PyRuntimeError::new_err("give the store's passphrase or key"))?;
+        let new = owned_key(new_passphrase, new_key, new_key_id)?.ok_or_else(|| PyRuntimeError::new_err("give new_passphrase or new_key"))?;
+        varvo_core::Store::change_key(&path, old.key(), new.key()).map_err(err)
+    }
+
+    /// Changes one setting of a closed store, by its dotted path in MANIFEST
+    /// (`cost.input_per_million_tokens`, `cache.tools.search`); `value` is JSON or a plain string.
+    #[staticmethod]
+    fn set_setting(path: PathBuf, key: &str, value: &str) -> PyResult<()> {
+        varvo_core::Store::set_setting(&path, key, value).map_err(err)
+    }
+
+    /// Opens as the owner; an encrypted store needs its `passphrase` or `key`.
+    #[staticmethod]
+    #[pyo3(signature = (path, passphrase=None, key=None))]
+    fn open(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>) -> PyResult<Self> {
+        let s = match owned_key(passphrase, key, None)? {
+            Some(k) => varvo_core::Store::open_with_key(&path, k.key()),
+            None => varvo_core::Store::open(&path),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
+    }
+
+    /// Opens as the owner if no other program does, otherwise as a guest that queues its writes.
+    #[staticmethod]
+    #[pyo3(signature = (path, passphrase=None, key=None))]
+    fn join(path: PathBuf, passphrase: Option<String>, key: Option<Vec<u8>>) -> PyResult<Self> {
+        let s = match owned_key(passphrase, key, None)? {
+            Some(k) => varvo_core::Store::join_with_key(&path, k.key()),
+            None => varvo_core::Store::join(&path),
+        };
+        Ok(PyStore { inner: Some(s.map_err(err)?), pending: Default::default() })
+    }
+
+    fn is_owner(&mut self) -> PyResult<bool> {
+        Ok(self.store()?.is_owner())
+    }
+
+    /// A guest becomes the owner if the owner has gone. Returns whether this program owns the store.
+    fn take_over(&mut self) -> PyResult<bool> {
+        self.flush()?;
+        self.store()?.take_over().map_err(err)
+    }
+
+    /// Returns the new memory's id (hex). Durable after `flush`. `keep`: exact strings every
+    /// shorter version must still contain; `importance`: 0 normal, 1 important, 2 critical.
+    /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
+    /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
+    /// memories for `replay`.
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None, unique=false))]
+    #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>, unique: bool) -> PyResult<String> {
+        let cache_key = cache_key.map(|(tool, args)| varvo_core::lookups::cache_key(&tool, &args));
+        let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        let terms = scope.iter().map(|s| varvo_core::scope_term(s)).collect();
+        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, ..memory(text, embedding, trust, source_kind, provenance) };
+        // unique: a memory already holding exactly this text is used instead (SPEC "Exact text")
+        let (id, p) = if unique {
+            match self.store()?.write_unique(&m).map_err(err)? {
+                (id, varvo_core::Unique::Written(p)) => (id, p),
+                (id, _) => return Ok(hex(&id)),
+            }
+        } else {
+            self.store()?.write(&m).map_err(err)?
+        };
+        let mut held = self.pending.lock().unwrap();
+        held.push(p);
+        // each resolves within one group commit: wait on them here, so the list stays short and a
+        // failed write is reported soon, not at the next flush
+        if held.len() >= 4096 {
+            std::mem::take(&mut *held).into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)?;
+        }
+        Ok(hex(&id))
+    }
+
+    /// A fact with a key, what it is about without its value ("maya | city"): a memory already
+    /// holding the key is replaced, trust rules allowing, with the old version archived. Returns
+    /// `(id, what)`: "written", "seen" (it said this already), "replaced", or "noted" (a less
+    /// trusted source: a conflict note, the memory unchanged).
+    #[pyo3(signature = (key, text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", session_no=0, importance=0))]
+    #[allow(clippy::too_many_arguments)]
+    fn write_keyed(&mut self, key: &str, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, session_no: u64, importance: u8) -> PyResult<(String, &'static str)> {
+        let m = NewMemory { session_no, importance, ..memory(text, embedding, trust, source_kind, provenance) };
+        let (id, what) = self.store()?.write_keyed(key, &m).map_err(err)?;
+        Ok((hex(&id), match what {
+            varvo_core::Keyed::Written => "written",
+            varvo_core::Keyed::Seen => "seen",
+            varvo_core::Keyed::Replaced => "replaced",
+            varvo_core::Keyed::Noted => "noted",
+        }))
+    }
+
+    /// The keyed facts held about `subject`, as `(key, text, id)`: show them to the model that
+    /// writes keys, so it writes the same key again.
+    fn facts_about(&mut self, subject: &str) -> PyResult<Vec<(String, String, String)>> {
+        Ok(self.store()?.facts_about(subject).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+    }
+
+    /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
+    /// `hops` times (the walk), as `(key, text, id)`: for a question that names only the first
+    /// entity of a chain.
+    #[pyo3(signature = (texts, hops=2))]
+    fn facts_named_in(&mut self, texts: Vec<String>, hops: usize) -> PyResult<Vec<(String, String, String)>> {
+        Ok(self.store()?.facts_named_in(&texts, hops).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+    }
+
+    #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
+    fn write_many(&mut self, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
+        if texts.len() != embeddings.len() {
+            return Err(PyRuntimeError::new_err("texts and embeddings differ in length"));
+        }
+        let ms: Vec<NewMemory> = texts.into_iter().zip(embeddings).map(|(t, e)| memory(t, e, trust, source_kind, provenance)).collect();
+        Ok(self.store()?.write_many(&ms).map_err(err)?.iter().map(hex).collect())
+    }
+
+    /// Returns (id, text, score, similarity, trust, level) per hit, best first. A level above 0 is a
+    /// shortened version; `recall_detail` returns a fuller one.
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None))]
+    fn recall(&mut self, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>) -> PyResult<Vec<HitRow>> {
+        let hits = self.store()?.recall(text, &embedding, RecallOpts { k, probe, meaning_weight }).map_err(err)?;
+        Ok(hits.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect())
+    }
+
+    /// Recall with filters and an optional reranker, each hit a dict that can be cited: `id`,
+    /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
+    /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
+    /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None))]
+    #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
+    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+        let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
+        let filter = varvo_core::Filter {
+            min_trust,
+            classes: classes.map(|c| c.iter().map(|n| class_no(n)).collect()).transpose()?,
+            sources: sources.map(|v| v.iter().map(|n| source_no(n)).collect()).transpose()?,
+            session,
+            created_after,
+            created_before,
+            agents,
+        };
+        let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
+        let call = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> {
+            let f = rerank.as_ref().unwrap();
+            let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
+            match f.call1(py, (cue, texts)).and_then(|r| r.extract::<Vec<f64>>(py)) {
+                Ok(s) => s,
+                Err(e) => {
+                    *failed.borrow_mut() = Some(e);
+                    vec![0.0; hits.len()] // keeps recall's order; the error is raised below
+                }
+            }
+        };
+        let opts = RecallOpts { k, probe, meaning_weight };
+        let r: Option<(varvo_core::Reranker, usize)> = rerank.is_some().then_some((&call as varvo_core::Reranker, rerank_depth));
+        let hits = self.store()?.recall_with(text, &embedding, opts, &filter, r).map_err(err)?;
+        if let Some(e) = failed.borrow_mut().take() {
+            return Err(e);
+        }
+        hits.into_iter()
+            .map(|h| {
+                let d = pyo3::types::PyDict::new(py);
+                d.set_item("id", hex(&h.memory_id))?;
+                d.set_item("text", h.text)?;
+                d.set_item("score", h.score)?;
+                d.set_item("similarity", h.similarity)?;
+                d.set_item("trust", h.trust)?;
+                d.set_item("level", h.level)?;
+                d.set_item("version_id", hex(&h.version_id))?;
+                d.set_item("source", SOURCE.get(h.source_kind as usize).copied().unwrap_or("?"))?;
+                d.set_item("provenance", h.provenance)?;
+                d.set_item("created_at", h.created_at)?;
+                Ok(d)
+            })
+            .collect()
+    }
+
+    /// Keeps a model's answer to `question`, made from the memories `sources` (ids); returns its id
+    /// (SPEC "Answer cache").
+    fn answer_put(&mut self, question: &str, model: &str, answer: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+        let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        Ok(hex(&self.store()?.answer_put(question, model, answer, &embedding, &ids).map_err(err)?))
+    }
+
+    /// The kept answer, or `None` if any of its sources changed, or (given `recalled`, the ids
+    /// your recall returns now) they aren't exactly its sources.
+    #[pyo3(signature = (question, model, recalled=None))]
+    fn answer_get(&mut self, question: &str, model: &str, recalled: Option<Vec<String>>) -> PyResult<Option<String>> {
+        let ids = recalled.map(|r| r.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()).transpose()?;
+        self.store()?.answer_get(question, model, ids.as_deref()).map_err(err)
+    }
+
+    /// `answer_get` for a question put another way: the exact question first, then an answer the
+    /// same model made from exactly the memories `recalled` (your recall's ids for this question),
+    /// still unchanged, whose embedding is close to this question's (`cache.answer_similarity`).
+    fn answer_get_like(&mut self, question: &str, embedding: Vec<f32>, model: &str, recalled: Vec<String>) -> PyResult<Option<String>> {
+        let ids = recalled.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        self.store()?.answer_get_like(question, &embedding, model, &ids).map_err(err)
+    }
+
+    /// Every live memory about this entity, by id (SPEC "Related").
+    fn with_entity(&mut self, name: &str) -> PyResult<Vec<String>> {
+        Ok(self.store()?.with_entity(name).map_err(err)?.iter().map(hex).collect())
+    }
+
+    /// The memories connected to one through links and shared entities, breadth first:
+    /// `(id, depth)` pairs, at most `limit`.
+    #[pyo3(signature = (memory_id, depth=2, limit=50))]
+    fn related(&mut self, memory_id: &str, depth: usize, limit: usize) -> PyResult<Vec<(String, usize)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.related(id, depth, limit).map_err(err)?.iter().map(|(i, d)| (hex(i), *d)).collect())
+    }
+
+    /// A named state's `(value, version)`, or `None` (SPEC "State").
+    fn get_state(&mut self, name: &str) -> PyResult<Option<(String, String)>> {
+        Ok(self.store()?.get_state(name).map_err(err)?.map(|(t, v)| (t, hex(&v))))
+    }
+
+    /// Sets a named state to `value` if its version is still `expected` (None for a new one), and
+    /// returns the new version. Raises "Stale" if another write got there first: read and retry.
+    #[pyo3(signature = (name, value, embedding, expected=None, trust=2, source_kind=1, provenance="{\"origin\":\"python\"}"))]
+    #[allow(clippy::too_many_arguments)]
+    fn put_state(&mut self, name: &str, value: String, embedding: Vec<f32>, expected: Option<&str>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
+        let expected = expected.map(|e| parse_hex(e).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex version"))).transpose()?;
+        let m = memory(value, embedding, trust, source_kind, provenance);
+        Ok(hex(&self.store()?.put_state(name, &m, expected).map_err(err)?))
+    }
+
+    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; `gist="dialogue"` uses
+    /// the built-in Dialogue fade (no model: a chat round keeps the user's words); without it nothing
+    /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
+    #[pyo3(signature = (gist=None))]
+    fn sleep(&mut self, gist: Option<Py<PyAny>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let dialogue = gist.as_ref().is_some_and(|g| Python::attach(|py| g.extract::<String>(py).is_ok_and(|s| s == "dialogue")));
+        let r = match gist {
+            _ if dialogue => self.store()?.sleep(&varvo_core::Dialogue),
+            Some(f) => self.store()?.sleep(&PyGister(f)),
+            None => self.store()?.sleep(&varvo_core::Keep),
+        }
+        .map_err(err)?;
+        Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired), ("purged", r.purged)].into())
+    }
+
+    /// Deletes a memory by its hex id; the next `sleep` removes its content from every file.
+    fn delete(&mut self, memory_id: &str) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.delete(id).map_err(err)
+    }
+
+    /// Checks new information about a memory and acts on the judge's verdict (SPEC "Rewrite on
+    /// surprise"): "accessed", "noted", "rewritten" or "conflict_noted".
+    #[pyo3(signature = (memory_id, text, embedding, judge, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
+    fn rewrite_on_surprise(&mut self, memory_id: &str, text: String, embedding: Vec<f32>, judge: Py<PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<&'static str> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        let m = memory(text, embedding, trust, source_kind, provenance);
+        Ok(match self.store()?.rewrite_on_surprise(id, &m, &PyJudge(judge)).map_err(err)? {
+            varvo_core::Action::Accessed => "accessed",
+            varvo_core::Action::Noted => "noted",
+            varvo_core::Action::Rewritten { .. } => "rewritten",
+            varvo_core::Action::ConflictNoted => "conflict_noted",
+        })
+    }
+
+    /// A memory's current version as (text, level, trust), or None if it is gone.
+    fn current(&mut self, memory_id: &str) -> PyResult<Option<(String, u8, u8)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.current(id).map_err(err)?.map(|(_, _, v)| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
+    /// A turn's context: `(stable, stable_hash, fresh, forms)`. `stable` is every pinned memory, one
+    /// per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's
+    /// rows that fit the rest of `budget` characters, best first; `forms` says for each whether it
+    /// is "full", "short" (a faded version) or "cut" (cut at a word boundary to fit).
+    /// `count(text) -> int` measures the budget in your units, for example with the model's tokenizer.
+    #[pyo3(signature = (text, embedding, budget=4000, count=None))]
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>)> {
+        let c = match count {
+            None => self.store()?.assemble_context(text, &embedding, budget),
+            // a count that fails is taken as the text's length in characters
+            Some(f) => self.store()?.assemble_context_with(text, &embedding, budget, &|t: &str| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
+        }
+        .map_err(err)?;
+        let forms = c.forms.iter().map(|f| match f {
+            varvo_core::Form::Full => "full",
+            varvo_core::Form::Short => "short",
+            varvo_core::Form::Cut => "cut",
+        });
+        Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect(), forms.collect()))
+    }
+
+    /// A cached tool result by its exact call, as `(id, text, trust)`, until it expires.
+    fn cache_get(&mut self, tool: &str, args: &str) -> PyResult<Option<(String, String, u8)>> {
+        Ok(self.store()?.cache_get(tool, args).map_err(err)?.map(brief))
+    }
+
+    /// One session's memories in the order they were written, as `(id, text, trust)`.
+    fn replay(&mut self, session_no: u64) -> PyResult<Vec<(String, String, u8)>> {
+        Ok(self.store()?.replay(session_no).map_err(err)?.into_iter().map(brief).collect())
+    }
+
+    /// The working-memory list: ids, most recently added last. Recall adds what it returns.
+    fn focus(&mut self) -> PyResult<Vec<String>> {
+        Ok(self.store()?.focus().iter().map(|e| hex(&e.memory_id)).collect())
+    }
+
+    /// Keeps a memory in focus until agent time `until` (microseconds), or for good.
+    #[pyo3(signature = (memory_id, until=None))]
+    fn focus_pin(&mut self, memory_id: &str, until: Option<i64>) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.focus_pin(id, until.unwrap_or(i64::MAX));
+        Ok(())
+    }
+
+    fn focus_remove(&mut self, memory_id: &str) -> PyResult<()> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.focus_remove(id);
+        Ok(())
+    }
+
+    /// One memory's current version in full, or None: a dict with `id`, `text`, `level`, `trust`,
+    /// `source`, `provenance`, `created_at` and `version_id`.
+    fn get<'py>(&mut self, py: Python<'py>, memory_id: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        let Some((_, _, v)) = self.store()?.current(id).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("id", memory_id)?;
+        d.set_item("text", v.body.text.clone().unwrap_or_default())?;
+        d.set_item("level", v.level)?;
+        d.set_item("trust", v.trust)?;
+        d.set_item("source", SOURCE.get(v.source_kind as usize).copied().unwrap_or("?"))?;
+        d.set_item("provenance", v.body.provenance.clone())?;
+        d.set_item("created_at", v.created_at)?;
+        d.set_item("version_id", hex(&v.version_id))?;
+        Ok(Some(d))
+    }
+
+    /// An older, fuller version from the archive: the newest at `level`, or with `None` the most
+    /// detailed one, as `(text, level, trust)`; `None` if there is none. Counts as one use.
+    #[pyo3(signature = (memory_id, level=None))]
+    fn recall_detail(&mut self, memory_id: &str, level: Option<u8>) -> PyResult<Option<(String, u8, u8)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.recall_detail(id, level).map_err(err)?.map(|v| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
+    /// Moves the agent clock forward, as if the agent had worked that long (for demos and tests).
+    fn advance_agent_clock(&mut self, seconds: f64) -> PyResult<()> {
+        self.store()?.advance_agent_clock((seconds * 1e6) as i64);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> PyResult<()> {
+        self.store()?.flush().map_err(err)?;
+        let pending = std::mem::take(&mut *self.pending.lock().unwrap());
+        pending.into_iter().try_for_each(|p| p.wait().map(|_| ())).map_err(err)
+    }
+
+    fn close(&mut self) -> PyResult<()> {
+        if self.inner.is_some() {
+            self.flush()?;
+        }
+        match self.inner.take() {
+            Some(s) => s.close().map_err(err),
+            None => Ok(()),
+        }
+    }
+
+    /// The store's embedding model id and dimensions, as its MANIFEST records them.
+    fn model(&mut self) -> PyResult<(String, u16)> {
+        let e = &self.store()?.manifest().embedding;
+        Ok((e.model_id.clone(), e.dims))
+    }
+
+    /// The store at a glance: live memories, clusters, whether this program owns it, damaged
+    /// stretches found in its segments since it opened, and the agent clock in hours.
+    fn stats(&mut self) -> PyResult<std::collections::HashMap<&'static str, f64>> {
+        let s = self.store()?;
+        let memories = s.memories().map_err(err)?.len() as f64;
+        Ok([("memories", memories), ("clusters", s.cluster_count() as f64), ("owner", s.is_owner() as u8 as f64), ("damaged", s.damaged().len() as f64), ("agent_hours", s.agent_time() as f64 / 3.6e9)].into())
+    }
+
+    /// A cached tool result for this call (SPEC "Tool cache"): None on a miss, else a dict with
+    /// `text` (None if the call returned nothing) and `id`. The tool must be in cache.tools.
+    #[pyo3(signature = (tool, args, env=""))]
+    fn tool_get<'py>(&mut self, py: Python<'py>, tool: &str, args: &str, env: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        let Some(r) = self.store()?.tool_get(&varvo_core::ToolCall { tool, args, env }).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("text", r.text)?;
+        d.set_item("id", hex(&r.memory_id))?;
+        Ok(Some(d))
+    }
+
+    /// Caches a tool's result (None: it returned nothing), valid while the files in `depends_on`
+    /// are unchanged and no tag in `tags` is invalidated. Returns its id.
+    #[pyo3(signature = (tool, args, result, embedding, env="", depends_on=Vec::new(), tags=Vec::new()))]
+    #[allow(clippy::too_many_arguments)]
+    fn tool_put(&mut self, tool: &str, args: &str, result: Option<&str>, embedding: Vec<f32>, env: &str, depends_on: Vec<PathBuf>, tags: Vec<String>) -> PyResult<String> {
+        let files: Vec<&std::path::Path> = depends_on.iter().map(|p| p.as_path()).collect();
+        let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
+        Ok(hex(&self.store()?.tool_put(&varvo_core::ToolCall { tool, args, env }, result, &embedding, &files, &tags).map_err(err)?))
+    }
+
+    /// What a brief of `scope` may be made from: `(id, text, trust)`, strongest first, trusted
+    /// memories only (SPEC "Brief").
+    fn brief_sources(&mut self, scope: &str) -> PyResult<Vec<(String, String, u8)>> {
+        Ok(self.store()?.brief_sources(scope).map_err(err)?.into_iter().map(|(id, v)| (hex(&id), v.body.text.unwrap_or_default(), v.trust)).collect())
+    }
+
+    /// Keeps the brief your model wrote from `sources` (ids from `brief_sources`); returns its id.
+    fn brief_put(&mut self, scope: &str, text: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+        let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        Ok(hex(&self.store()?.brief_put(scope, text, &embedding, &ids).map_err(err)?))
+    }
+
+    /// The scope's brief: a dict with `id`, `text`, `trust`, `created_at`, `sources`, `stale`; or None.
+    fn brief<'py>(&mut self, py: Python<'py>, scope: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
+        let Some(b) = self.store()?.brief(scope).map_err(err)? else { return Ok(None) };
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("id", hex(&b.memory_id))?;
+        d.set_item("text", b.text)?;
+        d.set_item("trust", b.trust)?;
+        d.set_item("created_at", b.created_at)?;
+        d.set_item("sources", b.sources.iter().map(hex).collect::<Vec<_>>())?;
+        d.set_item("stale", b.stale)?;
+        Ok(Some(d))
+    }
+
+    /// Takes a snapshot into `path`, a folder that becomes a store of its own; again into the same
+    /// folder, it copies only what changed. Writes go on meanwhile. Returns what it did.
+    fn snapshot(&mut self, path: PathBuf) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        let r = self.store()?.snapshot(&path).map_err(err)?;
+        Ok([("files", r.files as u64), ("copied", r.copied as u64), ("extended", r.extended as u64), ("bytes_written", r.bytes_written), ("removed", r.removed as u64)].into())
+    }
+
+    /// Where offloaded archive files are fetched from and offloaded to: a folder path, or an
+    /// object with `put(name, data) -> location`, `get(location) -> bytes` and `remove(location)`.
+    fn set_cold_archive(&mut self, py: Python<'_>, cold: Py<PyAny>) -> PyResult<()> {
+        self.store()?.set_cold_archive(cold_archive(py, cold)).map_err(err)
+    }
+
+    /// Moves every archive file but the newest to the cold archive, leaving a stub for each.
+    fn offload_archive(&mut self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        self.store()?.offload_archive().map(cold_report).map_err(err)
+    }
+
+    /// Brings every offloaded archive file back into the store and removes its copy.
+    fn fetch_archive(&mut self) -> PyResult<std::collections::HashMap<&'static str, u64>> {
+        self.store()?.fetch_archive().map(cold_report).map_err(err)
+    }
+
+    /// The stored embedding of a memory holding exactly `text`, or None: reuse it instead of
+    /// calling your model again.
+    fn embedding_for(&mut self, text: &str) -> PyResult<Option<Vec<f32>>> {
+        self.store()?.embedding_for(text).map_err(err)
+    }
+
+    /// Deletes every cached result holding this tag; returns how many.
+    fn tool_invalidate(&mut self, tag: &str) -> PyResult<usize> {
+        self.store()?.tool_invalidate(tag).map_err(err)
+    }
+
+    /// What the store saved and spent (SPEC "Meter"): every counter summed over every program,
+    /// `tokenizers`, and `recall_cost` and `helper_cost` (None unless MANIFEST sets prices).
+    fn meter<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let u = self.store()?.meter();
+        let d = pyo3::types::PyDict::new(py);
+        for (k, v) in &u.counters {
+            d.set_item(k, v)?;
+        }
+        d.set_item("tokenizers", u.tokenizers)?;
+        d.set_item("recall_cost", u.recall_cost)?;
+        d.set_item("helper_cost", u.helper_cost)?;
+        Ok(d)
+    }
+
+    /// Counts tokens with `count(text) -> int` from now on (None: back to characters / 4). A count
+    /// that fails counts as characters / 4.
+    #[pyo3(signature = (count=None))]
+    fn set_tokenizer(&mut self, count: Option<Py<PyAny>>) -> PyResult<()> {
+        let f: Option<varvo_core::Tokenizer> = count.map(|c| -> varvo_core::Tokenizer {
+            Box::new(move |t: &str| Python::attach(|py| c.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or_else(|_| t.chars().count().div_ceil(4))))
+        });
+        self.store()?.set_tokenizer(f);
+        Ok(())
+    }
+
+    fn cluster_count(&mut self) -> PyResult<usize> {
+        Ok(self.store()?.cluster_count())
+    }
+}
+
+/// Every file under the store folder `root` holding `needle`, raw or in a decompressed archive
+/// block: to check that a delete's purge left the content nowhere.
+#[pyfunction]
+fn files_holding(root: PathBuf, needle: &str) -> PyResult<Vec<String>> {
+    let found = varvo_core::files_holding(&root, needle.as_bytes()).map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    Ok(found.iter().map(|p| p.strip_prefix(&root).unwrap_or(p).display().to_string()).collect())
+}
+
+/// The cold archive every store opened from now on starts with (open may need it to rebuild
+/// from the records): a folder path, an object with put, get and remove, or None.
+#[pyfunction]
+fn set_default_cold_archive(py: Python<'_>, cold: Option<Py<PyAny>>) {
+    varvo_core::cold::set_default(cold.map(|c| cold_archive(py, c)));
+}
+
+#[pymodule]
+fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<PyStore>()?;
+    m.add_function(wrap_pyfunction!(set_default_cold_archive, m)?)?;
+    m.add_function(wrap_pyfunction!(files_holding, m)?)
+}

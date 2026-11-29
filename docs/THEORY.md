@@ -1,6 +1,6 @@
 # Theory
 
-Claims about how Silt behaves, each marked **proved**, **conjecture** (open), **refuted** (tested and false) or **untested**. Each comes with its experiment, run on the 221k real sentence embeddings (bge-small, 384 dimensions) and 500 queries that the other benchmarks use. Run the experiments with `bench/.venv/bin/python bench/run.py theory <name>`; results are in `bench/results/theory_*_2026-11-27.json`. A claim here changes nothing in Silt until a benchmark shows it helps, as with int8 before.
+Claims about how Varvo behaves, each marked **proved**, **conjecture** (open), **refuted** (tested and false) or **untested**. Each comes with its experiment, run on the 221k real sentence embeddings (bge-small, 384 dimensions) and 500 queries that the other benchmarks use. Run the experiments with `bench/.venv/bin/python bench/run.py theory <name>`; results are in `bench/results/theory_*_2026-11-27.json`. A claim here changes nothing in Varvo until a benchmark shows it helps, as with int8 before.
 
 ## Claim 1: when an exact rerank can stop (proved)
 
@@ -12,11 +12,11 @@ Recall in two levels scores every candidate with a cheap estimate ŝ (a compress
 
 **With a bound that holds only usually.** If δ is the q-quantile of the error, each true top-k memory is missed with probability at most 1 − q, so the expected recall@k is at least q. With δ the 99.9% quantile, at least 99.9%.
 
-**Experiment** (`theory estimators`). δ is the 99.9% quantile of the error over each calibration query's 1,000 truly nearest memories (half the queries). The rule is tested on the other half with 2δ, more cautious than the proof needs. Compressed codes are taken after the same random rotation Silt applies.
+**Experiment** (`theory estimators`). δ is the 99.9% quantile of the error over each calibration query's 1,000 truly nearest memories (half the queries). The rule is tested on the other half with 2δ, more cautious than the proof needs. Compressed codes are taken after the same random rotation Varvo applies.
 
 | Code | Bytes per vector | Recall@10, estimate alone | Exact rerank of the top 20 / 50 / 1000 | δ | Stopping rule: recall, mean depth |
 | --- | --- | --- | --- | --- | --- |
-| int8 (Silt today) | 388 | 99.2% | 100% / 100% / 100% | 0.0012 | 100%, 11 |
+| int8 (Varvo today) | 388 | 99.2% | 100% / 100% / 100% | 0.0012 | 100%, 11 |
 | 4-bit | 200 | 87.4% | 99.4% / 100% / 100% | 0.019 | 100%, 79 |
 | 2-bit, plain scalar | 104 | 47.4% | 63.9% / 81.6% / 99.6% | 0.10 | 100%, 41,260 |
 | 1-bit, RaBitQ | 52 | 51.3% | 68.0% / 84.4% / 99.7% | 0.097 | 100%, 32,549 |
@@ -35,7 +35,7 @@ Recall in two levels scores every candidate with a cheap estimate ŝ (a compress
 
 RaBitQ gives such a bound for each vector from its code alone: 1.9 · √(1 − ⟨o, x⟩²) / (⟨o, x⟩ · √(D − 1)), where ⟨o, x⟩ is how well the code matches its vector. On the same queries, 1-bit RaBitQ with this bound reaches **99.84% recall@10, reranking 1,037 memories on average** (3,869 at the 99th percentile), against 32,549 with one bound for all.
 
-**What it means.** At 12 clusters read, Silt now scans about 2.6 MB of int8 vectors a recall. 1-bit codes for the same clusters (about 0.36 MB) plus about 1,000 int8 reranks (about 0.39 MB) give the same recall from about 0.75 MB: roughly 3.5 times less to read, or room to read more clusters for more recall.
+**What it means.** At 12 clusters read, Varvo now scans about 2.6 MB of int8 vectors a recall. 1-bit codes for the same clusters (about 0.36 MB) plus about 1,000 int8 reranks (about 0.39 MB) give the same recall from about 0.75 MB: roughly 3.5 times less to read, or room to read more clusters for more recall.
 
 **Inside clusters** (`theory two_level`, plain k-means, 384 clusters), as a store would use it: 1-bit estimates for the candidates in the clusters read, then int8 rescoring until the rule stops, against today's int8 scan of every candidate.
 
@@ -69,20 +69,20 @@ The scale benchmark suggested that keeping recall as the store grows needs only 
 The log law misses by 2.5 to 5 probes on average. A power law misses by 0.2 to 0.3: **p₉₀ ∝ C^0.56, p₉₅ ∝ C^0.67**. The higher the target, the faster the probe must grow.
 
 **What it means.**
-- Recall at a fixed probe falls as the store grows. To keep 90%, the probe must grow like the square root of the number of clusters: four times the clusters, about twice the probe. That matches what Silt measured (24 clusters read at 221k gave about what 48 gave at 1M).
+- Recall at a fixed probe falls as the store grows. To keep 90%, the probe must grow like the square root of the number of clusters: four times the clusters, about twice the probe. That matches what Varvo measured (24 clusters read at 221k gave about what 48 gave at 1M).
 - A store could choose its probe from its own size, `p = p₀ (C / C₀)^α`, with α measured once.
-- Silt reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work (SPEC "Spill pointers").
+- Varvo reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work (SPEC "Spill pointers").
 
-**Silt's own stores** (BENCHMARKS, "Scale": grown by splitting, with spill pointers) need far fewer, and fewer and fewer. On the 3M store, measured at more probes (`bench/probes_3m.py`, `bench/results/theory_probes_silt_3m_2026-11-27.json`):
+**Varvo's own stores** (BENCHMARKS, "Scale": grown by splitting, with spill pointers) need far fewer, and fewer and fewer. On the 3M store, measured at more probes (`bench/probes_3m.py`, `bench/results/theory_probes_varvo_3m_2026-11-27.json`):
 
 | Clusters read | 24 | 48 | 64 | 96 | 128 |
 | --- | --- | --- | --- | --- | --- |
 | Recall@10 at 3M (5,292 clusters) | 85.4% | 91.3% | 93.2% | 95.1% | 96.1% |
 | Typical time | 4.9 ms | 8.6 ms | 11.7 ms | 15.9 ms | 22.1 ms |
 
-The probe Silt needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters), 48 at 1M (1,753) and 62 at 3M (5,292, interpolated between 48 and 64). That is **α ≈ 0.46 from 221k to 1M and 0.23 from 1M to 3M**: it falls, while plain k-means holds at 0.56. Over this range Silt's probe grows more slowly even than a log law, whose slope falls too, from 16 to 12 probes per factor e of clusters. Spill pointers, which put a memory near a boundary in its second cluster as well, are the likely reason: the further the store grows, the more of a query's neighbours are reachable from fewer clusters.
+The probe Varvo needs for 92.9% recall@10 is about 24 at 221k memories (384 clusters), 48 at 1M (1,753) and 62 at 3M (5,292, interpolated between 48 and 64). That is **α ≈ 0.46 from 221k to 1M and 0.23 from 1M to 3M**: it falls, while plain k-means holds at 0.56. Over this range Varvo's probe grows more slowly even than a log law, whose slope falls too, from 16 to 12 probes per factor e of clusters. Spill pointers, which put a memory near a boundary in its second cluster as well, are the likely reason: the further the store grows, the more of a query's neighbours are reachable from fewer clusters.
 
-**Open:** whether α comes from the data's intrinsic dimension; where Silt's α settles; and a proof that spill pointers bound the probe for a target recall.
+**Open:** whether α comes from the data's intrinsic dimension; where Varvo's α settles; and a proof that spill pointers bound the probe for a target recall.
 
 ## Observation 5: where a warm recall's time goes (measured)
 
@@ -106,7 +106,7 @@ At 64 MiB of decrypted pages, encrypted recall stayed almost as slow as with non
 
 **Refuted.** The loop barely hurts: recall reads popular clusters many times within one pass, so a cache of 75% of the vectors serves 94% of the bytes under CLOCK. The 64 MiB result must have another cause. The decrypted pages also hold each cluster's index and terms sections, so the working set is larger than the vectors; that is the next thing to measure.
 
-**What did hold:** CLOCK, Silt's policy, beat LRU and 2Q at every size and order tried, by 2 to 14 points.
+**What did hold:** CLOCK, Varvo's policy, beat LRU and 2Q at every size and order tried, by 2 to 14 points.
 
 ## Proposition 4: which memories should fade first (tested: refuted as first stated, then corrected)
 
@@ -127,13 +127,13 @@ Sleep fades a memory when its strength (ACT-R activation) falls below a threshol
 
 **Refuted as first stated.** Fading long memories first loses up to 21 points against today's order. The assumption that fails is a loss independent of length: the turns questions need are longer, 165 characters on average against 124 for all turns. A longer memory holds more, so fading it loses more.
 
-**Corrected.** If what a fade loses is in proportion to what it saves, Δuᵢ = c · Δbᵢ, then the order pᵢ Δuᵢ / Δbᵢ = c · pᵢ: **fade the least likely to be recalled first, whatever its size. That is exactly Silt's strength threshold**, which the knapsack argument now shows is the optimal order under this loss. The data agree that it is the best of the rules that know nothing of the future at larger budgets, though fading weak short memories first does better while the budget is small (up to 20%).
+**Corrected.** If what a fade loses is in proportion to what it saves, Δuᵢ = c · Δbᵢ, then the order pᵢ Δuᵢ / Δbᵢ = c · pᵢ: **fade the least likely to be recalled first, whatever its size. That is exactly Varvo's strength threshold**, which the knapsack argument now shows is the optimal order under this loss. The data agree that it is the best of the rules that know nothing of the future at larger budgets, though fading weak short memories first does better while the budget is small (up to 20%).
 
-**A better guess of pᵢ (measured, not adopted).** Since the turns questions need are longer, length predicts use: ordering by activation + β ln(length), β = 1.5 fitted on one seed, keeps 2.6 to 2.9 points more questions' evidence verbatim at 10% of bytes saved on the two other seeds, and up to 4 points at 20%; at 30% and more it changes nothing. Silt fades by a threshold, not to a byte budget, and a shorter memory saves fewer bytes per fade, so this small gain on a simulated protocol is not worth a new setting. The gap to the oracle remains the price of guessing the future from the past.
+**A better guess of pᵢ (measured, not adopted).** Since the turns questions need are longer, length predicts use: ordering by activation + β ln(length), β = 1.5 fitted on one seed, keeps 2.6 to 2.9 points more questions' evidence verbatim at 10% of bytes saved on the two other seeds, and up to 4 points at 20%; at 30% and more it changes nothing. Varvo fades by a threshold, not to a byte budget, and a shorter memory saves fewer bytes per fade, so this small gain on a simulated protocol is not worth a new setting. The gap to the oracle remains the price of guessing the future from the past.
 
 ## Quantum experiments (measured, classically)
 
-Three ideas from quantum computing and quantum information retrieval, each tested on Silt's data as a quantum researcher tests an algorithm without the hardware: by simulating it exactly, or by running its classical counterpart (`bench/run.py quantum born|qubo|grover`, `bench/results/quantum_*_2026-11-28.json`).
+Three ideas from quantum computing and quantum information retrieval, each tested on Varvo's data as a quantum researcher tests an algorithm without the hardware: by simulating it exactly, or by running its classical counterpart (`bench/run.py quantum born|qubo|grover`, `bench/results/quantum_*_2026-11-28.json`).
 
 ### Born-rule ranking: a session is a subspace (mixed: not adopted)
 
@@ -163,22 +163,22 @@ Choosing a context's memories under a length budget, rewarding relevance and pen
 
 Penalizing redundancy did not help: the rounds that hold an answer are already the most relevant, and the rounds that repeat each other are not the ones a question lacks. A better solver of this objective cannot fix that, so a quantum annealer would not either.
 
-### Grover search on Silt's scores (simulated exactly)
+### Grover search on Varvo's scores (simulated exactly)
 
 Quantum minimum finding (Dürr and Høyer, built on Grover search with an unknown number of marked items, BBHT) finds the best of N scores with about √N oracle calls. Simulated exactly from its success probabilities sin²((2j+1)θ), on the real cosine scores of queries over LongMemEval-M's rounds, and counted generously (it stops as soon as it holds the best, which the real algorithm cannot know):
 
-| Memories N | Oracle calls, top 1 | Calls / √N | Top 10 (ten searches, upper estimate) | Silt's scored candidates (3.9% of N) |
+| Memories N | Oracle calls, top 1 | Calls / √N | Top 10 (ten searches, upper estimate) | Varvo's scored candidates (3.9% of N) |
 | --- | --- | --- | --- | --- |
 | 1,000 | 98 | 3.1 | 977 | 39 |
 | 10,000 | 292 | 2.9 | 2,919 | 390 |
 | 100,000 | 806 | 2.6 | 8,058 | 3,900 |
 | 1,000,000 | 2,854 | 2.9 | 28,537 | 39,000 |
 
-The counts meet only near a million memories, and Silt reads a smaller share as a store grows (Conjecture 2: its probe exponent falls to 0.23), so the meeting point moves further out. Each oracle call is also a coherent 384-dimensional distance computation over all N memories held in quantum RAM, which does not exist, and loading the memories into a quantum state costs about N steps each time. Under the same data-access assumptions, the exponential quantum speedups once claimed for recommendation were matched classically (Tang, 2018). So Grover search would not make recall faster, not because the idea is wrong, but because Silt already avoids the linear scan it improves on.
+The counts meet only near a million memories, and Varvo reads a smaller share as a store grows (Conjecture 2: its probe exponent falls to 0.23), so the meeting point moves further out. Each oracle call is also a coherent 384-dimensional distance computation over all N memories held in quantum RAM, which does not exist, and loading the memories into a quantum state costs about N steps each time. Under the same data-access assumptions, the exponential quantum speedups once claimed for recommendation were matched classically (Tang, 2018). So Grover search would not make recall faster, not because the idea is wrong, but because Varvo already avoids the linear scan it improves on.
 
-## Latent and 4-bit vectors: what a KV cache's tricks do for Silt's vectors (measured)
+## Latent and 4-bit vectors: what a KV cache's tricks do for Varvo's vectors (measured)
 
-A model's KV cache is shrunk two ways: multi-head latent attention keeps one small learned vector per token instead of full keys and values, and KV quantization stores them in fewer bits, usually after a rotation that spreads each vector's energy. Silt's vectors section is the same kind of cache: in a 221k-memory store it is 182 MB of 667 MB (spill pointers keep a second copy of many vectors), more than the index (34 MB) or the keyword lists (105 MB). Both tricks, tested on 200,000 real LongMemEval-M rounds searched with its 470 questions, scoring how much of the exact top 10 each finds (`bench/run.py latent`), each scanning with the small vectors and rescoring the best R candidates with the full int8 vectors every record already holds:
+A model's KV cache is shrunk two ways: multi-head latent attention keeps one small learned vector per token instead of full keys and values, and KV quantization stores them in fewer bits, usually after a rotation that spreads each vector's energy. Varvo's vectors section is the same kind of cache: in a 221k-memory store it is 182 MB of 667 MB (spill pointers keep a second copy of many vectors), more than the index (34 MB) or the keyword lists (105 MB). Both tricks, tested on 200,000 real LongMemEval-M rounds searched with its 470 questions, scoring how much of the exact top 10 each finds (`bench/run.py latent`), each scanning with the small vectors and rescoring the best R candidates with the full int8 vectors every record already holds:
 
 | Vector bytes | Scan only | Rescoring 20 | Rescoring 50 | Rescoring 100 |
 | --- | --- | --- | --- | --- |

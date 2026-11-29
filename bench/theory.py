@@ -30,7 +30,7 @@ def uniform_codes(Y, bits):
 
 
 def int8_codes(Y):
-    """Symmetric per-vector int8, as Silt stores vectors (rotated, then scaled to the largest)."""
+    """Symmetric per-vector int8, as Varvo stores vectors (rotated, then scaled to the largest)."""
     s = np.abs(Y).max(1, keepdims=True) / 127
     return (np.round(Y / s) * s).astype(np.float32)
 
@@ -257,7 +257,7 @@ def cache(probe="12"):
 
 
 def two_level():
-    """Claim 1b inside clusters, as Silt would use it: for each probe, (a) score every candidate in
+    """Claim 1b inside clusters, as Varvo would use it: for each probe, (a) score every candidate in
     the clusters read from int8, as today, against (b) 1-bit RaBitQ estimates over the same
     candidates, then int8 rescoring in order of upper bound until the per-vector stop rule. Recall@10
     against the global exact top 10, and the bytes each reads per recall."""

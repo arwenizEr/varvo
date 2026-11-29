@@ -1,11 +1,11 @@
-"""Silt across embedding models and industries: 4 models x 4 BEIR datasets (finance, medicine,
+"""Varvo across embedding models and industries: 4 models x 4 BEIR datasets (finance, medicine,
 science, health research). Per run, nDCG@10 and recall@100 against BEIR's relevance judgements,
-for exact vector search, Silt by meaning only, and Silt as it ships (meaning fused with keywords).
+for exact vector search, Varvo by meaning only, and Varvo as it ships (meaning fused with keywords).
 Embeddings run locally and are cached per dataset and model; no API is called.
 """
 import csv, io, json, math, time, urllib.request
 import numpy as np
-import silt_memory
+import varvo
 from retrieval import DATA
 
 OUT = DATA / "domains"
@@ -101,14 +101,14 @@ def measure(name, model):
     shutil.rmtree(OUT / "store", ignore_errors=True)  # left by an interrupted run
     # no strength in the ranking: each recall records uses, so otherwise every query (and the fused
     # search after the meaning-only one) would be ranked by what the queries before it returned
-    store = silt_memory.Store.create(str(OUT / "store"), model, E.shape[1], strength_weight=0.0)
+    store = varvo.Store.create(str(OUT / "store"), model, E.shape[1], strength_weight=0.0)
     t0 = time.perf_counter()
     sid = store.write_many([t for _, t in corpus], E.tolist())
     load_s = time.perf_counter() - t0
     store.sleep()  # writes each cluster's cache file, as a store in use has; without it recall reads whole segments
     row = {i: n for n, i in enumerate(sid)}
     out = {"dataset": name, "industry": DATASETS[name], "model": model, "dims": int(E.shape[1]), "documents": len(corpus), "queries": len(qids), "clusters": store.cluster_count(), "load_seconds": round(load_s, 1)}
-    systems = {"exact vector search": [], "Silt, meaning only": [], "Silt, meaning only, 64 clusters read": [], "Silt (meaning + keywords)": []}
+    systems = {"exact vector search": [], "Varvo, meaning only": [], "Varvo, meaning only, 64 clusters read": [], "Varvo (meaning + keywords)": []}
     times = []
     for qi, qid in enumerate(qids):
         exact = [ids[j] for j in np.argsort(-(E @ Q[qi]))[:100]]
@@ -122,7 +122,7 @@ def measure(name, model):
     store.close()
     shutil.rmtree(OUT / "store")
     out["systems"] = {s: {"ndcg@10": round(float(np.mean([a for a, _ in v])), 4), "recall@100": round(float(np.mean([b for _, b in v])), 4)} for s, v in systems.items()}
-    out["silt_recall_ms_typical"] = round(sorted(times)[len(times) // 2] * 1e3, 2)
+    out["varvo_recall_ms_typical"] = round(sorted(times)[len(times) // 2] * 1e3, 2)
     print(json.dumps(out), flush=True)
     return out
 

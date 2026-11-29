@@ -1,27 +1,27 @@
 # Node.js and TypeScript
 
-`crates/silt-node` is Silt for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the API that Python has. A summarizer for fading may be async, as a model behind a network call is: `await store.sleep(gist)`. A judge for `rewriteOnSurprise` is called synchronously. Counting tokens with your own tokenizer is Python only.
+`crates/varvo-node` is Varvo for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the API that Python has. A summarizer for fading may be async, as a model behind a network call is: `await store.sleep(gist)`. A judge for `rewriteOnSurprise` is called synchronously. Counting tokens with your own tokenizer is Python only.
 
 ## Build it
 
 You need Rust and Node. From the repository:
 
 ```bash
-cd crates/silt-node
+cd crates/varvo-node
 npm install          # the napi build tool and the TypeScript checker
-npm run build        # builds silt.<platform>.node, index.js and index.d.ts
+npm run build        # builds varvo.<platform>.node, index.js and index.d.ts
 npm test             # the tests, with Node's built-in runner
 npm run typecheck    # checks test/types.ts against the generated types
 ```
 
-Then use the folder as a package: `npm install /path/to/silt/crates/silt-node` in your project. It isn't on npm yet.
+Then use the folder as a package: `npm install /path/to/varvo/crates/varvo-node` in your project. It isn't on npm yet.
 
 ## Example
 
-Silt doesn't embed text. Give it vectors from your embedding model: the same model, and the same number of dimensions, every time.
+Varvo doesn't embed text. Give it vectors from your embedding model: the same model, and the same number of dimensions, every time.
 
 ```js
-const { Store } = require('silt-memory')
+const { Store } = require('varvo')
 
 const store = Store.create('/tmp/my-store', 'bge-small-en-v1.5', 384)
 const id = store.write('Maya lives in Lisbon', embed('Maya lives in Lisbon'), { keep: ['Lisbon'], entities: ['Maya'] })
@@ -33,7 +33,7 @@ await store.sleep(summarize)                    // maintenance off the main thre
 store.close()
 ```
 
-In TypeScript, `import { Store, type Hit } from 'silt-memory'`.
+In TypeScript, `import { Store, type Hit } from 'varvo'`.
 
 ## API
 
@@ -46,6 +46,7 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `Store.join(path, key?)` | Opens as the owner if no other program has the store open, else as a guest whose writes the owner applies |
 | `Store.changeKey(path, old, next)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
 | `Store.encryptInto(path, to, key)` | Copies a plain store into `to`, a new folder, as an encrypted store; returns `{ memories, segments, records, archiveBlocks, damagedSkipped }`. The plain store is left as it was |
+| `Store.migrate(path, to, key?)` | Copies a store made under Varvo's first name, Silt, into `to`, a new folder, in Varvo's format; an encrypted one needs its `key`, which opens the copy too. Returns `{ memories, segments, records, archiveBlocks, keysRecomputed }`. The Silt store is left as it was |
 | `Store.setSetting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"recall.meaning_weight"`); `value` as JSON |
 | `store.write(text, embedding, options?)` | Writes one memory and returns its id (32 hex digits). Durable after `flush`. `options`: `trust` (0 to 3, default 3), `source` (`"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`), `provenance` (JSON), `keep` (strings every shorter version keeps), `importance` (0 to 2), `sessionNo`, `memoryClass` (`"normal"`, `"pinned"`, `"cache"`, `"episode"`), `entities` |
 | `store.writeMany(texts, embeddings, options?)` | Writes many at once, durably; returns their ids |
@@ -59,8 +60,8 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `store.cacheGet(tool, args)` | A cached tool result by its exact call, until it expires, or `null` |
 | `store.briefSources(scope)`, `store.briefPut(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: its trusted sources, keeping the summary your model wrote from them, and reading it back (`{ id, text, trust, createdAt, sources, stale }`) |
 | `store.setColdArchive(folder)`, `store.offloadArchive()`, `store.fetchArchive()` | Old archive files offloaded to `folder` (one per store), leaving a stub each, and read back from it when needed; `fetchArchive` brings them home and removes the copies. Both return `{ files, bytes }`. See [Offloading the archive](operations.md#offloading-the-archive) |
-| *(other storage)* | Node takes a folder only: most reads run on the JavaScript thread, where Silt can't wait for a JavaScript callback. Mount the storage as a folder, or offload with `silt archive-offload ... s3://...` (any store then reads it back through the `silt` command or Python) |
-| `setDefaultColdArchive(folder)` | The cold folder every store opened from then on starts with (`null`: none); open needs it to rebuild a missing `locator.silt` of a store with offloaded files |
+| *(other storage)* | Node takes a folder only: most reads run on the JavaScript thread, where Varvo can't wait for a JavaScript callback. Mount the storage as a folder, or offload with `varvo archive-offload ... s3://...` (any store then reads it back through the `varvo` command or Python) |
+| `setDefaultColdArchive(folder)` | The cold folder every store opened from then on starts with (`null`: none); open needs it to rebuild a missing `locator.vv` of a store with offloaded files |
 | `store.snapshot(path)` | A consistent copy into `path` while the store runs; again into the same folder, only what changed: `{ files, copied, extended, removed, bytesWritten }` |
 | `store.embeddingFor(text)` | The stored embedding of a memory holding exactly `text`, or `null`: reuse it instead of calling your model |
 | `store.current(id)` | `{ text, level, trust }` of the memory's current version, or `null` |

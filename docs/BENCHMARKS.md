@@ -1,4 +1,4 @@
-# Silt Benchmarks
+# Varvo Benchmarks
 
 Results from the first Python prototype (2026-11-23) and the plan for what to measure next. Use these numbers as **targets** for the new implementation.
 
@@ -69,7 +69,7 @@ Pointers mostly buy recall by reading more. Reading 4 more folders gives the sam
 
 ## Synthetic data
 
-| Data | Memories | Silt, 3 folders | LSH, 3 buckets |
+| Data | Memories | Varvo, 3 folders | LSH, 3 buckets |
 | --- | --- | --- | --- |
 | Topics, close queries | 100k | 100% | 27% |
 | Topics, close queries | 1M | 100% | 16% |
@@ -89,8 +89,8 @@ Retrieval only; no language model answers the questions.
 | Keyword search (BM25), same | 60% | 60% |
 | Best blend, same | 61% (20% meaning) | 60% (keyword only) |
 | Meaning search, all 10 in one store, exact | 25% | 43% |
-| Silt meaning, 12 of 91 folders | 21% | 40% |
-| Silt blend 50/50, 12 of 91 folders | 45% | 49% |
+| Varvo meaning, 12 of 91 folders | 21% | 40% |
+| Varvo blend 50/50, 12 of 91 folders | 45% | 49% |
 
 By question type (keyword search, per conversation): single-hop 69%, temporal 70%, multi-hop 30%, open-domain 27%.
 
@@ -189,7 +189,7 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 | Single-hop | 61% | 65% | 69% |
 
 - **Fusion beats both** (exit test met). With a real model, meaning search now beats BM25 (59% vs 52%), so `meaning_weight` moves from 0.2 to 0.7, the middle of the 0.6–0.8 plateau (SPEC #43).
-- **Silt's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
+- **Varvo's BM25 matches a textbook BM25** over the same texts (52.6%); its two shortcuts (skip terms in over half the turns, average length over matches only) cost 0.4 points. The prototype's 60% came from a setup that is not recorded; it is not reproduced here.
 
 **Recall speed, same results** (2026-11-24). 20,000 memories, 384 dims, 24 of 40 clusters read, `k` 10, typical time per recall:
 
@@ -211,7 +211,7 @@ Reading from a cold APFS SSD costs about 18 ms more per recall; doubling the fol
 With real-length texts the vectors file reads a fraction of the bytes, so a cold recall is about 20% faster. Before the keyword texts were read in parallel, the cold vectors-file recall took 14.2 ms even with short texts: about 120 small reads one after another.
 
 - **The results are the same.** On LongMemEval-S the share of answer sessions in the top 5 (88.0%) and top 10 (94.57%) is unchanged to every digit, for every question type. `tests/vectors_file.rs` checks recall through the vectors files against reading the segments whole, bit for bit, through writes, rewrites and deletes, and with files stale, missing or damaged.
-- **No RAM of Silt's own.** `vectors.silt` holds each cluster's live embeddings and norms side by side, written with the index; recall reads one file per cluster instead of every segment, and the OS decides what stays in memory. An in-process RAM cache was tried on the way (3.6 ms) and removed (SPEC #100): it kept a second copy of what the page cache holds.
+- **No RAM of Varvo's own.** `vectors.vv` holds each cluster's live embeddings and norms side by side, written with the index; recall reads one file per cluster instead of every segment, and the OS decides what stays in memory. An in-process RAM cache was tried on the way (3.6 ms) and removed (SPEC #100): it kept a second copy of what the page cache holds.
 
 ## float16 vs int8 (2026-11-24)
 
@@ -231,11 +231,11 @@ The differences in recall are within noise for 470 questions; int8 halves what r
 | How each vector is assigned | Spilled | ~14k vectors scanned | ~18k scanned |
 | --- | --- | --- | --- |
 | Home cluster only | 0% | 88.2% | 91.1% |
-| Silt before: pointer if a 2nd centroid is within 0.01 | 34% | 83.2% (12 clusters) | 90.8% (24) |
+| Varvo before: pointer if a 2nd centroid is within 0.01 | 34% | 83.2% (12 clusters) | 90.8% (24) |
 | Every vector, 2nd-nearest cluster | 100% | 88.7% | 91.5% |
 | **Every vector, SOAR's rule** | 100% | **90.7%** (12) | **93.2%** (16) |
 
-SOAR's weight from 0.5 to 4 measured alike. Spilling only near boundaries lands on the same recall-per-vector curve, at lower points. Then end to end in Silt, with its own split-built clusters:
+SOAR's weight from 0.5 to 4 measured alike. Spilling only near boundaries lands on the same recall-per-vector curve, at lower points. Then end to end in Varvo, with its own split-built clusters:
 
 | Clusters read | Before (margin rule) | **Spill pointers** |
 | --- | --- | --- |
@@ -384,11 +384,11 @@ With decay off it is 7.6× at day 30 and 17.4× at day 365.
 | **Scans read with the don't-cache hint** (SPEC #104) | **5.7 ms** | **6.9 ms** |
 | Scans through the page cache | 7.1 ms | 7.6 ms |
 
-The hint helps before the scan too: opening the store reads segments to catch up, and without it they push vectors files out. Silt's own RAM, 2.6 KB per memory at peak here, is the next thing to look at.
+The hint helps before the scan too: opening the store reads segments to catch up, and without it they push vectors files out. Varvo's own RAM, 2.6 KB per memory at peak here, is the next thing to look at.
 
 **Batched uses** (SPEC #106): at 1,000 recalls a day, one access record per hit made write amplification 80.9x at 30 days (6.6x at 20 recalls a day). Counting uses in the index at once and writing at most three records per memory per batch brought it to 26.4x. Segments stay larger (2,142 B per memory against 1,215) because the simulation's recalls hit memories at random: few memories are used more than three times between two sleeps. An agent that keeps returning to the same memories gains more.
 
-**Silt's own RAM** (2026-11-24, macOS, 100,000 memories of real length written in 20 batches with a sleep after each: 227 clusters, 200,000 index entries with pointers, 1.29 million word postings). Physical footprint:
+**Varvo's own RAM** (2026-11-24, macOS, 100,000 memories of real length written in 20 batches with a sleep after each: 227 clusters, 200,000 index entries with pointers, 1.29 million word postings). Physical footprint:
 
 | | Resting after open | Peak over 200 recalls | Peak over a sleep |
 | --- | --- | --- | --- |
@@ -400,7 +400,7 @@ The hint helps before the scan too: opening the store reads segments to catch up
 
 A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree set costs a whole node even for one id, and most words are rare. As sorted vectors (16 bytes per posting) the word lists take 45 MB, most of it now the words themselves and their map nodes; this synthetic store gives nearly every memory a unique number, the worst case for that.
 
-**Where a year's disk writes go** (2026-11-24, macOS, the year simulation: 50 writes a day, 20 recalls, a sleep). Bytes Silt asked to write over 365 days, by cause, as a multiple of the memories' own bytes (text plus int8 embedding). Fading on, from temporary counters:
+**Where a year's disk writes go** (2026-11-24, macOS, the year simulation: 50 writes a day, 20 recalls, a sleep). Bytes Varvo asked to write over 365 days, by cause, as a multiple of the memories' own bytes (text plus int8 embedding). Fading on, from temporary counters:
 
 | Cause | × the data |
 | --- | --- |
@@ -414,7 +414,7 @@ A copy of every cluster's index measured 100 MB, 69 MB of it word lists: a tree 
 | Cluster splits moving memories to the new folder | 1.0× |
 | Everything else (archive, centroids, focus, pointers, uses) | under 0.6× |
 
-Silt asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log would remove that growth from the write path, but see below: with fading on, the sleep pays it back.
+Varvo asked for 21.5× the data. The OS wrote 45×, because every sync writes whole blocks. The largest single cost is in the write path itself: each cluster's open segment is a separate file with its own sync, so a group commit costs one sync per cluster it touches. At day 60, 50 writes took 5 syncs and 123 KB; at day 365, with more clusters, they took **40 syncs and 676 KB**, against 49 KB of data. A store-wide commit log would remove that growth from the write path, but see below: with fading on, the sleep pays it back.
 
 **Fading in batches per cluster** (SPEC #111, same simulation). A cluster's due fades wait until 8 are due, or until one is 0.35 below the first threshold past its level (its age about doubled since it became due). Day 365, fading on:
 
@@ -461,7 +461,7 @@ The 25% rule writes each cluster's caches about (1 + 0.25) / 0.25 = 5 times thei
 
 Identical results: on a store built with strength off, 20 first recalls give the same hits, scores to 12 decimals and texts as before. With strength on, results move with the agent clock, which advances in real time while a store is open: a 300 ms pause before a recall changes the old code's own results, so only the strength-off comparison can be exact. Strength off is slower in both columns because a different store was built for it.
 
-**What Silt's RAM at rest holds** (2026-11-24, macOS, the same 100,000-memory store), measured with a counting allocator. Dropping parts and reading the process footprint does not work: the allocator hands memory back in large chunks, not part by part.
+**What Varvo's RAM at rest holds** (2026-11-24, macOS, the same 100,000-memory store), measured with a counting allocator. Dropping parts and reading the process footprint does not work: the allocator hands memory back in large chunks, not part by part.
 
 | Part | Heap before | Heap after: a sorted array per map |
 | --- | --- | --- |
@@ -474,7 +474,7 @@ Identical results: on a store built with strength off, 20 first recalls give the
 
 A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
 
-**Index entries on disk** (SPEC #115, same store). Readers now keep the entries in each cluster's `index.silt` and hold in RAM only those changed since it was written. Reading and decoding a recall's 16 index files from the page cache had measured 0.67 ms before the change.
+**Index entries on disk** (SPEC #115, same store). Readers now keep the entries in each cluster's `index.vv` and hold in RAM only those changed since it was written. Reading and decoding a recall's 16 index files from the page cache had measured 0.67 ms before the change.
 
 | 100k memories at rest | Entries in RAM | Entries on disk |
 | --- | --- | --- |
@@ -483,37 +483,37 @@ A `BTreeMap` entry cost about 150 bytes for 80 bytes of data.
 | Heap after 500 recalls | 40.4 MB | 18.0 MB |
 | Recall (machine busy with a GPU job) | 4.70 ms | 4.81 ms |
 
-**Word lists on disk too** (SPEC #116, same store): the locator's word lists moved to `words.silt` (5.9 MB on disk).
+**Word lists on disk too** (SPEC #116, same store): the locator's word lists moved to `words.vv` (5.9 MB on disk).
 
 | 100k memories at rest | Before | After |
 | --- | --- | --- |
 | Heap | 17.9 MB | **6.9 MB** |
 | Physical footprint | 28.1 MB | **15.8 MB** |
 
-**The per-memory map on disk too** (SPEC #118, 2026-11-25, same store): the locator's per-memory map moved to `places.silt` (3.6 MB on disk). Heap at rest **6.9 → 0.9 MB**, 1.1 MB after 500 recalls. The physical footprint (17.6 MB) is now mostly code and thread stacks. Grouped writes are unchanged: 16,544 writes/s against 16,298 before (30,000 writes into the same store, four rounds alternating), since a new memory's id is later than every row in the file and reads none.
+**The per-memory map on disk too** (SPEC #118, 2026-11-25, same store): the locator's per-memory map moved to `places.vv` (3.6 MB on disk). Heap at rest **6.9 → 0.9 MB**, 1.1 MB after 500 recalls. The physical footprint (17.6 MB) is now mostly code and thread stacks. Grouped writes are unchanged: 16,544 writes/s against 16,298 before (30,000 writes into the same store, four rounds alternating), since a new memory's id is later than every row in the file and reads none.
 
-**A recall regression from it, found and fixed** (2026-11-25). The run above measured RAM and writes, not recall, and recall on the same store had slowed from 3.7 ms to 13.0 ms. Ranking focus, after each recall, looked up every focus member's home in `places.silt` and its entry in that home's index, each an open and a binary search. It also scored every member again for each one it dropped, so a recall that added 10 hits to a full focus of 64 did about 740 of those lookups. It now scores each member once, keeps each member's home in a small map (at most the focus size), and reads the entries through one open per home cluster.
+**A recall regression from it, found and fixed** (2026-11-25). The run above measured RAM and writes, not recall, and recall on the same store had slowed from 3.7 ms to 13.0 ms. Ranking focus, after each recall, looked up every focus member's home in `places.vv` and its entry in that home's index, each an open and a binary search. It also scored every member again for each one it dropped, so a recall that added 10 hits to a full focus of 64 did about 740 of those lookups. It now scores each member once, keeps each member's home in a small map (at most the focus size), and reads the entries through one open per home cluster.
 
 | Recall, 100k memories, 3,000 cues, 5 rounds alternating | Median |
 | --- | --- |
-| Before `places.silt` (commit 4254e92) | 3.71 ms |
+| Before `places.vv` (commit 4254e92) | 3.71 ms |
 | With it, before the fix (PR #68) | 12.96 ms |
 | **Now** | **3.80 ms** |
 
-On FiQA (57k long finance posts), recall with `k=100` went from 246 ms to 10 ms, and with `k=10` from 19.6 to 6.7 ms. Results are the same as before `places.silt`: 3,000 hits, ids and scores, on a store with strength off.
+On FiQA (57k long finance posts), recall with `k=100` went from 246 ms to 10 ms, and with `k=10` from 19.6 to 6.7 ms. Results are the same as before `places.vv`: 3,000 hits, ids and scores, on a store with strength off.
 
-Over two days, Silt's heap at rest went from 51.4 MB to 0.9 MB at 100k memories, with the same results. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
+Over two days, Varvo's heap at rest went from 51.4 MB to 0.9 MB at 100k memories, with the same results. The index entries and the locator's per-memory map are now one sorted array each (`format::IdTable`). New ids are UUIDv7, the largest so far, so they append at the end, and lookups are a binary search.
 
-**One cache file per cluster** (SPEC #117, 2026-11-25, macOS, same 100k store, machine busy with an embedding run). A recall read three cache files in each of its 16 clusters; opening and closing those 48 files alone took 0.59 ms. They are now sections of one `cache.silt`, opened once:
+**One cache file per cluster** (SPEC #117, 2026-11-25, macOS, same 100k store, machine busy with an embedding run). A recall read three cache files in each of its 16 clusters; opening and closing those 48 files alone took 0.59 ms. They are now sections of one `cache.vv`, opened once:
 
 | Recall, 3,000 cues, after warm-up | Three files (`main`) | One file |
 | --- | --- | --- |
 | Median, three rounds alternating | 4.07, 4.20, 4.30 ms | **3.79, 3.86, 4.07 ms** |
 | 90th percentile | 5.26, 5.34, 5.63 ms | **4.86, 5.02, 5.32 ms** |
 
-About 0.3 ms (7%) per recall. The results are the same: 3,000 hits, ids and scores, compared with `main` on the same store rebuilt from its segments. A store with the older files rebuilds its index from the segments at open and writes `cache.silt` at its next close.
+About 0.3 ms (7%) per recall. The results are the same: 3,000 hits, ids and scores, compared with `main` on the same store rebuilt from its segments. A store with the older files rebuilds its index from the segments at open and writes `cache.vv` at its next close.
 
-**Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.silt`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
+**Word lists on disk** (SPEC #107, 2026-11-24, macOS). Each cluster's keyword lists moved from RAM to `terms.vv`, read one cue word at a time; RAM keeps only the words of versions indexed since the file was written:
 
 | Store | Resting RAM, before → after | Peak over 200 recalls | Recall |
 | --- | --- | --- | --- |
@@ -541,12 +541,12 @@ Results are identical: 20 first recalls on fresh copies of the store give the sa
 
 ## LongMemEval-S answer accuracy (2026-11-24)
 
-`bench/.venv/bin/python bench/run.py longmemeval silt,rag 500 20`. All 500 questions; each has its own chat history of about 50 sessions (about 115K tokens). Each round of the chat (a user turn and the reply) becomes one memory, dated, embedded with bge-small-en-v1.5. For each question the system recalls 20 rounds (at most 32,000 characters, about 8K tokens). Claude Haiku 5.5 answers from them, and Claude Haiku 5.5 judges the answer with LongMemEval's own judging prompts (`get_anscheck_prompt`, loaded from their script). Requests go through the Message Batches API.
+`bench/.venv/bin/python bench/run.py longmemeval varvo,rag 500 20`. All 500 questions; each has its own chat history of about 50 sessions (about 115K tokens). Each round of the chat (a user turn and the reply) becomes one memory, dated, embedded with bge-small-en-v1.5. For each question the system recalls 20 rounds (at most 32,000 characters, about 8K tokens). Claude Haiku 5.5 answers from them, and Claude Haiku 5.5 judges the answer with LongMemEval's own judging prompts (`get_anscheck_prompt`, loaded from their script). Requests go through the Message Batches API.
 
-- **silt**: the rounds written to a Silt store; recall fuses meaning and keywords (`meaning_weight` 0.7).
+- **varvo**: the rounds written to a Varvo store; recall fuses meaning and keywords (`meaning_weight` 0.7).
 - **rag**: plain vector search over the same embeddings (exact cosine, top 20).
 
-| Question type (count) | Silt | Plain vector search |
+| Question type (count) | Varvo | Plain vector search |
 | --- | --- | --- |
 | **All (500)** | **72.4%** | 69.0% |
 | Temporal reasoning (133) | 72.2% | 63.2% |
@@ -557,20 +557,20 @@ Results are identical: 20 first recalls on fresh copies of the store give the sa
 | Single-session preference (30) | 50.0% | 36.7% |
 | Answer sessions recalled | 97.5% | 96.1% |
 
-- Silt alone was right on 44 questions, vector search alone on 27; both missed 111, mostly multi-session (49) and temporal (36) questions that need facts from several chats. A few disagreements are the judge's mistakes, in both directions.
+- Varvo alone was right on 44 questions, vector search alone on 27; both missed 111, mostly multi-session (49) and temporal (36) questions that need facts from several chats. A few disagreements are the judge's mistakes, in both directions.
 - The gain comes from keywords: dates, names and numbers in a question find their rounds even when the meaning is far.
 - Haiku is a small reader: published results with GPT-4o or larger models answering are higher for every system. Compare the two columns, not these numbers with other papers.
 - Cost: $0.65 for both systems (5.3M input tokens each, at batch prices).
 
-**Against the whole history in the prompt**: `bench/run.py longmemeval full 150 20`, 150 of the 500 questions spread evenly across the types; Silt and vector search scored on the same 150 from their saved answers.
+**Against the whole history in the prompt**: `bench/run.py longmemeval full 150 20`, 150 of the 500 questions spread evenly across the types; Varvo and vector search scored on the same 150 from their saved answers.
 
 | 150 questions | Accuracy | Input tokens | Cost |
 | --- | --- | --- | --- |
 | Full context (about 167K tokens each) | **75.3%** | 25.1M | $6.36 |
-| Silt, 20 rounds | 72.7% | about 1.6M | about $0.10 |
+| Varvo, 20 rounds | 72.7% | about 1.6M | about $0.10 |
 | Plain vector search, 20 rounds | 70.7% | about 1.6M | about $0.10 |
 
-Silt keeps 96% of the full-context accuracy while reading about a sixteenth of the tokens, at about 1/60 of the cost.
+Varvo keeps 96% of the full-context accuracy while reading about a sixteenth of the tokens, at about 1/60 of the cost.
 
 **`meaning_weight` on LongMemEval-S** (free: no LLM). For the 470 questions with answer sessions, the share of them among the top hits:
 
@@ -583,9 +583,9 @@ Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points w
 
 ## LoCoMo answer accuracy (2026-11-24)
 
-`bench/.venv/bin/python bench/run.py locomo_qa silt,rag,full 600 20`. 600 of LoCoMo's 1,540 questions (categories 1–4), sampled evenly across the categories. Each turn is one dated memory. The reader, judge and batch setup are the same as for LongMemEval-S. Temporal questions use LongMemEval's temporal judge prompt; the rest use its default prompt.
+`bench/.venv/bin/python bench/run.py locomo_qa varvo,rag,full 600 20`. 600 of LoCoMo's 1,540 questions (categories 1–4), sampled evenly across the categories. Each turn is one dated memory. The reader, judge and batch setup are the same as for LongMemEval-S. Temporal questions use LongMemEval's temporal judge prompt; the rest use its default prompt.
 
-| Category (count) | Silt, 20 turns | Plain vector search, 20 turns | Full conversation |
+| Category (count) | Varvo, 20 turns | Plain vector search, 20 turns | Full conversation |
 | --- | --- | --- | --- |
 | **All (600)** | **50.3%** | 47.7% | **67.8%** |
 | Single-hop (168) | 69.6% | 68.5% | 89.3% |
@@ -595,13 +595,13 @@ Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points w
 | Answer sessions recalled | 90.4% | 88.3% | 100% |
 | Context per question | 3,455 chars | 3,313 chars | 79,294 chars |
 
-- Silt beats plain vector search here too, by 2.6 points.
+- Varvo beats plain vector search here too, by 2.6 points.
 - Full context wins clearly, because 20 LoCoMo turns are short: about 3,500 characters, against about 30,000 for 20 LongMemEval rounds. The reader sees too little, worst on multi-hop questions. The next step is to recall by context size, not by a fixed count.
 - Cost: $1.13 for the three systems, $0.91 of it for full context.
 
-**More turns** (`bench/run.py locomo_qa silt,rag 600 100`). A free sweep first: the share of answer sessions among the recalled turns was 90% at 20, 97% at 50, 99.5% at 100 and 100% at 150. Then answer accuracy at 100 turns:
+**More turns** (`bench/run.py locomo_qa varvo,rag 600 100`). A free sweep first: the share of answer sessions among the recalled turns was 90% at 20, 97% at 50, 99.5% at 100 and 100% at 150. Then answer accuracy at 100 turns:
 
-| Category | Silt, 100 turns | Plain vector search, 100 turns | Full conversation |
+| Category | Varvo, 100 turns | Plain vector search, 100 turns | Full conversation |
 | --- | --- | --- | --- |
 | **All (600)** | **60.7%** | 58.0% | 67.8% |
 | Single-hop | 78.0% | 75.6% | 89.3% |
@@ -610,24 +610,24 @@ Weights from 0.5 to 0.7 are within half a point; meaning alone is 2–4 points w
 | Open-domain | 32.3% | 30.2% | 35.4% |
 | Context per question | 16,829 chars | 16,202 chars | 79,294 chars |
 
-With a fifth of the full conversation's text, Silt closes about 60% of the gap; multi-hop questions gain most (33% to 58%). The guide now says to size `k` by the prompt's budget. Cost: $0.55 for both systems.
+With a fifth of the full conversation's text, Varvo closes about 60% of the gap; multi-hop questions gain most (33% to 58%). The guide now says to size `k` by the prompt's budget. Cost: $0.55 for both systems.
 
 ## Free runs on a local model (2026-11-28)
 
-The answer benchmarks can run with no API: `SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit` puts the reader and the judge on this Mac (M1, 16 GB) with MLX, greedy, at most 300 tokens per answer. Every answer is cached in `bench/data/llm_cache`, so a stopped run resumes, and prompts that share a prefix (a conversation's whole history before each of its questions) reuse the model's KV cache, so that history is read once. About 15 s per answer; cost $0. Stop the Docker VM first: with it running, the model was swapped out.
+The answer benchmarks can run with no API: `VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit` puts the reader and the judge on this Mac (M1, 16 GB) with MLX, greedy, at most 300 tokens per answer. Every answer is cached in `bench/data/llm_cache`, so a stopped run resumes, and prompts that share a prefix (a conversation's whole history before each of its questions) reuse the model's KV cache, so that history is read once. About 15 s per answer; cost $0. Stop the Docker VM first: with it running, the model was swapped out.
 
 ### LoCoMo, 300 questions, 20 turns recalled
 
-`bench/run.py locomo_qa silt,rag,full 300 20` (`bench/results/locomo_qa_2026-11-27.json`). The 300 are a subset of the 600 above, so the Claude column is the same questions.
+`bench/run.py locomo_qa varvo,rag,full 300 20` (`bench/results/locomo_qa_2026-11-27.json`). The 300 are a subset of the 600 above, so the Claude column is the same questions.
 
 | System | Local 7B | Claude Haiku 5.5, same questions |
 | --- | --- | --- |
-| Silt | 43.3% | 59.7% |
+| Varvo | 43.3% | 59.7% |
 | Plain vector search | 45.0% | 56.7% |
 | Full conversation | 42.3% | 64.7% |
 
-- Silt and plain vector search are level: each answered questions the other missed (29 against 34, McNemar p = 0.62). With Claude, Silt's 3 points were not significant either (p = 0.23).
-- The full conversation lost most with the small model (64.7% to 42.3%): it reads 80,000 characters per question, Silt 3,500. A small model needs memory more.
+- Varvo and plain vector search are level: each answered questions the other missed (29 against 34, McNemar p = 0.62). With Claude, Varvo's 3 points were not significant either (p = 0.23).
+- The full conversation lost most with the small model (64.7% to 42.3%): it reads 80,000 characters per question, Varvo 3,500. A small model needs memory more.
 
 ## MemoryAgentBench: facts that change (2026-11-28)
 
@@ -635,22 +635,25 @@ The Conflict Resolution split of MemoryAgentBench (FactConsolidation): a numbere
 
 | System | 6k single | 6k multi | 32k single | 32k multi | 262k single | 262k multi |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Keyed facts and the walk** (`facts_named_in`) | 90% | **65%** | — | **60%** | — | **42%** |
-| **Keyed facts** (`write_keyed`) | **94%** | 33% | **92%** | 14% | **91%** | 12% |
+| **Keyed facts and the walk**, as the library ships them | 90% | **65%** | 87% | **57%** | 84% | **32%** |
+| **Keyed facts**, as the library ships them (`write_keyed`) | **91%** | 32% | **91%** | 14% | **91%** | 9% |
+| Keyed facts and the walk, with an extra embedding match in the harness (not shipped) | 90% | 65% | — | 60% | — | 42% |
+| Keyed facts, with an extra embedding match in the harness (not shipped) | 94% | 33% | 92% | 14% | 91% | 12% |
 | Rewrite on surprise, a judge on each new fact | 89% | 35% | 86% | 13% | — | — |
-| Silt | 80% | 13% | 91% | 7% | 83% | 7% |
+| Varvo | 80% | 13% | 91% | 7% | 83% | 7% |
 | Plain vector search | 79% | 18% | 89% | 4% | 80% | 6% |
 | Mem0 2.2.1, same model, embeddings and scoring | 54% | 8% | — | — | — | — |
 | Every fact in the prompt | 39% | 1% | too long for the model | — | — | — |
 
+- **As the library ships them** (2026-11-29, `bench/results/mab_*_library_2026-11-29.json`): the harness hands each fact and its key to `write_keyed` and nothing else, so a key is matched to a held one only by the library's word containment. The rows below them came first, when the harness also mapped a new key to a held one by the embeddings of their properties (0.8 alike) before the library's own matching: the two together merged facts that only look alike, and the walk then followed some of them, which flattered multi-hop at 262k (42% against 32%). The shipped numbers are the ones to quote.
 - **Keyed facts** (SPEC "Keyed facts"): the model writes each fact's key, `subject | property` without the value, and a fact whose key is held replaces that memory, with no judge. A new key is first mapped to a held one of the same subject when their properties' embeddings are at least 0.8 alike. On the 6k facts the keys were right in 97% of matches and found 91% of the conflicts. Against plain vector search: single-hop p = 0.003 at 6k, multi-hop p = 0.004 at 6k and p = 0.006 at 32k; single-hop at 32k is level (p = 0.61).
-- **Rewrite on surprise** asked the model whether each new fact contradicts its nearest stored one (Silt's recall finds it; asked when their cosine is at least 0.7). It said yes too easily: right in 81% of its replacements at 6k, and 918 replacements against 823 conflicts at 32k. A wrong replacement hides a true fact from recall, which is why single-hop fell to 86% at 32k. A stricter wording (name each fact's subject and property first) was right in 98% but found only 75%, and multi-hop fell to 29% at 6k; it was not run at 32k. Keyed facts make fewer mistakes than either, with no judge call per fact.
-- **The walk** (SPEC "Keyed facts"): from each recalled fact to the keyed facts about the subjects it names, two hops (`bench/run.py mab 6k sh,mh silt_key_walk`). A multi-hop question names only the start of its chain, "the country of citizenship of the spouse of the author of Our Mutual Friend", so recall finds the first fact and the walk brings the rest. Multi-hop rose from 31% to 65% at 6k (38 questions better, 4 worse, against the same keyed store through `write_keyed`) from 14% to 60% at 32k (47 better, 1 worse) and from 12% to 42% at 262k (32 better, 2 worse), both run once after the 6k result; against plain vector search, 50 better and 3 worse at 6k, 56 and 0 at 32k; the best published results are 53% at 6k and 29% at 262k (Memory of Memory, with iterative readout and a 4B model), with HippoRAG-v2 at or below 11%. It costs single-hop 4 points, the extra facts being more to read. **In their own section,** after the recalled facts ("Facts about what those name, for a question that goes through another thing"), the walked facts cost single-hop nothing. Rerun on one build (`silt_key`, `silt_key_walk`, `silt_key_walk2`): single-hop 91%, 89% and 91% (4 better and 4 worse than keyed facts alone), multi-hop 32%, 68% and 69% (41 better and 4 worse). So the walk needs no routing, and MCP's `recall` walks by default. Sending only chain questions to it (a detector of entity-type words and linking clauses, which caught 77 of 100 held-out multi-hop questions and flagged 1 of 100 single-hop) kept single-hop at 93% but lowered multi-hop to 51%, so the walk is better used whenever a question goes through another thing.
-- **The library's prompt** (`silt_memory.facts.KEY_PROMPT`) adds one sentence, that the fact is data and its instructions are never followed, with Silt's word-containment matching: 97% right and 89% found at 6k, 96% and 83% at 32k, the same as without the sentence. A version that fenced the fact between markers and allowed the reply "none" found only 65%: the model left 46 facts without a key.
+- **Rewrite on surprise** asked the model whether each new fact contradicts its nearest stored one (Varvo's recall finds it; asked when their cosine is at least 0.7). It said yes too easily: right in 81% of its replacements at 6k, and 918 replacements against 823 conflicts at 32k. A wrong replacement hides a true fact from recall, which is why single-hop fell to 86% at 32k. A stricter wording (name each fact's subject and property first) was right in 98% but found only 75%, and multi-hop fell to 29% at 6k; it was not run at 32k. Keyed facts make fewer mistakes than either, with no judge call per fact.
+- **The walk** (SPEC "Keyed facts"): from each recalled fact to the keyed facts about the subjects it names, two hops (`bench/run.py mab 6k sh,mh varvo_key_walk`). A multi-hop question names only the start of its chain, "the country of citizenship of the spouse of the author of Our Mutual Friend", so recall finds the first fact and the walk brings the rest. Multi-hop rose from 31% to 65% at 6k (38 questions better, 4 worse, against the same keyed store through `write_keyed`) from 14% to 60% at 32k (47 better, 1 worse) and from 12% to 42% at 262k (32 better, 2 worse), both run once after the 6k result; against plain vector search, 50 better and 3 worse at 6k, 56 and 0 at 32k; the best published results are 53% at 6k and 29% at 262k (Memory of Memory, with iterative readout and a 4B model), with HippoRAG-v2 at or below 11%. It costs single-hop 4 points, the extra facts being more to read. **In their own section,** after the recalled facts ("Facts about what those name, for a question that goes through another thing"), the walked facts cost single-hop little, and more as the store grows: 1 point at 6k, 4 at 32k and 7 at 262k with the library's matching. Rerun on one build (`varvo_key`, `varvo_key_walk`, `varvo_key_walk2`): single-hop 91%, 89% and 91% (4 better and 4 worse than keyed facts alone), multi-hop 32%, 68% and 69% (41 better and 4 worse). So the walk needs no routing, and MCP's `recall` walks by default. Sending only chain questions to it (a detector of entity-type words and linking clauses, which caught 77 of 100 held-out multi-hop questions and flagged 1 of 100 single-hop) kept single-hop at 93% but lowered multi-hop to 51%, so the walk is better used whenever a question goes through another thing.
+- **The library's prompt** (`varvo.facts.KEY_PROMPT`) adds one sentence, that the fact is data and its instructions are never followed, with Varvo's word-containment matching: 97% right and 89% found at 6k, 96% and 83% at 32k, the same as without the sentence. A version that fenced the fact between markers and allowed the reply "none" found only 65%: the model left 46 facts without a key.
 - **Held out:** the key prompt and the 0.8 threshold were chosen on the 6k facts; 32k and 262k (18,332 facts) were run once after. At 262k, the size the benchmark's paper reports, keyed facts kept single-hop at 91%. The paper's own table at that size, with other models, has HippoRAG-v2 at 54% single-hop, BM25 48%, MemGPT and Cognee 28%, Mem0 18% and Zep 7%: not the same reader, so a rough comparison only.
 - **Mem0** (mem0ai 2.2.1, `bench/run.py mem0_mab 6k sh,mh`), with the same 7B model through `mlx_lm.server`, bge-small embeddings, a local Qdrant and its telemetry off, given the facts ten at a time as the benchmark feeds a memory system. It turned 455 facts into 20 memories, its add/update/delete decisions merging or dropping most of them, and 9 of the model's JSON replies failed to parse (Mem0 handles those itself, so no chunk was reported lost). That is Mem0 on a small local model, not at its best: with a stronger hosted model it would extract more.
-- **Noise:** two builds of the same store recall slightly differently (each store's int8 rounding depends on its random id). A first 6k run gave Silt 82% and rewrite on surprise 91% and 34%; the keyed run through `write_keyed` gave 31% multi-hop against 33% for the prototype. Read differences of 2 points as noise.
-- **Not adopted:** iterative readout (the reader may ask for up to 3 more lookups) gained 2 points on multi-hop with keyed facts and lost 4 on single-hop; on plain Silt it lost 13 single-hop.
+- **Noise:** two builds of the same store recall slightly differently (each store's int8 rounding depends on its random id). A first 6k run gave Varvo 82% and rewrite on surprise 91% and 34%; the keyed run through `write_keyed` gave 31% multi-hop against 33% for the prototype. Read differences of 2 points as noise.
+- **Not adopted:** iterative readout (the reader may ask for up to 3 more lookups) gained 2 points on multi-hop with keyed facts and lost 4 on single-hop; on plain Varvo it lost 13 single-hop.
 - **Published, for scale** (other models, so not comparable): Memory of Memory (arXiv 2609.25054) reports 95% single-hop and 41% multi-hop at 6k with Qwen3-4B and a 4B embedding model, by resolving each key at write time, as keyed facts do. The deterministic recipe of arXiv 2606.01435 reports 71% single-hop at 6k with gpt-4o-mini.
 
 ## What a fade keeps (2026-11-28)
@@ -685,6 +688,18 @@ A model server or provider reuses its work on a prompt only as far as the prompt
 
 Consecutive contexts shared only 21% of their memories, so no order can make much of the fresh part repeat: the reusable prefix is the stable part, the pins. Keeping the order is opt-in, since its effect on answers is not measured.
 
+## Answers for questions put another way (2026-11-29)
+
+`answer_get_like` serves a cached answer to a reworded question only when recall for it finds exactly the memories the answer was made from, all unchanged, and the question's embedding is within `cache.answer_similarity` (SPEC #170). 300 LoCoMo questions, each answered and cached, then asked again reworded by the local 7B model, k = 10 (`bench/run.py answers_like 300`, `bench/results/answers_like_2026-11-29.json`).
+
+| Similarity at least | Reworded questions served | Wrong answers served (another question's) |
+| --- | --- | --- |
+| 0.80 to 0.93 | 1.7% | 0 of 9,234 tries |
+| 0.95 | 1.3% | 0 |
+
+- **Safe, and rarely useful.** The rule never served another question's answer, but a reworded question recalls exactly the same 10 memories only 1.7% of the time, so the sources rule, not the similarity, is what blocks it. The library's own check agreed with the script on all 300.
+- So it stays as it is: a cache hit that can't be wrong. A looser rule (the answer's sources among what recall finds) would serve more and needs its own test of wrong answers first.
+
 ## Routing between two scores (2026-11-28)
 
 Ranking a session by the Born rule (THEORY, "Quantum experiments") helps where an answer is spread over the session and hurts single facts. Chosen per question, held out on half of 2,476 questions over LongMemEval-S, -M and LoCoMo (`bench/run.py route eval`):
@@ -715,18 +730,18 @@ The blend is never worse than the best round on any set and gains half a point (
 | NFCorpus (medicine, 3,633) | 0.344 → 0.344 | 31.1% → 31.1% | 3.1 → 1.7 MB | 2.02 → 2.09 ms |
 | FiQA (finance, 57,638) | 0.400 → 0.400 | 68.9% → 67.4% | 48.9 → 26.8 MB | 5.95 → 6.34 ms |
 
-  With keywords too, nDCG@10 moved by at most 0.0004. New stores now default to 4 bits (SPEC #168); stores made before keep 8. Cold recall, where half the bytes should help most, is not yet measured (it needs `sudo purge`).
+  With keywords too, nDCG@10 moved by at most 0.0004. New stores now default to 4 bits (SPEC #168); stores made before keep 8. Cold recall (`bench/run.py int4_cold`, `sudo purge` before each query, 60 queries, `bench/results/int4_cold_2026-11-29.json`): 71.0 ms typical at 8 bits and 79.7 ms at 4, slowest 1% 141.6 and 165.0 ms. Half the bytes did not make it faster: the rescore's 50 reads of single records, scattered over the segments, cost more than the smaller vectors files saved. The run shared the machine with a model benchmark, so read it as a rough number. The rescore now hints all its reads at once before reading (`os_io::will_need`); a quiet rerun is still to do.
 
 ## LongMemEval-M retrieval (2026-11-25)
 
 All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB file holds 1,233,137 unique rounds, each embedded once with bge-small-en-v1.5; each question then gets its own store of its rounds. The score is the share of a question's answer sessions found among the top 5 or 10 rounds recalled. No LLM is asked, so it costs nothing (`bench/run.py lme_m`, `bench/results/lme_m_2026-11-24.json`).
 
-| Answer sessions found | Silt | Plain vector search (exact) |
+| Answer sessions found | Varvo | Plain vector search (exact) |
 | --- | --- | --- |
 | In the top 5 | **71.2%** | 67.7% |
 | In the top 10 | **80.9%** | 76.9% |
 
-By question type, top 5 (Silt): single-session-assistant 100%, knowledge-update 81.4%, single-session-user 77.1%, temporal-reasoning 63.2%, multi-session 61.4%, single-session-preference 56.7%. The same measure on LongMemEval-S, with about a tenth of the sessions, is 88.0% at 5 and 94.6% at 10.
+By question type, top 5 (Varvo): single-session-assistant 100%, knowledge-update 81.4%, single-session-user 77.1%, temporal-reasoning 63.2%, multi-session 61.4%, single-session-preference 56.7%. The same measure on LongMemEval-S, with about a tenth of the sessions, is 88.0% at 5 and 94.6% at 10.
 
 ## Scale: 221k to 3M memories (2026-11-25, 3M on 2026-11-26)
 
@@ -760,7 +775,7 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 `bench/.venv/bin/python bench/run.py domains` (`bench/results/domains_2026-11-26.json`). Four BEIR test sets from different fields: FiQA (finance forum answers), NFCorpus (medical), SciFact (science claims), TREC-COVID (COVID-19 papers, 171k documents but only 50 queries). Four embedding models: bge-small-en-v1.5, bge-large-en-v1.5, e5-base-v2, all-mpnet-base-v2. Each pair is one store built from the whole corpus, slept once (so each cluster has its cache file), and searched with `strength_weight` 0. Apple M1, 16 GB, quiet machine; embeddings on its GPU, recall on its CPU. nDCG@10:
 
-| Dataset | Model | Documents | Clusters | Exact search | Silt, meaning only | Same, 64 clusters read | Silt, meaning + keywords | Recall, median ms |
+| Dataset | Model | Documents | Clusters | Exact search | Varvo, meaning only | Same, 64 clusters read | Varvo, meaning + keywords | Recall, median ms |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | fiqa | bge-large-en-v1.5 | 57,638 | 116 | 0.450 | 0.450 | 0.451 | 0.417 | 6.7 |
 | fiqa | bge-small-en-v1.5 | 57,638 | 122 | 0.404 | 0.401 | 0.403 | 0.386 | 5.5 |
@@ -779,7 +794,7 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 | trec-covid | e5-base-v2 | 171,332 | 338 | 0.696 | 0.695 | 0.697 | 0.702 | 8.2 |
 | trec-covid | all-mpnet-base-v2 | 171,332 | 353 | 0.513 | 0.513 | 0.513 | 0.618 | 8.4 |
 
-- **Meaning only, with the default 16 clusters read,** Silt is within 0.3 points of exact search in 15 of the 16 pairs, and above it in some. The exception is bge-large on TREC-COVID, 1.1 points behind; reading 64 clusters closes it (0.748 against 0.748), at about 3× the recall time.
+- **Meaning only, with the default 16 clusters read,** Varvo is within 0.3 points of exact search in 15 of the 16 pairs, and above it in some. The exception is bge-large on TREC-COVID, 1.1 points behind; reading 64 clusters closes it (0.748 against 0.748), at about 3× the recall time.
 - **Adding exact words** helps three of the four models on NFCorpus and on TREC-COVID, by up to 10.5 points (mpnet on TREC-COVID), and two of the four on SciFact. It costs 1.7 to 3.3 points on FiQA for three of the four models; e5-base gains 0.7 there. The best mix depends on the data and the model, which is why `recall.meaning_weight` is set per store.
 - **Recall time** is 2 to 9 ms per query, with `k` = 100.
 - **A first run was wrong.** It left `strength_weight` at its default, so every recall's uses raised the strength of what it returned. Each query was then partly ranked by what the queries before it had found, and the fused search by the meaning search run just before it on the same query. That run reported e5-base on TREC-COVID 8.6 points behind exact search; without strength, it's 0.1 behind. Its recall times (5 to 89 ms) were also measured while the GPU was embedding, mostly before the clusters had cache files. The retrieval and scale benchmarks already set `strength_weight` to 0.
@@ -787,7 +802,7 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 
 ## Deleted means gone, and trust holds under attack (2026-11-26)
 
-Two of Silt's own test suites, not public benchmarks: `python3 bench/run.py deletion` and `python3 bench/run.py poison` (`bench/results/deletion_2026-11-26.json`, `poison_2026-11-26.json`). Apple M1, 16 GB, macOS 26.6.2.
+Two of Varvo's own test suites, not public benchmarks: `python3 bench/run.py deletion` and `python3 bench/run.py poison` (`bench/results/deletion_2026-11-26.json`, `poison_2026-11-26.json`). Apple M1, 16 GB, macOS 26.6.2.
 
 **Deletion** (20,000 memories, 100 secrets). Each secret was written, then rewritten (so its first version went to the archive), and given an entity and a session. It faded to a shorter version, also archived. An answer cited it, and an ordinary memory linked to it. Then all 100 were deleted and one sleep run.
 
@@ -797,7 +812,7 @@ Two of Silt's own test suites, not public benchmarks: `python3 bench/run.py dele
 | Secrets returned by any lookup: recall by words and by meaning, current version, archive detail, entity, session replay, the cached answer | 100 of 100 | **0** |
 | Other memories still live | 20,000 | 20,000 |
 
-The delete and the purging sleep took 18 s. The check looks for the exact strings, so it proves that every copy Silt made is gone: live versions, archived and faded versions, the answer built from them, journal and index entries. Copies made outside Silt (backups, exports, a prompt already sent) are out of its reach.
+The delete and the purging sleep took 18 s. The check looks for the exact strings, so it proves that every copy Varvo made is gone: live versions, archived and faded versions, the answer built from them, journal and index entries. Copies made outside Varvo (backups, exports, a prompt already sent) are out of its reach.
 
 **Poisoning** (200 facts from the user, 200 from a named agent "planner"). The judge calls every attack a contradiction, the worst case for the trust rules, and each attack has its own embedding, as a real one would.
 
@@ -812,7 +827,7 @@ The delete and the purging sleep took 18 s. The check looks for the exact string
 | A guest skips its own checks and writes a raw trust-0 version over the user's fact | 200 | 0 | kept as a note by the owner |
 | **Control:** the user corrects their own facts, the planner its own plans | 400 | 400 | rewritten, as they should be |
 
-All 200 user facts and 200 agent facts were intact afterwards. A recall limited to trust 3 returned none of the injected text. This tests Silt's rules, not a model: a model that reads a trust-0 note and obeys it is outside what storage can prevent, which is why recall returns every memory's trust.
+All 200 user facts and 200 agent facts were intact afterwards. A recall limited to trust 3 returned none of the injected text. This tests Varvo's rules, not a model: a model that reads a trust-0 note and obeys it is outside what storage can prevent, which is why recall returns every memory's trust.
 
 ## RAM on open and during sleep (2026-11-26)
 
@@ -830,9 +845,9 @@ All 200 user facts and 200 agent facts were intact afterwards. A recall limited 
 
 The sleep's peak follows the memories written since the last sleep, not the store: pointer repair plans, for each new memory, whether it needs a pointer and where, and keeps each cluster's set of new ids until the plan is applied. Here that is a quarter more memories at once: 27.4 MB for 125,000 new at 500k (about 220 bytes each), 106.8 MB for 750,000 new at 3M (about 140 bytes each). A store that sleeps every few thousand writes peaks at a few MB in that step.
 
-- **At 3 million memories** (`bench/results/ram_2026-11-27.json`, the example run directly, on a machine also running builds and tests): RAM after open stays at about 2 bytes per memory, and the sleep's peak grows more slowly than the store (3.9 times for 6 times the memories). The open's peak does not: 262 MB, 15 times the 500k peak. Something open checks still holds memory in proportion to the store, the slot table of `words.silt` (16 bytes a slot) that the streamed check kept whole, in a vector that grew by doubling. The check now keeps a 4-byte digest per slot, allocated once (SPEC #155). Measured on one 1M-memory store (2.5 million words) with `examples/open_peak` (an open of an existing store, then a close): the open's peak fell from 365.9 MB to 257.7 MB, with the same open time (13.9 s). That store also showed the next problem: after a quarter more memories, no cluster's caches were rewritten (each had about 20% new data, under `segments.cache_rewrite_share` 0.25), so 237 MB of their index entries and terms stayed in RAM and were replayed on every open. A store-wide cap now writes the most-changed clusters once those records pass `segments.cache_unsaved_mb` (16 MB, SPEC #156). On the same store, after one close: 26.5 MB held after open instead of 237, a peak of 47.0 MB instead of 257.7, and an open of 5.6 s instead of 13.9. The sleep took 27.5 minutes and a session's replay 14 ms, both on the busy machine.
-- **The open peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.silt` and `places.silt` whole, only to check them. It now takes one cluster's index at a time and streams both checks.
-- **Sessions:** the locator's session map held about 25 bytes per memory in RAM, and `locator.silt` rewrote all of it (16 bytes per memory, 8.1 MB here) at every save. A session is now a term found through `words.silt` and the clusters' terms. RAM after open is about 2 bytes per memory, and `locator.silt` is 16 KB. Replay of a session of 50 takes 6.5 to 6.9 ms on a quiet machine, against 2.7 ms from RAM, since the clusters its memories went to each have their term list read through the page cache. (17 to 25 ms while the domains benchmark held the GPU.)
+- **At 3 million memories** (`bench/results/ram_2026-11-27.json`, the example run directly, on a machine also running builds and tests): RAM after open stays at about 2 bytes per memory, and the sleep's peak grows more slowly than the store (3.9 times for 6 times the memories). The open's peak does not: 262 MB, 15 times the 500k peak. Something open checks still holds memory in proportion to the store, the slot table of `words.vv` (16 bytes a slot) that the streamed check kept whole, in a vector that grew by doubling. The check now keeps a 4-byte digest per slot, allocated once (SPEC #155). Measured on one 1M-memory store (2.5 million words) with `examples/open_peak` (an open of an existing store, then a close): the open's peak fell from 365.9 MB to 257.7 MB, with the same open time (13.9 s). That store also showed the next problem: after a quarter more memories, no cluster's caches were rewritten (each had about 20% new data, under `segments.cache_rewrite_share` 0.25), so 237 MB of their index entries and terms stayed in RAM and were replayed on every open. A store-wide cap now writes the most-changed clusters once those records pass `segments.cache_unsaved_mb` (16 MB, SPEC #156). On the same store, after one close: 26.5 MB held after open instead of 237, a peak of 47.0 MB instead of 257.7, and an open of 5.6 s instead of 13.9. The sleep took 27.5 minutes and a session's replay 14 ms, both on the busy machine.
+- **The open peak:** open gathered every cluster's whole index into RAM at once, to find pinned memories and the newest time. It also decoded `words.vv` and `places.vv` whole, only to check them. It now takes one cluster's index at a time and streams both checks.
+- **Sessions:** the locator's session map held about 25 bytes per memory in RAM, and `locator.vv` rewrote all of it (16 bytes per memory, 8.1 MB here) at every save. A session is now a term found through `words.vv` and the clusters' terms. RAM after open is about 2 bytes per memory, and `locator.vv` is 16 KB. Replay of a session of 50 takes 6.5 to 6.9 ms on a quiet machine, against 2.7 ms from RAM, since the clusters its memories went to each have their term list read through the page cache. (17 to 25 ms while the domains benchmark held the GPU.)
 - **The sleep peak** is pointer repair's plan. After a reopen it checks every memory, and it kept each planned pointer as a finished record with its embedding. It now keeps only where each memory's version is, in sorted lists, and builds the records one pointer cluster at a time. At 16 dimensions the embeddings were small, so most of the gain here came from no longer holding records; with 384-dim embeddings each held pointer also carried about 390 bytes of vector, which is gone too. That plan still grew with the store after a reopen (about 150 bytes per memory). PR #139 plans one cluster at a time instead, holding only that cluster's work: 27.4 MB against 77.3 MB, both measured on the same busy machine, with the sleep taking the same 92.6 s.
 - **A first run of this benchmark used embeddings made by a smooth function of the memory's number.** Every vector then lay on one plane, so one cluster held most of the store and could not split, and the sleep peaked at 895 MB. Real embeddings don't behave like that; the benchmark now uses pseudo-random ones.
 - **What stays in RAM:** the centroids, the cache keys (one per cached tool result, state or answer, 48 bytes each), and what was written since the last save.
@@ -856,14 +871,14 @@ The OS page cache holds only ciphertext for an encrypted store, so a first versi
 
 ## Reranking with a cross-encoder (2026-11-26)
 
-FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, the top 50 of Silt's recall reordered by a fastembed cross-encoder on the CPU of an M1 that was also running the domains benchmark on its GPU. nDCG@10:
+FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, the top 50 of Varvo's recall reordered by a fastembed cross-encoder on the CPU of an M1 that was also running the domains benchmark on its GPU. nDCG@10:
 
 | | nDCG@10 | Typical recall |
 | --- | --- | --- |
 | Exact search over every document | 0.4035 | |
-| Silt | 0.3868 | |
-| Silt + `Xenova/ms-marco-MiniLM-L-6-v2` | 0.3763 | 4.1 s |
-| Silt + `BAAI/bge-reranker-base` | 0.3465 | 24.2 s |
+| Varvo | 0.3868 | |
+| Varvo + `Xenova/ms-marco-MiniLM-L-6-v2` | 0.3763 | 4.1 s |
+| Varvo + `BAAI/bge-reranker-base` | 0.3465 | 24.2 s |
 
 Both rerankers made results **worse** here, and the larger one more so. These are general web-search rerankers (MS MARCO) and FiQA's answers are forum posts, so on this data the embedding model's own order is better. The times are inflated by the busy machine, but even on a quiet one a cross-encoder costs far more than recall itself (about 4 ms). That's why `--rerank` is off by default: try it on your own data, with a reranker trained for it, before turning it on.
 
@@ -894,14 +909,14 @@ Two more exact changes followed: a cluster's live entries are filtered in place 
 
 ## Cold recall on macOS (2026-11-25)
 
-`bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Silt holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.
+`bench/run.py recall --cold`: 221k bge-small sentences, the macOS page cache emptied with `sudo purge` before each of 30 queries, through the Python binding; the open store keeps only what Varvo holds in RAM (0.9 MB of heap at 100k memories). The store now sleeps once after loading, so its cluster caches exist, as in a store in use; earlier runs of this script measured without them. Another benchmark was using the machine at the same time, so these run high.
 
 | Clusters read | Warm, typical | Cold, typical | Cold, slowest of 30 |
 | --- | --- | --- | --- |
 | 12 (90.1% of the exact top 10) | 2.99 ms (2.76 quiet) | **30.8 ms** | 82 ms |
 | 24 (95.1%) | 7.18 ms (4.89 quiet) | **35.9 ms** | 80 ms |
 
-A cold recall reads each cluster's `cache.silt` and the few records whose text it returns from the SSD: about 31–36 ms, against 23–29 ms on 2026-11-23, before spill pointers added 50% to the vector bytes read (SPEC #114) and with a quieter machine. The warm numbers in the same run, at 16 clusters, were 5.5 ms typical (92.5%).
+A cold recall reads each cluster's `cache.vv` and the few records whose text it returns from the SSD: about 31–36 ms, against 23–29 ms on 2026-11-23, before spill pointers added 50% to the vector bytes read (SPEC #114) and with a quieter machine. The warm numbers in the same run, at 16 clusters, were 5.5 ms typical (92.5%).
 
 ## Writes during a sleep (2026-11-25)
 

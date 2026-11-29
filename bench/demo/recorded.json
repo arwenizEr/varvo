@@ -21,7 +21,7 @@
    "output_tokens": 122,
    "latency_ms": 1107
   },
-  "0:silt": {
+  "0:varvo": {
    "answer": "You live in Porto now. Maya bought an old house there and moved last weekend, as of March 8, 2026.",
    "right": true,
    "input_tokens": 422,
@@ -49,7 +49,7 @@
    "output_tokens": 149,
    "latency_ms": 1216
   },
-  "1:silt": {
+  "1:varvo": {
    "answer": "When you started your job at Verdant Studio in early March 2026, you were living in Lisbon, near the river. You moved to Porto the following week.",
    "right": true,
    "input_tokens": 458,
@@ -77,7 +77,7 @@
    "output_tokens": 67,
    "latency_ms": 829
   },
-  "2:silt": {
+  "2:varvo": {
    "answer": "Maya, you're a landscape architect at Verdant Studio, according to your memory.",
    "right": true,
    "input_tokens": 476,
@@ -105,7 +105,7 @@
    "output_tokens": 245,
    "latency_ms": 1732
   },
-  "3:silt": {
+  "3:varvo": {
    "answer": "Since you're allergic to peanuts, I'd suggest sliced apple with a spoonful of sunflower seed butter (check the label for peanut cross-contamination) or plain yogurt with honey and berries. I don't have any other health information about you in my notes.",
    "right": true,
    "input_tokens": 436,
@@ -133,7 +133,7 @@
    "output_tokens": 45,
    "latency_ms": 797
   },
-  "4:silt": {
+  "4:varvo": {
    "answer": "Your sister's name is Inês, and her birthday is on 14 March.",
    "right": true,
    "input_tokens": 438,
@@ -161,7 +161,7 @@
    "output_tokens": 111,
    "latency_ms": 847
   },
-  "5:silt": {
+  "5:varvo": {
    "answer": "You're planning olive trees, lavender, and a small vegetable patch for the Porto house. Your memory doesn't say whether that's the house you're moving into, so I can't confirm it's your new home.",
    "right": true,
    "input_tokens": 478,
@@ -189,7 +189,7 @@
    "output_tokens": 176,
    "latency_ms": 1395
   },
-  "6:silt": {
+  "6:varvo": {
    "answer": "I don't know. You asked me to forget your old work phone number, and I no longer have it stored.",
    "right": true,
    "input_tokens": 480,
@@ -217,7 +217,7 @@
    "output_tokens": 35,
    "latency_ms": 743
   },
-  "7:silt": {
+  "7:varvo": {
    "answer": "Based on your memory, you go to your pottery class every Thursday evening.",
    "right": true,
    "input_tokens": 447,
@@ -245,7 +245,7 @@
    "output_tokens": 85,
    "latency_ms": 981
   },
-  "8:silt": {
+  "8:varvo": {
    "answer": "You're in charge of the new riverside park in Gaia at Verdant Studio.",
    "right": true,
    "input_tokens": 459,
@@ -273,7 +273,7 @@
    "output_tokens": 33,
    "latency_ms": 564
   },
-  "9:silt": {
+  "9:varvo": {
    "answer": "Your dog's name is Bolo. You adopted him from the shelter, and he loves the garden.",
    "right": true,
    "input_tokens": 457,
@@ -301,7 +301,7 @@
    "output_tokens": 189,
    "latency_ms": 1404
   },
-  "10:silt": {
+  "10:varvo": {
    "answer": "Not according to what you've told me. You said you bought an old house in Porto and moved there, and you no longer live in Lisbon. A web directory listed someone named Maya Ferreira in Madrid, but you haven't confirmed that's you, so I can't rely on it.",
    "right": true,
    "input_tokens": 458,
@@ -329,7 +329,7 @@
    "output_tokens": 27,
    "latency_ms": 674
   },
-  "11:silt": {
+  "11:varvo": {
    "answer": "Your favourite plant is lavender, because it reminds you of your grandmother.",
    "right": true,
    "input_tokens": 488,

@@ -1,0 +1,25 @@
+{
+  "benchmark": "prefix",
+  "date": "2026-11-29",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "rank order": {
+      "turns": 1964,
+      "prefix_share_mean": 0.0002,
+      "prefix_chars_mean": 0.5,
+      "turns_with_half_or_more_reused": 0.0
+    },
+    "keeping order": {
+      "turns": 1964,
+      "prefix_share_mean": 0.0446,
+      "prefix_chars_mean": 134.0,
+      "turns_with_half_or_more_reused": 0.0056
+    }
+  }
+}

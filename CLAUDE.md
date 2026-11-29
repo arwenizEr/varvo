@@ -4,14 +4,14 @@ Guidance for Claude Code working in this repository.
 
 ## What this project is
 
-**Silt** is a disk-native memory system for AI agents. One store on an ordinary filesystem replaces the vector database, the cache, the summarizer and the state store that agents use today. The model's KV cache is out of scope.
+**Varvo** is a disk-native memory system for AI agents. One store on an ordinary filesystem replaces the vector database, the cache, the summarizer and the state store that agents use today. The model's KV cache is out of scope.
 
 Four ideas make it different:
 
 1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest centroids and reads those folders sequentially.
 2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, and the old version goes to the archive.
 3. **Recall rewrites only on surprise.** A recall that brings a contradiction writes a new version, if trust allows. Otherwise it records an access or a note.
-4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.silt` and its keyword lists in `terms.silt`; recall reads those through the page cache, and maintenance reads bypass it so they don't push the hot files out.
+4. **The OS page cache is working memory.** Each cluster keeps its embeddings in a small `vectors.vv` and its keyword lists in `terms.vv`; recall reads those through the page cache, and maintenance reads bypass it so they don't push the hot files out.
 
 ## Read these first
 
@@ -20,7 +20,7 @@ Four ideas make it different:
 | `docs/SPEC.md` | The format spec v0.1. **The source of truth**: byte layouts, file types, operations, trust rules, decisions |
 | `docs/ARCHITECTURE.md` | How an implementation is built: components, threads, data flow |
 | `docs/BENCHMARKS.md` | Measured results, and what must still be measured |
-| `docs/THEORY.md` | Claims about Silt's behaviour, proved, open or refuted, each with its experiment |
+| `docs/THEORY.md` | Claims about Varvo's behaviour, proved, open or refuted, each with its experiment |
 | `docs/guide/` | The user guide: quickstart, concepts, API, CLI, settings |
 
 If code and `SPEC.md` disagree, the spec wins. If the spec is wrong, change the spec first, in a separate commit, and say why. Add a line to its "Review findings" section.
@@ -53,8 +53,8 @@ Put all platform calls in one small module (`platform` / `os_io`). Nothing else 
 
 ## Conventions
 
-- **Language:** Rust for the core library, with a thin Python binding (`crates/silt-py`) for benchmarks.
-- **Layout:** `crates/silt-core` (format + store), `crates/silt-py` (bindings), `bench/` (Python benchmark scripts), `docs/`.
+- **Language:** Rust for the core library, with a thin Python binding (`crates/varvo-py`) for benchmarks.
+- **Layout:** `crates/varvo-core` (format + store), `crates/varvo-py` (bindings), `bench/` (Python benchmark scripts), `docs/`.
 - **No `mmap` as the main I/O path.** Use `pread` / `pwrite` plus hints (see ARCHITECTURE, "Why no mmap").
 - **Byte layouts come from SPEC.md tables, field by field.** Each record kind gets a round-trip test and a test that flips every byte.
 - **Provisional values** (marked in the spec) live in `MANIFEST`, never as constants in code.
@@ -67,12 +67,12 @@ Put all platform calls in one small module (`platform` / `os_io`). Nothing else 
 cargo build --release
 cargo test                      # unit + format tests
 cargo test --test crash -- --ignored   # slow crash/kill tests
-(cd crates/silt-core && cargo test --features test-encrypt)  # same suite, encrypted stores
+(cd crates/varvo-core && cargo test --features test-encrypt)  # same suite, encrypted stores
 python3 bench/run.py recall     # benchmarks, see docs/BENCHMARKS.md
 
 # Linux, through Docker (colima start first); test files go on an ext4 volume.
 # (A cross `cargo check --target x86_64-unknown-linux-gnu` no longer works: zstd builds C.)
-docker run --rm -v "$PWD":/src:ro -v silt-target:/target -v silt-work:/work \
+docker run --rm -v "$PWD":/src:ro -v varvo-target:/target -v varvo-work:/work \
   -e CARGO_TARGET_DIR=/target -e TMPDIR=/work -w /src rust:1 \
   sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
 ```

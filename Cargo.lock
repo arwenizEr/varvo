@@ -860,67 +860,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
-name = "silt-cli"
-version = "0.1.0"
-dependencies = [
- "hmac",
- "http",
- "serde_json",
- "sha2",
- "silt-core",
- "ureq",
- "zeroize",
-]
-
-[[package]]
-name = "silt-core"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "chacha20poly1305",
- "crc32c",
- "getrandom 0.3.4",
- "half",
- "hkdf",
- "libc",
- "serde",
- "serde_json",
- "sha2",
- "uuid",
- "zeroize",
- "zstd",
-]
-
-[[package]]
-name = "silt-ffi"
-version = "0.1.0"
-dependencies = [
- "serde_json",
- "silt-core",
- "zeroize",
-]
-
-[[package]]
-name = "silt-node"
-version = "0.1.0"
-dependencies = [
- "napi",
- "napi-build",
- "napi-derive",
- "silt-core",
- "zeroize",
-]
-
-[[package]]
-name = "silt-py"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "silt-core",
- "zeroize",
-]
-
-[[package]]
 name = "simd-adler32"
 version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1044,6 +983,67 @@ dependencies = [
  "getrandom 0.4.3",
  "js-sys",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "varvo-cli"
+version = "0.1.0"
+dependencies = [
+ "hmac",
+ "http",
+ "serde_json",
+ "sha2",
+ "ureq",
+ "varvo-core",
+ "zeroize",
+]
+
+[[package]]
+name = "varvo-core"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "chacha20poly1305",
+ "crc32c",
+ "getrandom 0.3.4",
+ "half",
+ "hkdf",
+ "libc",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+ "zeroize",
+ "zstd",
+]
+
+[[package]]
+name = "varvo-ffi"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "varvo-core",
+ "zeroize",
+]
+
+[[package]]
+name = "varvo-node"
+version = "0.1.0"
+dependencies = [
+ "napi",
+ "napi-build",
+ "napi-derive",
+ "varvo-core",
+ "zeroize",
+]
+
+[[package]]
+name = "varvo-py"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "varvo-core",
+ "zeroize",
 ]
 
 [[package]]

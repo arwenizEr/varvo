@@ -2,11 +2,11 @@
 and an LLM judge scores the answer with LongMemEval's own judging prompts.
 
 Systems:
-  silt  - every chat round written to a Silt store; recall fuses meaning and keywords
+  varvo  - every chat round written to a Varvo store; recall fuses meaning and keywords
   rag   - plain vector search over the same embeddings (exact cosine top k)
   full  - the whole chat history in the prompt (no memory system)
 
-SILT_LLM=mlx:<model> (for example mlx:mlx-community/Qwen2.5-7B-Instruct-4bit) runs the reader and
+VARVO_LLM=mlx:<model> (for example mlx:mlx-community/Qwen2.5-7B-Instruct-4bit) runs the reader and
 the judge on this machine instead, with MLX: free, greedy, one prompt at a time, each answer cached
 in bench/data/llm_cache so a stopped run resumes.
 
@@ -32,9 +32,9 @@ ROOT = DATA.parent.parent
 LME = DATA / "longmemeval"
 LME_URL = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json"
 JUDGE_URL = "https://raw.githubusercontent.com/xiaowu0162/LongMemEval/main/src/evaluation/evaluate_qa.py"
-LLM = os.environ.get("SILT_LLM", "claude-haiku-5-5")
-LOCAL_MAX_TOKENS = int(os.environ.get("SILT_LOCAL_MAX_TOKENS", "300"))  # a local reader thinks briefly
-SPEND_CAP = float(os.environ.get("SILT_SPEND_CAP", "10.0"))
+LLM = os.environ.get("VARVO_LLM", "claude-haiku-5-5")
+LOCAL_MAX_TOKENS = int(os.environ.get("VARVO_LOCAL_MAX_TOKENS", "300"))  # a local reader thinks briefly
+SPEND_CAP = float(os.environ.get("VARVO_SPEND_CAP", "10.0"))
 LEDGER = ROOT / "bench/results/llm_spend.jsonl"
 # Batch prices per million tokens (half the standard rate); prompts over 100K tokens cost more.
 PRICE = {"in": 0.05, "out": 0.25, "in_long": 0.25, "out_long": 1.25}
@@ -276,7 +276,7 @@ def reader_prompt(x, ctx):
     )
 
 
-def longmemeval(systems="silt,rag", n="20", k="20"):
+def longmemeval(systems="varvo,rag", n="20", k="20"):
     return evaluate("lme", sample(dataset(), int(n)), systems, int(k))
 
 
@@ -308,7 +308,7 @@ def locomo_questions():
     return out
 
 
-def locomo_qa(systems="silt,rag", n="2000", k="20"):
+def locomo_qa(systems="varvo,rag", n="2000", k="20"):
     return evaluate("locomo", sample(locomo_questions(), int(n)), systems, int(k))
 
 

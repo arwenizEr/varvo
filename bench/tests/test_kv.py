@@ -3,7 +3,7 @@ a multimodal config. Run with bench/.venv/bin/python bench/tests/test_kv.py"""
 import json
 import pathlib
 
-from silt_memory import kv
+from varvo import kv
 
 # Qwen2.5-7B-Instruct's config as published: 28 layers, 28 heads, 4 KV heads, hidden 3584
 qwen = {"num_hidden_layers": 28, "num_attention_heads": 28, "num_key_value_heads": 4, "hidden_size": 3584}

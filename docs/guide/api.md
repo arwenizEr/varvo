@@ -1,15 +1,15 @@
 # API
 
-The Rust crate is `silt-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Context`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Keep`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
+The Rust crate is `varvo-core`. Everything most programs need is at the top level: `Store`, `Manifest`, `NewMemory`, `RecallOpts`, `Hit`, `Context`, `Pending`, `ClusterInfo`, `Judge`, `Outcome`, `Action`, `Gister`, `Keep`, `Truncate`, `SleepReport` and `Error`. Ids are 16-byte UUIDv7 values (`format::Id`); times are microseconds.
 
 The examples assume `store` is an open `Store`, and `emb` is an embedding with the store's dimensions.
 
 ## Stability
 
-Silt is a draft (format v0.1), so nothing is frozen yet, but this is what is meant to stay:
-- **The stable API** is what the crate root exports (`silt_core::Store`, `NewMemory`, `Filter`, `cache_key`, and so on) and `Store`'s methods documented on this page outside "Low-level use". Use those paths: the modules behind them (`store`, `memory`, `lookups`, …) are hidden from the crate docs and may move.
-- **`silt_core::format`** decodes and encodes the files. It follows the spec's format version, not the library's, and changes when the format does.
-- **`silt_core::manifest`** holds the settings types (`Manifest` and its groups).
+Varvo is a draft (format v0.1), so nothing is frozen yet, but this is what is meant to stay:
+- **The stable API** is what the crate root exports (`varvo_core::Store`, `NewMemory`, `Filter`, `cache_key`, and so on) and `Store`'s methods documented on this page outside "Low-level use". Use those paths: the modules behind them (`store`, `memory`, `lookups`, …) are hidden from the crate docs and may move.
+- **`varvo_core::format`** decodes and encodes the files. It follows the spec's format version, not the library's, and changes when the format does.
+- **`varvo_core::manifest`** holds the settings types (`Manifest` and its groups).
 - **Low-level use** (the section near the end): functions for tests, benchmarks and tools that need an exact state or to move the clock. They work, but may change or go without notice.
 
 ## Store: opening and closing
@@ -19,7 +19,7 @@ Silt is a draft (format v0.1), so nothing is frozen yet, but this is what is mea
 Creates a new, empty store in `root` (the folder must be empty or missing; it gets mode 0700) and opens it.
 
 ```rust
-let m = Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0);
+let m = Manifest::new("bge-small-en-v1.5", 384, varvo_core::format::new_id(), 0);
 let store = Store::create(Path::new("/tmp/my-store"), &m)?;
 ```
 
@@ -53,9 +53,9 @@ An encrypted store seals every file it writes, so a lost disk, a backup or a cop
 - `Key::External { id, key }`: 32 bytes from your keychain or KMS. `id` is stored in `MANIFEST` to remind you which key it is; it is only a name.
 
 ```rust
-use silt_core::{Key, Manifest, Store};
+use varvo_core::{Key, Manifest, Store};
 let key = Key::Passphrase(b"correct horse battery staple");
-let store = Store::create_encrypted(path, &Manifest::new("bge-small-en-v1.5", 384, silt_core::format::new_id(), 0), key)?;
+let store = Store::create_encrypted(path, &Manifest::new("bge-small-en-v1.5", 384, varvo_core::format::new_id(), 0), key)?;
 store.close()?;
 
 let store = Store::open_with_key(path, key)?;    // as the owner
@@ -71,8 +71,14 @@ Store::change_key(path, key, Key::Passphrase(b"a new phrase"))?; // store closed
 let r = Store::encrypt_into(Path::new("/tmp/plain"), Path::new("/tmp/sealed"), Key::Passphrase(b"phrase"))?;
 println!("{} memories copied", r.memories);
 ```
+- `Store::migrate(silt_store, new_folder, key) -> Result<MigrateReport>` copies a store made under Varvo's first name, Silt, into a new, empty folder in Varvo's format (SPEC "Migrating a Silt store"). `key` is `None` for a plain store, or the encrypted store's key, which then opens the copy too. Ids and versions don't change; the caches are rebuilt on the copy's first open. Named states and tool results keep the keys Silt gave them, and are found by them until their next write. The report gives `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. It refuses a store another program has open (`Locked`), memories waiting in an inbox, an offloaded archive, or a journal that Silt's recovery must finish (`BadInput`: open and close the store with Silt first). The Silt store is left exactly as it was. After a crash, delete the new folder and run it again. Opening a Silt store fails with `Manifest`, naming `varvo migrate`.
+
+```rust
+let r = Store::migrate(Path::new("/tmp/silt-store"), Path::new("/tmp/varvo-store"), None)?;
+println!("{} memories, {} keys computed again", r.memories, r.keys_recomputed);
+```
 - `change_key` wraps the same data key with the new secret: no memory is rewritten, and the old key stops working at once. Like `set_setting`, it needs the store closed (`Locked` otherwise).
-- **If you lose the key, the memories are gone.** Silt keeps no copy of it.
+- **If you lose the key, the memories are gone.** Varvo keeps no copy of it.
 - It protects files at rest. A program that has the store open holds the key in memory, and what recall returns is plain text.
 
 ### `store.is_owner()` and `store.take_over() -> Result<bool>`
@@ -81,7 +87,7 @@ println!("{} memories copied", r.memories);
 
 ```rust
 if !store.is_owner() && store.take_over()? {
-    store.sleep(&silt_core::Truncate)?; // now allowed
+    store.sleep(&varvo_core::Truncate)?; // now allowed
 }
 ```
 
@@ -122,13 +128,13 @@ The key is split at its first `|` and lowercased, with spaces collapsed. A key w
 
 `store.facts_named_in(&texts, hops)` is the walk: the keyed facts about every subject the texts name (a run of one to five of their words that is a held subject), then about the subjects those name, up to `hops` times (2 is a good default), at most 3 per subject. Give it recall's hits for a question that names only the first entity of a chain: on MemoryAgentBench's multi-hop questions it took a 7B reader from 31% to 65% at 6k facts and from 14% to 60% at 32k. Put its facts in the prompt as a second list after the hits ("facts about what those name"), not mixed in: then it cost single facts nothing (91% with it and without), against 2–4 points mixed in, so it can be used for every question.
 
-`store.subjects_named_in(text, own)` gives the subjects of keyed facts a text names (`own`, a fact's own subject, left out): the edges the walk follows, and what `silt export --graph` writes.
+`store.subjects_named_in(text, own)` gives the subjects of keyed facts a text names (`own`, a fact's own subject, left out): the edges the walk follows, and what `varvo export --graph` writes.
 
 `store.facts_about(subject) -> Result<Vec<(String, VersionRecord)>>` lists the keyed facts held about a subject, each with its key: show them to the model that writes keys, so it writes the same key again. On MemoryAgentBench's conflicts, keyed facts beat asking a judge about each new fact; see BENCHMARKS, "MemoryAgentBench: facts that change".
 
 ```rust
 let (id, what) = store.write_keyed("maya | city", &NewMemory { text: "Maya moved to Porto".into(), embedding: emb, ..memory })?;
-assert_eq!(what, silt_core::Keyed::Replaced); // "Maya lives in Lisbon" is in the archive now
+assert_eq!(what, varvo_core::Keyed::Replaced); // "Maya lives in Lisbon" is in the archive now
 ```
 
 ### `store.write_unique(&memory) -> Result<(Id, Unique)>`, `store.find_text(text)`, `store.embedding_for(text)`
@@ -201,18 +207,18 @@ Recall with a filter, and optionally a reranker.
 - `rerank: Some((&f, n))` passes the top `n` hits (at least `k`) and the cue to `f(cue, &hits) -> Vec<f64>`, one score per hit, and returns the `k` it scores highest: put a cross-encoder here. Only the hits returned count as used.
 
 ```rust
-use silt_core::Filter;
+use varvo_core::Filter;
 // only what the user said, newest first among equals
 let said = store.recall_with("where do I live?", &emb, RecallOpts { k: 5, probe: None, meaning_weight: None },
     &Filter { min_trust: 3, ..Default::default() }, None)?;
 // a reranker over the top 50
-let rerank = |cue: &str, hits: &[silt_core::Hit]| -> Vec<f64> { my_cross_encoder.score(cue, hits) };
+let rerank = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> { my_cross_encoder.score(cue, hits) };
 let best = store.recall_with(question, &emb, RecallOpts { k: 10, probe: None, meaning_weight: None }, &Filter::default(), Some((&rerank, 50)))?;
 ```
 
 ### `store.related(id, depth, limit)` and `store.with_entity(name)`
 
-Memories connect through **entities** and **links**, set on write: `NewMemory { entities: vec!["Priya Raman".into(), "data team".into()], links: vec![other_id], .. }`. You extract the entities (with a model or a named-entity tagger); Silt stores each as an exact-word term (`entity:priya raman`) beside the text's own words, so the memory is still found by its text.
+Memories connect through **entities** and **links**, set on write: `NewMemory { entities: vec!["Priya Raman".into(), "data team".into()], links: vec![other_id], .. }`. You extract the entities (with a model or a named-entity tagger); Varvo stores each as an exact-word term (`entity:priya raman`) beside the text's own words, so the memory is still found by its text.
 - `with_entity(name)` returns every live memory about that entity, case and spacing ignored.
 - `related(id, depth, limit)` walks breadth first: the memories the starting one links to, and those sharing one of its entities, then theirs, up to `depth` hops. It returns `(id, depth)` pairs, each memory once, at most `limit`. Links are followed one way; entities connect both ways. Rewrites, fades and merges carry links and entities over, so the connections outlive the text.
 
@@ -233,8 +239,8 @@ What the store saved and spent, so a cost claim can be checked. Every program th
   - `contexts`, and `stable_prefix_reused` (a context whose stable part matched this program's previous one, so a model's prompt cache could reuse it);
   - `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (fading, merging and the surprise judge).
 - **Tokens** are counted by your tokenizer once you set one: `store.set_tokenizer(Some(Box::new(|t: &str| my_tokenizer.count(t))))`. Without one, characters ÷ 4, rounded up, which is rough for non-English text. `Usage::tokenizers` says which was used.
-- **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices: `silt set <store> cost.input_per_million_tokens 3.0` (see Settings). Silt never ships a price, and every amount is an estimate from its own counts.
-- `silt_core::meter::usage(root)` reads the same totals from the files alone, without opening the store (what `silt meter` prints).
+- **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices: `varvo set <store> cost.input_per_million_tokens 3.0` (see Settings). Varvo never ships a price, and every amount is an estimate from its own counts.
+- `varvo_core::meter::usage(root)` reads the same totals from the files alone, without opening the store (what `varvo meter` prints).
 
 ```rust
 store.set_tokenizer(Some(Box::new(|t: &str| t.split_whitespace().count())));
@@ -248,7 +254,7 @@ if let Some(c) = u.recall_cost { println!("about ${c:.4} of prompt input"); }
 A short summary of a project or topic (a **scope**), to start a new session from. Put a memory in a scope on write with `terms: vec![scope_term("billing")]` (Python: `scope="billing"`).
 - `brief_sources(scope)`: what a brief may be made from. These are the scope's live memories at trust `brief.min_trust` (2) or more, strongest first, at most `brief.max_sources`. Web and tool content is never a source: the brief opens every session, so one poisoned page must not reach it.
 - `brief_put(scope, text, &embedding, &sources)`: keeps the brief your model wrote from those sources. A source below the trust floor or outside the scope is refused. The text is cut at a word boundary to `brief.max_tokens`. The brief takes the lowest trust of its sources, and a later put writes a new version of the same memory, with the old one archived.
-- `brief(scope)`: the brief (`text`, `trust`, `created_at`, `sources`), and `stale`. It is stale once a source has changed or gone, or `brief.refresh_after` memories in the scope were written since. Silt has no model of its own, so it tells you, and you write a new one. Deleting a source deletes the brief.
+- `brief(scope)`: the brief (`text`, `trust`, `created_at`, `sources`), and `stale`. It is stale once a source has changed or gone, or `brief.refresh_after` memories in the scope were written since. Varvo has no model of its own, so it tells you, and you write a new one. Deleting a source deletes the brief.
 
 ```rust
 if store.brief("billing")?.is_none_or(|b| b.stale) {
@@ -261,7 +267,7 @@ if store.brief("billing")?.is_none_or(|b| b.stale) {
 ### `store.snapshot(&folder) -> Result<SnapshotReport>`
 
 A consistent copy of the store, taken while it runs, into a folder that is itself a store: open it (or a copy of it) with `Store::open` to restore. Writes go on during the copy; sleep waits until it ends.
-- The copy holds the store's real contents (`MANIFEST`, the segments, the archive) as they were at one point, plus `focus.silt` and `clock.silt`. Caches are rebuilt when the snapshot is opened, so the first open is slower.
+- The copy holds the store's real contents (`MANIFEST`, the segments, the archive) as they were at one point, plus `focus.vv` and `clock.vv`. Caches are rebuilt when the snapshot is opened, so the first open is slower.
 - Taken again into the same folder, it copies only what changed: new bytes of growing files, files that were replaced, and removes files the store no longer has. So a deleted memory leaves the snapshot at the first snapshot after the sleep that purged it.
 - The report says how many files it holds, copied whole, extended, removed, and the bytes written. Owner only (`Guest` otherwise). A folder inside the store, or holding another store's snapshot, is refused.
 
@@ -277,11 +283,11 @@ Keeps old archive files somewhere else, a bigger disk or a bucket, to free the s
 - `offload_archive() -> Result<ColdReport>` puts every archive file but the newest there, reads each copy back and checks it, then replaces the file with a small stub (`aNNNNNNNN.cold`). `ColdReport` gives `files` and `bytes`.
 - Reads of an offloaded file (`recall_detail`, a locator rebuild, Delete's purge) fetch it through the cold archive, check it against the stub, and keep it in `tmp/` until the store closes. Without a cold archive they fail with `Error::Cold`, naming the file, never as if the old versions did not exist.
 - `fetch_archive() -> Result<ColdReport>` brings every offloaded file back and removes its copy.
-- `silt_core::cold::set_default(Some(cold))` gives every store this program opens from then on a cold archive. Use it when a store may need one while it opens: a store whose `locator.silt` is missing rebuilds it from every archive file.
+- `varvo_core::cold::set_default(Some(cold))` gives every store this program opens from then on a cold archive. Use it when a store may need one while it opens: a store whose `locator.vv` is missing rebuilds it from every archive file.
 - Delete fetches the offloaded files that hold a version of a deleted memory, rewrites them in the store, and removes their copies.
 
 ```rust
-use silt_core::{ColdFolder, Store};
+use varvo_core::{ColdFolder, Store};
 let store = Store::open(Path::new("memory"))?;
 store.set_cold_archive(std::sync::Arc::new(ColdFolder("/mnt/big/memory-archive".into())))?;
 let r = store.offload_archive()?;
@@ -318,7 +324,7 @@ Named state you must keep exactly and update safely: a workflow's step, a checkp
 let (step, v) = store.get_state("migration")?.unwrap();
 match store.put_state("migration", &NewMemory { text: "step 5 of 7".into(), ..state_memory }, Some(v)) {
     Ok(_) => {}
-    Err(silt_core::Error::Stale) => { /* someone else moved it: read and retry */ }
+    Err(varvo_core::Error::Stale) => { /* someone else moved it: read and retry */ }
     Err(e) => return Err(e.into()),
 }
 ```
@@ -347,7 +353,7 @@ if let Some(original) = store.recall_detail(id, None)? {
 ### The tool cache: `store.tool_get(&call)`, `store.tool_put(...)`, `store.tool_invalidate(tag)`, `store.tool_cached(...)`
 
 Reuses a tool's result for the same call, and drops it as soon as what it depends on changes.
-- **Opt in:** only tools listed in `cache.tools` are cached; any other is refused with `BadInput`. List a tool with `silt set <store> cache.tools.<name> '{"version":"1","ttl_seconds":3600,"empty_ttl_seconds":300}'`. **Never list a tool with effects:** sending, writing, paying, deploying.
+- **Opt in:** only tools listed in `cache.tools` are cached; any other is refused with `BadInput`. List a tool with `varvo set <store> cache.tools.<name> '{"version":"1","ttl_seconds":3600,"empty_ttl_seconds":300}'`. **Never list a tool with effects:** sending, writing, paying, deploying.
 - **The call:** `ToolCall { tool, args, env }`. JSON arguments are compared with their keys sorted, other arguments with whitespace collapsed. `env` is anything else that changes the answer, such as the working folder or a commit (`""` if nothing). A new `version` of the tool misses.
 - **`tool_put(&call, result, &embedding, depends_on, tags)`:** caches the result, or `None` for "found nothing", which expires after the shorter `empty_ttl_seconds`. `depends_on` lists files: each one's size and modification time are checked on every hit, so editing a file drops the results that read it. `tags` name things a `stat` can't see, a database table for example; `tool_invalidate("orders")` deletes every result tagged with it. A new result for the same call replaces the old one.
 - **`tool_get(&call)`:** `Some(ToolResult { text, memory_id })` (with `text: None` for a cached "nothing"), or `None` on a miss.
@@ -370,14 +376,14 @@ The low-level form of the tool cache, with no opt-in, versions, validators or ta
 Stores and finds a tool result by its exact call. Write the result as a `cache` memory with `cache_key: Some(cache_key(tool, args))`; `cache_get` returns it until it expires (`cache.default_ttl_seconds`). Write `args` the same way every time, for example JSON with sorted keys.
 
 ```rust
-use silt_core::cache_key;
+use varvo_core::cache_key;
 let args = r#"{"city":"Paris"}"#;
 if store.cache_get("weather", args)?.is_none() {
     let result = "sunny, 21 C"; // call the tool
     store.write(&NewMemory {
         text: result.into(),
         embedding: emb.clone(),
-        class: silt_core::format::CLASS_CACHE,
+        class: varvo_core::format::CLASS_CACHE,
         cache_key: Some(cache_key("weather", args)),
         trust: 1,
         source_kind: 2, // tool
@@ -406,14 +412,14 @@ Everything a turn's prompt needs from memory, within `budget` characters (about 
 
 The stable part is never cut: if it alone passes the budget, `fresh` is empty.
 
-**Questions about what the assistant said.** A faded conversation memory keeps the user's words (`Dialogue`), so a cue like "what did you recommend?", "you told me...", "remind me what you..." or "in our last chat..." gets every faded hit at its verbatim text from the archive instead, with `Form::Full`. `silt_core::asks_what_was_said(cue)` is the test it uses (the phrases are in SPEC, "Assemble context"). On LongMemEval it caught 51 of 56 such questions and no others, and fading with `Dialogue` plus this answered 68.3% of questions against 62.5% with every round kept whole.
+**Questions about what the assistant said.** A faded conversation memory keeps the user's words (`Dialogue`), so a cue like "what did you recommend?", "you told me...", "remind me what you..." or "in our last chat..." gets every faded hit at its verbatim text from the archive instead, with `Form::Full`. `varvo_core::asks_what_was_said(cue)` is the test it uses (the phrases are in SPEC, "Assemble context"). On LongMemEval it caught 51 of 56 such questions and no others, and fading with `Dialogue` plus this answered 68.3% of questions against 62.5% with every round kept whole.
 
 **Keeping the order** (`recall.context_keep_order`): the memories this program's last context held come first in `fresh`, in their earlier order, so more of the prompt repeats from turn to turn. Measured on LoCoMo, it helped little (the repeated share went from 0.02% to 4.5%), since consecutive turns share few memories; pin what every turn needs (`focus_pin`), which goes in `stable`.
 
-**Choosing the budget from the model's KV cache.** Every token of context is held in the model's KV cache while it answers, and what a token costs there depends on the model: 2 × layers × KV heads × head dimension × bytes per value. Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 56 KB a token, so a budget of 4,000 tokens holds about 230 MB of KV for the context, and a model with multi-head latent attention takes much less per token. Set the budget in tokens (`assemble_context_with` and your tokenizer) from what a session may spend, not from the context window: on LoCoMo, Silt's context was about 860 tokens (49 MB of KV a question with Qwen2.5-7B) where the whole conversation was 19,900 (1.1 GB). Put `stable` first: a prefix with the same bytes lets the model or provider reuse its KV cache, and `meter` counts how often it could (`stable_prefix_reused`). See SPEC, "Context and the model's KV cache". In Python, `silt_memory.kv` does the arithmetic from the model's own `config.json`:
+**Choosing the budget from the model's KV cache.** Every token of context is held in the model's KV cache while it answers, and what a token costs there depends on the model: 2 × layers × KV heads × head dimension × bytes per value. Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 56 KB a token, so a budget of 4,000 tokens holds about 230 MB of KV for the context, and a model with multi-head latent attention takes much less per token. Set the budget in tokens (`assemble_context_with` and your tokenizer) from what a session may spend, not from the context window: on LoCoMo, Varvo's context was about 860 tokens (49 MB of KV a question with Qwen2.5-7B) where the whole conversation was 19,900 (1.1 GB). Put `stable` first: a prefix with the same bytes lets the model or provider reuse its KV cache, and `meter` counts how often it could (`stable_prefix_reused`). See SPEC, "Context and the model's KV cache". In Python, `varvo.kv` does the arithmetic from the model's own `config.json`:
 
 ```python
-from silt_memory import kv
+from varvo import kv
 qwen = {"num_hidden_layers": 28, "num_attention_heads": 28, "num_key_value_heads": 4, "hidden_size": 3584}
 print(kv.bytes_per_token(qwen))                 # 57344
 print(kv.tokens_for(256 * 2**20, qwen))         # 4681
@@ -493,18 +499,18 @@ Deletes a memory for real. From the moment it returns, recall, `current`, `recal
 
 ```rust
 store.delete(id)?;
-let report = store.sleep(&silt_core::Truncate)?;
+let report = store.sleep(&varvo_core::Truncate)?;
 assert!(report.purged >= 1);
 ```
 
-### `silt_core::files_holding(root, needle) -> io::Result<Vec<PathBuf>>`
+### `varvo_core::files_holding(root, needle) -> io::Result<Vec<PathBuf>>`
 
 Every file under the store folder `root` that holds `needle`, either as raw bytes or inside a compressed archive block (archive files, and the journal's archive entries). Use it to check that a delete's purge left the content nowhere.
 
 ```rust
 store.delete(id)?;
-store.sleep(&silt_core::Truncate)?;
-assert!(silt_core::files_holding(&path, b"912 555 0147")?.is_empty());
+store.sleep(&varvo_core::Truncate)?;
+assert!(varvo_core::files_holding(&path, b"912 555 0147")?.is_empty());
 ```
 
 ### `store.sleep(&gister) -> Result<SleepReport>`
@@ -512,7 +518,7 @@ assert!(silt_core::files_holding(&path, b"912 555 0147")?.is_empty());
 Runs housekeeping (see [Concepts](concepts.md#sleep)). `SleepReport` counts `faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired` and `purged` (deleted memories, and memories made from them, removed from every file).
 
 ```rust
-let report = store.sleep(&silt_core::Truncate)?;
+let report = store.sleep(&varvo_core::Truncate)?;
 println!("faded {}, merged {}", report.faded, report.merged);
 ```
 
@@ -532,7 +538,7 @@ Three gisters are built in:
 A gister that writes no summaries says so by returning `false` from `fades()` (the default is `true`). One that is plain code and costs nothing returns `false` from `is_model()` (the default is `true`; `Keep` and `Truncate` return `false`). A model's calls are limited by `helper_model.max_tokens_per_sleep` and `helper_model.min_tokens` (see Settings), and counted by the meter.
 
 ```rust
-let report = store.sleep(&silt_core::Keep)?; // housekeeping without fading
+let report = store.sleep(&varvo_core::Keep)?; // housekeeping without fading
 assert_eq!(report.faded, 0);
 ```
 
@@ -617,14 +623,14 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `embedding_of(bytes, spec)` | A framed record's embedding, without decoding the body |
 | `SegmentHeader::{encode, decode}`, `SealFooter::{encode, decode}` | A segment's header and seal footer |
 | `scan_segment(bytes, spec, max) -> Scan` | Every valid record in a segment file, with the torn-write rule |
-| `CacheHeader::{join, decode, len}`, `CACHE_HEADER_LEN` | A cluster's `cache.silt`: `join` puts the encoded index, vectors and terms sections into one file; `decode` checks the 104-byte header and gives each section's `(offset, length)` as `index`, `vectors`, `terms` |
+| `CacheHeader::{join, decode, len}`, `CACHE_HEADER_LEN` | A cluster's `cache.vv`: `join` puts the encoded index, vectors and terms sections into one file; `decode` checks the 104-byte header and gives each section's `(offset, length)` as `index`, `vectors`, `terms` |
 | `IndexFile::{encode, decode}`, `IndexEntry` | A cluster's index cache (entries only; `terms` holds just the words of versions indexed since the terms file was read) |
 | `TermsFile::{encode, decode}`, `TermsHeader`, `decode_terms_entries`, `decode_terms_block`, `decode_terms_list`, `term_hash` | A cluster's terms file: each keyword's memories with its occurrences (`TermsEntry` holds each version's token count), read one keyword at a time |
 | `VectorsFile::{encode, decode}`, `VectorRow`, `VectorsView` | A cluster's vectors file: live embeddings and norms side by side, read by recall |
 | `Embedding::decode_f32` | Encoded embedding bytes straight into a float32 buffer |
 | `LocatorFile::{encode, decode}`, `LocatorMemory`, `ArchivedAt` | The locator: covered points and cache keys; its memories, words and sessions sections are written empty |
-| `PlacesFile::{encode, decode}`, `decode_places_header`, `decode_places_row`, `decode_places_archived`, `PLACES_HEADER_LEN`, `PLACES_ROW_LEN` | `places.silt`: each memory's home, pointer and archived versions in sorted 36-byte rows, each with its own checksum |
-| `WordsFile::{encode, decode}`, `decode_words_header`, `decode_words_list` | `words.silt`: each word and the clusters holding it, in the terms file's hashed layout |
+| `PlacesFile::{encode, decode}`, `decode_places_header`, `decode_places_row`, `decode_places_archived`, `PLACES_HEADER_LEN`, `PLACES_ROW_LEN` | `places.vv`: each memory's home, pointer and archived versions in sorted 36-byte rows, each with its own checksum |
+| `WordsFile::{encode, decode}`, `decode_words_header`, `decode_words_list` | `words.vv`: each word and the clusters holding it, in the terms file's hashed layout |
 | `encode_focus`, `decode_focus`, `FocusEntry` | The focus file |
 | `CentroidsFile::{encode, decode}`, `CentroidEntry` | The centroids cache |
 | `ClockFile::{encode, decode}` | The agent clock file |
@@ -638,7 +644,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | --- | --- | --- |
 | `Io(e)` | A file operation failed | Check the disk and permissions |
 | `Format(e)` | A file is damaged or from another store | Restore from a copy; caches are rebuilt automatically |
-| `Manifest(msg)` | `MANIFEST` and `MANIFEST.bak` are both bad, or the store is from a newer version | Restore `MANIFEST`, or use a newer Silt |
+| `Manifest(msg)` | `MANIFEST` and `MANIFEST.bak` are both bad, or the store is from a newer version | Restore `MANIFEST`, or use a newer Varvo |
 | `Locked` | `open` while another program owns the store | Close it there, or use `join` |
 | `Exists` | `create` on a folder that is not empty | Use `open`, or an empty folder |
 | `NoSuchCluster(n)` | A cluster number that does not exist | Use `clusters()` for valid numbers |
@@ -655,9 +661,9 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `BadInput("only cache memories and named state have a cache key")` | `write` with a `cache_key` on a normal memory | Use `write_keyed` for a fact with a key |
 | `Cold(msg)` | An offloaded archive file was needed and no cold archive is set, or its copy is missing or isn't the file that was offloaded; `msg` names it | `set_cold_archive` (or `cold::set_default` before opening), or put the copy back where the stub says |
 
-## Python binding (`silt_memory`)
+## Python binding (`varvo`)
 
-`silt_memory.Memory.open(path, model="BAAI/bge-small-en-v1.5", gist=None, rerank=None, agent=None, key=None, keyer=None)` opens or creates a store that embeds text itself with fastembed. With `keyer`, any function from a prompt to your model's reply, `remember` keys each fact itself (`silt_memory.facts.KEY_PROMPT`, the prompt measured on MemoryAgentBench: its keys were right in 96–97% of matches and found 83–89% of the conflicts), so a fact that changes replaces its older value without you naming a key; a reply without a key, or a model that fails, leaves an ordinary memory. Its methods are the MCP tools, taking text: `remember(text, importance, keep, source, origin, pinned, entities, scope, key)`, `remember_document`, `recall(query, k)`, `facts(subject)`, `context(query, budget)`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status`, `sleep` and `close`; see [MCP](mcp.md#tools) for each. `memory.store` is the `Store` under it. A store made with another embedding model is refused.
+`varvo.Memory.open(path, model="BAAI/bge-small-en-v1.5", gist=None, rerank=None, agent=None, key=None, keyer=None)` opens or creates a store that embeds text itself with fastembed. With `keyer`, any function from a prompt to your model's reply, `remember` keys each fact itself (`varvo.facts.KEY_PROMPT`, the prompt measured on MemoryAgentBench: its keys were right in 96–97% of matches and found 83–89% of the conflicts), so a fact that changes replaces its older value without you naming a key; a reply without a key, or a model that fails, leaves an ordinary memory. Its methods are the MCP tools, taking text: `remember(text, importance, keep, source, origin, pinned, entities, scope, key)`, `remember_document`, `recall(query, k)`, `facts(subject)`, `context(query, budget)`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status`, `sleep` and `close`; see [MCP](mcp.md#tools) for each. `memory.store` is the `Store` under it. A store made with another embedding model is refused.
 
 | Method | What it does |
 | --- | --- |
@@ -666,6 +672,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Store.open(path, passphrase=None, key=None)` | Opens a store as its owner; an encrypted store needs its passphrase or key |
 | `Store.join(path, passphrase=None, key=None)` | Opens as the owner if no other program does, otherwise as a guest |
 | `Store.encrypt_into(path, to, passphrase=None, key=None, key_id=None)` | Copies a plain store into `to`, a new folder, as an encrypted store; returns `memories`, `segments`, `records`, `archive_blocks` and `damaged_skipped`. The plain store is left as it was |
+| `Store.migrate(path, to, passphrase=None, key=None)` | Copies a store made under Varvo's first name, Silt, into `to`, a new folder, in Varvo's format; an encrypted one needs its passphrase or key, which opens the copy too. Returns `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. The Silt store is left as it was |
 | `Store.change_key(path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
 | `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
@@ -677,8 +684,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.current(id)` | The memory's current `(text, level, trust)`, or `None` if it is gone |
 | `store.set_cold_archive(cold)` | Where old archive files are offloaded and fetched from: a folder path, or an object with `put(name, data) -> location`, `get(location) -> bytes` and `remove(location)` |
 | `store.offload_archive()`, `store.fetch_archive()` | Moves every archive file but the newest to the cold archive, leaving a stub, or brings them all back; returns `{"files", "bytes"}` |
-| `silt_memory.set_default_cold_archive(cold)` | The cold archive every store opened from then on starts with (a folder, an object, or `None`): open needs it to rebuild a missing `locator.silt` of a store with offloaded files |
-| `silt_memory.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
+| `varvo.set_default_cold_archive(cold)` | The cold archive every store opened from then on starts with (a folder, an object, or `None`): open needs it to rebuild a missing `locator.vv` of a store with offloaded files |
+| `varvo.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
@@ -693,11 +700,11 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
-| `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
+| `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `varvo.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
 | `store.write_keyed(key, text, embedding, trust=3, source_kind=0, provenance=..., session_no=0, importance=0)` | A fact that can change, with its key (`"maya | city"`): the memory holding the key is replaced, the old version archived. Returns `(id, what)`, `what` being `"written"`, `"seen"`, `"replaced"` or `"noted"` (a less trusted source: a conflict note, unchanged). See `write_keyed` above |
 | `store.facts_about(subject)` | The keyed facts held about a subject, as `(key, text, id)` |
-| `silt_memory.facts.KEY_PROMPT`, `silt_memory.facts.key_from_reply(reply)` | The prompt that asks a model for a fact's key (`subject | property`, the fact fenced as data), and the key in its reply (`None` if there is none): what `Memory(keyer=...)` uses, for your own pipeline |
-| `silt_memory.kv.bytes_per_token(config, bytes_per_value=2)`, `silt_memory.kv.tokens_for(kv_bytes, config)` | What one token of context takes in a model's KV cache, from its Hugging Face `config.json` (grouped-query or multi-head latent attention), and how many tokens fit in a KV budget: size a context budget from it |
+| `varvo.facts.KEY_PROMPT`, `varvo.facts.key_from_reply(reply)` | The prompt that asks a model for a fact's key (`subject | property`, the fact fenced as data), and the key in its reply (`None` if there is none): what `Memory(keyer=...)` uses, for your own pipeline |
+| `varvo.kv.bytes_per_token(config, bytes_per_value=2)`, `varvo.kv.tokens_for(kv_bytes, config)` | What one token of context takes in a model's KV cache, from its Hugging Face `config.json` (grouped-query or multi-head latent attention), and how many tokens fit in a KV budget: size a context budget from it |
 | `store.facts_named_in(texts, hops=2)` | The walk: the keyed facts about the subjects the texts name, then about what those name, as `(key, text, id)` |
 | `store.write(..., unique=True)`, `store.embedding_for(text)` | A write that returns the existing memory's id when one already holds exactly this text (trust rules apply, see `write_unique`); the stored embedding of a text, or None |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
@@ -708,16 +715,16 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
 
 ```python
-store = silt_memory.Store.open("/tmp/my-store")  # encrypted: Store.open(path, passphrase="...")
+store = varvo.Store.open("/tmp/my-store")  # encrypted: Store.open(path, passphrase="...")
 for memory_id, text, score, similarity, trust, level in store.recall("meeting day", emb, k=3):
     if level > 0 and (full := store.recall_detail(memory_id)):
         text = full[0]  # it faded; the archive keeps the fuller version
     print(text, trust)
 ```
 
-### Importers: memories from other tools (`silt_memory.importers`)
+### Importers: memories from other tools (`varvo.importers`)
 
-Other tools' exports rarely carry embeddings in your model's space, so each importer embeds with your `embed(texts) -> list of vectors`, the model the store was made with. Each memory's provenance says where it came from, with the original id and time (Silt's own creation time is the import's). Each returns the new ids, durable.
+Other tools' exports rarely carry embeddings in your model's space, so each importer embeds with your `embed(texts) -> list of vectors`, the model the store was made with. Each memory's provenance says where it came from, with the original id and time (Varvo's own creation time is the import's). Each returns the new ids, durable.
 
 | Call | What it brings in |
 | --- | --- |
@@ -727,9 +734,9 @@ Other tools' exports rarely carry embeddings in your model's space, so each impo
 
 ```python
 import json
-from silt_memory import Store, importers
+from varvo import Store, importers
 store = Store.open("/tmp/my-store")
 importers.from_conversations(store, json.load(open("conversations.json")), embed)
 ```
 
-A Silt export (`silt export`) comes back with `silt import`, which needs no embedding model: it carries its own.
+A Varvo export (`varvo export`) comes back with `varvo import`, which needs no embedding model: it carries its own.

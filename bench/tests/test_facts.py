@@ -2,8 +2,8 @@
 answers without a key leaves ordinary memories. Run with bench/.venv/bin/python bench/tests/test_facts.py"""
 import tempfile
 
-import silt_memory
-from silt_memory.facts import KEY_PROMPT, key_from_reply
+import varvo
+from varvo.facts import KEY_PROMPT, key_from_reply
 
 assert key_from_reply("Maya | city") == "Maya | city"
 assert key_from_reply("'maya | home city'\nbecause...") == "maya | home city"
@@ -20,7 +20,7 @@ def model(prompt):
         raise RuntimeError("the model is down")
     return "nothing to key"
 
-m = silt_memory.Memory.open(tempfile.mkdtemp() + "/s", keyer=model)
+m = varvo.Memory.open(tempfile.mkdtemp() + "/s", keyer=model)
 first = m.remember("Maya lives in Lisbon")
 assert m.remember("Maya moved to Porto") == first, "the same fact, keyed by the model: replaced"
 assert [f["text"] for f in m.facts("maya")] == ["Maya moved to Porto"]
