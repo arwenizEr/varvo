@@ -52,6 +52,18 @@ export declare class Store {
   /** A named state's value and version, or null. */
   getState(name: string): State | null
   /**
+   * A fact that can change, with its key ("maya | city"): the memory holding the key is replaced,
+   * trust rules allowing, the old version archived (SPEC "Keyed facts").
+   */
+  writeKeyed(key: string, text: string, embedding: Array<number>, options?: WriteOptions | undefined | null): KeyedWrite
+  /** The keyed facts held about `subject`. */
+  factsAbout(subject: string): Array<KeyedFact>
+  /**
+   * The walk: the keyed facts about the subjects `texts` name, then about what those name, up
+   * to `hops` times (default 2). Give them to the model as a list after the hits.
+   */
+  factsNamedIn(texts: Array<string>, hops?: number | undefined | null): Array<KeyedFact>
+  /**
    * Sets a named state if its version is still `expected` (null for a new one); returns the new
    * version. Throws "Stale" if another write got there first: read it again and retry.
    */
@@ -213,6 +225,19 @@ export interface Item {
   id: string
   text: string
   trust: number
+}
+
+/** A keyed fact: its key, text and memory id. */
+export interface KeyedFact {
+  key: string
+  text: string
+  id: string
+}
+
+/** What a keyed write did: the memory's id, and "written", "seen", "replaced" or "noted". */
+export interface KeyedWrite {
+  id: string
+  what: string
 }
 
 /** An encrypted store's key: `passphrase`, or `key` (32 bytes) named `keyId`. */

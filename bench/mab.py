@@ -161,30 +161,20 @@ def key_of(fact):
     return " | ".join(norm(x) for x in line.split("|")[:2])
 
 
-KEY_COS = 0.8  # a new key's property this close to a held one of the same subject is the same key
-
-
 def build_keyed(name, fs, e):
-    """A store of keyed facts (SPEC "Keyed facts"): Silt's write_keyed replaces the memory holding a
-    fact's key. The key is the caller's, so here a new key is first mapped to a held one of the same
-    subject whose property's embedding is this close (the model writes 'sport' once and 'sport
-    associated' the next time). Returns (store, memory id -> serial, keys matched, replaced)."""
+    """A store of keyed facts (SPEC "Keyed facts"), as the library makes it: each fact written with
+    the key the model gives, and Silt's write_keyed matching it exactly or by its property's words
+    within the subject. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""
     store = fresh_store(name)
-    keys = [key_of(f) for _, f in fs]
-    props = embed([k.split(" | ")[-1] for k in keys])
-    serial, held, matched, replaced, about = {}, {}, 0, 0, {}  # held: subject -> [(property embedding, key)]
-    for (n, f), v, k, p in zip(fs, e, keys, props):
-        subject = k.split(" | ")[0]
-        same = [h for h in held.get(subject, []) if h[1] == k]
-        near = max(((float(p @ q), key) for q, key in held.get(subject, [])), default=(0, None))
-        k = same[0][1] if same else near[1] if near[0] >= KEY_COS else k
+    serial, matched, replaced, about = {}, 0, 0, {}
+    for (n, f), v in zip(fs, e):
+        k = key_of(f)
         mid, what = store.write_keyed(k, f"{n}. {f}", v.tolist())
         serial[mid] = n
         matched += what != "written"
         replaced += what == "replaced"
         if what == "written":
-            held.setdefault(subject, []).append((p, k))
-            about.setdefault(subject, []).append(mid)
+            about.setdefault(k.split(" | ")[0], []).append(mid)
     store.flush()
     return store, serial, matched, replaced, about
 

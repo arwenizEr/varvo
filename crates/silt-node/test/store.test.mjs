@@ -221,3 +221,14 @@ test('sleepDialogue fades a conversation to the user\'s words, with no model', a
   assert.equal(s.recallDetail(id, 0).text, round, 'the whole round in the archive')
   s.close()
 })
+
+test('keyed facts replace by key, and the walk follows them', () => {
+  const s = Store.create(folder(), 'test-model', 4)
+  assert.equal(s.writeKeyed('Maya | city', 'Maya lives in Lisbon', [1, 0, 0, 0]).what, 'written')
+  const r = s.writeKeyed('maya | home city', 'Maya moved to Porto', [1, 0.1, 0, 0])
+  assert.equal(r.what, 'replaced', 'a key written a little differently finds the same fact')
+  s.writeKeyed('Porto | country', 'Porto is in Portugal', [0, 1, 0, 0])
+  assert.deepEqual(s.factsAbout('maya').map((f) => f.text), ['Maya moved to Porto'])
+  assert.ok(s.factsNamedIn(['Maya moved to Porto']).some((f) => f.text === 'Porto is in Portugal'))
+  s.close()
+})

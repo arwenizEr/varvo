@@ -182,6 +182,25 @@ pub struct Context {
     pub forms: Vec<String>,
 }
 
+/// What a keyed write did: the memory's id, and "written", "seen", "replaced" or "noted".
+#[napi(object)]
+pub struct KeyedWrite {
+    pub id: String,
+    pub what: String,
+}
+
+/// A keyed fact: its key, text and memory id.
+#[napi(object)]
+pub struct KeyedFact {
+    pub key: String,
+    pub text: String,
+    pub id: String,
+}
+
+fn keyed_fact((key, v): (String, silt_core::format::VersionRecord)) -> KeyedFact {
+    KeyedFact { key, id: hex(&v.memory_id), text: v.body.text.unwrap_or_default() }
+}
+
 /// What offloading or fetching back the archive did.
 #[napi(object)]
 pub struct ColdReport {
@@ -546,6 +565,33 @@ impl Store {
     #[napi]
     pub fn get_state(&self, name: String) -> Result<Option<State>> {
         Ok(self.store()?.get_state(&name).map_err(err)?.map(|(value, v)| State { value, version: hex(&v) }))
+    }
+
+    /// A fact that can change, with its key ("maya | city"): the memory holding the key is replaced,
+    /// trust rules allowing, the old version archived (SPEC "Keyed facts").
+    #[napi]
+    pub fn write_keyed(&self, key: String, text: String, embedding: Vec<f64>, options: Option<WriteOptions>) -> Result<KeyedWrite> {
+        let (id, what) = self.store()?.write_keyed(&key, &new_memory(text, &embedding, options.as_ref())?).map_err(err)?;
+        let what = match what {
+            silt_core::Keyed::Written => "written",
+            silt_core::Keyed::Seen => "seen",
+            silt_core::Keyed::Replaced => "replaced",
+            silt_core::Keyed::Noted => "noted",
+        };
+        Ok(KeyedWrite { id: hex(&id), what: what.into() })
+    }
+
+    /// The keyed facts held about `subject`.
+    #[napi]
+    pub fn facts_about(&self, subject: String) -> Result<Vec<KeyedFact>> {
+        Ok(self.store()?.facts_about(&subject).map_err(err)?.into_iter().map(keyed_fact).collect())
+    }
+
+    /// The walk: the keyed facts about the subjects `texts` name, then about what those name, up
+    /// to `hops` times (default 2). Give them to the model as a list after the hits.
+    #[napi]
+    pub fn facts_named_in(&self, texts: Vec<String>, hops: Option<u32>) -> Result<Vec<KeyedFact>> {
+        Ok(self.store()?.facts_named_in(&texts, hops.unwrap_or(2) as usize).map_err(err)?.into_iter().map(keyed_fact).collect())
     }
 
     /// Sets a named state if its version is still `expected` (null for a new one); returns the new

@@ -64,6 +64,15 @@ void silt_string_free(char *s);
 
 /* A consistent copy into dir, a folder that becomes a store; again into it, only what changed. */
 int silt_snapshot(SiltStore *store, const char *dir);
+/* A fact that can change, with its key ("maya | city"): the memory holding the key is replaced,
+ * trust rules allowing. *out_what: 0 written, 1 seen (it said this), 2 replaced, 3 noted (a less
+ * trusted source: a conflict note, unchanged). out_id and out_what may be NULL. */
+int silt_write_keyed(SiltStore *store, const char *key, const char *text, const float *embedding, size_t dims, uint8_t trust, uint8_t out_id[16], int *out_what);
+/* The keyed facts held about subject, as a JSON array of {key, text, id}. Free with silt_string_free. */
+char *silt_facts_about_json(SiltStore *store, const char *subject);
+/* The walk: the keyed facts about the subjects the n texts name, then about what those name, up to
+ * hops times (2 is a good default), as JSON like silt_facts_about_json. */
+char *silt_facts_named_in_json(SiltStore *store, const char *const *texts, size_t n, unsigned hops);
 /* Offloaded archive files go to, and are fetched from, this folder (one per store). */
 int silt_set_cold_folder(SiltStore *store, const char *folder);
 /* The cold folder every store opened from now on starts with (open may need it to rebuild);
