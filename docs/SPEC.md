@@ -272,6 +272,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 166 | The vectors file is a store's largest cache (182 of a 221k store's 667 MB, with spill pointers' copies), all in the records' encoding | An opt-in 4-bit vectors file (encoding 3), made from the rotated embeddings, with recall rescoring its 50 best candidates from the records: the same top 10 found in tests, about half the vector bytes |
 | 167 | A recall asking for more hits than `recall.rescore` (k = 100 against 50) ranked the hits past the 50th by 4-bit similarities | The rescore covers at least as many candidates as the recall returns |
 | 168 | 4-bit vectors files were opt-in, measured on one data set | Measured on three more (BEIR SciFact, NFCorpus, FiQA): nDCG@10 the same to three decimals, the files 45% smaller, recall within 6%. New stores default to 4 bits; a store made before keeps 8 |
+| 169 | With 4-bit vectors files the default, "losing the vectors file changes no result" no longer held exactly | Stated as it is: at 8 bits it changes nothing; at 4 bits only the order past the rescored candidates, which a recall without the file ranks exactly |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -396,7 +397,7 @@ Terms come from each version's `keywords` field. If a version has none, the writ
 
 ### Vectors (`.silt`, file\_type 10)
 
-One per cluster, written with its index (by atomic replace, during sleep and on close). It holds the embedding of every live entry, side by side, so recall reads one file instead of every segment. It is a cache: losing it, or finding it stale, changes no result.
+One per cluster, written with its index (by atomic replace, during sleep and on close). It holds the embedding of every live entry, side by side, so recall reads one file instead of every segment. It is a cache: the segments rebuild it. At 8 bits, losing it or finding it stale changes no result. At 4 bits it changes only the order past the rescored candidates (Recall, step 4a): recall without it reads the segments and ranks every candidate exactly, so a missing or damaged 4-bit file can move a memory ranked past the rescore, never one within it.
 
 | Offset | Size | Field |
 | --- | --- | --- |
