@@ -131,34 +131,64 @@ Sleep fades a memory when its strength (ACT-R activation) falls below a threshol
 
 **A better guess of pᵢ (measured, not adopted).** Since the turns questions need are longer, length predicts use: ordering by activation + β ln(length), β = 1.5 fitted on one seed, keeps 2.6 to 2.9 points more questions' evidence verbatim at 10% of bytes saved on the two other seeds, and up to 4 points at 20%; at 30% and more it changes nothing. Silt fades by a threshold, not to a byte budget, and a shorter memory saves fewer bytes per fade, so this small gain on a simulated protocol is not worth a new setting. The gap to the oracle remains the price of guessing the future from the past.
 
-## Observation 5: where a warm recall's time goes (measured)
+## Quantum experiments (measured, classically)
 
-A sampling profile of warm recall at 12 clusters on the 221k store: about 30% of the time reads the hits' records from their segments, one `pread` per record. The workers spend much of theirs copying each cluster's vectors section out of the page cache, and the main thread waits for them. Scoring vectors is a small share. So the next speedups are in the reads: holding each hit's text where recall already reads, or reading fewer bytes per cluster, not faster arithmetic.
+Three ideas from quantum computing and quantum information retrieval, each tested on Silt's data as a quantum researcher tests an algorithm without the hardware: by simulating it exactly, or by running its classical counterpart (`bench/run.py quantum born|qubo|grover`, `bench/results/quantum_*_2026-11-28.json`).
 
-A second profile on a quiet machine found a cost the first hid: two full sorts of every candidate (about 7,300 at 12 clusters) took 28% of recall, though it returns 10. Sorting the fused order only as far as the hits need made warm recall about 15% faster with identical results (BENCHMARKS, "Warm recall on a quiet machine"). The meaning ranking is still sorted whole, since fusion uses every rank.
+### Born-rule ranking: a session is a subspace (mixed: not adopted)
 
-After that change, the busy time of a warm recall at 12 clusters (a sampling profile, idle threads left out) splits roughly: 18% decoding int8 rows and their dot products; 15% `pread` (vectors sections and hits' records); about 11% decoding each cluster's index section and building a hash map of its entries, every recall; 8% opening files (about 22 a recall: the clusters' caches and the hits' segments); 7% checking CRCs; and a few percent freeing large buffers and starting worker threads. No one part is large any more. Taken since, both exact: the merge of the sorted rows with the sorted index entries instead of a hash map (1–2%), and scoring int8 bytes in the order the decoded dot product uses, which turned out to be identical to the bit (3%). Left aside: keeping segment files open across recalls, since an open handle to a segment a delete has purged would keep its bytes on disk until it closes; and reusing buffers and threads.
+Quantum probability scores relevance by the Born rule: the squared length of a state's projection onto a subspace (Van Rijsbergen's geometry of IR; Uprety et al.'s survey). Here a session's rounds span a subspace, and the query's relevance to the session is ‖P_r q‖², its squared projection onto the rank-r subspace of the session's top r principal directions. Ranking by the best single round asks whether one round matches; the projection asks whether the session, taken together, covers the question.
 
-## Claim 3: the decrypted-page cache thrashed because the benchmark loops over its queries (refuted)
-
-At 64 MiB of decrypted pages, encrypted recall stayed almost as slow as with none (7.2 against 7.7 ms). The encryption benchmark runs the same 500 queries in a loop, and LRU gets no hits at all on a loop over more than it holds: a classic result. Was that the cause?
-
-**Experiment** (`theory cache`). Traces of the clusters recall reads (12 per query, each cluster's int8 vectors read whole, 85.7 MB in all), in three orders, under three policies, by share of bytes served from the cache:
-
-| Order | Cache: share of the vectors | LRU | CLOCK | 2Q |
+| Answer sessions found | Best round (max cosine) | Born rule, rank 8 | Mean cosine | Density matrix q·ρ·q |
 | --- | --- | --- | --- | --- |
-| The benchmark's loop | 25% / 50% / 75% | 44% / 74% / 91% | 58% / 80% / 94% | 45% / 74% / 90% |
-| Random queries | 25% / 50% / 75% | 46% / 76% / 93% | 59% / 81% / 95% | 46% / 76% / 92% |
-| Zipf 1.2 (some topics often) | 25% / 50% / 75% | 64% / 87% / 97% | 74% / 90% / 98% | 64% / 87% / 96% |
+| LongMemEval-S, first session right (held out) | 85.5% | **87.7%** (rank 4 chosen on the other half) | — | — |
+| LongMemEval-S, in the top 5, all ranks shown | 92.5% | 93.0% | 89.6% | 90.0% |
+| LongMemEval-M, in the top 5 (held out, 470 questions, ~500 sessions each) | 74.2% | **76.8%** | — | — |
+| LoCoMo, in the top 3 (held out, 1,536 questions, ~27 sessions each) | **60.3%** | 56.8% | — | — |
 
-**Refuted.** The loop barely hurts: recall reads popular clusters many times within one pass, so a cache of 75% of the vectors serves 94% of the bytes under CLOCK. The 64 MiB result must have another cause. The decrypted pages also hold each cluster's index and terms sections, so the working set is larger than the vectors; that is the next thing to measure.
+- The rank is chosen on half the questions and scored on the other half. On both sets the projection is better by 2 to 2.5 points: 8 questions better and 3 worse on S (p = 0.23), 18 and 12 on M (p = 0.36), 26 and 15 together (p ≈ 0.12). Rank 1 is worse than the best round; the gain grows to rank 8 and stops (16, 32 and the full span do no better).
+- It helps most where an answer is spread over a session: multi-session +4.8 points, preferences +13.3 on S; it is slightly worse on knowledge updates and single facts the user stated.
+- The mixed state, ρ = the mean of the rounds' |e⟩⟨e| (q·ρ·q, the mean squared cosine), is worse than the best round: averaging dilutes a session with one matching round, while the projection does not.
+- **The larger test went the other way.** On LoCoMo, three times as many questions, the projection was worse: 74 questions better, 93 worse (p = 0.16). It still helped where an answer is spread (multi-hop +1.5 points, open-domain +4.5) and lost on single facts (−5.4) and time questions (−5.1). LoCoMo's sessions are many short turns, and most of its questions need one of them.
+- **So:** a session's subspace helps the questions whose answer is spread over it and hurts the ones answered by one memory, on every set tried. It is not a better ranking in general, and it is not adopted. A mix of the two scores, chosen per question type, would need to know the type first.
 
-**What did hold:** CLOCK, Silt's policy, beat LRU and 2Q at every size and order tried, by 2 to 14 points.
+### Context selection as a QUBO, solved by annealing (refuted here)
 
-## Proposition 4: which memories should fade first (untested)
+Choosing a context's memories under a length budget, rewarding relevance and penalizing redundancy, is a quadratic binary optimization (QUBO), the problem a quantum annealer solves (arXiv 2607.12334 does this for RAG evidence). Its classical counterpart is simulated annealing; QuantumCLEF 2025 found the two give comparable results. On LongMemEval-S (40 candidate rounds, 16,000 characters, the weight tuned on half the questions):
 
-Sleep fades a memory when its strength (ACT-R activation) falls below a threshold. Suppose memory i will be recalled with probability pᵢ, and moving it to a shorter level saves Δbᵢ bytes at a loss Δuᵢ in what a recall of it is worth. Then minimizing the expected loss Σ pᵢ Δuᵢ for a given number of bytes saved is a knapsack problem. Taking memories in order of pᵢ Δuᵢ / Δbᵢ, smallest first, is optimal for the fractional problem, and within one memory of optimal otherwise (the classic greedy bound).
+| Answer sessions covered (held out) | Greedy top-k | MMR (greedy with redundancy) | QUBO, annealed |
+| --- | --- | --- | --- |
+| All types | **90.7%** | 90.5% | 86.5% |
+| Multi-session | **87.5%** | 87.2% | 79.3% |
 
-**What it would mean.** A threshold on strength alone is that order only when every memory saves the same bytes at the same loss. A long, rarely recalled memory saves more per fade than a short one of equal strength, so it should fade first.
+Penalizing redundancy did not help: the rounds that hold an answer are already the most relevant, and the rounds that repeat each other are not the ones a question lacks. A better solver of this objective cannot fix that, so a quantum annealer would not either.
 
-**To test:** a fade policy under a disk budget in sleep (today sleep fades by a strength threshold, with no budget), then LoCoMo's evidence-in-top-10 after fading to the same budget by each order. Blind truncation (`Truncate`) makes it free to run, if not realistic; a helper model makes it realistic, at a cost.
+### Grover search on Silt's scores (simulated exactly)
+
+Quantum minimum finding (Dürr and Høyer, built on Grover search with an unknown number of marked items, BBHT) finds the best of N scores with about √N oracle calls. Simulated exactly from its success probabilities sin²((2j+1)θ), on the real cosine scores of queries over LongMemEval-M's rounds, and counted generously (it stops as soon as it holds the best, which the real algorithm cannot know):
+
+| Memories N | Oracle calls, top 1 | Calls / √N | Top 10 (ten searches, upper estimate) | Silt's scored candidates (3.9% of N) |
+| --- | --- | --- | --- | --- |
+| 1,000 | 98 | 3.1 | 977 | 39 |
+| 10,000 | 292 | 2.9 | 2,919 | 390 |
+| 100,000 | 806 | 2.6 | 8,058 | 3,900 |
+| 1,000,000 | 2,854 | 2.9 | 28,537 | 39,000 |
+
+The counts meet only near a million memories, and Silt reads a smaller share as a store grows (Conjecture 2: its probe exponent falls to 0.23), so the meeting point moves further out. Each oracle call is also a coherent 384-dimensional distance computation over all N memories held in quantum RAM, which does not exist, and loading the memories into a quantum state costs about N steps each time. Under the same data-access assumptions, the exponential quantum speedups once claimed for recommendation were matched classically (Tang, 2018). So Grover search would not make recall faster, not because the idea is wrong, but because Silt already avoids the linear scan it improves on.
+
+## Latent and 4-bit vectors: what a KV cache's tricks do for Silt's vectors (measured)
+
+A model's KV cache is shrunk two ways: multi-head latent attention keeps one small learned vector per token instead of full keys and values, and KV quantization stores them in fewer bits, usually after a rotation that spreads each vector's energy. Silt's vectors section is the same kind of cache: in a 221k-memory store it is 182 MB of 667 MB (spill pointers keep a second copy of many vectors), more than the index (34 MB) or the keyword lists (105 MB). Both tricks, tested on 200,000 real LongMemEval-M rounds searched with its 470 questions, scoring how much of the exact top 10 each finds (`bench/run.py latent`), each scanning with the small vectors and rescoring the best R candidates with the full int8 vectors every record already holds:
+
+| Vector bytes | Scan only | Rescoring 20 | Rescoring 50 | Rescoring 100 |
+| --- | --- | --- | --- | --- |
+| 384, int8 (today) | 96.2% | — | — | — |
+| 192, 4 bits per dimension, rotated first | 82.8% | 94.9% | **96.2%** | — |
+| 192, 4 bits, not rotated | 61.5% | 80.2% | 92.6% | — |
+| 192, top principal directions (latent) | 75.7% | 91.4% | 95.5% | 95.9% |
+| 128, latent | 63.8% | 82.0% | 92.2% | 94.8% |
+| 64, latent | 40.5% | 55.7% | 73.3% | 82.9% |
+
+- **Rotated 4-bit vectors with a rescore of 50 lose nothing** at half the bytes: the rotation matters most, as it does for quantized KV caches. A latent projection of the same size loses more, since a store's embeddings spread their energy over many directions.
+- **What it would buy:** the vectors section halved (about 13% of this store's disk), twice the clusters in the page cache, half the bytes scanned per recall.
+- **What it would cost:** about 40 more record reads per recall to rescore, and reading hits' records is already the largest single cost of a warm recall (Observation 5). So it is a trade of disk and memory against warm speed, to be measured once built: an opt-in `int4` encoding for the vectors section, with the records keeping int8 for the rescore.

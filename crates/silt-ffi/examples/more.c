@@ -123,6 +123,8 @@ int main(int argc, char **argv) {
     printf("meter: %s\n", strstr(meter, "\"counters\"") ? "json" : meter);
     silt_string_free(stats);
     silt_string_free(meter);
+    if (silt_sleep_dialogue(s) != 0) return fail("sleep dialogue");
+    printf("dialogue sleep: ok\n");
     if (silt_snapshot(s, snap) != 0) return fail("snapshot");
     char far[4096];
     snprintf(far, sizeof far, "%s/far", argv[1]);

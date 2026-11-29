@@ -205,3 +205,19 @@ test('archive files offloaded to a cold folder are read back, then fetched home'
   assert.deepEqual(readdirSync(far), [])
   s.close()
 })
+
+test('sleepDialogue fades a conversation to the user\'s words, with no model', async () => {
+  const path = folder()
+  Store.create(path, 'test-model', 4).close()
+  Store.setSetting(path, 'sleep.fade_batch', '1')
+  const s = Store.open(path)
+  const round = 'user: My sister Ana arrives from Lisbon on June 3rd.\nassistant: Lovely! You could plan a dinner, a walk by the river and a visit to the market, and ask what she would enjoy most.'
+  const id = s.write(round, [1, 0, 0, 0])
+  s.flush()
+  s.advanceAgentClock(70 * 3600 * 1e6)
+  await s.sleepDialogue()
+  await s.sleepDialogue()
+  assert.equal(s.current(id).text, 'user: My sister Ana arrives from Lisbon on June 3rd.')
+  assert.equal(s.recallDetail(id, 0).text, round, 'the whole round in the archive')
+  s.close()
+})

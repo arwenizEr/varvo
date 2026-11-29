@@ -61,6 +61,23 @@ fn normalized(s: &str) -> String {
     s.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// A fact's key as (subject, property), each lowercased with its whitespace collapsed; split at
+/// the first `|` (SPEC "Keyed facts"). With no `|`, the whole key is the subject.
+fn split_key(key: &str) -> (String, String) {
+    let (s, p) = key.split_once('|').unwrap_or((key, ""));
+    (normalized(s), normalized(p))
+}
+
+/// The term every keyed fact about `subject` carries: `subject:` and the subject as its key says it.
+pub fn subject_term(subject: &str) -> String {
+    format!("subject:{}", normalized(subject))
+}
+
+fn property_words(p: &str) -> std::collections::BTreeSet<String> {
+    const STOP: [&str; 11] = ["a", "an", "the", "of", "in", "to", "for", "by", "at", "is", "was"];
+    crate::store::tokens(p).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect()
+}
+
 impl Store {
     /// Checks new information `c` about the memory `memory_id` against it and acts on the outcome.
     pub fn rewrite_on_surprise(&self, memory_id: Id, c: &NewMemory, judge: &dyn Judge) -> std::result::Result<Action, Error> {
@@ -73,15 +90,32 @@ impl Store {
         // one at a time in this program, so two writes of a new key can't both create it
         static WRITES: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _one = WRITES.lock().unwrap_or_else(|e| e.into_inner());
-        let k = crate::lookups::cache_key("silt.fact", &normalized(key));
         // checked as given: only this call may put a fact's key on an ordinary memory
         self.check(c)?;
-        let c = NewMemory { cache_key: Some(k), ..c.clone() };
+        let (subject, property) = split_key(key);
+        let mut key = format!("{subject} | {property}");
+        let mut k = crate::lookups::cache_key("silt.fact", &key);
         let held = self.inner.locator.read().unwrap().cache_keys.get(&k).copied();
-        let current = match held {
+        let mut current = match held {
             Some(id) => self.current(id)?.filter(|(_, _, v)| v.body.cache_key == Some(k)).map(|cur| (id, cur)),
             None => None,
         };
+        if current.is_none() && !property.is_empty() {
+            // the same subject's fact whose property's words hold this one's, or are held by them:
+            // a model writes "sport" once and "sport associated" the next time
+            let words = property_words(&property);
+            for id in self.with_term(&subject_term(&subject))? {
+                let Some(cur) = self.current(id)? else { continue };
+                let Some(held_key) = cur.2.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned) else { continue };
+                let other = property_words(&split_key(&held_key).1);
+                if !other.is_empty() && !words.is_empty() && (words.is_subset(&other) || other.is_subset(&words)) {
+                    (key, k) = (held_key.clone(), crate::lookups::cache_key("silt.fact", &held_key));
+                    current = Some((id, cur));
+                    break;
+                }
+            }
+        }
+        let c = NewMemory { cache_key: Some(k), terms: vec![subject_term(&subject), format!("key:{key}")], ..c.clone() };
         let Some((id, (home, _, v))) = current else {
             let (id, p) = self.write_checked(&c)?;
             p.wait()?;
@@ -95,6 +129,61 @@ impl Store {
             Action::Rewritten { .. } => Keyed::Replaced,
             _ => Keyed::Noted,
         }))
+    }
+
+    /// The keyed facts held about `subject` (SPEC "Keyed facts"), each as its key and current version,
+    /// found by the subject's term, so nothing per subject is held in RAM.
+    pub fn facts_about(&self, subject: &str) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
+        let mut out = Vec::new();
+        for id in self.with_term(&subject_term(subject))? {
+            if let Some((_, _, v)) = self.current(id)? {
+                if let Some(key) = v.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned) {
+                    out.push((key, v));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
+    /// `hops` times (SPEC "Keyed facts", the walk): a multi-hop question names only the first
+    /// entity of its chain. Each as its key and current version, at most 3 per subject.
+    pub fn facts_named_in(&self, texts: &[String], hops: usize) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
+        const PER: usize = 3;
+        let (mut out, mut seen_ids, mut seen_subjects) = (Vec::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
+        let mut frontier: Vec<(Option<String>, String)> = texts.iter().map(|t| (None, t.clone())).collect();
+        for _ in 0..hops {
+            let mut next = Vec::new();
+            for (own, text) in &frontier {
+                let words: Vec<&str> = text.split_whitespace().collect();
+                let mut named = Vec::new();
+                {
+                    let l = self.inner.locator.read().unwrap();
+                    for i in 0..words.len() {
+                        for n in 1..=5.min(words.len() - i) {
+                            let run = words[i..i + n].join(" ").to_lowercase();
+                            let run = run.trim_matches(|c: char| ".,;:!?\"'".contains(c));
+                            if !run.is_empty() && own.as_deref() != Some(run) && l.terms.contains_key(&subject_term(run)) {
+                                named.push(run.to_owned());
+                            }
+                        }
+                    }
+                }
+                for subject in named {
+                    if !seen_subjects.insert(subject.clone()) {
+                        continue;
+                    }
+                    for (key, v) in self.facts_about(&subject)?.into_iter().take(PER) {
+                        if seen_ids.insert(v.memory_id) {
+                            next.push((Some(subject.clone()), v.body.text.clone().unwrap_or_default()));
+                            out.push((key, v));
+                        }
+                    }
+                }
+            }
+            frontier = next;
+        }
+        Ok(out)
     }
 
     /// Rewrite on surprise; with no judge, the new information replaces the memory (a keyed write).
@@ -159,7 +248,14 @@ impl Store {
                         links: if c.links.is_empty() { m.body.links.clone() } else { Some(c.links.clone()) },
                         // a keyed fact keeps its key, whoever rewrites it
                         cache_key: c.cache_key.or(m.body.cache_key),
-                        keywords: crate::store::keywords_with(&c.text, &if c.entities.is_empty() { crate::store::entity_terms(&m.body) } else { c.entities.iter().map(|e| crate::store::entity_term(e)).collect() }),
+                        // its entities (the new ones, if given) and the terms it was found by stay
+                        keywords: crate::store::keywords_with(
+                            &c.text,
+                            &if c.entities.is_empty() { crate::store::entity_terms(&m.body) } else { c.entities.iter().map(|e| crate::store::entity_term(e)).collect() }
+                                .into_iter()
+                                .chain(if c.terms.is_empty() { crate::store::special_terms(&m.body) } else { c.terms.clone() })
+                                .collect::<Vec<_>>(),
+                        ),
                         ..Default::default()
                     },
                 };

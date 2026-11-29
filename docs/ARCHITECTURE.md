@@ -293,4 +293,4 @@ Databases that relied on `mmap` hit correctness and stall problems: page faults 
 
 ## Not in v0.1
 
-KV cache, replication across machines, encryption at rest (v0.2), Windows, shared multi-agent stores, a FUSE mount for inspection.
+Managing the model's KV cache (Silt only shapes what fills it: SPEC "Context and the model's KV cache"), replication across machines, Windows, a FUSE mount for inspection.

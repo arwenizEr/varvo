@@ -118,7 +118,11 @@ For a fact that can change: where someone lives, a deadline, a setting. The key 
 - **it says something else:** a new version of the same memory, with the old one archived (`recall_detail` finds it), `Keyed::Replaced`;
 - **the new source may not replace it** (the trust rules: a web page against the user's word): a conflict note on it, the memory unchanged, `Keyed::Noted`.
 
-The key is matched exactly, after lowercasing and collapsing spaces. If a model writes your keys, map a new key to a held one that means the same before writing ("sport" and "sport associated"); `bench/mab.py` does this by comparing the property's embedding within the same subject. A keyed fact is otherwise an ordinary memory, and once deleted its key is free again. On MemoryAgentBench's conflicts, keyed facts beat asking a judge about each new fact; see BENCHMARKS, "MemoryAgentBench: facts that change".
+The key is split at its first `|` and lowercased, with spaces collapsed. A key written a little differently still finds the held fact: with the same subject, a property whose words hold the other's, or are held by them, is the same property (`"hines ward | position played"` finds `"hines ward | position"`; `"israel | founder"` doesn't find `"israel | continent"`). On MemoryAgentBench's facts, keys a 7B model wrote, matched this way, were right in 96–97% of matches. A keyed fact is otherwise an ordinary memory, and once deleted its key is free again.
+
+`store.facts_named_in(&texts, hops)` is the walk: the keyed facts about every subject the texts name (a run of one to five of their words that is a held subject), then about the subjects those name, up to `hops` times (2 is a good default), at most 3 per subject. Give it recall's hits for a question that names only the first entity of a chain: on MemoryAgentBench's multi-hop questions it took a 7B reader from 31% to 65% at 6k facts and from 14% to 60% at 32k, at a cost of 4 points on single facts (more to read), so use it when a question goes through another thing.
+
+`store.facts_about(subject) -> Result<Vec<(String, VersionRecord)>>` lists the keyed facts held about a subject, each with its key: show them to the model that writes keys, so it writes the same key again. On MemoryAgentBench's conflicts, keyed facts beat asking a judge about each new fact; see BENCHMARKS, "MemoryAgentBench: facts that change".
 
 ```rust
 let (id, what) = store.write_keyed("maya | city", &NewMemory { text: "Maya moved to Porto".into(), embedding: emb, ..memory })?;
@@ -397,6 +401,17 @@ Everything a turn's prompt needs from memory, within `budget` characters (about 
 
 The stable part is never cut: if it alone passes the budget, `fresh` is empty.
 
+**Questions about what the assistant said.** A faded conversation memory keeps the user's words (`Dialogue`), so a cue like "what did you recommend?", "you told me...", "remind me what you..." or "in our last chat..." gets every faded hit at its verbatim text from the archive instead, with `Form::Full`. `silt_core::asks_what_was_said(cue)` is the test it uses (the phrases are in SPEC, "Assemble context"). On LongMemEval it caught 51 of 56 such questions and no others, and fading with `Dialogue` plus this answered 68.3% of questions against 62.5% with every round kept whole.
+
+**Choosing the budget from the model's KV cache.** Every token of context is held in the model's KV cache while it answers, and what a token costs there depends on the model: 2 × layers × KV heads × head dimension × bytes per value. Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 56 KB a token, so a budget of 4,000 tokens holds about 230 MB of KV for the context, and a model with multi-head latent attention takes much less per token. Set the budget in tokens (`assemble_context_with` and your tokenizer) from what a session may spend, not from the context window: on LoCoMo, Silt's context was about 860 tokens (49 MB of KV a question with Qwen2.5-7B) where the whole conversation was 19,900 (1.1 GB). Put `stable` first: a prefix with the same bytes lets the model or provider reuse its KV cache, and `meter` counts how often it could (`stable_prefix_reused`). See SPEC, "Context and the model's KV cache". In Python, `silt_memory.kv` does the arithmetic from the model's own `config.json`:
+
+```python
+from silt_memory import kv
+qwen = {"num_hidden_layers": 28, "num_attention_heads": 28, "num_key_value_heads": 4, "hidden_size": 3584}
+print(kv.bytes_per_token(qwen))                 # 57344
+print(kv.tokens_for(256 * 2**20, qwen))         # 4681
+```
+
 `store.assemble_context_with(text, &embedding, budget, &size)` measures the budget in your own units: `size(text)` counts one memory, for example with the model's tokenizer, so the budget is in tokens. Recall is asked for about as many hits as the budget can hold (one per 200 characters, 5 to 100), since every hit counts as a use.
 
 ```rust
@@ -502,9 +517,10 @@ Implement it to shorten and merge with your own model:
 
 The store checks the output: an empty result, or one that isn't shorter, falls back to `Truncate`. `keep` strings are always put back.
 
-Two gisters are built in:
+Three gisters are built in:
 - **`Keep`**: writes no summaries, so nothing fades or merges; every memory keeps its full text. Use it when you have no model to summarize with. The Python binding and the MCP server use it unless you pass a `gist` function.
 - **`Truncate`**: keeps the opening words. It cuts facts it can't see (a time, a name, a number later in the text), so choose it only on purpose, for tests or text you never need in full.
+- **`Dialogue`**: for conversation memories, written as turns that start with a speaker (`user: ...`, `assistant: ...`, optionally after a `[date]`). Level 1 keeps every user turn whole and the first half of the other turns' words; level 2 keeps only the user's turns. Text without both a user turn and another speaker's is cut as `Truncate` cuts it. No model, no cost. On LongMemEval the user's words alone answered as much as the whole round, except questions about what the assistant said, in 12% of the text; a 7B model's gist of the same size lost a third more (BENCHMARKS, "What a fade keeps"). If your agent needs what the assistant said, write those as their own memories.
 
 A gister that writes no summaries says so by returning `false` from `fades()` (the default is `true`). One that is plain code and costs nothing returns `false` from `is_model()` (the default is `true`; `Keep` and `Truncate` return `false`). A model's calls are limited by `helper_model.max_tokens_per_sleep` and `helper_model.min_tokens` (see Settings), and counted by the meter.
 
@@ -634,6 +650,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 ## Python binding (`silt_memory`)
 
+`silt_memory.Memory.open(path, model="BAAI/bge-small-en-v1.5", gist=None, rerank=None, agent=None, key=None)` opens or creates a store that embeds text itself with fastembed. Its methods are the MCP tools, taking text: `remember(text, importance, keep, source, origin, pinned, entities, scope, key)`, `remember_document`, `recall(query, k)`, `facts(subject)`, `context(query, budget)`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status`, `sleep` and `close`; see [MCP](mcp.md#tools) for each. `memory.store` is the `Store` under it. A store made with another embedding model is refused.
+
 | Method | What it does |
 | --- | --- |
 | `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`). With `passphrase` (a string) or `key` (32 bytes, named `key_id`) the store is encrypted |
@@ -662,13 +680,16 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |
 | `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
-| `store.sleep(gist=None)` | One housekeeping pass. `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
+| `store.sleep(gist=None)` | One housekeeping pass. `gist="dialogue"` fades with the built-in `Dialogue` (no model: conversation memories keep the user's words). `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |
 | `store.close()` | Flushes and closes; safe to call twice |
 | `store.cluster_count()` | How many clusters the store has |
 | `store.tool_get(tool, args, env="")`, `store.tool_put(tool, args, result, embedding, env="", depends_on=[], tags=[])`, `store.tool_invalidate(tag)`, `silt_memory.cached(store, tool, args, run, embedding, env="", depends_on=(), tags=())` | The tool cache: a hit is `{"text", "id"}` (`text` None for a cached "nothing"), a miss None; `cached` returns the hit or `run()`'s result and caches it |
 | `store.write_keyed(key, text, embedding, trust=3, source_kind=0, provenance=..., session_no=0, importance=0)` | A fact that can change, with its key (`"maya | city"`): the memory holding the key is replaced, the old version archived. Returns `(id, what)`, `what` being `"written"`, `"seen"`, `"replaced"` or `"noted"` (a less trusted source: a conflict note, unchanged). See `write_keyed` above |
+| `store.facts_about(subject)` | The keyed facts held about a subject, as `(key, text, id)` |
+| `silt_memory.kv.bytes_per_token(config, bytes_per_value=2)`, `silt_memory.kv.tokens_for(kv_bytes, config)` | What one token of context takes in a model's KV cache, from its Hugging Face `config.json` (grouped-query or multi-head latent attention), and how many tokens fit in a KV budget: size a context budget from it |
+| `store.facts_named_in(texts, hops=2)` | The walk: the keyed facts about the subjects the texts name, then about what those name, as `(key, text, id)` |
 | `store.write(..., unique=True)`, `store.embedding_for(text)` | A write that returns the existing memory's id when one already holds exactly this text (trust rules apply, see `write_unique`); the stored embedding of a text, or None |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
 | `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |

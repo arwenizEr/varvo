@@ -84,6 +84,54 @@ impl Gister for Truncate {
     }
 }
 
+/// For conversation memories, written as turns that start with a speaker (`user: ...`,
+/// `assistant: ...`, optionally after a `[date]`): level 1 keeps what the user said and the first
+/// half of every other turn's words, level 2 only what the user said (SPEC "Sleep", step 2). A
+/// chat round's facts are mostly the user's own words, and the reply is long: on LongMemEval the
+/// user's words alone answered as many questions as the whole round, except questions about what
+/// the assistant said, in 12% of the text (BENCHMARKS, "What a fade keeps"). Text without a
+/// `user:` turn and another speaker's turn fades as `Truncate` does. No model, no cost.
+pub struct Dialogue;
+
+/// A turn's speaker, if `line` starts one: an optional `[...]` and a one-word name before `:`.
+fn speaker(line: &str) -> Option<String> {
+    let l = line.trim_start();
+    let l = if l.starts_with('[') { l.split_once(']').map_or(l, |x| x.1).trim_start() } else { l };
+    let (name, _) = l.split_once(':')?;
+    (!name.is_empty() && name.len() <= 20 && name.chars().all(|c| c.is_alphabetic() || c == '_')).then(|| name.to_lowercase())
+}
+
+impl Gister for Dialogue {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        let mut turns: Vec<(bool, Vec<&str>)> = Vec::new(); // (the user's?, lines)
+        for line in text.lines() {
+            match (speaker(line), turns.last_mut()) {
+                (Some(who), _) => turns.push((who == "user", vec![line])),
+                (None, Some(t)) => t.1.push(line),
+                (None, None) => turns.push((false, vec![line])),
+            }
+        }
+        if !turns.iter().any(|t| t.0) || turns.iter().all(|t| t.0) {
+            return Truncate.shorten(text, level, keep);
+        }
+        let mut out = Vec::new();
+        for (user, lines) in &turns {
+            if *user {
+                out.push(lines.join("\n"));
+            } else if level <= 1 {
+                let joined = lines.join("\n");
+                let words: Vec<&str> = joined.split_whitespace().collect();
+                out.push(words[..words.len().div_ceil(2)].join(" "));
+            }
+        }
+        out.join("\n")
+    }
+
+    fn is_model(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SleepReport {
     pub faded: usize,
@@ -302,5 +350,26 @@ impl Store {
             ..old
         };
         Ok(Some(FadePlan { cluster: home, planned: *e, version: v }))
+    }
+}
+
+#[cfg(test)]
+mod dialogue {
+    use super::{Dialogue, Gister};
+
+    #[test]
+    fn keeps_the_users_words_and_halves_or_drops_the_reply() {
+        let round = "[2023/05/20] user: I adopted a cat named Miso last week.\nassistant: Congratulations! Cats need a litter box, fresh water, regular vet visits and a lot of patience while they settle in.";
+        let one = Dialogue.shorten(round, 1, &[]);
+        assert!(one.starts_with("[2023/05/20] user: I adopted a cat named Miso last week.\nassistant: Congratulations!"), "{one}");
+        assert!(one.len() < round.len() && !one.contains("patience"), "{one}");
+        assert_eq!(Dialogue.shorten(round, 2, &[]), "[2023/05/20] user: I adopted a cat named Miso last week.");
+        // no user turn, or only the user's: the same as Truncate
+        assert_eq!(Dialogue.shorten("Caroline: I went to a support group yesterday.", 1, &[]), super::Truncate.shorten("Caroline: I went to a support group yesterday.", 1, &[]));
+        assert_eq!(Dialogue.shorten("user: just me talking here", 2, &[]), super::Truncate.shorten("user: just me talking here", 2, &[]));
+        // a continuation line belongs to its turn; a colon inside a sentence starts nothing
+        let two = Dialogue.shorten("user: my list:\n- eggs\n- milk\nassistant: Noted: eggs and milk, and I can remind you tomorrow.", 2, &[]);
+        assert_eq!(two, "user: my list:\n- eggs\n- milk");
+        assert!(!Dialogue.is_model());
     }
 }

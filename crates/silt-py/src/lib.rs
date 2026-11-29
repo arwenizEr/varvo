@@ -282,6 +282,20 @@ impl PyStore {
         }))
     }
 
+    /// The keyed facts held about `subject`, as `(key, text, id)`: show them to the model that
+    /// writes keys, so it writes the same key again.
+    fn facts_about(&mut self, subject: &str) -> PyResult<Vec<(String, String, String)>> {
+        Ok(self.store()?.facts_about(subject).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+    }
+
+    /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
+    /// `hops` times (the walk), as `(key, text, id)`: for a question that names only the first
+    /// entity of a chain.
+    #[pyo3(signature = (texts, hops=2))]
+    fn facts_named_in(&mut self, texts: Vec<String>, hops: usize) -> PyResult<Vec<(String, String, String)>> {
+        Ok(self.store()?.facts_named_in(&texts, hops).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+    }
+
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn write_many(&mut self, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
         if texts.len() != embeddings.len() {
@@ -396,11 +410,14 @@ impl PyStore {
         Ok(hex(&self.store()?.put_state(name, &m, expected).map_err(err)?))
     }
 
-    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; without it nothing
+    /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; `gist="dialogue"` uses
+    /// the built-in Dialogue fade (no model: a chat round keeps the user's words); without it nothing
     /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
     #[pyo3(signature = (gist=None))]
     fn sleep(&mut self, gist: Option<Py<PyAny>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+        let dialogue = gist.as_ref().is_some_and(|g| Python::attach(|py| g.extract::<String>(py).is_ok_and(|s| s == "dialogue")));
         let r = match gist {
+            _ if dialogue => self.store()?.sleep(&silt_core::Dialogue),
             Some(f) => self.store()?.sleep(&PyGister(f)),
             None => self.store()?.sleep(&silt_core::Keep),
         }

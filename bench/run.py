@@ -84,6 +84,11 @@ def benchmarks(name):
         return {"fsync": fsync, "writes": writes, "year": year, "guests": guests, "ram": ram, "deletion": deletion, "poison": poison}
     import answer
     import mab
+    import fade_llm
+    import mem0_base
+    import quantum
+    import route
+    import latent
     import demo
     import domains
     import encryption
@@ -93,7 +98,7 @@ def benchmarks(name):
     import theory
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "mab": mab.mab, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption, "theory": theory.theory}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "mab": mab.mab, "fade_llm": fade_llm.fade_llm, "mem0_mab": mem0_base.mem0_mab, "quantum": quantum.quantum, "route": route.route, "latent": latent.latent, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption, "theory": theory.theory}
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.

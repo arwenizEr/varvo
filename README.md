@@ -7,7 +7,7 @@
 ## How it works
 
 1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads them, so no separate vector index is kept in memory.
-2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter by a summarizer you plug in, then merged with similar ones; without one, nothing fades. Every replaced version goes to a compressed archive, so nothing is lost silently.
+2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, by a summarizer you plug in or, for conversations, by the built-in `Dialogue` fade, which needs no model and keeps the user's own words, then merged with similar ones; without one, nothing fades. Every replaced version goes to a compressed archive, so nothing is lost silently.
 3. **Recall rewrites only on surprise.** New information that contradicts a memory replaces it only if its source is at least as trusted (user > agent > tool > web). Otherwise it is kept as a note.
 4. **The OS page cache is working memory.** Each cluster keeps its index, embeddings and keyword lists in one `cache.silt` file, opened once per recall. Recall reads it, the operating system decides what stays in RAM, and maintenance reads bypass the cache so they don't push the hot files out.
 
@@ -25,7 +25,7 @@ All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [
 
 A small model answers here, so compare the columns with each other, not with published scores.
 
-**Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop at 6k: **94%** against 79% for plain vector search and 39% with every fact in the prompt; multi-hop: **33%** against 18%. On LoCoMo the same 7B model scores Silt and plain vector search level (43.3% and 45.0%, not a significant difference).
+**Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop: **94%** at 6k and **91%** at 262k facts, against 79% and 80% for plain vector search and 39% with every fact in the prompt. Multi-hop, walking from a recalled fact to the facts about what it names: **65%** at 6k and **42%** at 262k, against 18% and 6%. Mem0 on the same model scored 54% and 8% at 6k. On LoCoMo the same 7B model scores Silt and plain vector search level (43.3% and 45.0%, not a significant difference).
 
 **Finding the answer sessions** (no LLM): on LongMemEval-M, all 500 questions over 1.23 million rounds, Silt's top 5 holds **71.2%** of the answer sessions against 67.7% for exact vector search; its top 10, **80.9%** against 76.9%.
 
@@ -66,7 +66,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
 - **Conformance kit:** `conformance/` holds segment files with known bytes and their expected decoded values, plus a second reader written from the spec alone that passes them.
 - **Inspect CLI:** `silt info`, `ls`, `search`, `show`, `export` (one JSON line per memory, embedding included) and `import`, `verify` (checks every file without changing anything), `forget` (delete with proof the text is gone), `repair` (rebuild every cache from the segments), `log` (an audit trail), `meter` (usage counters), `snapshot` (a consistent, incremental backup while the store runs, to a folder or S3) with `restore`, `archive-offload` and `archive-fetch` (old archive files kept in a folder or a bucket, read back when needed) and `set` (change a setting safely).
-- **MCP server:** `silt-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed.
+- **MCP server:** `silt-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed; over stdio, or over HTTP behind a token (`--http`) so agents on several machines share one store. The same tools in Python: `silt_memory.Memory.open(path)`, text in, no vectors to bring.
 - **Several programs on one store:** one owner writes, guests queue their writes, and a guest takes over if the owner dies.
 - **Delete:** a memory is hidden at once, and its text is removed from every file at the next sleep.
 - **Embedding model change:** every memory is re-embedded beside the old clusters, then switched over in one step.

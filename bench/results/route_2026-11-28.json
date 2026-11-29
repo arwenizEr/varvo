@@ -1,0 +1,68 @@
+{
+  "benchmark": "route",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "blend weight chosen on the tuning half": 0.2,
+    "held_out": {
+      "max": {
+        "LongMemEval-S": 0.9255,
+        "all": 0.7025,
+        "LongMemEval-M": 0.7519,
+        "LoCoMo": 0.6161
+      },
+      "born": {
+        "LongMemEval-S": 0.9268,
+        "all": 0.6844,
+        "LongMemEval-M": 0.776,
+        "LoCoMo": 0.5783,
+        "vs max (better, worse, p)": [
+          99,
+          116,
+          0.2752
+        ]
+      },
+      "oracle": {
+        "LongMemEval-S": 0.9226,
+        "all": 0.7049,
+        "LongMemEval-M": 0.7663,
+        "LoCoMo": 0.6164,
+        "vs max (better, worse, p)": [
+          40,
+          34,
+          0.5614
+        ]
+      },
+      "blend": {
+        "LongMemEval-S": 0.9247,
+        "all": 0.7073,
+        "LongMemEval-M": 0.7666,
+        "LoCoMo": 0.6196,
+        "vs max (better, worse, p)": [
+          27,
+          16,
+          0.1263
+        ]
+      },
+      "cues": {
+        "LongMemEval-S": 0.9247,
+        "all": 0.706,
+        "LongMemEval-M": 0.7714,
+        "LoCoMo": 0.6159,
+        "vs max (better, worse, p)": [
+          24,
+          16,
+          0.2682
+        ]
+      }
+    },
+    "cue router: spread questions caught": 0.36,
+    "cue router: single-fact questions sent to born": 0.195
+  }
+}

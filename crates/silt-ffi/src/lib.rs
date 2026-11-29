@@ -324,6 +324,14 @@ pub unsafe extern "C" fn silt_delete(store: *mut SiltStore, id: *const u8) -> i3
 }
 
 /// # Safety
+/// `store` is a live store.
+#[no_mangle]
+pub unsafe extern "C" fn silt_sleep_dialogue(store: *mut SiltStore) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status(s.0.sleep(&silt_core::Dialogue).map(|_| ()).map_err(|e| format!("{e:?}")))
+}
+
+/// # Safety
 /// `store` is live.
 #[no_mangle]
 pub unsafe extern "C" fn silt_sleep(store: *mut SiltStore) -> i32 {

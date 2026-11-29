@@ -1,0 +1,24 @@
+{
+  "benchmark": "quantum",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 470,
+    "budget_chars": 16000.0,
+    "candidates": 40,
+    "mmr: weight chosen on the tuning half": 0.2,
+    "mmr: held-out coverage": 0.9047,
+    "mmr: held-out multi-session": 0.8723,
+    "qubo: weight chosen on the tuning half": 0.1,
+    "qubo: held-out coverage": 0.865,
+    "qubo: held-out multi-session": 0.7933,
+    "greedy: held-out coverage": 0.907,
+    "greedy: held-out multi-session": 0.875
+  }
+}

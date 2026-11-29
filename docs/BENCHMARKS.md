@@ -633,20 +633,54 @@ The answer benchmarks can run with no API: `SILT_LLM=mlx:mlx-community/Qwen2.5-7
 
 The Conflict Resolution split of MemoryAgentBench (FactConsolidation): a numbered list of facts in which a later fact may replace an earlier one about the same thing ("Thomas Kyd was born in London" ... "Thomas Kyd was born in Leeds"), and every answer follows the newest. 100 single-hop and 100 multi-hop questions per size, scored the benchmark's way by the answer text. 455 facts at 6k, 2,310 at 32k, of which 157 and 823 restate an earlier subject and property. Local 7B reader, k = 10 facts recalled (`bench/run.py mab 6k sh,mh`; `bench/results/mab_*_2026-11-28.json`).
 
-| System | 6k single | 6k multi | 32k single | 32k multi |
-| --- | --- | --- | --- | --- |
-| **Keyed facts** (`write_keyed`) | **94%** | 33% | **92%** | **14%** |
-| Rewrite on surprise, a judge on each new fact | 89% | **35%** | 86% | 13% |
-| Silt | 80% | 13% | 91% | 7% |
-| Plain vector search | 79% | 18% | 89% | 4% |
-| Every fact in the prompt | 39% | 1% | too long for the model | — |
+| System | 6k single | 6k multi | 32k single | 32k multi | 262k single | 262k multi |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Keyed facts and the walk** (`facts_named_in`) | 90% | **65%** | — | **60%** | — | **42%** |
+| **Keyed facts** (`write_keyed`) | **94%** | 33% | **92%** | 14% | **91%** | 12% |
+| Rewrite on surprise, a judge on each new fact | 89% | 35% | 86% | 13% | — | — |
+| Silt | 80% | 13% | 91% | 7% | 83% | 7% |
+| Plain vector search | 79% | 18% | 89% | 4% | 80% | 6% |
+| Mem0 2.2.1, same model, embeddings and scoring | 54% | 8% | — | — | — | — |
+| Every fact in the prompt | 39% | 1% | too long for the model | — | — | — |
 
 - **Keyed facts** (SPEC "Keyed facts"): the model writes each fact's key, `subject | property` without the value, and a fact whose key is held replaces that memory, with no judge. A new key is first mapped to a held one of the same subject when their properties' embeddings are at least 0.8 alike. On the 6k facts the keys were right in 97% of matches and found 91% of the conflicts. Against plain vector search: single-hop p = 0.003 at 6k, multi-hop p = 0.004 at 6k and p = 0.006 at 32k; single-hop at 32k is level (p = 0.61).
 - **Rewrite on surprise** asked the model whether each new fact contradicts its nearest stored one (Silt's recall finds it; asked when their cosine is at least 0.7). It said yes too easily: right in 81% of its replacements at 6k, and 918 replacements against 823 conflicts at 32k. A wrong replacement hides a true fact from recall, which is why single-hop fell to 86% at 32k. A stricter wording (name each fact's subject and property first) was right in 98% but found only 75%, and multi-hop fell to 29% at 6k; it was not run at 32k. Keyed facts make fewer mistakes than either, with no judge call per fact.
-- **Held out:** the key prompt and the 0.8 threshold were chosen on the 6k facts; 32k was run once after.
+- **The walk** (SPEC "Keyed facts"): from each recalled fact to the keyed facts about the subjects it names, two hops (`bench/run.py mab 6k sh,mh silt_key_walk`). A multi-hop question names only the start of its chain, "the country of citizenship of the spouse of the author of Our Mutual Friend", so recall finds the first fact and the walk brings the rest. Multi-hop rose from 31% to 65% at 6k (38 questions better, 4 worse, against the same keyed store through `write_keyed`) from 14% to 60% at 32k (47 better, 1 worse) and from 12% to 42% at 262k (32 better, 2 worse), both run once after the 6k result; against plain vector search, 50 better and 3 worse at 6k, 56 and 0 at 32k; the best published results are 53% at 6k and 29% at 262k (Memory of Memory, with iterative readout and a 4B model), with HippoRAG-v2 at or below 11%. It costs single-hop 4 points, the extra facts being more to read. Sending only chain questions to it (a detector of entity-type words and linking clauses, which caught 77 of 100 held-out multi-hop questions and flagged 1 of 100 single-hop) kept single-hop at 93% but lowered multi-hop to 51%, so the walk is better used whenever a question goes through another thing.
+- **Held out:** the key prompt and the 0.8 threshold were chosen on the 6k facts; 32k and 262k (18,332 facts) were run once after. At 262k, the size the benchmark's paper reports, keyed facts kept single-hop at 91%. The paper's own table at that size, with other models, has HippoRAG-v2 at 54% single-hop, BM25 48%, MemGPT and Cognee 28%, Mem0 18% and Zep 7%: not the same reader, so a rough comparison only.
+- **Mem0** (mem0ai 2.2.1, `bench/run.py mem0_mab 6k sh,mh`), with the same 7B model through `mlx_lm.server`, bge-small embeddings, a local Qdrant and its telemetry off, given the facts ten at a time as the benchmark feeds a memory system. It turned 455 facts into 20 memories, its add/update/delete decisions merging or dropping most of them, and 9 of the model's JSON replies failed to parse (Mem0 handles those itself, so no chunk was reported lost). That is Mem0 on a small local model, not at its best: with a stronger hosted model it would extract more.
 - **Noise:** two builds of the same store recall slightly differently (each store's int8 rounding depends on its random id). A first 6k run gave Silt 82% and rewrite on surprise 91% and 34%; the keyed run through `write_keyed` gave 31% multi-hop against 33% for the prototype. Read differences of 2 points as noise.
 - **Not adopted:** iterative readout (the reader may ask for up to 3 more lookups) gained 2 points on multi-hop with keyed facts and lost 4 on single-hop; on plain Silt it lost 13 single-hop.
 - **Published, for scale** (other models, so not comparable): Memory of Memory (arXiv 2609.25054) reports 95% single-hop and 41% multi-hop at 6k with Qwen3-4B and a 4B embedding model, by resolving each key at write time, as keyed facts do. The deterministic recipe of arXiv 2606.01435 reports 71% single-hop at 6k with gpt-4o-mini.
+
+## What a fade keeps (2026-11-28)
+
+Does a memory shortened by a fade still answer? 120 LongMemEval-S questions, 20 of each type, each answered from only the rounds that hold its answer (the data marks them), in several forms, by the local 7B reader and LongMemEval's judge (`bench/run.py fade_llm 120`; `bench/results/fade_llm_2026-11-28.json`, `fade_llm_user_2026-11-28.json`). Retrieval is left out, so the difference is what the fade lost.
+
+| Form | Answered | Text kept |
+| --- | --- | --- |
+| The rounds as written | 62.5% | 100% |
+| Cut to the first half of their words | 62.5% | 49% |
+| Trimmed by the 7B model (level 1) | 55.0% | 37% |
+| Cut to the first quarter | 55.0% | 24% |
+| A gist by the 7B model (level 2) | 40.8% | 14% |
+| **The user's words only** (`Dialogue`, level 2) | **56.7%** | **12%** |
+| The user's words and a gist of the reply | 55.8% | 27% |
+| **The user's words, and whole rounds when the question asks what the assistant said** | **68.3%** | 12% for most |
+
+- A chat round starts with the user's words, which hold the facts, and ends with a long reply. The model's gist rewrote both and lost details: the user's words alone, in less text, answered 31 questions the gist missed and missed 12 it answered (p = 0.005). That is the built-in `Dialogue` fade.
+- By type, the user's words alone matched or beat the whole rounds on single-session user facts (0.90 against 0.80), knowledge updates (0.75 against 0.70), multi-session (0.60 against 0.55), preferences (0.60 against 0.40) and time (0.45 against 0.40), and lost on questions about what the assistant said (0.10 against 0.90).
+- So context assembly gives faded memories their verbatim text when the cue asks what the assistant said (SPEC "Assemble context"). Its phrases caught 51 of LongMemEval's 56 such questions and none of the other 414. With them, the faded rounds answered more than the whole rounds: less to read on the other questions. The phrases were written with these questions in view; the 350 questions outside the 120 behave the same.
+- The earlier rule, that nothing should fade without a model, rested on a test that counted any fade as lost (THEORY, Proposition 4); this is the first that asks whether a faded memory still answers.
+
+## Routing between two scores (2026-11-28)
+
+Ranking a session by the Born rule (THEORY, "Quantum experiments") helps where an answer is spread over the session and hurts single facts. Chosen per question, held out on half of 2,476 questions over LongMemEval-S, -M and LoCoMo (`bench/run.py route eval`):
+
+| Answer sessions found | Best round | Born rule | By the true type | Blend of both | Word-cue router |
+| --- | --- | --- | --- | --- | --- |
+| All | 70.3% | 68.4% | 70.5% | **70.7%** | 70.6% |
+
+The blend is never worse than the best round on any set and gains half a point (27 questions better, 16 worse, p = 0.13): kept as a measurement, not built in.
 
 ## LongMemEval-M retrieval (2026-11-25)
 

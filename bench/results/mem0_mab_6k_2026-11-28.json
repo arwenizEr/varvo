@@ -1,0 +1,32 @@
+{
+  "benchmark": "mem0_mab",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "system": "mem0ai 2.2.1",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "model": "BAAI/bge-small-en-v1.5",
+    "k": 10,
+    "runs": {
+      "sh_6k_mem0": {
+        "accuracy": 0.54,
+        "questions": 100,
+        "facts": 455
+      },
+      "mh_6k_mem0": {
+        "accuracy": 0.08,
+        "questions": 100,
+        "facts": 455
+      }
+    },
+    "add_seconds": 1850,
+    "add_failed_chunks": 0,
+    "memories": 20
+  }
+}
