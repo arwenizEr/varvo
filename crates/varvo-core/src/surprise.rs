@@ -176,14 +176,19 @@ impl Store {
     /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
     pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
-        let words: Vec<&str> = text.split_whitespace().collect();
+        // each run as written, and folded: punctuation gone and a, an, the dropped, the way a key's
+        // subject is often written ("Ford F-Series" is held as "ford fseries")
+        let written: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
+        let folded: Vec<String> = written.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty() && !["a", "an", "the"].contains(&w.as_str())).collect();
         let mut runs: Vec<String> = Vec::new();
-        for i in 0..words.len() {
-            for n in 1..=5.min(words.len() - i) {
-                let run = words[i..i + n].join(" ").to_lowercase();
-                let run = run.trim_matches(|c: char| ".,;:!?\"'".contains(c)).to_owned();
-                if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
-                    runs.push(run);
+        for (words, trim) in [(&written, true), (&folded, false)] {
+            for i in 0..words.len() {
+                for n in 1..=5.min(words.len() - i) {
+                    let run = words[i..i + n].join(" ");
+                    let run = if trim { run.trim_matches(|c: char| ".,;:!?\"'".contains(c)).to_owned() } else { run };
+                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
+                        runs.push(run);
+                    }
                 }
             }
         }
