@@ -51,6 +51,7 @@ fn recall_all(s: &Store) -> Got {
 fn run(root: &Path) {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
+    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise (SPEC "Vectors")
     let s = Store::create(root, &m).unwrap();
     let ids = s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     assert!(s.clusters().len() > 8);
@@ -213,6 +214,7 @@ fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
     let root = scratch("amortized");
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
+    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise (SPEC "Vectors")
     let s = Store::create(&root, &m).unwrap();
     s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     s.close().unwrap();

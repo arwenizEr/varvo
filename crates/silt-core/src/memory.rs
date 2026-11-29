@@ -651,10 +651,10 @@ impl Store {
 
     /// Recall's step 4a (SPEC "Recall"): the best candidates that 4-bit rows scored get their
     /// similarity again from their records' own embeddings, and their meaning scores with it.
-    fn rescore(&self, loaded: &mut [Loaded], q: &[f32], qn: f32, meaning_score: &dyn Fn(Option<IndexEntry>, f32) -> f64) -> Result<()> {
+    fn rescore(&self, loaded: &mut [Loaded], q: &[f32], qn: f32, k: usize, meaning_score: &dyn Fn(Option<IndexEntry>, f32) -> f64) -> Result<()> {
         let ctx = &self.inner.ctx;
         let mut top: Vec<(f32, usize, usize)> = loaded.iter().enumerate().filter(|(_, l)| l.approx).flat_map(|(li, l)| l.cands.iter().enumerate().map(move |(ci, c)| (c.1, li, ci))).collect();
-        let n = ctx.rescore.min(top.len());
+        let n = ctx.rescore.max(k).min(top.len()); // the hits returned are ranked exactly too
         if n == 0 {
             return Ok(());
         }
@@ -779,7 +779,7 @@ impl Store {
         // first, so a guest's own queued version wins over the older one the owner holds
         let mut loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
         if loaded.iter().any(|l| l.approx) {
-            self.rescore(&mut loaded, q, qn, &meaning_score)?;
+            self.rescore(&mut loaded, q, qn, rerank.map_or(o.k, |(_, n)| n.max(o.k)), &meaning_score)?;
         }
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.

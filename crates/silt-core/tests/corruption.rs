@@ -36,8 +36,13 @@ fn v(i: usize) -> Vec<f32> {
 
 /// A store with every kind of file: versions, fades, merges, deletes, pointers, the archive.
 fn build(root: &Path) -> Id {
+    build_bits(root, 8)
+}
+
+fn build_bits(root: &Path, bits: u8) -> Id {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight, m.sleep.fade_batch) = (64, 0.0, 1);
+    m.recall.vector_bits = bits; // at 8 bits a damaged cache changes no result (SPEC "Vectors")
     let s = Store::create(root, &m).unwrap();
     let store_id = s.manifest().store_id();
     let mems: Vec<NewMemory> = (0..400)
@@ -150,6 +155,37 @@ fn copy(from: &Path, to: &Path) {
         let q = to.join(p.strip_prefix(from).unwrap());
         fs::create_dir_all(q.parent().unwrap()).unwrap();
         fs::copy(&p, q).unwrap();
+    }
+}
+
+/// At 4 bits (SPEC "Vectors"), a damaged cache file still never panics, and recall stays close to
+/// what the undamaged store returns.
+#[test]
+fn damaged_4_bit_cache_files_never_panic_and_change_little() {
+    let root = scratch("caches4");
+    build_bits(&root, 4);
+    let reference = scratch("caches4-ref");
+    copy(&root, &reference);
+    let want = recall_all(&Store::open(&reference).unwrap());
+    let caches: Vec<PathBuf> = files(&root).into_iter().filter(|p| p.ends_with("cache.silt")).collect();
+    let mut r = Rng(0x9E37_79B9_7F4A_7C15);
+    let work = scratch("caches4-work");
+    for round in 0..20 {
+        copy(&root, &work);
+        let victim = &caches[r.below(caches.len())];
+        let at = work.join(victim.strip_prefix(&root).unwrap());
+        let d = damage(&fs::read(&at).unwrap(), &mut r);
+        fs::write(&at, d).unwrap();
+        let got = catch_unwind(AssertUnwindSafe(|| recall_all(&Store::open(&work).unwrap())));
+        let got = got.unwrap_or_else(|_| panic!("round {round}: a damaged {} panicked", victim.display()));
+        let same = |a: &Vec<(String, u64)>, b: &Vec<(String, u64)>| b.iter().filter(|x| a.iter().any(|y| y.0 == x.0)).count();
+        let (kept, all) = want.iter().zip(&got).fold((0, 0), |(k, n), (a, b)| (k + same(a, b), n + a.len()));
+        // fusion weighs the approximate meaning ranks past the rescore, so a few hits may change; at
+        // 16 dims, coarse for 4 bits, about 1 in 10 (on a real 384-dim store, 1 in 25)
+        assert!(kept * 100 >= all * 80, "round {round}: a damaged {} changed {} of {all} hits", victim.display(), all - kept);
+    }
+    for d in [&root, &reference, &work] {
+        fs::remove_dir_all(d).unwrap();
     }
 }
 
