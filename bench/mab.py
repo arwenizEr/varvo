@@ -108,6 +108,20 @@ def walk(store, about, hits, hops=2, per=3):
     return sorted(found.items())
 
 
+def prompt_two(direct, walked, question):
+    """The recalled facts first, then the facts the walk led to, in their own section: a single
+    fact's question is answered from the first, a chain's needs both."""
+    return (
+        "Here is a knowledge pool of facts, each with its serial number. Newer facts have larger serial "
+        "numbers, and when two facts conflict, the newer one is true.\n\n"
+        "Facts found for the question:\n" + "\n".join(f"{n}. {f}" for n, f in direct)
+        + ("\n\nFacts about what those name, for a question that goes through another thing:\n" + "\n".join(f"{n}. {f}" for n, f in walked) if walked else "")
+        + f"\n\nQuestion: {question}\n"
+        "Use the facts above, the newest where they conflict; for a question that needs several facts, "
+        "follow them step by step. End with a line 'Answer: <the answer>'."
+    )
+
+
 def norm(s):
     s = "".join(c for c in s.lower() if c not in string.punctuation)
     return " ".join(w for w in s.split() if w not in ("a", "an", "the"))
@@ -216,7 +230,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
         e = embed([f for _, f in fs])
         qe = embed(list(r["questions"]), QUERY_PREFIX)
         for system in systems.split(","):
-            base = "silt_key" if system == "silt_key_walk" else system.removesuffix("_iter")
+            base = "silt_key" if system.startswith("silt_key_walk") else system.removesuffix("_iter")
             if base.startswith("silt") and base not in built:
                 make = build_keyed if base == "silt_key" else lambda n, f, x: build(n, f, x, base == "silt_rewrite")
                 built[base] = make(f"mab-{size}-{base}", fs, e)
@@ -233,6 +247,11 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                 elif system == "silt_key_walk":
                     hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
                     pick = walk(built["silt_key"][0], built["silt_key"][4], hits)
+                elif system == "silt_key_walk2":
+                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]
+                    prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
+                    continue
                 else:
                     pick = listed_from(h[1] for h in built[base][0].recall(q, v.tolist(), k=k))
                 prompts[str(i)] = prompt(pick, q)

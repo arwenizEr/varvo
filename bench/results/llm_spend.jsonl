@@ -83,3 +83,11 @@
 {"label": "mab-mh-262k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 88, "input_tokens": 20333, "output_tokens": 20129, "seconds": 1600, "cost": 0.0}
 {"label": "mab-mh-262k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 99, "input_tokens": 23141, "output_tokens": 19554, "seconds": 1580, "cost": 0.0}
 {"label": "mab-mh-262k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 69355, "output_tokens": 22421, "seconds": 2117, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key_walk2", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 34198, "output_tokens": 9357, "seconds": 942, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key_walk2", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 36011, "output_tokens": 16259, "seconds": 1454, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 14, "input_tokens": 2647, "output_tokens": 1797, "seconds": 151, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 31, "input_tokens": 10999, "output_tokens": 5052, "seconds": 446, "cost": 0.0}
+{"label": "mab-sh-6k-silt_key_walk2", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 6, "input_tokens": 2312, "output_tokens": 460, "seconds": 50, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 20, "input_tokens": 4096, "output_tokens": 3756, "seconds": 303, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 38, "input_tokens": 13957, "output_tokens": 7688, "seconds": 657, "cost": 0.0}
+{"label": "mab-mh-6k-silt_key_walk2", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 10, "input_tokens": 3884, "output_tokens": 1874, "seconds": 163, "cost": 0.0}
