@@ -257,6 +257,7 @@ fn a_store_wide_tail_past_the_cap_rewrites_the_most_changed_clusters() {
     let root = scratch("capped");
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight, m.segments.cache_rewrite_share) = (128, 0.0, 0.99);
+    m.recall.vector_bits = 8; // "recall is the same" through rewritten caches is the 8-bit promise
     let s = Store::create(&root, &m).unwrap();
     s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     s.close().unwrap();

@@ -13,7 +13,7 @@ const USAGE: &str = "usage:
   silt ls <store> [--limit N]
   silt search <store> <words...> [--k N]
   silt show <store> <id>
-  silt export <store>
+  silt export <store> [--graph [--cypher]]
   silt verify <store>
   silt log <store> [--limit N]
   silt forget <store> <id>
@@ -55,6 +55,7 @@ fn main() -> ExitCode {
             Some(id) => show(&root, id),
             None => Err("show needs an id".into()),
         },
+        "export" if args.iter().any(|a| a == "--graph") => export_graph(&root, args.iter().any(|a| a == "--cypher")),
         "export" => export(&root),
         "log" => log(&root, flag("--limit")),
         "forget" => match args.get(2) {
@@ -431,6 +432,38 @@ fn show(root: &Path, id: &str) -> Res {
         println!("older       fuller versions are in the archive (recall_detail)");
     }
     println!("text\n{}", v.body.text.unwrap_or_default().lines().map(|l| format!("  {}", safe(l, usize::MAX))).collect::<Vec<_>>().join("\n"));
+    Ok(())
+}
+
+/// The keyed facts as a graph (docs/guide/cli.md): one row per fact, its subject and property,
+/// its text, its id, and the subjects of other keyed facts its text names (edges). CSV, or Cypher
+/// statements for a graph database.
+fn export_graph(root: &Path, cypher: bool) -> Res {
+    let s = open(root)?;
+    let csv = |t: &str| format!("\"{}\"", t.replace('"', "\"\""));
+    let cy = |t: &str| format!("'{}'", t.replace('\\', "\\\\").replace('\'', "\\'"));
+    if !cypher && !out(format_args!("subject,property,text,id,names")) {
+        return Ok(());
+    }
+    for (id, _, _) in s.memories().map_err(|e| format!("{e:?}"))? {
+        let Some((_, _, v)) = s.current(id).map_err(|e| format!("{e:?}"))? else { continue };
+        let Some(key) = v.body.keywords.iter().flatten().find_map(|k| k.strip_prefix("key:")) else { continue };
+        let (subject, property) = key.split_once(" | ").unwrap_or((key, ""));
+        let text = v.body.text.clone().unwrap_or_default();
+        let names = s.subjects_named_in(&text, Some(subject));
+        let line = if cypher {
+            let mut q = format!("MERGE (s:Subject {{name: {}}}) MERGE (s)-[:FACT {{property: {}, text: {}, id: '{}'}}]->(f:Fact {{id: '{}'}})", cy(subject), cy(property), cy(&text), hex(&id), hex(&id));
+            for n in &names {
+                q.push_str(&format!(" MERGE (o:Subject {{name: {}}}) MERGE (f)-[:NAMES]->(o)", cy(n)));
+            }
+            q + ";"
+        } else {
+            format!("{},{},{},{},{}", csv(subject), csv(property), csv(&text), hex(&id), csv(&names.join(";")))
+        };
+        if !out(format_args!("{line}")) {
+            break;
+        }
+    }
     Ok(())
 }
 

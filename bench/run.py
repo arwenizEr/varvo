@@ -91,6 +91,9 @@ def benchmarks(name):
     import latent
     import int4
     import int4_domains
+    import int4_cold
+    import answers_like
+    import prefix
     import demo
     import domains
     import encryption
@@ -100,7 +103,7 @@ def benchmarks(name):
     import theory
     import retrieval  # numpy, torch: only in the venv
 
-    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "mab": mab.mab, "fade_llm": fade_llm.fade_llm, "mem0_mab": mem0_base.mem0_mab, "quantum": quantum.quantum, "route": route.route, "latent": latent.latent, "int4": int4.int4, "int4_domains": int4_domains.int4_domains, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption, "theory": theory.theory}
+    return {"recall": retrieval.recall, "locomo": retrieval.locomo, "grow": retrieval.grow, "longmemeval": answer.longmemeval, "locomo_qa": answer.locomo_qa, "mab": mab.mab, "fade_llm": fade_llm.fade_llm, "mem0_mab": mem0_base.mem0_mab, "quantum": quantum.quantum, "route": route.route, "latent": latent.latent, "int4": int4.int4, "int4_domains": int4_domains.int4_domains, "int4_cold": int4_cold.int4_cold, "answers_like": answers_like.answers_like, "prefix": prefix.prefix, "lme_m": lme_m.lme_m, "demo": demo.demo, "domains": domains.domains, "scale": scale.scale, "strength": strength.strength, "encryption": encryption.encryption, "theory": theory.theory}
 
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.

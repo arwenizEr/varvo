@@ -123,6 +123,17 @@ int main(int argc, char **argv) {
     printf("meter: %s\n", strstr(meter, "\"counters\"") ? "json" : meter);
     silt_string_free(stats);
     silt_string_free(meter);
+    float ke[4] = {0.2f, 0.4f, 0.6f, 0.8f};
+    int what = -1;
+    if (silt_write_keyed(s, "Maya | city", "Maya lives in Lisbon", ke, 4, 3, NULL, &what) != 0 || what != 0) return fail("keyed write");
+    if (silt_write_keyed(s, "maya | city", "Maya moved to Porto", ke, 4, 3, NULL, &what) != 0 || what != 2) return fail("keyed replace");
+    if (silt_write_keyed(s, "Porto | country", "Porto is in Portugal", ke, 4, 3, NULL, &what) != 0) return fail("keyed second");
+    char *about = silt_facts_about_json(s, "maya");
+    const char *found_texts[1] = {"Maya moved to Porto"};
+    char *walked = silt_facts_named_in_json(s, found_texts, 1, 2);
+    printf("keyed: %s, %s\n", about && strstr(about, "Porto") && !strstr(about, "Lisbon") ? "replaced" : "wrong", walked && strstr(walked, "Portugal") ? "walked" : "not walked");
+    silt_string_free(about);
+    silt_string_free(walked);
     if (silt_sleep_dialogue(s) != 0) return fail("sleep dialogue");
     printf("dialogue sleep: ok\n");
     if (silt_snapshot(s, snap) != 0) return fail("snapshot");

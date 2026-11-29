@@ -382,6 +382,14 @@ impl PyStore {
         self.store()?.answer_get(question, model, ids.as_deref()).map_err(err)
     }
 
+    /// `answer_get` for a question put another way: the exact question first, then an answer the
+    /// same model made from exactly the memories `recalled` (your recall's ids for this question),
+    /// still unchanged, whose embedding is close to this question's (`cache.answer_similarity`).
+    fn answer_get_like(&mut self, question: &str, embedding: Vec<f32>, model: &str, recalled: Vec<String>) -> PyResult<Option<String>> {
+        let ids = recalled.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        self.store()?.answer_get_like(question, &embedding, model, &ids).map_err(err)
+    }
+
     /// Every live memory about this entity, by id (SPEC "Related").
     fn with_entity(&mut self, name: &str) -> PyResult<Vec<String>> {
         Ok(self.store()?.with_entity(name).map_err(err)?.iter().map(hex).collect())

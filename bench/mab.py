@@ -12,6 +12,7 @@ Systems:
                   recall only finds the newest
   silt_key      - keyed facts: the local model writes each fact's key (subject | property), and a
                   fact whose key is already held replaces that memory (the old one is archived)
+  silt_key_walk3 - the same, keeping the 5 walked facts nearest the question, in their own list
   silt_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
                   entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
@@ -161,30 +162,20 @@ def key_of(fact):
     return " | ".join(norm(x) for x in line.split("|")[:2])
 
 
-KEY_COS = 0.8  # a new key's property this close to a held one of the same subject is the same key
-
-
 def build_keyed(name, fs, e):
-    """A store of keyed facts (SPEC "Keyed facts"): Silt's write_keyed replaces the memory holding a
-    fact's key. The key is the caller's, so here a new key is first mapped to a held one of the same
-    subject whose property's embedding is this close (the model writes 'sport' once and 'sport
-    associated' the next time). Returns (store, memory id -> serial, keys matched, replaced)."""
+    """A store of keyed facts (SPEC "Keyed facts"), as the library makes it: each fact written with
+    the key the model gives, and Silt's write_keyed matching it exactly or by its property's words
+    within the subject. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""
     store = fresh_store(name)
-    keys = [key_of(f) for _, f in fs]
-    props = embed([k.split(" | ")[-1] for k in keys])
-    serial, held, matched, replaced, about = {}, {}, 0, 0, {}  # held: subject -> [(property embedding, key)]
-    for (n, f), v, k, p in zip(fs, e, keys, props):
-        subject = k.split(" | ")[0]
-        same = [h for h in held.get(subject, []) if h[1] == k]
-        near = max(((float(p @ q), key) for q, key in held.get(subject, [])), default=(0, None))
-        k = same[0][1] if same else near[1] if near[0] >= KEY_COS else k
+    serial, matched, replaced, about = {}, 0, 0, {}
+    for (n, f), v in zip(fs, e):
+        k = key_of(f)
         mid, what = store.write_keyed(k, f"{n}. {f}", v.tolist())
         serial[mid] = n
         matched += what != "written"
         replaced += what == "replaced"
         if what == "written":
-            held.setdefault(subject, []).append((p, k))
-            about.setdefault(subject, []).append(mid)
+            about.setdefault(k.split(" | ")[0], []).append(mid)
     store.flush()
     return store, serial, matched, replaced, about
 
@@ -247,6 +238,15 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                 elif system == "silt_key_walk":
                     hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
                     pick = walk(built["silt_key"][0], built["silt_key"][4], hits)
+                elif system == "silt_key_walk3":
+                    # the walk, its facts kept only as far as they are close to the question: the five nearest
+                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]
+                    if walked:
+                        we = embed([f for _, f in walked])
+                        walked = sorted(walked[j] for j in np.argsort(-(we @ v))[:5])
+                    prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
+                    continue
                 elif system == "silt_key_walk2":
                     hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
                     walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]

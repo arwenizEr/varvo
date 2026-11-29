@@ -293,3 +293,24 @@ fn archive_offload_fetch_and_forget_through_the_cold_archive() {
     assert!(!base.join("far").exists() || std::fs::read_dir(base.join("far")).unwrap().next().is_none(), "fetching back removes the copies");
     std::fs::remove_dir_all(&base).unwrap();
 }
+
+#[test]
+fn export_graph_lists_keyed_facts_and_what_they_name() {
+    let root: PathBuf = std::env::temp_dir().join(format!("silt-cli-graph-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let fact = |t: &str| NewMemory { text: t.into(), embedding: vec![1.0, 0.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() };
+    s.write_keyed("Our Mutual Friend | author", &fact("The author of Our Mutual Friend is Charles Darwin.")).unwrap();
+    s.write_keyed("Charles Darwin | spouse", &fact("Charles Darwin is married to Amala \"Paul\".")).unwrap();
+    s.write_many(&[fact("an ordinary memory")]).unwrap();
+    s.close().unwrap();
+    let r = root.to_str().unwrap();
+    let (ok, out) = silt(&["export", r, "--graph"]);
+    let rows: Vec<&str> = out.lines().collect();
+    assert!(ok && rows.len() == 3 && rows[0] == "subject,property,text,id,names", "{out}");
+    assert!(rows.iter().any(|l| l.starts_with("\"our mutual friend\",\"author\"") && l.ends_with(",\"charles darwin\"")), "an edge to the subject it names: {out}");
+    assert!(rows.iter().any(|l| l.contains("Amala \"\"Paul\"\"")), "quotes doubled in CSV: {out}");
+    let (ok, cy) = silt(&["export", r, "--graph", "--cypher"]);
+    assert!(ok && cy.lines().count() == 2 && cy.contains("MERGE (f)-[:NAMES]->(o)"), "{cy}");
+    std::fs::remove_dir_all(&root).unwrap();
+}

@@ -164,7 +164,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "archive": { "file_mb": 64 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
-  "cache": { "default_ttl_seconds": 604800 },
+  "cache": { "default_ttl_seconds": 604800, "answer_similarity": 0.9 },
   "durability": { "group_commit_ms": 100 },
   "helper_model": { "default": "local" },
   "focus": { "max_entries": 64 },
@@ -188,6 +188,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
+| `recall.context_keep_order` | Context assembly keeps the memories the last context also held first, in its order (Assemble context) | false *(provisional)* |
 | `recall.vector_bits` | Bits per dimension of each cluster's vectors file: 8 (the store's own encoding) or 4 (about half the bytes; recall then rescores its best candidates from the records). Takes effect as each cluster's cache is next written | 4 for a new store; 8 where `MANIFEST` has no value (a store made before) *(provisional)* |
 | `recall.rescore` | With 4-bit vectors, how many candidates recall rescores from their records | 50 *(provisional)* |
 | `recall.decrypted_pages_mb` | An encrypted store's RAM for decrypted cache pages, its stand-in for the page cache; 0 keeps none | 256 *(provisional)* |
@@ -203,6 +204,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
+| `cache.answer_similarity` | The cosine at which a question put another way, whose recall finds the same memories, gets a cached answer (Answer cache) | 0.9 *(provisional)* |
 | `brief.min_trust`, `brief.max_tokens`, `brief.max_sources`, `brief.refresh_after` | The resume brief (see "Brief"): the lowest trust a source may have, the brief's length, how many sources it is made from, and how many new or changed memories in its scope make it stale | 2, 800, 50, 20 *(provisional)* |
 | `cache.tools` | The tools whose results may be cached (see "Tool cache"), each with `version`, `ttl_seconds` and `empty_ttl_seconds` | none |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
@@ -273,6 +275,8 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 167 | A recall asking for more hits than `recall.rescore` (k = 100 against 50) ranked the hits past the 50th by 4-bit similarities | The rescore covers at least as many candidates as the recall returns |
 | 168 | 4-bit vectors files were opt-in, measured on one data set | Measured on three more (BEIR SciFact, NFCorpus, FiQA): nDCG@10 the same to three decimals, the files 45% smaller, recall within 6%. New stores default to 4 bits; a store made before keeps 8 |
 | 169 | With 4-bit vectors files the default, "losing the vectors file changes no result" no longer held exactly | Stated as it is: at 8 bits it changes nothing; at 4 bits a little (96% of hits the same on a 221k store, recall unchanged), through the approximate meaning ranks past the rescore that fusion still weighs. A store that needs results independent of its caches keeps 8 bits |
+| 170 | The answer cache missed every question put another way, though recall for it found the same memories and nothing had changed | Get, put another way: the answers made from exactly the memories recall finds now, still unchanged, and close in meaning to the question |
+| 171 | A context's fresh part was reordered by rank every turn, so a cached prompt prefix ended where the pins did | An option keeps the memories the last context held in their order, first; measured, it lengthened the repeated prefix only from 0.02% to 4.5% of a context, since consecutive contexts shared 21% of their memories |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -661,6 +665,8 @@ Input: a cue (text and embedding) and a budget in characters. Output, in this or
 
 The stable part is never cut to fit: pinned memories are what the agent must always see, so a stable part over the budget leaves the fresh part empty.
 
+**Keeping the order** (`recall.context_keep_order`, off by default): once the fresh part's memories are chosen, those that this program's last context also held come first, in that context's order, and the new ones after them, best first. The memories chosen are the same; only their order changes, so a model server's or provider's reuse of a prompt's prefix reaches further. Measured on LoCoMo conversations replayed turn by turn, each turn's text the cue, 4,000 characters (BENCHMARKS, "A context's reusable prefix"): consecutive contexts shared 21% of their memories, and the share of each context repeating the one before rose from 0.02% to 4.5%. Its effect on answers is not measured yet.
+
 **A cue that asks what the assistant said** ("what did you recommend", "you told me", "remind me what you", "in our last chat", and the like: the cue lowercased, with its whitespace collapsed, holds a phrase of `you` + told, said, recommended, suggested, mentioned, gave, provided, listed, wrote, explained or shared; `did you`; `remind me what you` or `remind me of what you`; `your` + previous, last, earlier, answer, suggestion, recommendation, response or advice; `in our` + previous, last or earlier; `our` + previous, last or earlier + chat or conversation; or `what was the` / `what were the` with ` you ` after it) gets each faded fresh hit at its verbatim text from the archive, when the archive has it, before the budget is applied. A faded conversation memory keeps the user's words and loses the assistant's first (`Dialogue`, "Sleep"), so these are the cues it would fail. Measured on LongMemEval (BENCHMARKS, "What a fade keeps"): the phrases caught 51 of the 56 questions about what the assistant said and none of the other 414, and with the user's words alone otherwise, 68.3% were answered against 62.5% with every round whole.
 
 ### Context and the model's KV cache
@@ -706,9 +712,10 @@ A short summary of what is known in a scope (a project, a user, a task: any name
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
 
-- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2).
+- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2). Its embedding is the question's, so a question put another way can find it. With sources, its keywords carry one more term: `answers:` and the first 16 bytes, in hex, of SHA-256 of the model id, one zero byte, and the source memory\_ids sorted, 16 bytes each.
 - **Get:** the same question and model id give the answer back only if every source is still live at the listed version: a source rewritten, faded, merged or deleted since makes it a miss. A caller may also pass the memories its own recall returns now; then those must be exactly the sources, so a memory that has become relevant since also makes it a miss.
-- Closeness never counts: only the exact question, after lowercasing and collapsing whitespace, finds an answer. Deleting a source deletes the answer too (Delete, step 2).
+- **Get, put another way:** a question, its embedding, the model id, and the memories the caller's recall returns for it now. If Get finds no answer for this exact question, the answers made by the same model from exactly those memories (found by their `answers:` term), every one still live at the listed version, are candidates; the one whose embedding is closest to the question's is returned if their cosine is at least `cache.answer_similarity`. Two questions recall the same memories when they are about the same thing, and they ask the same when their meaning is close: neither alone is enough (two questions over the same memories, "where does Maya live" and "when did Maya move", need different answers).
+- Closeness alone never counts. Deleting a source deletes the answer too (Delete, step 2).
 
 ### State
 

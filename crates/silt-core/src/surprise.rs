@@ -155,21 +155,7 @@ impl Store {
         for _ in 0..hops {
             let mut next = Vec::new();
             for (own, text) in &frontier {
-                let words: Vec<&str> = text.split_whitespace().collect();
-                let mut named = Vec::new();
-                {
-                    let l = self.inner.locator.read().unwrap();
-                    for i in 0..words.len() {
-                        for n in 1..=5.min(words.len() - i) {
-                            let run = words[i..i + n].join(" ").to_lowercase();
-                            let run = run.trim_matches(|c: char| ".,;:!?\"'".contains(c));
-                            if !run.is_empty() && own.as_deref() != Some(run) && l.terms.contains_key(&subject_term(run)) {
-                                named.push(run.to_owned());
-                            }
-                        }
-                    }
-                }
-                for subject in named {
+                for subject in self.subjects_named_in(text, own.as_deref()) {
                     if !seen_subjects.insert(subject.clone()) {
                         continue;
                     }
@@ -184,6 +170,29 @@ impl Store {
             frontier = next;
         }
         Ok(out)
+    }
+
+    /// The subjects of keyed facts that `text` names: every run of one to five of its words,
+    /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject; `own` (the fact's own
+    /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
+    pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
+        let words: Vec<&str> = text.split_whitespace().collect();
+        let mut runs: Vec<String> = Vec::new();
+        for i in 0..words.len() {
+            for n in 1..=5.min(words.len() - i) {
+                let run = words[i..i + n].join(" ").to_lowercase();
+                let run = run.trim_matches(|c: char| ".,;:!?\"'".contains(c)).to_owned();
+                if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
+                    runs.push(run);
+                }
+            }
+        }
+        // a term is in RAM since the last save, or in words.silt, read once for every run
+        let terms: Vec<String> = runs.iter().map(|r| subject_term(r)).collect();
+        let l = self.inner.locator.read().unwrap();
+        let ctx = &self.inner.ctx;
+        let saved = if l.words_all { vec![Vec::new(); terms.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), &terms) };
+        runs.into_iter().zip(terms.iter().zip(saved)).filter(|(_, (t, s))| !s.is_empty() || l.terms.contains_key(*t)).map(|(r, _)| r).collect()
     }
 
     /// Rewrite on surprise; with no judge, the new information replaces the memory (a keyed write).

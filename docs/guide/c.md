@@ -38,6 +38,8 @@ cc my_program.c -I crates/silt-ffi/include target/release/libsilt_ffi.a -lpthrea
 | `silt_rewrite_on_surprise(store, id, text, embedding, dims, trust, source_kind, provenance, judge, user)` | New information about a memory. `judge(user, memory, new_text)` returns 0 consistent, 1 adds, 2 contradicts; the result is 0 accessed, 1 noted, 2 rewritten, 3 conflict noted (a less trusted source contradicted it), or -1 |
 | `silt_sleep_with(store, gist, user)` | A sleep that fades with your summarizer: `gist(user, text, level, keep, out, cap)` writes the shorter text into `out` (at most `cap` bytes) and returns its length; 0 truncates instead. `keep` lists, joined by newlines, strings it must keep |
 | `silt_advance_agent_clock(store, micros)` | Moves the agent clock forward, for demos and tests |
+| `silt_write_keyed(store, key, text, embedding, dims, trust, out_id, &what)` | A fact that can change, with its key (`"maya | city"`): the memory holding the key is replaced, trust rules allowing. `what`: 0 written, 1 seen, 2 replaced, 3 noted (a less trusted source left a note). `out_id` and `what` may be `NULL` |
+| `silt_facts_about_json(store, subject)`, `silt_facts_named_in_json(store, texts, n, hops)` | The keyed facts held about a subject, and the walk (the facts about the subjects `n` texts name, then about what those name), each as a JSON array of `{key, text, id}`; free with `silt_string_free` |
 | `silt_set_cold_folder(store, folder)`, `silt_offload_archive(store, &files)`, `silt_fetch_archive(store, &files)` | Old archive files offloaded to `folder` (one per store), leaving a stub each, and read back from it when needed; fetching brings them home and removes the copies. `files` may be `NULL`. See [Offloading the archive](operations.md#offloading-the-archive) |
 | `silt_set_cold_archive(store, &cold)`, `silt_set_default_cold_archive(&cold)` | The same with a cold archive of your own (a database, a service): a `SiltCold` of `user` and three callbacks, `put` (keep the bytes, write their location), `get` (return the bytes' length, copying them only if they fit; Silt calls again with room) and `remove`. They may be called from any thread that calls into the store. `examples/more.c` keeps them in memory |
 | `silt_set_default_cold_folder(folder)` | The cold folder every store opened from then on starts with (`NULL`: none); open needs it to rebuild a missing `locator.silt` |
@@ -65,7 +67,7 @@ silt_hits_free(h);
 silt_close(s);
 ```
 
-`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, recall with filters, context, the tool cache, the brief, fading with a summarizer, replay, a snapshot, settings, stats, the meter and the cold archive. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
+`crates/silt-ffi/examples/more.c` runs named state, rewrite on surprise with a judge, recall with filters, context, the tool cache, the brief, fading with a summarizer, replay, a snapshot, settings, stats, the meter, the cold archive and keyed facts with the walk. `crates/silt-ffi/examples/encrypted.c` does the first example's steps with an encrypted store: create, refuse a wrong key, change the key, read back, copy a plain store.
 
 ```c
 SiltStore *s = silt_create_encrypted("/tmp/silt-sealed", "demo-model", 4, "my phrase", NULL, NULL);

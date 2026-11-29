@@ -38,6 +38,15 @@ claude mcp add silt -- /path/to/silt/.venv/bin/silt-mcp --store ~/.silt/memory
 
 The store's folder is created on first use. One store per agent or project is a good default. Several agents can share one: start each server with its own `--agent NAME`, and none can overwrite what another wrote.
 
+## As a skill
+
+Agents that load skills (a folder with a `SKILL.md`) can use `skills/silt/` instead of, or beside, the MCP server: copy it to the agent's skills folder (for Claude Code, `~/.claude/skills/silt/`). It teaches the agent when to remember and recall, to give facts that change a key, and to say where a memory came from, and its `scripts/memory.py` runs `remember`, `recall`, `facts` and `context` over `$SILT_STORE` with `silt_memory.Memory`:
+
+```bash
+python3 ~/.claude/skills/silt/scripts/memory.py remember "Maya lives in Porto" --key "Maya | city"
+python3 ~/.claude/skills/silt/scripts/memory.py facts "Maya"
+```
+
 ## Options
 
 | Option | Default | What it does |

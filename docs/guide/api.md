@@ -122,6 +122,8 @@ The key is split at its first `|` and lowercased, with spaces collapsed. A key w
 
 `store.facts_named_in(&texts, hops)` is the walk: the keyed facts about every subject the texts name (a run of one to five of their words that is a held subject), then about the subjects those name, up to `hops` times (2 is a good default), at most 3 per subject. Give it recall's hits for a question that names only the first entity of a chain: on MemoryAgentBench's multi-hop questions it took a 7B reader from 31% to 65% at 6k facts and from 14% to 60% at 32k. Put its facts in the prompt as a second list after the hits ("facts about what those name"), not mixed in: then it cost single facts nothing (91% with it and without), against 2–4 points mixed in, so it can be used for every question.
 
+`store.subjects_named_in(text, own)` gives the subjects of keyed facts a text names (`own`, a fact's own subject, left out): the edges the walk follows, and what `silt export --graph` writes.
+
 `store.facts_about(subject) -> Result<Vec<(String, VersionRecord)>>` lists the keyed facts held about a subject, each with its key: show them to the model that writes keys, so it writes the same key again. On MemoryAgentBench's conflicts, keyed facts beat asking a judge about each new fact; see BENCHMARKS, "MemoryAgentBench: facts that change".
 
 ```rust
@@ -289,7 +291,8 @@ println!("{} files, {} bytes moved", r.files, r.bytes);
 ### `store.answer_put(question, model, answer, embedding, sources)` and `store.answer_get(question, model, recalled)`
 
 An answer cache, so the same question isn't paid for twice. `answer_put` keeps a model's answer with the exact versions of the memories it was made from, and returns its id. `answer_get` gives it back only while every one of those memories is unchanged; a rewrite, a fade, a merge or a delete of any of them makes it a miss (`None`).
-- **The key:** the question (case and spacing ignored) and the model's id. A similar question is a miss.
+- **The key:** the question (case and spacing ignored) and the model's id. For a question put another way, use `answer_get_like` (below).
+- **The embedding:** the question's, so a question put another way can find the answer.
 - **`recalled`:** pass the ids your recall returns now, and the answer is also a miss unless they are exactly its sources, so a memory that became relevant since forces a fresh answer.
 - **Trust and lifetime:** the answer is a `cache` memory, at the lowest trust of its sources. Deleting a source deletes the answer at the next sleep.
 
@@ -299,12 +302,14 @@ let answer = match store.answer_get(&question, "claude-x", Some(&ids))? {
     Some(a) => a,                                   // nothing it rests on has changed
     None => {
         let a = ask_model(&question, &hits);        // your model call
-        store.answer_put(&question, "claude-x", &a, &embed(&a), &ids)?;
+        store.answer_put(&question, "claude-x", &a, &embed(&question), &ids)?;
         a
     }
 };
 ```
 
+
+`store.answer_get_like(question, &embedding, model, &recalled)` also serves a question put another way: "which city is Maya in?" after "where does Maya live?". The exact question is tried first. Then an answer the same model made from **exactly** the memories your recall returns for this question (`recalled`), every one unchanged since, is returned if its question's embedding is within `cache.answer_similarity` (0.9 cosine) of this one's. Closeness alone never serves an answer: "when did Maya move?" recalls the same memories but means something else, and a changed memory, or one more memory found, makes it a miss. The meter counts these hits as `answer_cache_hits_similar`.
 ### `store.get_state(name)` and `store.put_state(name, &memory, expected) -> Result<Id>`
 
 Named state you must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a pinned memory (it never fades), found by its name. `get_state` returns `(text, version_id)`. `put_state` sets it to `memory.text` only if its current version is still `expected` (`None` for a new state), returning the new version id; if another write got there first, it fails with `Error::Stale` and changes nothing, so read again and retry. Every earlier value stays in the archive. A lower-trust put is refused, and a state is never a `cache_get` hit.
@@ -402,6 +407,8 @@ Everything a turn's prompt needs from memory, within `budget` characters (about 
 The stable part is never cut: if it alone passes the budget, `fresh` is empty.
 
 **Questions about what the assistant said.** A faded conversation memory keeps the user's words (`Dialogue`), so a cue like "what did you recommend?", "you told me...", "remind me what you..." or "in our last chat..." gets every faded hit at its verbatim text from the archive instead, with `Form::Full`. `silt_core::asks_what_was_said(cue)` is the test it uses (the phrases are in SPEC, "Assemble context"). On LongMemEval it caught 51 of 56 such questions and no others, and fading with `Dialogue` plus this answered 68.3% of questions against 62.5% with every round kept whole.
+
+**Keeping the order** (`recall.context_keep_order`): the memories this program's last context held come first in `fresh`, in their earlier order, so more of the prompt repeats from turn to turn. Measured on LoCoMo, it helped little (the repeated share went from 0.02% to 4.5%), since consecutive turns share few memories; pin what every turn needs (`focus_pin`), which goes in `stable`.
 
 **Choosing the budget from the model's KV cache.** Every token of context is held in the model's KV cache while it answers, and what a token costs there depends on the model: 2 × layers × KV heads × head dimension × bytes per value. Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 56 KB a token, so a budget of 4,000 tokens holds about 230 MB of KV for the context, and a model with multi-head latent attention takes much less per token. Set the budget in tokens (`assemble_context_with` and your tokenizer) from what a session may spend, not from the context window: on LoCoMo, Silt's context was about 860 tokens (49 MB of KV a question with Qwen2.5-7B) where the whole conversation was 19,900 (1.1 GB). Put `stable` first: a prefix with the same bytes lets the model or provider reuse its KV cache, and `meter` counts how often it could (`stable_prefix_reused`). See SPEC, "Context and the model's KV cache". In Python, `silt_memory.kv` does the arithmetic from the model's own `config.json`:
 
@@ -677,6 +684,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
 | `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`. `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
 | `store.related(id, depth=2, limit=50)`, `store.with_entity(name)` | Connected memories: `(id, depth)` pairs through links and shared entities; every memory about an entity. Set `links=[ids]` and `entities=[names]` on `write` |
+| `store.answer_get_like(question, embedding, model, recalled)` | The answer cache for a question put another way: an answer made from exactly the memories `recalled`, unchanged, for a question close in meaning |
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |
 | `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |

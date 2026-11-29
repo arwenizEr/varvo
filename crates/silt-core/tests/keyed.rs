@@ -110,3 +110,19 @@ fn the_walk_follows_a_chain_of_keyed_facts() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// The walk after the store is closed and opened again: its subjects are then in words.silt, not RAM.
+#[test]
+fn the_walk_finds_subjects_after_a_reopen() {
+    let root = scratch("walk-reopen");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_keyed("Our Mutual Friend | author", &fact("The author of Our Mutual Friend is Charles Darwin.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Charles Darwin | spouse", &fact("Charles Darwin is married to Amala Paul.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.subjects_named_in("The author of Our Mutual Friend is Charles Darwin.", Some("our mutual friend")), ["charles darwin"]);
+    let walked: Vec<String> = s.facts_named_in(&["The author of Our Mutual Friend is Charles Darwin.".into()], 2).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
+    assert!(walked.contains(&"Charles Darwin is married to Amala Paul.".to_string()), "{walked:?}");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

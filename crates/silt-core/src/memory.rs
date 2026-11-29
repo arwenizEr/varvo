@@ -105,7 +105,7 @@ pub struct RecallOpts {
 }
 
 /// Eight running sums, so the compiler can use SIMD (one sequential float sum cannot be vectorized).
-fn dot(a: &[f32], b: &[f32]) -> f32 {
+pub(crate) fn dot(a: &[f32], b: &[f32]) -> f32 {
     let ((ca, ra), (cb, rb)) = (a.as_chunks::<8>(), b.as_chunks::<8>());
     let tail: f32 = ra.iter().zip(rb).map(|(x, y)| x * y).sum();
     let mut acc = [0f32; 8];
@@ -427,6 +427,23 @@ impl Loaded {
 
     /// The embedding of the record this cluster's entry for `id` points at: the current version's,
     /// or a pointer's own copy (what its vectors-file row was made from).
+    /// Hints that the record of this cluster's entry for `id` is about to be read (a rescore hints
+    /// all of its candidates first, so a cold disk reads them together).
+    fn will_read(&self, id: &Id) {
+        let (Some(e), Some(c)) = (self.entries.get(id), &self.cluster) else { return };
+        if self.segs.get(&e.segment_no).is_some_and(|(base, _)| e.offset >= *base) {
+            return; // already in memory
+        }
+        let mut files = self.files.borrow_mut();
+        if let std::collections::hash_map::Entry::Vacant(v) = files.entry(e.segment_no) {
+            match fs::File::open(c.read().unwrap().seg_path(e.segment_no)) {
+                Ok(f) => drop(v.insert(f)),
+                Err(_) => return,
+            }
+        }
+        crate::os_io::will_need(&files[&e.segment_no], e.offset, 8192); // a record is rarely longer
+    }
+
     fn embedding(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<Embedding>> {
         let Some(e) = self.entries.get(id) else { return Ok(None) };
         // only the embedding: read the record's bytes, not decode its body (a rescore reads 50)
@@ -660,6 +677,9 @@ impl Store {
         }
         if n < top.len() {
             top.select_nth_unstable_by(n - 1, |a, b| b.0.total_cmp(&a.0));
+        }
+        for &(_, li, ci) in &top[..n] {
+            loaded[li].will_read(&loaded[li].cands[ci].0);
         }
         for &(_, li, ci) in &top[..n] {
             let (id, _, home) = loaded[li].cands[ci];

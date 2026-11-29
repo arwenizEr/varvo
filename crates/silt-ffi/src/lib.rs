@@ -368,6 +368,67 @@ pub unsafe extern "C" fn silt_snapshot(store: *mut SiltStore, dir: *const c_char
     status(unsafe { text(dir, "dir") }.and_then(|d| s.0.snapshot(Path::new(d)).map(|_| ()).map_err(|e| format!("{e:?}"))))
 }
 
+fn facts_json(facts: Vec<(String, silt_core::format::VersionRecord)>) -> String {
+    serde_json::Value::Array(facts.into_iter().map(|(k, v)| serde_json::json!({"key": k, "text": v.body.text.unwrap_or_default(), "id": hex(&v.memory_id)})).collect()).to_string()
+}
+
+/// # Safety
+/// `store` is a live store; strings NUL-terminated; `embedding` holds `dims` floats; `out_id` is
+/// NULL or 16 writable bytes; `out_what` is NULL or writable.
+#[no_mangle]
+pub unsafe extern "C" fn silt_write_keyed(store: *mut SiltStore, key: *const c_char, text_: *const c_char, embedding: *const f32, dims: usize, trust: u8, out_id: *mut u8, out_what: *mut i32) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    let r = (|| {
+        let (k, t, e) = unsafe { (text(key, "key")?, text(text_, "text")?, floats(embedding, dims)?) };
+        let m = NewMemory { text: t.into(), embedding: e.to_vec(), trust, provenance: r#"{"origin":"c"}"#.into(), ..Default::default() };
+        s.0.write_keyed(k, &m).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok((id, what)) => {
+            if !out_id.is_null() {
+                unsafe { std::slice::from_raw_parts_mut(out_id, 16) }.copy_from_slice(&id);
+            }
+            if let Some(w) = unsafe { out_what.as_mut() } {
+                *w = match what {
+                    silt_core::Keyed::Written => 0,
+                    silt_core::Keyed::Seen => 1,
+                    silt_core::Keyed::Replaced => 2,
+                    silt_core::Keyed::Noted => 3,
+                };
+            }
+            ok();
+            0
+        }
+        Err(e) => fail(e, -1),
+    }
+}
+
+/// # Safety
+/// `store` is a live store; `subject` is NUL-terminated.
+#[no_mangle]
+pub unsafe extern "C" fn silt_facts_about_json(store: *mut SiltStore, subject: *const c_char) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", std::ptr::null_mut()) };
+    match unsafe { text(subject, "subject") }.and_then(|x| s.0.facts_about(x).map_err(|e| format!("{e:?}"))) {
+        Ok(f) => owned_string(facts_json(f)),
+        Err(e) => fail(e, std::ptr::null_mut()),
+    }
+}
+
+/// # Safety
+/// `store` is a live store; `texts` holds `n` NUL-terminated strings.
+#[no_mangle]
+pub unsafe extern "C" fn silt_facts_named_in_json(store: *mut SiltStore, texts: *const *const c_char, n: usize, hops: u32) -> *mut c_char {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", std::ptr::null_mut()) };
+    let r = (|| {
+        let list: Vec<String> = (0..n).map(|i| unsafe { text(*texts.add(i), "text") }.map(str::to_owned)).collect::<Result<_, _>>()?;
+        s.0.facts_named_in(&list, hops as usize).map_err(|e| format!("{e:?}"))
+    })();
+    match r {
+        Ok(f) => owned_string(facts_json(f)),
+        Err(e) => fail(e, std::ptr::null_mut()),
+    }
+}
+
 /// # Safety
 /// `store` is a live store; `folder` is NUL-terminated.
 #[no_mangle]
