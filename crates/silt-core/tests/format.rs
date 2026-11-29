@@ -209,13 +209,16 @@ fn ids_are_uuidv7_and_sort_by_time() {
 #[test]
 fn vectors_file_round_trips_and_every_flipped_byte_is_caught() {
     let store = new_id();
-    for spec in [EmbedSpec { dims: 5, encoding: ENC_F16 }, EmbedSpec { dims: 5, encoding: ENC_I8 }] {
+    for spec in [EmbedSpec { dims: 5, encoding: ENC_F16 }, EmbedSpec { dims: 5, encoding: ENC_I8 }, EmbedSpec { dims: 5, encoding: ENC_I4 }] {
         let rows: Vec<VectorRow> = (0..4u8)
             .map(|i| {
                 let x: Vec<f32> = (0..5).map(|j| (i as f32 - j as f32) * 0.3).collect();
-                let e = if spec.encoding == ENC_F16 { Embedding::from_f32_f16(&x) } else { Embedding::from_f32_i8(&x) };
                 let mut embedding = Vec::new();
-                e.encode(&mut embedding);
+                match spec.encoding {
+                    ENC_F16 => Embedding::from_f32_f16(&x).encode(&mut embedding),
+                    ENC_I8 => Embedding::from_f32_i8(&x).encode(&mut embedding),
+                    _ => embedding = int4(&x), // a vectors file's 4-bit rows
+                }
                 VectorRow { memory_id: new_id(), segment_no: i as u32 + 1, offset: 64 + i as u64 * 200, home: (i % 2) as u32 * 7, norm: 1.5 + i as f32, embedding }
             })
             .collect();
@@ -232,8 +235,8 @@ fn vectors_file_round_trips_and_every_flipped_byte_is_caught() {
             assert!(VectorsFile::decode(&d, store).is_err(), "byte {i} of {:?}", spec);
         }
         assert!(VectorsFile::decode(&b, new_id()).is_err(), "another store's file");
-        // decode_f32 gives exactly what decode + to_f32 gives
-        for r in &f.rows {
+        // decode_f32 gives exactly what decode + to_f32 gives (records' encodings only)
+        for r in f.rows.iter().filter(|_| spec.encoding != ENC_I4) {
             let mut out = vec![0f32; 5];
             Embedding::decode_f32(&r.embedding, spec, &mut out).unwrap();
             assert_eq!(out, Embedding::decode(&r.embedding, spec).unwrap().to_f32());
@@ -243,8 +246,20 @@ fn vectors_file_round_trips_and_every_flipped_byte_is_caught() {
 
 /// 64-byte header, rows of 36 + embedding bytes rounded up to 8, a 4-byte crc.
 fn back_len(b: &[u8], spec: EmbedSpec) -> usize {
-    let stride = (36 + Embedding::byte_len(spec).unwrap()).div_ceil(8) * 8;
+    let stride = (36 + row_embedding_len(spec).unwrap()).div_ceil(8) * 8;
     64 + stride * u32::from_le_bytes(b[44..48].try_into().unwrap()) as usize + 4
+}
+
+/// The 4-bit layout of SPEC "Vectors", byte by byte: the scale, then signed nibbles, the first low.
+#[test]
+fn int4_rows_are_laid_out_as_the_spec_says() {
+    let b = int4(&[0.7, -0.35, 0.0, 0.1, -0.7]);
+    let scale = f32::from_le_bytes(b[..4].try_into().unwrap());
+    assert!((scale - 0.1).abs() < 1e-7);
+    // 7 and -4 (-3.5 rounds away from zero), then 0 and 1, then -7 and a zero high half
+    assert_eq!(&b[4..], &[0x07 | (0x0c << 4), 1 << 4, 0x09]);
+    assert_eq!(row_embedding_len(EmbedSpec { dims: 5, encoding: ENC_I4 }), Some(4 + 3));
+    assert_eq!(int4(&[0.0, 0.0]), [0, 0, 0, 0, 0], "all zero: scale 0");
 }
 
 #[test]

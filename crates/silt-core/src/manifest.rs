@@ -112,6 +112,12 @@ pub struct RecallParams {
     /// An encrypted store's RAM for decrypted cache pages (SPEC "Encryption at rest").
     #[serde(default = "default_decrypted_pages_mb")]
     pub decrypted_pages_mb: u64,
+    /// Bits per dimension of each cluster's vectors file: 8, or 4 with a rescore (SPEC "Vectors").
+    #[serde(default = "default_vector_bits")]
+    pub vector_bits: u8,
+    /// With 4-bit vectors, how many candidates recall rescores from their records.
+    #[serde(default = "default_rescore")]
+    pub rescore: u32,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SegmentParams {
@@ -160,6 +166,12 @@ fn default_exact_term_clusters() -> u32 {
 }
 fn default_decrypted_pages_mb() -> u64 {
     256
+}
+fn default_vector_bits() -> u8 {
+    8
+}
+fn default_rescore() -> u32 {
+    50
 }
 fn default_compact_below() -> f64 {
     0.5
@@ -266,7 +278,7 @@ impl Manifest {
             created_at,
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "int8".into(), metric: "cosine".into(), next: None, rotation: Some(u64::from_le_bytes(store_id[8..].try_into().unwrap())) },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 16, boundary_margin: 0.01, spill_weight: Some(1.0), next_no: 1 },
-            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), decrypted_pages_mb: default_decrypted_pages_mb() },
+            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), decrypted_pages_mb: default_decrypted_pages_mb(), vector_bits: default_vector_bits(), rescore: default_rescore() },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share(), cache_unsaved_mb: default_cache_unsaved_mb() },
             archive: ArchiveParams::default(),
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },

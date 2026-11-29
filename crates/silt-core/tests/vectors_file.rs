@@ -276,3 +276,73 @@ fn a_store_wide_tail_past_the_cap_rewrites_the_most_changed_clusters() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// 4-bit vectors files (SPEC "Vectors", encoding 3): smaller, marked 4-bit, every reported
+/// similarity exact, and with every candidate rescored the same results as 8-bit files.
+#[test]
+fn four_bit_vectors_files_are_smaller_and_recall_the_same() {
+    let root = scratch("int4");
+    run(&root); // a closed store with 8-bit vectors files
+    let s = Store::open(&root).unwrap();
+    let eight = recall_all(&s);
+    let id = s.manifest().store_id();
+    s.close().unwrap();
+    let vectors_bytes = || -> usize { fs::read_dir(root.join("clusters")).unwrap().map(|c| c.unwrap().path().join("cache.silt")).filter(|p| p.exists()).map(|p| section(&p, id, 1).len()).sum::<usize>() };
+    let before = vectors_bytes();
+    Store::set_setting(&root, "recall.vector_bits", "4").unwrap();
+    // every candidate rescored: then the 4-bit rows only choose what to read, and the results are
+    // exactly the 8-bit ones (how many the default 50 keeps is measured on real embeddings, BENCHMARKS)
+    Store::set_setting(&root, "recall.rescore", "100000").unwrap();
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        let _ = fs::remove_file(c.unwrap().path().join("cache.silt")); // written again, 4-bit, at the next close
+    }
+    Store::open(&root).unwrap().close().unwrap();
+    let after = vectors_bytes();
+    // at 16 dims a row is 36 bytes of ids and offsets plus 20 (int8) or 12 (4-bit), padded to 8:
+    // 56 against 48; at 384 dims it is 424 against 232
+    assert!(after * 56 <= before * 49 && after * 56 >= before * 47, "rows of 48 bytes, not 56: {after} against {before}");
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        let p = c.unwrap().path().join("cache.silt");
+        let b = silt_core::store::test_read_cache(&p).unwrap(); // plain, for an encrypted store too
+        assert_eq!(b[section(&p, id, 1).start + 54], ENC_I4, "the encoding byte says 4-bit");
+    }
+    let s = Store::open(&root).unwrap();
+    let four = recall_all(&s);
+    let (mut same, mut all) = (0, 0);
+    for (a, b) in eight.iter().zip(&four) {
+        all += a.len();
+        same += b.iter().filter(|h| a.iter().any(|x| x.0 == h.0)).count();
+        // for the same cue, a memory both return has the same similarity, to the bit
+        for (text, sim, _) in b {
+            if let Some((_, want, _)) = a.iter().find(|x| &x.0 == text) {
+                assert_eq!(sim, want, "{text}: the similarity is the exact one");
+            }
+        }
+    }
+    assert_eq!(same, all, "every candidate rescored: the same hits");
+    assert_eq!(four, eight, "and in the same order, with the same scores");
+    s.close().unwrap();
+    // back to 8 bits: the 4-bit files are not used, and recall is what it was
+    Store::set_setting(&root, "recall.vector_bits", "8").unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(recall_all(&s), eight, "8-bit again: exactly the first results");
+    s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn caches_rebuilt_from_the_segments_recall_exactly_the_same() {
+    let root = scratch("rebuild");
+    run(&root);
+    let s = Store::open(&root).unwrap();
+    let eight = recall_all(&s);
+    s.close().unwrap();
+    for c in fs::read_dir(root.join("clusters")).unwrap() {
+        let _ = fs::remove_file(c.unwrap().path().join("cache.silt"));
+    }
+    Store::open(&root).unwrap().close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(recall_all(&s), eight, "rebuilt caches, still 8-bit");
+    s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}

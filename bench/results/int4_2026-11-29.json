@@ -1,0 +1,62 @@
+{
+  "benchmark": "int4",
+  "date": "2026-11-29",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "memories": 220910,
+    "queries": 500,
+    "runs": {
+      "8 bits": {
+        "meaning": {
+          "recall_at_10": 0.8782,
+          "typical_ms": 2.39,
+          "slowest_1pct_ms": 2.99,
+          "same_as_8_bits": 1.0
+        },
+        "fused": {
+          "recall_at_10": 0.6626,
+          "typical_ms": 3.39,
+          "slowest_1pct_ms": 6.13,
+          "same_as_8_bits": 1.0
+        },
+        "vectors_mb": 183.6
+      },
+      "4 bits, rescore 50": {
+        "meaning": {
+          "recall_at_10": 0.8772,
+          "typical_ms": 2.46,
+          "slowest_1pct_ms": 3.08,
+          "same_as_8_bits": 0.9982
+        },
+        "fused": {
+          "recall_at_10": 0.6668,
+          "typical_ms": 3.45,
+          "slowest_1pct_ms": 6.37,
+          "same_as_8_bits": 0.9608
+        },
+        "vectors_mb": 100.5
+      },
+      "4 bits, rescore 20": {
+        "meaning": {
+          "recall_at_10": 0.8358,
+          "typical_ms": 2.54,
+          "slowest_1pct_ms": 5.18,
+          "same_as_8_bits": 0.939
+        },
+        "fused": {
+          "recall_at_10": 0.6602,
+          "typical_ms": 3.38,
+          "slowest_1pct_ms": 6.28,
+          "same_as_8_bits": 0.912
+        },
+        "vectors_mb": 100.5
+      }
+    }
+  }
+}
