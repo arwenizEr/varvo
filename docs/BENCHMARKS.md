@@ -682,6 +682,20 @@ Ranking a session by the Born rule (THEORY, "Quantum experiments") helps where a
 
 The blend is never worse than the best round on any set and gains half a point (27 questions better, 16 worse, p = 0.13): kept as a measurement, not built in.
 
+## 4-bit vectors files (2026-11-29)
+
+`recall.vector_bits = 4` (SPEC "Vectors", encoding 3) on the 221k-sentence store of "What encryption costs", its 500 queries and their exact top 10, 12 clusters probed, warm (`bench/run.py int4`, `bench/results/int4_2026-11-29.json`). The caches were rebuilt for each setting.
+
+| | Vectors files | Recall@10, meaning | Same hits as 8 bits, meaning / with keywords | Warm recall, meaning | Warm, with keywords |
+| --- | --- | --- | --- | --- | --- |
+| 8 bits (today) | 183.6 MB | 87.8% | — | 2.39 ms | 3.39 ms |
+| **4 bits, rescore 50** | **100.5 MB** | **87.7%** | 99.8% / 96.1% | **2.46 ms** | **3.45 ms** |
+| 4 bits, rescore 20 | 100.5 MB | 83.6% | 93.9% / 91.2% | 2.54 ms | 3.38 ms |
+
+- 83 MB less on a 667 MB store, the same recall and speed. With keywords, recall@10 was 66.7% at 4 bits against 66.3% at 8: the hits that differ are as good.
+- Two fixes made the speed: the rescore reads only each record's embedding, not its body, and the 4-bit dot product works 16 dimensions at a time so it vectorizes. Before them, the same run took 3.49 and 6.23 ms.
+- Opt-in for now, measured on one data set; cold recall, where half the bytes should help most, is not yet measured (it needs `sudo purge`).
+
 ## LongMemEval-M retrieval (2026-11-25)
 
 All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB file holds 1,233,137 unique rounds, each embedded once with bge-small-en-v1.5; each question then gets its own store of its rounds. The score is the share of a question's answer sessions found among the top 5 or 10 rounds recalled. No LLM is asked, so it costs nothing (`bench/run.py lme_m`, `bench/results/lme_m_2026-11-24.json`).

@@ -285,6 +285,7 @@ fn child_sleeper() {
         m.segments.seal_bytes = 8192;
         (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 4);
         m.sleep.merge_similarity = 0.9;
+        m.recall.vector_bits = std::env::var("SILT_CRASH_BITS").ok().and_then(|b| b.parse().ok()).unwrap_or(8);
         Store::create(root, &m).unwrap()
     };
     let mut out = std::io::stdout().lock();
@@ -317,8 +318,20 @@ fn child_sleeper() {
 #[test]
 #[ignore]
 fn kill_9_during_sleep_loses_nothing() {
+    sleep_crash(8);
+}
+
+/// The same with 4-bit vectors files (SPEC "Vectors", encoding 3): the caches sleep writes are
+/// the other encoding, and recall rescores from the records.
+#[test]
+#[ignore]
+fn kill_9_during_sleep_with_4_bit_vectors_loses_nothing() {
+    sleep_crash(4);
+}
+
+fn sleep_crash(bits: u8) {
     use std::collections::HashMap;
-    let dir = std::env::temp_dir().join(format!("silt-crash-sleep-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("silt-crash-sleep-{bits}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let (mut seeds, mut acked): (HashMap<String, String>, Vec<String>) = (HashMap::new(), Vec::new());
     let (mut in_sleep, mut checks, mut derived) = (0, 0, 0);
@@ -326,6 +339,7 @@ fn kill_9_during_sleep_loses_nothing() {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "child_sleeper", "--ignored", "--nocapture"])
             .env(SLEEP_ENV, &dir)
+            .env("SILT_CRASH_BITS", bits.to_string())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()

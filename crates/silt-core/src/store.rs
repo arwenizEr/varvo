@@ -217,6 +217,9 @@ pub(crate) struct Ctx {
     pub(crate) keys: Option<Arc<crate::crypto::Keys>>,
     /// Where offloaded archive files are fetched from, once the program sets one.
     pub(crate) cold: RwLock<Option<Arc<dyn crate::cold::ColdArchive>>>,
+    /// The vectors files' bits per dimension, and how many candidates a 4-bit recall rescores.
+    pub(crate) vector_bits: u8,
+    pub(crate) rescore: usize,
 }
 
 impl Ctx {
@@ -569,9 +572,13 @@ impl Cluster {
                     Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => home_cluster,
                     _ => 0,
                 };
-                let Some((_, norm)) = vector(&emb, ctx) else { continue };
+                let Some((x, norm)) = vector(&emb, ctx) else { continue };
                 let mut embedding = Vec::new();
-                emb.encode(&mut embedding);
+                if ctx.vector_bits == 4 {
+                    embedding = crate::format::int4(&x);
+                } else {
+                    emb.encode(&mut embedding);
+                }
                 rows.push(VectorRow { memory_id: id, segment_no: seg, offset: e.offset, home, norm, embedding });
             }
         }
@@ -582,7 +589,8 @@ impl Cluster {
             terms.entries.push(x);
             ts.into_iter().for_each(|(t, times)| terms.terms.entry(t).or_default().push((no as u32, times)));
         }
-        Ok((VectorsFile { cluster_no: self.no, covered: self.index.covered_through, spec: ctx.embed, rows }, terms))
+        let spec = if ctx.vector_bits == 4 { EmbedSpec { encoding: ENC_I4, ..ctx.embed } } else { ctx.embed };
+        Ok((VectorsFile { cluster_no: self.no, covered: self.index.covered_through, spec, rows }, terms))
     }
 
     pub(crate) fn seg_path(&self, seg: u32) -> PathBuf {
@@ -2346,6 +2354,8 @@ fn load_manifest(root: &Path, have: Option<Arc<crate::crypto::Keys>>, key: Optio
         rotation: manifest.embedding.rotation.map(|seed| Rotation::new(seed, manifest.embedding.dims as usize)),
         keys: unlock(&manifest, have, key)?,
         cold: RwLock::new(crate::cold::default()),
+        vector_bits: if manifest.recall.vector_bits == 4 { 4 } else { 8 },
+        rescore: manifest.recall.rescore as usize,
     };
     Ok((manifest, ctx))
 }

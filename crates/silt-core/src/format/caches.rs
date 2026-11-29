@@ -961,8 +961,30 @@ pub struct VectorsFile {
     pub rows: Vec<VectorRow>,
 }
 
+/// A vectors-file row's embedding bytes: the records' encodings, or 4-bit (SPEC "Vectors").
+pub fn row_embedding_len(spec: EmbedSpec) -> Option<usize> {
+    match spec.encoding {
+        super::ENC_I4 => Some(4 + (spec.dims as usize).div_ceil(2)),
+        _ => Embedding::byte_len(spec),
+    }
+}
+
 fn vector_stride(spec: EmbedSpec) -> Option<usize> {
-    Embedding::byte_len(spec).map(|n| align8(36 + n))
+    row_embedding_len(spec).map(|n| align8(36 + n))
+}
+
+/// A 4-bit row embedding (SPEC "Vectors"): scale = the largest |value| / 7, then signed 4-bit
+/// integers two to a byte, the first in the low bits.
+pub fn int4(x: &[f32]) -> Vec<u8> {
+    let scale = x.iter().fold(0f32, |m, v| m.max(v.abs())) / 7.0;
+    let q = |v: f32| if scale > 0.0 { (v / scale).round().clamp(-7.0, 7.0) as i8 } else { 0 };
+    let mut out = scale.to_le_bytes().to_vec();
+    for pair in x.chunks(2) {
+        let lo = (q(pair[0]) as u8) & 0x0f;
+        let hi = pair.get(1).map_or(0, |v| (q(*v) as u8) & 0x0f);
+        out.push(lo | (hi << 4));
+    }
+    out
 }
 
 impl VectorsFile {
@@ -1026,7 +1048,7 @@ impl<'a> VectorsView<'a> {
             return invalid("vectors header");
         }
         let spec = EmbedSpec { dims: u16_at(b, 52), encoding: b[54] };
-        let (emb, stride) = match (Embedding::byte_len(spec), vector_stride(spec)) {
+        let (emb, stride) = match (row_embedding_len(spec), vector_stride(spec)) {
             (Some(e), Some(s)) => (e, s),
             _ => return invalid("vectors encoding"),
         };

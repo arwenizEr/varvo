@@ -14,6 +14,8 @@ pub const KIND_POINTER: u8 = 5;
 
 pub const ENC_F16: u8 = 1;
 pub const ENC_I8: u8 = 2;
+/// 4 bits per dimension: a vectors file's rows only, never a record (SPEC "Vectors").
+pub const ENC_I4: u8 = 3;
 
 pub const CLASS_PINNED: u8 = 1;
 pub const CLASS_CACHE: u8 = 2;

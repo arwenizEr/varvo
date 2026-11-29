@@ -276,6 +276,8 @@ struct Loaded {
     cluster: Option<crate::store::Shared>,
     /// Meaning score of each home candidate, computed in the worker (NaN for pointers).
     scores: Vec<f64>,
+    /// Whether `cands` came from 4-bit vector rows, so their similarities are to be rescored.
+    approx: bool,
     /// The segment files those reads opened, kept for this recall only. A segment is append-only,
     /// so the bytes at an offset never change, even after compaction retires the file.
     files: std::cell::RefCell<HashMap<u32, fs::File>>,
@@ -296,6 +298,27 @@ fn candidate(segs: &HashMap<u32, (u64, Vec<u8>)>, e: &IndexEntry, q: &[f32], qn:
         _ => None,
     };
     Ok(Some((dot(q, &x) / (qn * n), home)))
+}
+
+/// `dot(q, x)` for a 4-bit row embedding (SPEC "Vectors"): approximate, so recall rescores the
+/// best of what it finds from the records.
+fn dot_i4(q: &[f32], b: &[u8]) -> f32 {
+    let (scale, v) = (f32::from_le_bytes(b[..4].try_into().unwrap()), &b[4..]);
+    // 8 bytes (16 dimensions) at a time into 16 lanes, so the compiler can vectorize it
+    let (qc, qr) = q.as_chunks::<16>();
+    let mut acc = [0f32; 16];
+    for (x, y) in qc.iter().zip(v.chunks_exact(8)) {
+        for i in 0..8 {
+            acc[2 * i] += x[2 * i] * ((y[i] << 4) as i8 >> 4) as f32;
+            acc[2 * i + 1] += x[2 * i + 1] * ((y[i] as i8) >> 4) as f32;
+        }
+    }
+    let mut tail = 0f32;
+    for (i, x) in qr.iter().enumerate() {
+        let (at, byte) = (qc.len() * 16 + i, v[(qc.len() * 16 + i) / 2]);
+        tail += x * if at % 2 == 0 { ((byte << 4) as i8 >> 4) as f32 } else { ((byte as i8) >> 4) as f32 };
+    }
+    (acc.iter().sum::<f32>() + tail) * scale
 }
 
 /// More texts than this from one cluster, and reading it whole beats one read per record.
@@ -325,9 +348,14 @@ impl Loaded {
             c.read().unwrap().terms_failed.store(true, std::sync::atomic::Ordering::Relaxed); // rewritten at the next save
             return Ok(false);
         };
-        if v.cluster_no != self.no || v.spec != ctx.embed {
+        let four = v.spec == EmbedSpec { encoding: ENC_I4, ..ctx.embed } && ctx.vector_bits == 4;
+        if v.cluster_no != self.no || (v.spec != ctx.embed && !four) {
+            if v.spec.encoding == ENC_I4 {
+                c.read().unwrap().terms_failed.store(true, std::sync::atomic::Ordering::Relaxed); // the setting changed: rewritten at the next save
+            }
             return Ok(false);
         }
+        self.approx = four;
         // rows and entries are both sorted by id: one walk matches them, no lookup per row
         let (mut x, entries) = (vec![0f32; q.len()], self.entries.rows());
         let (mut held, mut j) = (vec![false; entries.len()], 0);
@@ -337,7 +365,9 @@ impl Loaded {
                 j += 1;
             }
             if j < entries.len() && entries[j].0 == id && (entries[j].1.segment_no, entries[j].1.offset) == (seg, off) {
-                let d = if v.spec.encoding == ENC_I8 && emb.len() == q.len() + 4 {
+                let d = if four {
+                    dot_i4(q, emb)
+                } else if v.spec.encoding == ENC_I8 && emb.len() == q.len() + 4 {
                     dot_i8(q, emb)
                 } else {
                     Embedding::decode_f32(emb, v.spec, &mut x)?;
@@ -389,6 +419,50 @@ impl Loaded {
     }
 
     fn version(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<VersionRecord>> {
+        Ok(match self.record(id, ctx)? {
+            Some(Record::Version(v)) => Some(v),
+            _ => None,
+        })
+    }
+
+    /// The embedding of the record this cluster's entry for `id` points at: the current version's,
+    /// or a pointer's own copy (what its vectors-file row was made from).
+    fn embedding(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<Embedding>> {
+        let Some(e) = self.entries.get(id) else { return Ok(None) };
+        // only the embedding: read the record's bytes, not decode its body (a rescore reads 50)
+        let raw = match (self.segs.get(&e.segment_no).filter(|(base, _)| e.offset >= *base), &self.cluster) {
+            (Some((base, seg)), _) => {
+                let b = &seg[(e.offset - base) as usize..];
+                b[..ctx.frame(b).ok_or(FormatError::BadChecksum)?].to_vec()
+            }
+            (None, Some(c)) => {
+                let mut files = self.files.borrow_mut();
+                let f = match files.entry(e.segment_no) {
+                    std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(v) => match fs::File::open(c.read().unwrap().seg_path(e.segment_no)) {
+                        Ok(f) => v.insert(f),
+                        Err(_) => return self.embedding_parsed(id, ctx), // compaction moved it
+                    },
+                };
+                let mut b = crate::store::read_raw_at(f, e.offset, ctx)?;
+                b.truncate(ctx.frame(&b).ok_or(FormatError::BadChecksum)?); // its own length, not the padding
+                b
+            }
+            (None, None) => return Err(FormatError::Invalid("no segment bytes for a recall").into()),
+        };
+        Ok(embedding_of(&ctx.plain(&raw)?, ctx.embed)?)
+    }
+
+    fn embedding_parsed(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<Embedding>> {
+        Ok(match self.record(id, ctx)? {
+            Some(Record::Version(v)) => Some(v.embedding),
+            Some(Record::Small(SmallRecord { body: SmallBody::Pointer { embedding, .. }, .. })) => Some(embedding),
+            _ => None,
+        })
+    }
+
+    /// The record this cluster's entry for `id` points at: its current version, or a pointer.
+    fn record(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<Record>> {
         let Some(e) = self.entries.get(id) else { return Ok(None) };
         let rec = match (self.segs.get(&e.segment_no).filter(|(base, _)| e.offset >= *base), &self.cluster) {
             (Some((base, seg)), _) => {
@@ -418,10 +492,7 @@ impl Loaded {
             }
             (None, None) => return Err(FormatError::Invalid("no segment bytes for a recall").into()),
         };
-        Ok(match rec {
-            Record::Version(v) => Some(v),
-            _ => None,
-        })
+        Ok(Some(rec))
     }
 }
 
@@ -578,6 +649,32 @@ impl Store {
         self.recall_with(text, q, o, &Filter::default(), None)
     }
 
+    /// Recall's step 4a (SPEC "Recall"): the best candidates that 4-bit rows scored get their
+    /// similarity again from their records' own embeddings, and their meaning scores with it.
+    fn rescore(&self, loaded: &mut [Loaded], q: &[f32], qn: f32, meaning_score: &dyn Fn(Option<IndexEntry>, f32) -> f64) -> Result<()> {
+        let ctx = &self.inner.ctx;
+        let mut top: Vec<(f32, usize, usize)> = loaded.iter().enumerate().filter(|(_, l)| l.approx).flat_map(|(li, l)| l.cands.iter().enumerate().map(move |(ci, c)| (c.1, li, ci))).collect();
+        let n = ctx.rescore.min(top.len());
+        if n == 0 {
+            return Ok(());
+        }
+        if n < top.len() {
+            top.select_nth_unstable_by(n - 1, |a, b| b.0.total_cmp(&a.0));
+        }
+        for &(_, li, ci) in &top[..n] {
+            let (id, _, home) = loaded[li].cands[ci];
+            let Some((x, norm)) = loaded[li].embedding(&id, ctx)?.and_then(|e| crate::store::vector(&e, ctx)) else { continue };
+            let sim = dot(q, &x) / (qn * norm);
+            loaded[li].cands[ci].1 = sim;
+            if home.is_none() {
+                if let Some(s) = loaded[li].scores.get_mut(ci) {
+                    *s = meaning_score(loaded[li].entries.get(&id).copied(), sim);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Recall with a filter, and optionally a reranker: `(reranker, n)` scores the top `n`
     /// (at least `k`) and the `k` it scores highest are returned (SPEC "Recall", step 6).
     pub fn recall_with(&self, text: &str, q: &[f32], o: RecallOpts, filter: &Filter, rerank: Option<(Reranker, usize)>) -> Result<Vec<Hit>> {
@@ -641,7 +738,7 @@ impl Store {
                     // common here but rare elsewhere costs one read per record, still correct
                     // texts the terms file's counts don't stand in for
                     let reads = terms.values().filter(|l| l.len() * 2 <= g.live as usize).map(|l| l.iter().filter(|id| !pre.contains_key(*id)).count()).sum::<usize>();
-                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS, cache)
+                    (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), approx: false, cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS, cache)
                 };
                 // the vectors file, read through the OS page cache (SPEC "Vectors")
                 if few {
@@ -680,7 +777,10 @@ impl Store {
         .flatten()
         .collect();
         // first, so a guest's own queued version wins over the older one the owner holds
-        let loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
+        let mut loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
+        if loaded.iter().any(|l| l.approx) {
+            self.rescore(&mut loaded, q, qn, &meaning_score)?;
+        }
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
         let mut best: IdMap<(f32, usize, Option<u32>, usize)> = IdMap::default();
@@ -771,6 +871,7 @@ impl Store {
                 sorted_to = next + n;
             }
             let (id, score, similarity) = order[next];
+            let best_id = id;
             next += 1;
             if hits.len() == want {
                 break;
@@ -795,6 +896,11 @@ impl Store {
                 continue;
             }
             homes.push(home_no);
+            // from a 4-bit row the similarity is approximate: the record the row came from gives it exactly
+            let similarity = match loaded[li].approx.then(|| loaded[li].embedding(&best_id, ctx)).transpose()?.flatten().and_then(|e| crate::store::vector(&e, ctx)) {
+                Some((x, n)) => dot(q, &x) / (qn * n),
+                None => similarity,
+            };
             hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, provenance: v.body.provenance, created_at: v.created_at });
         }
         if let Some((f, _)) = rerank {
@@ -838,7 +944,7 @@ impl Store {
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
         let entries = c.entries.all()?.iter().map(|(i, e)| (*i, *e)).collect();
-        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, (0, seg))]), cands: Vec::new(), scores: Vec::new(), cluster: None, files: Default::default(), pre: IdMap::default() };
+        let mut l = Loaded { no: 0, live: c.live, entries, terms, segs: HashMap::from([(0, (0, seg))]), cands: Vec::new(), scores: Vec::new(), approx: false, cluster: None, files: Default::default(), pre: IdMap::default() };
         l.candidates(q, qn, ctx)?;
         Ok(Some(l))
     }
@@ -932,6 +1038,11 @@ mod dot_tests {
                 let mut d = vec![0f32; dims];
                 Embedding::decode_f32(&b, EmbedSpec { dims: dims as u16, encoding: ENC_I8 }, &mut d).unwrap();
                 assert_eq!(dot_i8(&q, &b).to_bits(), dot(&q, &d).to_bits(), "dims {dims}");
+                // 4-bit: the plain decode, up to float rounding
+                let four = crate::format::int4(&d);
+                let sc = f32::from_le_bytes(four[..4].try_into().unwrap());
+                let plain: f32 = (0..dims).map(|k| { let byte = four[4 + k / 2]; let n = if k % 2 == 0 { ((byte << 4) as i8 >> 4) as f32 } else { ((byte as i8) >> 4) as f32 }; q[k] * n * sc }).sum();
+                assert!((dot_i4(&q, &four) - plain).abs() <= 1e-4 * (1.0 + plain.abs()), "dims {dims}: {} against {plain}", dot_i4(&q, &four));
             }
         }
     }
