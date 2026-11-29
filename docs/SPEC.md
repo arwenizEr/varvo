@@ -159,7 +159,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine", "rotation": 1311768467294899695 },
   "clusters": { "target_records": 512, "split_at": 1024, "merge_below": 64, "probe": 16, "boundary_margin": 0.01, "spill_weight": 1.0, "next_no": 1 },
-  "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 256, "vector_bits": 8, "rescore": 50 },
+  "recall": { "meaning_weight": 0.7, "strength_weight": 0.0, "strength_offset": 5.5, "exact_term_clusters": 8, "decrypted_pages_mb": 256, "vector_bits": 4, "rescore": 50 },
   "segments": { "seal_bytes": 8388608, "max_record_bytes": 1048576, "compact_below": 0.5, "compact_open_bytes": 1048576, "cache_rewrite_share": 0.25, "cache_unsaved_mb": 16 },
   "archive": { "file_mb": 64 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
@@ -188,7 +188,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `strength.level_thresholds` | Strength below which a memory drops to level 1, 2, 3 | −5.1, −5.9, −6.6 *(provisional; see Strength model)* |
 | `strength.importance_boost` | Added to strength per importance level | 0.5 *(provisional)* |
 | `recall.exact_term_clusters` | A cue term held by at most this many clusters adds them to the clusters read | 8 *(provisional)* |
-| `recall.vector_bits` | Bits per dimension of each cluster's vectors file: 8 (the store's own encoding) or 4 (about half the bytes; recall then rescores its best candidates from the records). Takes effect as each cluster's cache is next written | 8 *(provisional)* |
+| `recall.vector_bits` | Bits per dimension of each cluster's vectors file: 8 (the store's own encoding) or 4 (about half the bytes; recall then rescores its best candidates from the records). Takes effect as each cluster's cache is next written | 4 for a new store; 8 where `MANIFEST` has no value (a store made before) *(provisional)* |
 | `recall.rescore` | With 4-bit vectors, how many candidates recall rescores from their records | 50 *(provisional)* |
 | `recall.decrypted_pages_mb` | An encrypted store's RAM for decrypted cache pages, its stand-in for the page cache; 0 keeps none | 256 *(provisional)* |
 | `recall.strength_weight` / `strength_offset` | Weight and offset of strength in the recall score | 0 / 5.5 *(provisional; 0 since #142: strength lowered retrieval at every weight measured)* |
@@ -271,6 +271,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 165 | A multi-hop question names only the first entity of its chain, so recall finds the first fact and not the ones it leads to (31% at 6k, 14% at 32k with keyed facts) | The walk: keyed facts about the subjects a found text names, two hops, found through the keyword index (65% and 60%) |
 | 166 | The vectors file is a store's largest cache (182 of a 221k store's 667 MB, with spill pointers' copies), all in the records' encoding | An opt-in 4-bit vectors file (encoding 3), made from the rotated embeddings, with recall rescoring its 50 best candidates from the records: the same top 10 found in tests, about half the vector bytes |
 | 167 | A recall asking for more hits than `recall.rescore` (k = 100 against 50) ranked the hits past the 50th by 4-bit similarities | The rescore covers at least as many candidates as the recall returns |
+| 168 | 4-bit vectors files were opt-in, measured on one data set | Measured on three more (BEIR SciFact, NFCorpus, FiQA): nDCG@10 the same to three decimals, the files 45% smaller, recall within 6%. New stores default to 4 bits; a store made before keeps 8 |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
