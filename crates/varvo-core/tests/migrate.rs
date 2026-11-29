@@ -95,6 +95,7 @@ fn an_encrypted_silt_store_is_migrated_with_its_key() {
 #[test]
 fn memories_waiting_in_an_inbox_or_an_offloaded_archive_are_refused() {
     let (src, dst) = silt_store("plain", "refused");
+    fs::create_dir_all(src.join("inbox")).unwrap(); // git keeps no empty folder, so the fixture lacks it
     fs::write(src.join("inbox/guest.silt"), b"queued").unwrap();
     assert!(matches!(Store::migrate(&src, &dst, None), Err(Error::BadInput(m)) if m.contains("inbox")));
     fs::remove_file(src.join("inbox/guest.silt")).unwrap();

@@ -13,6 +13,9 @@ Systems:
   varvo_key      - keyed facts: the local model writes each fact's key (subject | property), and a
                   fact whose key is already held replaces that memory (the old one is archived)
   varvo_key_walk3 - the same, keeping the 5 walked facts nearest the question, in their own list
+  varvo_key_qwalk - the walk started from the subjects the question names, not from what recall
+                  found: their newest facts, then two hops, in their own list after the hits
+  varvo_key_qlib  - the same through the library alone: store.facts_named_in([question], 3)
   varvo_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
                   entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
@@ -107,6 +110,22 @@ def walk(store, about, hits, hops=2, per=3):
                                 nxt.append(text)
         frontier = nxt
     return sorted(found.items())
+
+
+def qwalk(store, about, question, hops=2, per=3):
+    """The walk from the question itself: the newest facts about each held subject it names, then
+    `hops` more steps from those. A chain's question names its first entity, so this follows the
+    chain; a single fact's question names one subject, so it adds only that subject's facts."""
+    low = norm(question)
+    seed = {}
+    for name in sorted(about, key=len, reverse=True):
+        if len(name) > 3 and f" {name} " in f" {low} ":
+            for mid in about[name][:per]:
+                cur = store.current(mid)
+                if cur:
+                    n, _, text = cur[0].partition(". ")
+                    seed[int(n)] = text
+    return walk(store, about, seed, hops, per) if seed else []
 
 
 def prompt_two(direct, walked, question):
@@ -221,7 +240,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
         e = embed([f for _, f in fs])
         qe = embed(list(r["questions"]), QUERY_PREFIX)
         for system in systems.split(","):
-            base = "varvo_key" if system.startswith("varvo_key_walk") else system.removesuffix("_iter")
+            base = "varvo_key" if system.startswith(("varvo_key_walk", "varvo_key_q")) else system.removesuffix("_iter")
             if base.startswith("varvo") and base not in built:
                 make = build_keyed if base == "varvo_key" else lambda n, f, x: build(n, f, x, base == "varvo_rewrite")
                 built[base] = make(f"mab-{size}-{base}", fs, e)
@@ -246,6 +265,16 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
                         we = embed([f for _, f in walked])
                         walked = sorted(walked[j] for j in np.argsort(-(we @ v))[:5])
                     prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
+                    continue
+                elif system == "varvo_key_qwalk":
+                    hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in qwalk(built["varvo_key"][0], built["varvo_key"][4], q) if x[0] not in hits]
+                    prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
+                    continue
+                elif system == "varvo_key_qlib":
+                    hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = sorted({int(n): t for n, t in (x[1].partition(". ")[::2] for x in built["varvo_key"][0].facts_named_in([q], 3))}.items())
+                    prompts[str(i)] = prompt_two(sorted(hits.items()), [x for x in walked if x[0] not in hits], q)
                     continue
                 elif system == "varvo_key_walk2":
                     hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))

@@ -126,3 +126,23 @@ fn the_walk_finds_subjects_after_a_reopen() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A subject held as its key wrote it, folded ("ford fseries", "blood on tracks"), is named by a
+/// text that writes it in full, and the other way round.
+#[test]
+fn the_walk_matches_subjects_written_with_or_without_punctuation_and_articles() {
+    let root = scratch("walk-folded");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_keyed("ford fseries | maker", &fact("The company that produced Ford F-Series is Ford Motor Company.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("blood on tracks | performer", &fact("Blood on the Tracks was performed by Bob Dylan.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Ford Motor Company | founder", &fact("Ford Motor Company was founded by Henry Ford.", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
+    let q = "Who founded the maker of the Ford F-Series, and who performed \"Blood on the Tracks\"?";
+    let mut named = s.subjects_named_in(q, None);
+    named.sort();
+    assert_eq!(named, ["blood on tracks", "ford fseries"]);
+    let walked: Vec<String> = s.facts_named_in(&[q.into()], 2).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
+    assert!(walked.contains(&"Ford Motor Company was founded by Henry Ford.".to_string()), "the second hop, from the folded subject's fact: {walked:?}");
+    assert_eq!(s.subjects_named_in("Ford Motor Company was founded by Henry Ford.", Some("ford motor company")), Vec::<String>::new(), "its own subject, as written or folded, is not followed");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
