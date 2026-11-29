@@ -1,9 +1,9 @@
 """Silt: disk-native memory for AI agents. `Store` is the store; see docs/guide/api.md."""
 from ._native import Store, files_holding, set_default_cold_archive
-from . import importers, kv
+from . import facts, importers, kv
 from .mcp_server import Memory  # text in, embeddings made here (fastembed is loaded on first use)
 
-__all__ = ["Memory", "Store", "files_holding", "set_default_cold_archive", "cached", "importers", "kv"]
+__all__ = ["Memory", "Store", "files_holding", "set_default_cold_archive", "cached", "facts", "importers", "kv"]
 
 
 def cached(store, tool, args, run, embedding, env="", depends_on=(), tags=()):
