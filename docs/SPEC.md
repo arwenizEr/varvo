@@ -164,7 +164,7 @@ All binary files use the same building blocks and the same 40-byte file header.
   "archive": { "file_mb": 64 },
   "strength": { "decay": 0.5, "clock": "agent", "idle_cap_seconds": 1800, "level_thresholds": [-5.1, -5.9, -6.6], "importance_boost": 0.5 },
   "surprise": { "fast_threshold": 0.02 },
-  "cache": { "default_ttl_seconds": 604800 },
+  "cache": { "default_ttl_seconds": 604800, "answer_similarity": 0.9 },
   "durability": { "group_commit_ms": 100 },
   "helper_model": { "default": "local" },
   "focus": { "max_entries": 64 },
@@ -203,6 +203,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | `sleep.fade_slack` | ...or until a due memory's Bₑ is this far below the first threshold past its level | 0.35 *(provisional)* |
 | `surprise.fast_threshold` | Cosine distance below which new information counts as a near-copy of the memory, so no model is asked | 0.02 *(provisional)* |
 | `cache.default_ttl_seconds` | Lifetime of `cache` class records | 7 days |
+| `cache.answer_similarity` | The cosine at which a question put another way, whose recall finds the same memories, gets a cached answer (Answer cache) | 0.9 *(provisional)* |
 | `brief.min_trust`, `brief.max_tokens`, `brief.max_sources`, `brief.refresh_after` | The resume brief (see "Brief"): the lowest trust a source may have, the brief's length, how many sources it is made from, and how many new or changed memories in its scope make it stale | 2, 800, 50, 20 *(provisional)* |
 | `cache.tools` | The tools whose results may be cached (see "Tool cache"), each with `version`, `ttl_seconds` and `empty_ttl_seconds` | none |
 | `checksum` | CRC32C of every byte of the file before the line holding this field; that line MUST be the last one before the closing brace | Required |
@@ -273,6 +274,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 167 | A recall asking for more hits than `recall.rescore` (k = 100 against 50) ranked the hits past the 50th by 4-bit similarities | The rescore covers at least as many candidates as the recall returns |
 | 168 | 4-bit vectors files were opt-in, measured on one data set | Measured on three more (BEIR SciFact, NFCorpus, FiQA): nDCG@10 the same to three decimals, the files 45% smaller, recall within 6%. New stores default to 4 bits; a store made before keeps 8 |
 | 169 | With 4-bit vectors files the default, "losing the vectors file changes no result" no longer held exactly | Stated as it is: at 8 bits it changes nothing; at 4 bits a little (96% of hits the same on a 221k store, recall unchanged), through the approximate meaning ranks past the rescore that fusion still weighs. A store that needs results independent of its caches keeps 8 bits |
+| 170 | The answer cache missed every question put another way, though recall for it found the same memories and nothing had changed | Get, put another way: the answers made from exactly the memories recall finds now, still unchanged, and close in meaning to the question |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -706,9 +708,10 @@ A short summary of what is known in a scope (a project, a user, a task: any name
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
 
-- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2).
+- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2). Its embedding is the question's, so a question put another way can find it. With sources, its keywords carry one more term: `answers:` and the first 16 bytes, in hex, of SHA-256 of the model id, one zero byte, and the source memory\_ids sorted, 16 bytes each.
 - **Get:** the same question and model id give the answer back only if every source is still live at the listed version: a source rewritten, faded, merged or deleted since makes it a miss. A caller may also pass the memories its own recall returns now; then those must be exactly the sources, so a memory that has become relevant since also makes it a miss.
-- Closeness never counts: only the exact question, after lowercasing and collapsing whitespace, finds an answer. Deleting a source deletes the answer too (Delete, step 2).
+- **Get, put another way:** a question, its embedding, the model id, and the memories the caller's recall returns for it now. If Get finds no answer for this exact question, the answers made by the same model from exactly those memories (found by their `answers:` term), every one still live at the listed version, are candidates; the one whose embedding is closest to the question's is returned if their cosine is at least `cache.answer_similarity`. Two questions recall the same memories when they are about the same thing, and they ask the same when their meaning is close: neither alone is enough (two questions over the same memories, "where does Maya live" and "when did Maya move", need different answers).
+- Closeness alone never counts. Deleting a source deletes the answer too (Delete, step 2).
 
 ### State
 
