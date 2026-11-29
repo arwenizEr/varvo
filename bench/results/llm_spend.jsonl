@@ -74,3 +74,12 @@
 {"label": "mab-sh-6k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 95, "input_tokens": 31008, "output_tokens": 13992, "seconds": 1238, "cost": 0.0}
 {"label": "mab-mh-6k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 97, "input_tokens": 33658, "output_tokens": 18451, "seconds": 1616, "cost": 0.0}
 {"label": "mab-mh-32k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 99, "input_tokens": 47422, "output_tokens": 20336, "seconds": 1809, "cost": 0.0}
+{"label": "mab-sh-6k-mem0", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 16683, "output_tokens": 16017, "seconds": 1322, "cost": 0.0}
+{"label": "mab-mh-6k-mem0", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 18069, "output_tokens": 18664, "seconds": 1479, "cost": 0.0}
+{"label": "mab-sh-262k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 22242, "output_tokens": 14727, "seconds": 1229, "cost": 0.0}
+{"label": "mab-sh-262k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 86, "input_tokens": 18833, "output_tokens": 13584, "seconds": 1119, "cost": 0.0}
+{"label": "mab-sh-262k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 22157, "output_tokens": 13123, "seconds": 1111, "cost": 0.0}
+{"label": "mab-mh-262k-rag", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 23266, "output_tokens": 22867, "seconds": 1815, "cost": 0.0}
+{"label": "mab-mh-262k-silt", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 88, "input_tokens": 20333, "output_tokens": 20129, "seconds": 1600, "cost": 0.0}
+{"label": "mab-mh-262k-silt_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 99, "input_tokens": 23141, "output_tokens": 19554, "seconds": 1580, "cost": 0.0}
+{"label": "mab-mh-262k-silt_key_walk", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 69355, "output_tokens": 22421, "seconds": 2117, "cost": 0.0}

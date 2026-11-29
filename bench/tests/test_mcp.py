@@ -156,7 +156,7 @@ def main():
     # read-only: only the reading tools exist
     ro = Memory(path, embed, embed, model="stand-in")
     names = {t.name for t in asyncio.run(server(ro, read_only=True).list_tools())}
-    assert names == {"recall", "context", "detail", "related", "state_get", "brief", "brief_sources", "status"}, names
+    assert names == {"recall", "facts", "context", "detail", "related", "state_get", "brief", "brief_sources", "status"}, names
     ro.close()
 
     # a store made with one model is refused under another
