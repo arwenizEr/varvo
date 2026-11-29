@@ -71,7 +71,7 @@ class Memory:
         downloaded once. Keyword arguments as for `Memory`: gist, rerank, agent, key."""
         return cls(path, *fastembed_model(model), model=model, **kw)
 
-    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL, gist: Optional[Callable[[str, int, List[str]], str]] = None, rerank: Optional[Callable[[str, List[str]], List[float]]] = None, agent: Optional[str] = None, key: Optional[dict] = None):
+    def __init__(self, path: str, doc: Embed, query: Embed, model: str = MODEL, gist: Optional[Callable[[str, int, List[str]], str]] = None, rerank: Optional[Callable[[str, List[str]], List[float]]] = None, agent: Optional[str] = None, key: Optional[dict] = None, keyer: Optional[Callable[[str], str]] = None):
         dims = len(doc("dimension check"))
         key = key or {}  # Store keyword arguments, as key_from_env gives them: a new store is then encrypted
         if os.path.exists(os.path.join(path, "MANIFEST")):
@@ -87,6 +87,7 @@ class Memory:
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
         self.rerank = rerank  # rerank(query, texts) -> scores, a cross-encoder; None keeps recall's order
         self.agent = agent  # this server's name in a shared store: other agents can't overwrite its memories (SPEC rule 7)
+        self.keyer = keyer  # keyer(prompt) -> your model's reply: then remember keys facts itself (silt_memory.facts)
 
     def prov(self, fields: dict) -> str:
         return json.dumps({**fields, "agent": self.agent} if self.agent else fields)
@@ -103,6 +104,12 @@ class Memory:
         with self.lock:
             # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
             emb = self.store.embedding_for(text) or self.doc(text)
+            if key is None and self.keyer and not pinned and not keep and not entities and not scope:
+                from .facts import KEY_PROMPT, key_from_reply
+                try:
+                    key = key_from_reply(self.keyer(KEY_PROMPT.format(fact=text)))
+                except Exception:  # a failed model call leaves an ordinary memory, never a lost one
+                    key = None
             if key and not pinned and not keep and not entities and not scope:
                 # a fact that can change: the memory holding this key is replaced (SPEC "Keyed facts")
                 id_, _ = self.store.write_keyed(key, text, emb, trust=trust, source_kind=kind, provenance=provenance, importance=importance)
