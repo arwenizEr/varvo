@@ -70,6 +70,22 @@ pub fn asks_what_was_said(cue: &str) -> bool {
         || ["what was the ", "what were the "].iter().any(|w| l.find(w).is_some_and(|i| l[i..].contains(" you ")))
 }
 
+/// The term an answer carries for its model and its exact set of sources (SPEC "Answer cache"),
+/// so the answers made from what a recall finds now are found in one lookup. None without sources.
+fn answers_term(model: &str, sources: &[Id]) -> Option<String> {
+    let mut ids = sources.to_vec();
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(model.as_bytes());
+    h.update([0]);
+    ids.iter().for_each(|id| h.update(id));
+    Some(format!("answers:{}", h.finalize()[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
 impl Store {
     /// The cached result of a tool call, if one is stored and has not expired.
     pub fn cache_get(&self, tool: &str, args: &str) -> Result<Option<VersionRecord>> {
@@ -151,6 +167,7 @@ impl Store {
             trust: if sources.is_empty() { 2 } else { trust }, // no sources: the model's own word, as the agent's
             provenance: serde_json::json!({"derived": "answer", "model": model, "question": question}).to_string(),
             cache_key: Some(answer_key(model, question)),
+            terms: answers_term(model, sources).into_iter().collect(),
             sources: cited,
             ..Default::default()
         };
@@ -166,6 +183,58 @@ impl Store {
         let got = self.answer_lookup(question, model, recalled)?;
         self.inner.meter.add(if got.is_some() { "answer_cache_hits" } else { "answer_cache_misses" }, 1);
         Ok(got)
+    }
+
+    /// `answer_get` for a question put another way (SPEC "Answer cache"): the exact question first,
+    /// then the answers the same model made from exactly the memories `recalled` (what the
+    /// caller's recall returns for this question now), still unchanged, if one's embedding is close
+    /// enough to `embedding`, the question's.
+    pub fn answer_get_like(&self, question: &str, embedding: &[f32], model: &str, recalled: &[Id]) -> Result<Option<String>> {
+        if let Some(a) = self.answer_lookup(question, model, Some(recalled))? {
+            self.inner.meter.add("answer_cache_hits", 1);
+            return Ok(Some(a));
+        }
+        let mut best: Option<(f32, String)> = None;
+        if let Some(term) = answers_term(model, recalled) {
+            let q = self.stored_space(embedding);
+            let qn = crate::memory::norm(&q).max(1e-12);
+            let now = now_micros();
+            for id in self.with_term(&term)? {
+                let Some((_, _, v)) = self.current(id)? else { continue };
+                if v.class != CLASS_CACHE || (v.expires_at != 0 && v.expires_at <= now) || !self.sources_unchanged(&v, recalled)? {
+                    continue;
+                }
+                if v.body.provenance.as_deref().and_then(|p| serde_json::from_str::<serde_json::Value>(p).ok()).and_then(|p| p.get("model")?.as_str().map(str::to_owned)).as_deref() != Some(model) {
+                    continue;
+                }
+                let x = v.embedding.to_f32();
+                if x.len() != q.len() {
+                    continue;
+                }
+                let cos = crate::memory::dot(&q, &x) / (qn * crate::memory::norm(&x).max(1e-12));
+                if cos as f64 >= self.manifest().cache.answer_similarity && best.as_ref().is_none_or(|b| cos > b.0) {
+                    best = Some((cos, v.body.text.unwrap_or_default()));
+                }
+            }
+        }
+        self.inner.meter.add(if best.is_some() { "answer_cache_hits_similar" } else { "answer_cache_misses" }, 1);
+        Ok(best.map(|b| b.1))
+    }
+
+    /// Whether every source an answer cites is live at its version, and they are exactly `recalled`.
+    fn sources_unchanged(&self, v: &VersionRecord, recalled: &[Id]) -> Result<bool> {
+        let sources = v.body.sources.clone().unwrap_or_default();
+        for (mid, ver) in &sources {
+            if self.current(*mid)?.is_none_or(|(_, _, cur)| cur.version_id != *ver) {
+                return Ok(false);
+            }
+        }
+        let (mut a, mut b): (Vec<Id>, Vec<Id>) = (sources.iter().map(|s| s.0).collect(), recalled.to_vec());
+        for v in [&mut a, &mut b] {
+            v.sort_unstable();
+            v.dedup();
+        }
+        Ok(a == b)
     }
 
     fn answer_lookup(&self, question: &str, model: &str, recalled: Option<&[Id]>) -> Result<Option<String>> {
@@ -352,6 +421,15 @@ impl Store {
         }
         let stable_hash = crc32c::crc32c(stable.as_bytes());
         self.inner.meter.context(stable_hash);
+        // the memories the last context had first, in its order: the prompt's prefix repeats further
+        if self.manifest().recall.context_keep_order {
+            let mut last = self.inner.last_fresh.lock().unwrap();
+            let at = |h: &crate::memory::Hit| last.iter().position(|id| *id == h.memory_id).unwrap_or(usize::MAX);
+            let mut both: Vec<(usize, (crate::memory::Hit, Form))> = fresh.into_iter().zip(forms).enumerate().collect();
+            both.sort_by_key(|(rank, (h, _))| (at(h), *rank));
+            (fresh, forms) = both.into_iter().map(|(_, x)| x).unzip();
+            *last = fresh.iter().map(|h| h.memory_id).collect();
+        }
         Ok(Context { stable_hash, stable, pinned: kept, fresh, forms })
     }
 

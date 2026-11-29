@@ -12,6 +12,7 @@ Systems:
                   recall only finds the newest
   silt_key      - keyed facts: the local model writes each fact's key (subject | property), and a
                   fact whose key is already held replaces that memory (the old one is archived)
+  silt_key_walk3 - the same, keeping the 5 walked facts nearest the question, in their own list
   silt_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
                   entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
@@ -237,6 +238,15 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                 elif system == "silt_key_walk":
                     hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
                     pick = walk(built["silt_key"][0], built["silt_key"][4], hits)
+                elif system == "silt_key_walk3":
+                    # the walk, its facts kept only as far as they are close to the question: the five nearest
+                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]
+                    if walked:
+                        we = embed([f for _, f in walked])
+                        walked = sorted(walked[j] for j in np.argsort(-(we @ v))[:5])
+                    prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
+                    continue
                 elif system == "silt_key_walk2":
                     hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
                     walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]

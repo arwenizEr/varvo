@@ -62,6 +62,19 @@ pub fn uncached(f: &File) -> io::Result<()> {
     return fadvise(f, 0, 0, libc::POSIX_FADV_DONTNEED);
 }
 
+/// A hint that `len` bytes at `offset` will be read soon, so the OS starts reading them now:
+/// several hinted reads then reach a cold disk together (`F_RDADVISE`, `POSIX_FADV_WILLNEED`).
+/// Only a hint: an error changes nothing.
+pub fn will_need(f: &File, offset: u64, len: u64) {
+    #[cfg(target_vendor = "apple")]
+    {
+        let r = libc::radvisory { ra_offset: offset as libc::off_t, ra_count: len.min(i32::MAX as u64) as libc::c_int };
+        let _ = unsafe { libc::fcntl(f.as_raw_fd(), libc::F_RDADVISE, &r) };
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = fadvise(f, offset, len, libc::POSIX_FADV_WILLNEED);
+}
+
 #[cfg(not(target_vendor = "apple"))]
 fn fadvise(f: &File, offset: u64, len: u64, advice: libc::c_int) -> io::Result<()> {
     match unsafe { libc::posix_fadvise(f.as_raw_fd(), offset as libc::off_t, len as libc::off_t, advice) } {

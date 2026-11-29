@@ -673,6 +673,18 @@ Does a memory shortened by a fade still answer? 120 LongMemEval-S questions, 20 
 - So context assembly gives faded memories their verbatim text when the cue asks what the assistant said (SPEC "Assemble context"). Its phrases caught 51 of LongMemEval's 56 such questions and none of the other 414. With them, the faded rounds answered more than the whole rounds: less to read on the other questions. The phrases were written with these questions in view; the 350 questions outside the 120 behave the same.
 - The earlier rule, that nothing should fade without a model, rested on a test that counted any fade as lost (THEORY, Proposition 4); this is the first that asks whether a faded memory still answers.
 
+## A context's reusable prefix (2026-11-29)
+
+A model server or provider reuses its work on a prompt only as far as the prompt repeats, byte for byte, from the start (vLLM keys each cached block by everything before it). LoCoMo's first five conversations replayed turn by turn, each turn's text the cue, a context of 4,000 characters assembled each turn, 1,964 turns (`bench/run.py prefix`; `bench/results/prefix_2026-11-29.json`):
+
+| Fresh-part order | Share of a context repeating the turn before | Characters |
+| --- | --- | --- |
+| By rank (today's default) | 0.02% | 0.5 |
+| By time (memory ids) | 0.6% | — |
+| **Keeping the last context's order** (`recall.context_keep_order`) | **4.5%** | 134 |
+
+Consecutive contexts shared only 21% of their memories, so no order can make much of the fresh part repeat: the reusable prefix is the stable part, the pins. Keeping the order is opt-in, since its effect on answers is not measured.
+
 ## Routing between two scores (2026-11-28)
 
 Ranking a session by the Born rule (THEORY, "Quantum experiments") helps where an answer is spread over the session and hurts single facts. Chosen per question, held out on half of 2,476 questions over LongMemEval-S, -M and LoCoMo (`bench/run.py route eval`):

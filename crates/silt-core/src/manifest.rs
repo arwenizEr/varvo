@@ -118,6 +118,10 @@ pub struct RecallParams {
     /// With 4-bit vectors, how many candidates recall rescores from their records.
     #[serde(default = "default_rescore")]
     pub rescore: u32,
+    /// Context assembly keeps the memories the last context also had in their order, first, so a
+    /// model's cached prompt prefix reaches further (SPEC "Assemble context").
+    #[serde(default)]
+    pub context_keep_order: bool,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SegmentParams {
@@ -168,6 +172,9 @@ fn default_decrypted_pages_mb() -> u64 {
     256
 }
 /// A `MANIFEST` from before 4-bit vectors files keeps 8 bits; `Manifest::new` gives a new store 4.
+fn default_answer_similarity() -> f64 {
+    0.9
+}
 fn default_vector_bits() -> u8 {
     8
 }
@@ -196,6 +203,9 @@ pub struct SurpriseParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CacheParams {
     pub default_ttl_seconds: u64,
+    /// The cosine at which a question put another way gets a cached answer (SPEC "Answer cache").
+    #[serde(default = "default_answer_similarity")]
+    pub answer_similarity: f64,
     /// The tools whose results may be cached (SPEC "Tool cache"); none by default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, ToolCache>,
@@ -279,12 +289,12 @@ impl Manifest {
             created_at,
             embedding: EmbeddingParams { model_id: model_id.into(), dims, encoding: "int8".into(), metric: "cosine".into(), next: None, rotation: Some(u64::from_le_bytes(store_id[8..].try_into().unwrap())) },
             clusters: ClusterParams { target_records: 512, split_at: 1024, merge_below: 64, probe: 16, boundary_margin: 0.01, spill_weight: Some(1.0), next_no: 1 },
-            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), decrypted_pages_mb: default_decrypted_pages_mb(), vector_bits: 4, rescore: default_rescore() },
+            recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), decrypted_pages_mb: default_decrypted_pages_mb(), vector_bits: 4, rescore: default_rescore(), context_keep_order: false },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share(), cache_unsaved_mb: default_cache_unsaved_mb() },
             archive: ArchiveParams::default(),
             strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
-            cache: CacheParams { default_ttl_seconds: 604_800, tools: BTreeMap::new() },
+            cache: CacheParams { default_ttl_seconds: 604_800, answer_similarity: default_answer_similarity(), tools: BTreeMap::new() },
             durability: DurabilityParams { group_commit_ms: 100 },
             helper_model: HelperModelParams { default: "local".into(), max_tokens_per_sleep: None, min_tokens: default_min_tokens() },
             focus: FocusParams { max_entries: 64 },

@@ -980,6 +980,8 @@ pub(crate) struct Inner {
     /// Each focus member's home as recall last saw it, so ranking focus reads no `places.silt` row;
     /// at most the focus size.
     pub(crate) focus_homes: Mutex<HashMap<Id, u32>>,
+    /// The fresh part of this program's last context, in order (SPEC "Assemble context").
+    pub(crate) last_fresh: Mutex<Vec<Id>>,
     /// Set when this program is a guest (SPEC "Several programs").
     pub(crate) guest: Option<crate::guest::Guest>,
     pub(crate) meter: crate::meter::Meter,
@@ -2547,6 +2549,7 @@ impl Store {
                     locator: RwLock::new(locator),
                     focus: Mutex::new(focus),
                     focus_homes: Mutex::default(),
+            last_fresh: Mutex::default(),
                     guest: Some(guest),
                     meter: crate::meter::Meter::start(root),
                 });
@@ -2609,6 +2612,7 @@ impl Store {
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),
             focus_homes: Mutex::default(),
+            last_fresh: Mutex::default(),
             guest: None,
             meter: crate::meter::Meter::start(root),
         });
