@@ -1,15 +1,15 @@
-"""Quantum ideas tested on Silt's data, classically (THEORY, "Quantum experiments").
+"""Quantum ideas tested on Varvo's data, classically (THEORY, "Quantum experiments").
 
   born   - quantum probability ranking: a session's relevance is the Born rule, the squared length of
            the query's projection onto the subspace its rounds span (rank r), or the density matrix
-           of its rounds (q·ρ·q); against its best round, its mean, and Silt. LongMemEval-S, no LLM.
+           of its rounds (q·ρ·q); against its best round, its mean, and Varvo. LongMemEval-S, no LLM.
   qubo   - context selection as a QUBO (relevance, redundancy, a length budget), the problem class a
            quantum annealer solves, solved by simulated annealing (its classical counterpart); against
            greedy top-k and MMR. The redundancy weight is tuned on half the questions, scored on the
            other half. LongMemEval-S, no LLM.
   grover - how many oracle calls quantum minimum finding (Durr-Hoyer, over BBHT's Grover search with
            an unknown number of marked items) needs on real query scores, simulated exactly from its
-           success probabilities, against the distances Silt computes. LongMemEval-M, 1.23M rounds.
+           success probabilities, against the distances Varvo computes. LongMemEval-M, 1.23M rounds.
 
     python3 bench/run.py quantum born
 """
@@ -186,7 +186,7 @@ def grover(queries="50", sizes="1000,10000,100000,1000000", seed="0"):
             sc = X @ v
             calls.append(_durr_hoyer(sc, rng))
         top10 = 10 * float(np.mean(calls))  # ten minimum findings, each excluding the ones found: an upper estimate
-        out["sizes"][N] = {"top1_oracle_calls_mean": round(float(np.mean(calls))), "top1_per_sqrtN": round(float(np.mean(calls)) / math.sqrt(N), 2), "top10_upper": round(top10), "classical_exhaustive": N, "silt_scored_at_3.9pct": round(0.039 * N)}
+        out["sizes"][N] = {"top1_oracle_calls_mean": round(float(np.mean(calls))), "top1_per_sqrtN": round(float(np.mean(calls)) / math.sqrt(N), 2), "top10_upper": round(top10), "classical_exhaustive": N, "varvo_scored_at_3.9pct": round(0.039 * N)}
         print(N, out["sizes"][N], flush=True)
     return out
 

@@ -59,7 +59,7 @@ def embedded():
 def lme_m():
     index()
     texts, e = embedded()
-    score = {s: {5: [], 10: []} for s in ("silt", "rag")}
+    score = {s: {5: [], 10: []} for s in ("varvo", "rag")}
     by_type = collections.defaultdict(list)
     for n, l in enumerate(open(OUT / "questions.jsonl")):
         x = json.loads(l)
@@ -70,18 +70,18 @@ def lme_m():
         store = fresh_store("lme-m")
         ids = store.write_many([texts[i] for i in rows], e[rows].tolist())
         pos = {i: j for j, i in enumerate(ids)}
-        silt = [pos[h[0]] for h in store.recall(x["question"], q.tolist(), k=10)]
+        varvo = [pos[h[0]] for h in store.recall(x["question"], q.tolist(), k=10)]
         store.close()
         rag = list(np.argsort(-(e[rows] @ q))[:10])
-        for s, top in (("silt", silt), ("rag", rag)):
+        for s, top in (("varvo", varvo), ("rag", rag)):
             for k in (5, 10):
                 score[s][k].append(len({sids[i] for i in top[:k]} & gold) / len(gold))
-        by_type[x["question_type"]].append(score["silt"][5][-1])
-        print(n, x["question_type"], "silt top 5", round(score["silt"][5][-1], 2), "rag", round(score["rag"][5][-1], 2), flush=True)
+        by_type[x["question_type"]].append(score["varvo"][5][-1])
+        print(n, x["question_type"], "varvo top 5", round(score["varvo"][5][-1], 2), "rag", round(score["rag"][5][-1], 2), flush=True)
     mean = lambda v: round(float(np.mean(v)), 4)
     return {
-        "questions": len(score["silt"][5]),
+        "questions": len(score["varvo"][5]),
         "unique_rounds": len(texts),
         "answer_sessions_in_top": {s: {k: mean(v) for k, v in score[s].items()} for s in score},
-        "silt_top5_by_type": {t: mean(v) for t, v in sorted(by_type.items())},
+        "varvo_top5_by_type": {t: mean(v) for t, v in sorted(by_type.items())},
     }

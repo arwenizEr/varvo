@@ -1,0 +1,101 @@
+{
+  "format": "silt",
+  "format_major": 0,
+  "format_minor": 2,
+  "store_id": "01a22853-fffc-7191-afb9-0e19d483e99d",
+  "created_at": 0,
+  "embedding": {
+    "model_id": "fixture-embed",
+    "dims": 8,
+    "encoding": "int8",
+    "metric": "cosine",
+    "rotation": 11378770880504969647
+  },
+  "clusters": {
+    "target_records": 512,
+    "split_at": 1024,
+    "merge_below": 64,
+    "probe": 16,
+    "boundary_margin": 0.01,
+    "spill_weight": 1.0,
+    "next_no": 1
+  },
+  "recall": {
+    "meaning_weight": 0.7,
+    "strength_weight": 0.0,
+    "strength_offset": 5.5,
+    "exact_term_clusters": 8,
+    "decrypted_pages_mb": 256,
+    "vector_bits": 4,
+    "rescore": 50,
+    "context_keep_order": false
+  },
+  "segments": {
+    "seal_bytes": 8388608,
+    "max_record_bytes": 1048576,
+    "compact_below": 0.5,
+    "compact_open_bytes": 1048576,
+    "cache_rewrite_share": 0.25,
+    "cache_unsaved_mb": 16
+  },
+  "archive": {
+    "file_mb": 64
+  },
+  "strength": {
+    "decay": 0.5,
+    "clock": "agent",
+    "idle_cap_seconds": 1800,
+    "level_thresholds": [
+      -5.1,
+      -5.9,
+      -6.6
+    ],
+    "importance_boost": 0.5
+  },
+  "surprise": {
+    "fast_threshold": 0.02
+  },
+  "cache": {
+    "default_ttl_seconds": 604800,
+    "answer_similarity": 0.9,
+    "tools": {
+      "search": {
+        "version": "1",
+        "ttl_seconds": 315360000,
+        "empty_ttl_seconds": 60
+      }
+    }
+  },
+  "durability": {
+    "group_commit_ms": 100
+  },
+  "helper_model": {
+    "default": "local",
+    "min_tokens": 50
+  },
+  "focus": {
+    "max_entries": 64
+  },
+  "sleep": {
+    "merge_similarity": 0.85,
+    "fade_batch": 8,
+    "fade_slack": 0.35,
+    "max_per_pause": 1000
+  },
+  "encryption": {
+    "cipher": "xchacha20poly1305",
+    "kdf": {
+      "name": "external",
+      "key_id": "fixture"
+    },
+    "nonce": "0c5bbb54f56f67637341d4e3c4fdd041ee64d457b81ab406",
+    "wrapped_key": "e5bbcfb5ed8b276370f160bb1bc608d83af90206afb2721f15b942cb819d3e23dc72ef1509befeb3af19afd3bd93934d"
+  },
+  "brief": {
+    "min_trust": 2,
+    "max_tokens": 800,
+    "max_sources": 50,
+    "refresh_after": 20
+  },
+  "checksum": "crc32c:e1310943"
+}

@@ -10,7 +10,7 @@ import shutil
 import struct
 import time
 
-import silt_memory
+import varvo
 from encryption import DATA, setup
 
 PATH = DATA / "stores" / "encryption-plain"
@@ -18,22 +18,22 @@ PATH = DATA / "stores" / "encryption-plain"
 
 def vectors_bytes(path):
     total = 0
-    for p in pathlib.Path(path, "clusters").glob("*/cache.silt"):
+    for p in pathlib.Path(path, "clusters").glob("*/cache.vv"):
         total += struct.unpack_from("<Q", open(p, "rb").read(80), 72)[0]  # the vectors section's length
     return total
 
 
 def rebuild(bits, rescore=50):
-    silt_memory.Store.set_setting(str(PATH), "recall.vector_bits", str(bits))
-    silt_memory.Store.set_setting(str(PATH), "recall.rescore", str(rescore))
-    for p in pathlib.Path(PATH, "clusters").glob("*/cache.silt"):
+    varvo.Store.set_setting(str(PATH), "recall.vector_bits", str(bits))
+    varvo.Store.set_setting(str(PATH), "recall.rescore", str(rescore))
+    for p in pathlib.Path(PATH, "clusters").glob("*/cache.vv"):
         p.unlink()
-    silt_memory.Store.open(str(PATH)).close()  # the caches are written again at this close
+    varvo.Store.open(str(PATH)).close()  # the caches are written again at this close
 
 
 def measure(texts, queries, qemb, exact, probe=12):
     index = {t: i for i, t in enumerate(texts)}
-    s = silt_memory.Store.open(str(PATH))
+    s = varvo.Store.open(str(PATH))
     out = {}
     for mode, cue in (("meaning", lambda qi: ""), ("fused", lambda qi: queries[qi])):
         w = 1.0 if mode == "meaning" else None

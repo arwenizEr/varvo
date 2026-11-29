@@ -1,18 +1,18 @@
 # MCP server
 
-`silt-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets sixteen tools, `remember`, `remember_document`, `recall`, `facts`, `context`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status` and `sleep`, over one Silt store on your disk.
+`varvo-mcp` gives any [MCP](https://modelcontextprotocol.io) client a long-term memory: Claude Code, Claude Desktop, or any agent that speaks MCP. The agent gets sixteen tools, `remember`, `remember_document`, `recall`, `facts`, `context`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status` and `sleep`, over one Varvo store on your disk.
 
 The server embeds text itself, with [fastembed](https://github.com/qdrant/fastembed) on the CPU (ONNX, no PyTorch). The default model is `BAAI/bge-small-en-v1.5`, the one the benchmarks use. It is downloaded once, about 130 MB. The server keeps the last 1,024 texts and queries it embedded, so a repeated cue costs microseconds instead of a model call (5.5 ms on an M1).
 
 ## Install
 
-Silt is not on PyPI yet, so you build it from the repository. You need Rust (`rustup`) and Python 3.9 or newer.
+Varvo is not on PyPI yet, so you build it from the repository. You need Rust (`rustup`) and Python 3.9 or newer.
 
 ```bash
-git clone https://github.com/arwenizEr/silt && cd silt
+git clone https://github.com/arwenizEr/varvo && cd varvo
 python3 -m venv .venv
-.venv/bin/pip install "./crates/silt-py[mcp]"
-.venv/bin/silt-mcp --help
+.venv/bin/pip install "./crates/varvo-py[mcp]"
+.venv/bin/varvo-mcp --help
 ```
 
 ## Connect it
@@ -20,7 +20,7 @@ python3 -m venv .venv
 **Claude Code:**
 
 ```bash
-claude mcp add silt -- /path/to/silt/.venv/bin/silt-mcp --store ~/.silt/memory
+claude mcp add varvo -- /path/to/varvo/.venv/bin/varvo-mcp --store ~/.varvo/memory
 ```
 
 **Claude Desktop:** add this to `claude_desktop_config.json`, then restart the app.
@@ -28,9 +28,9 @@ claude mcp add silt -- /path/to/silt/.venv/bin/silt-mcp --store ~/.silt/memory
 ```json
 {
   "mcpServers": {
-    "silt": {
-      "command": "/path/to/silt/.venv/bin/silt-mcp",
-      "args": ["--store", "/Users/you/.silt/memory"]
+    "varvo": {
+      "command": "/path/to/varvo/.venv/bin/varvo-mcp",
+      "args": ["--store", "/Users/you/.varvo/memory"]
     }
   }
 }
@@ -40,37 +40,37 @@ The store's folder is created on first use. One store per agent or project is a 
 
 ## As a skill
 
-Agents that load skills (a folder with a `SKILL.md`) can use `skills/silt/` instead of, or beside, the MCP server: copy it to the agent's skills folder (for Claude Code, `~/.claude/skills/silt/`). It teaches the agent when to remember and recall, to give facts that change a key, and to say where a memory came from, and its `scripts/memory.py` runs `remember`, `recall`, `facts` and `context` over `$SILT_STORE` with `silt_memory.Memory`:
+Agents that load skills (a folder with a `SKILL.md`) can use `skills/varvo/` instead of, or beside, the MCP server: copy it to the agent's skills folder (for Claude Code, `~/.claude/skills/varvo/`). It teaches the agent when to remember and recall, to give facts that change a key, and to say where a memory came from, and its `scripts/memory.py` runs `remember`, `recall`, `facts` and `context` over `$VARVO_STORE` with `varvo.Memory`:
 
 ```bash
-python3 ~/.claude/skills/silt/scripts/memory.py remember "Maya lives in Porto" --key "Maya | city"
-python3 ~/.claude/skills/silt/scripts/memory.py facts "Maya"
+python3 ~/.claude/skills/varvo/scripts/memory.py remember "Maya lives in Porto" --key "Maya | city"
+python3 ~/.claude/skills/varvo/scripts/memory.py facts "Maya"
 ```
 
 ## Options
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--store PATH` | `$SILT_STORE`, else `~/.silt/memory` | The store's folder |
-| `--model NAME` | `$SILT_MODEL`, else `BAAI/bge-small-en-v1.5` | The fastembed model that embeds text |
+| `--store PATH` | `$VARVO_STORE`, else `~/.varvo/memory` | The store's folder. If it doesn't exist but `~/.silt/memory` does (the default under Varvo's first name), the server stops and prints the `varvo migrate` command that copies it |
+| `--model NAME` | `$VARVO_MODEL`, else `BAAI/bge-small-en-v1.5` | The fastembed model that embeds text |
 | `--read-only` | off | Only the tools that read: `recall`, `facts`, `context`, `detail`, `related`, `state_get`, `brief`, `brief_sources`, `status`. For an agent that should consult the memory but never change it, whatever text it reads tells it |
-| `--rerank NAME` | `$SILT_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU; the larger bge-reranker-base lowered it more, to 0.347, at about 24 s |
-| `--fade dialogue` | `$SILT_FADE`, else `none` | How `sleep` shortens weak memories: `none` keeps every memory whole; `dialogue` fades conversation memories with no model, keeping the user's words whole and losing the replies first (see the API guide, `Dialogue`) |
-| `--http HOST:PORT` | off (stdio) | Serve over HTTP (MCP's streamable HTTP, at `/mcp`), so agents on other machines share this one store. Needs `SILT_MCP_TOKEN` (at least 16 characters), which every request must send as `Authorization: Bearer <token>`; others get 401. Use HTTPS in front of it (a reverse proxy) beyond your own network |
-| `--agent NAME` | `$SILT_AGENT`, else none | This agent's name, for a store several agents share. Every write carries it in its provenance; another named agent's contradiction of it is kept as a conflict note, and `recall` can ask for one agent's memories with `agents` |
+| `--rerank NAME` | `$VARVO_RERANK`, else none | A fastembed cross-encoder that reorders recall's top results (4 × `k`, at least 20), for example `Xenova/ms-marco-MiniLM-L-6-v2` or `BAAI/bge-reranker-base`. Off by default: measure it on your own data first. On FiQA (finance), MiniLM-L-6 over the top 50 *lowered* nDCG@10 from 0.387 to 0.376 and took about 4 s per recall on a busy M1's CPU; the larger bge-reranker-base lowered it more, to 0.347, at about 24 s |
+| `--fade dialogue` | `$VARVO_FADE`, else `none` | How `sleep` shortens weak memories: `none` keeps every memory whole; `dialogue` fades conversation memories with no model, keeping the user's words whole and losing the replies first (see the API guide, `Dialogue`) |
+| `--http HOST:PORT` | off (stdio) | Serve over HTTP (MCP's streamable HTTP, at `/mcp`), so agents on other machines share this one store. Needs `VARVO_MCP_TOKEN` (at least 16 characters), which every request must send as `Authorization: Bearer <token>`; others get 401. Use HTTPS in front of it (a reverse proxy) beyond your own network |
+| `--agent NAME` | `$VARVO_AGENT`, else none | This agent's name, for a store several agents share. Every write carries it in its provenance; another named agent's contradiction of it is kept as a conflict note, and `recall` can ask for one agent's memories with `agents` |
 
-**Encryption.** Set `SILT_PASSPHRASE`, or `SILT_KEY_FILE` (a file of 32 raw bytes or 64 hex digits, for example from your keychain), and the server opens an encrypted store with it, or makes a new store encrypted. `SILT_KEY_ID` names an outside key in the store's `MANIFEST` (default: the file's path). Without them, an encrypted store is refused. Put the passphrase in your MCP client's environment settings, not in a file others can read.
+**Encryption.** Set `VARVO_PASSPHRASE`, or `VARVO_KEY_FILE` (a file of 32 raw bytes or 64 hex digits, for example from your keychain), and the server opens an encrypted store with it, or makes a new store encrypted. `VARVO_KEY_ID` names an outside key in the store's `MANIFEST` (default: the file's path). Without them, an encrypted store is refused. Put the passphrase in your MCP client's environment settings, not in a file others can read.
 
 ```json
-{ "mcpServers": { "silt": { "command": "silt-mcp", "env": { "SILT_KEY_FILE": "/Users/me/.silt/key" } } } }
+{ "mcpServers": { "varvo": { "command": "varvo-mcp", "env": { "VARVO_KEY_FILE": "/Users/me/.varvo/key" } } } }
 ```
 
 **Over HTTP**, one server owns the store and any number of agents, on this machine or others, connect to it:
 
 ```bash
-export SILT_MCP_TOKEN=$(openssl rand -hex 32)
-silt-mcp --store ~/.silt/team --http 0.0.0.0:8765            # agents connect to http://<host>:8765/mcp
-claude mcp add --transport http silt http://myhost:8765/mcp --header "Authorization: Bearer $SILT_MCP_TOKEN"
+export VARVO_MCP_TOKEN=$(openssl rand -hex 32)
+varvo-mcp --store ~/.varvo/team --http 0.0.0.0:8765            # agents connect to http://<host>:8765/mcp
+claude mcp add --transport http varvo http://myhost:8765/mcp --header "Authorization: Bearer $VARVO_MCP_TOKEN"
 ```
 
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.
@@ -93,7 +93,7 @@ A store records the model that made it. Opened with another model, the server st
 | `brief` | `scope` | The short summary of a project or topic to start a session from: `text`, `trust`, `sources`, and `stale`. When stale, write a new one |
 | `brief_sources` | `scope` | What a brief may be made from: the scope's trusted memories (the agent's and the user's, never web or tool content), strongest first |
 | `brief_put` | `scope`, `text`, `sources` | Saves the brief the agent wrote from `brief_sources`, cut to `brief.max_tokens` |
-| `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `silt verify`), `model`, `dims`, `agent_hours`, and `meter` (the usage counters, as `store.meter()` gives them) |
+| `status` | none | The store at a glance: `memories`, `clusters`, `owner` (this server, or a guest of another), `damaged` (stretches found damaged on disk; above 0, run `varvo verify`), `model`, `dims`, `agent_hours`, and `meter` (the usage counters, as `store.meter()` gives them) |
 | `sleep` | none | Run by the store's owner only (another server answers `skipped`). Housekeeping for an idle moment: deleted text is purged, expired results removed, the folders kept even. With `--fade dialogue`, conversation memories (`user: ...` / `assistant: ...` turns) fade with no model, keeping the user's words whole; otherwise memories keep their full text: nothing fades |
 
 What an MCP client writes is trusted by where it came from: the agent's own conclusions 2, a tool's output 1, a web page or someone else's file 0 (see [Concepts](concepts.md), trust). A lower-trust memory can never overwrite a higher-trust one.

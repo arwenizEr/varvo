@@ -1,4 +1,4 @@
-# Silt Format Specification v0.1 (draft)
+# Varvo Format Specification v0.1 (draft)
 
 Nov 23, 2026 · @Mert
 
@@ -10,9 +10,9 @@ This spec defines how an agent's memory is stored on an ordinary filesystem and 
 
 **Covered since the first draft:** reusing an embedding already made for a text (Exact text), a reranking hook (Recall), derived content that cites its sources (Answer cache, Brief), and task state kept exactly (State). **Not yet covered:** splitting documents (the MCP server does it before writing).
 
-**Not covered in v0.1:** managing the model's KV cache (Silt shapes what fills it, see "Context and the model's KV cache"), replication across machines, a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded). Encryption at rest is covered ("Encryption at rest").
+**Not covered in v0.1:** managing the model's KV cache (Varvo shapes what fills it, see "Context and the model's KV cache"), replication across machines, a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded). Encryption at rest is covered ("Encryption at rest").
 
-**Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Silt: memories settle in layers, like silt in a river.
+**Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Varvo, from *varve*: the layer of silt and clay a lake lays down in one year. Memories settle in layers, the newest on top, and the old ones stay readable.
 
 **Keywords:** MUST, MUST NOT, SHOULD and MAY are used as in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119).
 
@@ -63,23 +63,23 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   MANIFEST                  store identity and parameters
   OWNER                     locked by the owner program
   inbox/
-    <guest id>.silt          one guest's queued writes
+    <guest id>.vv          one guest's queued writes
     <guest id>.mark          how far the owner has applied them
-  centroids.silt             all cluster centroids
-  focus.silt                 working-memory list
-  clock.silt                 the agent clock
-  locator.silt              covered points and cache keys
-  words.silt                each word and the clusters holding it
-  places.silt               each memory's home, pointer and archived versions
+  centroids.vv             all cluster centroids
+  focus.vv                 working-memory list
+  clock.vv                 the agent clock
+  locator.vv              covered points and cache keys
+  words.vv                each word and the clusters holding it
+  places.vv               each memory's home, pointer and archived versions
   journal/
-    000000000001.silt        write-ahead log files
+    000000000001.vv        write-ahead log files
   clusters/
     c00000412/
-      s00000001.silt         sealed segment
-      s00000002.silt         open segment (at most one per cluster)
-      cache.silt             the cluster's caches in one file: its index, vectors and terms
+      s00000001.vv         sealed segment
+      s00000002.vv         open segment (at most one per cluster)
+      cache.vv             the cluster's caches in one file: its index, vectors and terms
   archive/
-    a00000001.silt           compressed old versions
+    a00000001.vv           compressed old versions
   damaged/                  copies of damaged stretches of segments, found at open
   meter/
     <program id>.json        one program's usage counters (see "Meter")
@@ -90,24 +90,24 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | Path | Source of truth? | If lost |
 | --- | --- | --- |
 | `MANIFEST` | Yes | Store cannot be opened; keep a backup copy `MANIFEST.bak` |
-| `clusters/*/s*.silt` | Yes | Those memories are lost |
-| `archive/*.silt` | Yes, for old versions | Old versions lost; current memories intact |
-| `clusters/*/cache.silt` | No | Rebuilt at open by scanning that cluster's segments. A damaged vectors or terms section only makes recall read the segments or the current versions instead, and the next sleep or close writes the file again |
-| `centroids.silt` | No | Rebuilt from the embeddings in all headers |
-| `focus.silt` | No | Agent starts with empty working memory |
-| `journal/*.silt` | Until applied | Unfinished multi-file changes are rolled back |
+| `clusters/*/s*.vv` | Yes | Those memories are lost |
+| `archive/*.vv` | Yes, for old versions | Old versions lost; current memories intact |
+| `clusters/*/cache.vv` | No | Rebuilt at open by scanning that cluster's segments. A damaged vectors or terms section only makes recall read the segments or the current versions instead, and the next sleep or close writes the file again |
+| `centroids.vv` | No | Rebuilt from the embeddings in all headers |
+| `focus.vv` | No | Agent starts with empty working memory |
+| `journal/*.vv` | Until applied | Unfinished multi-file changes are rolled back |
 | `tmp/` | No | Deleted on open |
 
-`clock.silt` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`, file\_crc `u32` of every byte before it. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
+`clock.vv` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`, file\_crc `u32` of every byte before it. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
 
-`locator.silt` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster segments and the archive.
+`locator.vv` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster segments and the archive.
 
 **Naming rules:**
 
 - Cluster folders: `c` + 8 hex digits, assigned in order, never reused: the next number is the larger of `clusters.next_no` in `MANIFEST` and the highest folder + 1.
 - Segments: `s` + 8 hex digits, increasing within a cluster.
 - Archive and journal files: increasing numbers; journal names are 12 digits so they sort by name.
-- All files use the `.silt` extension and start with the same magic bytes; the file\_type byte in the header says which kind of file it is.
+- All files use the `.vv` extension and start with the same magic bytes; the file\_type byte in the header says which kind of file it is.
 
 ## Encoding basics
 
@@ -129,7 +129,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | Byte | Value | Why |
 | --- | --- | --- |
 | 0 | `0x89` | High bit set: catches tools that strip 8-bit data; never valid as the start of text |
-| 1–3 | `S` `L` `T` | Format name: SLT for Silt |
+| 1–3 | `V` `R` `V` | Format name: VRV for Varvo |
 | 4–5 | `0x0D 0x0A` | CR LF: catches line-ending conversion |
 | 6 | `0x1A` | Stops `type` on Windows from printing the file |
 | 7 | `0x0A` | LF: catches the opposite line-ending conversion |
@@ -154,7 +154,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 
 ```json
 {
-  "format": "silt", "format_major": 0, "format_minor": 1,
+  "format": "varvo", "format_major": 0, "format_minor": 1,
   "store_id": "0193f2c4-7b1e-7c3a-9a55-1d2e3f405162",
   "created_at": 1795420800000000,
   "embedding": { "model_id": "example-embed-v3", "dims": 1024, "encoding": "int8", "metric": "cosine", "rotation": 1311768467294899695 },
@@ -261,13 +261,13 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 152 | 4 | header\_crc | CRC32C of every header byte except this field: bytes 0–151 and 156 up to header\_len |
 | 153 | Measured: at 64 MiB the decrypted pages of a 221k-memory store (85 MB of vectors alone) were evicted before their next use, and encrypted recall stayed 2.4 times as slow; at 256 MiB it was 1.4 times | The default is 256 MiB |
 | 154 | Turning encryption on in place, through compaction behind the journal, would leave a store half plain and half sealed for as long as it takes, with a journal step for every file | A copy into a new folder: the plain store is untouched, the copy is checked by reopening it, and a crash leaves only a folder to delete |
-| 155 | Measured: at 3M memories, opening peaked at 262 MB, most of it the check of `words.silt` holding every 16-byte slot, in a vector that grew by doubling | The check holds a 4-byte digest per slot, sized from the header: a list matches its slot when their digests do, and every full slot is still counted. At 1M memories, 108 MB less at the peak |
+| 155 | Measured: at 3M memories, opening peaked at 262 MB, most of it the check of `words.vv` holding every 16-byte slot, in a vector that grew by doubling | The check holds a 4-byte digest per slot, sized from the header: a list matches its slot when their digests do, and every full slot is still counted. At 1M memories, 108 MB less at the peak |
 | 156 | Measured: a 1.25M-memory store that grew by a fifth everywhere rewrote no cluster's caches, so 237 MB of index entries and terms stayed in RAM and were replayed on every open (14 s) | A store-wide cap, `segments.cache_unsaved_mb`: past it, the clusters with the largest share of new data are written until the sum is below half |
 | 158 | The archive grew in one file forever, and could live only on the store's disk | Archive files roll at `archive.file_mb`; any but the newest can be offloaded to a cold archive, read back on demand through a program's get, checked, and purged there too by Delete |
 | 159 | Building #158: a copy left after fetching back could keep deleted text once a purge rewrote the file; removing the stub before the copy could lose the copy's name in a crash; a locator rebuilt at open needed the cold archive before the program could give one | Fetching back removes the copy; a purge removes the copy before the stub; a cold archive can be given before open; a purge fetches only the cold files the locator says hold a removed version |
 | 160 | On MemoryAgentBench's conflicts, a judge asked whether each new fact contradicts its nearest stored one replaced true facts in 19% of its replacements, and recall then hid them | Keyed facts: a fact written with a key (its subject and property) replaces the memory holding that key, with no judge; keys written by a local 7B model were right in 97% of matches |
 | 161 | Keys a model writes vary (`sport`, `sport associated`), so exact keys found only 72–78% of conflicts; and a judged rewrite rebuilt a memory's keywords from its text and entities only, so a scope or a key's terms were dropped and the memory left its scope's brief | Keys match within a subject when one property's words contain the other's (96–97% right, 83–90% found), facts are found by a subject term, and a rewrite keeps the exact terms the memory was found by |
-| 162 | The spec put the model's KV cache out of scope without saying how Silt's output fills it, though a context's size in KV memory depends on the model, and the scope line still called encryption at rest unbuilt | An informative section on the KV cost of a context (per-token bytes, measured: 49 MB against 1.1 GB a LoCoMo question) and on the reusable stable prefix; the scope line corrected |
+| 162 | The spec put the model's KV cache out of scope without saying how Varvo's output fills it, though a context's size in KV memory depends on the model, and the scope line still called encryption at rest unbuilt | An informative section on the KV cost of a context (per-token bytes, measured: 49 MB against 1.1 GB a LoCoMo question) and on the reusable stable prefix; the scope line corrected |
 | 163 | The rule that nothing fades without a model rested on a test that counted any fade as a loss and never asked whether a faded memory still answers; measured with answers, a 7B model's gist of a chat round lost a third of them, while the user's own words, kept whole, lost almost none | The built-in `Dialogue` helper fades conversation memories with no model: the user's turns whole, the other turns halved, then the user's turns only |
 | 164 | A conversation memory faded to the user's words loses what the assistant said, so a question about it failed (90% of them answered whole, 10% faded) | Context assembly gives faded hits their verbatim text when the cue asks what the assistant said, which a fixed phrase list detects (51 of 56, no false ones) |
 | 165 | A multi-hop question names only the first entity of its chain, so recall finds the first fact and not the ones it leads to (31% at 6k, 14% at 32k with keyed facts) | The walk: keyed facts about the subjects a found text names, two hops, found through the keyword index (65% and 60%) |
@@ -277,6 +277,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 169 | With 4-bit vectors files the default, "losing the vectors file changes no result" no longer held exactly | Stated as it is: at 8 bits it changes nothing; at 4 bits a little (96% of hits the same on a 221k store, recall unchanged), through the approximate meaning ranks past the rescore that fusion still weighs. A store that needs results independent of its caches keeps 8 bits |
 | 170 | The answer cache missed every question put another way, though recall for it found the same memories and nothing had changed | Get, put another way: the answers made from exactly the memories recall finds now, still unchanged, and close in meaning to the question |
 | 171 | A context's fresh part was reordered by rank every turn, so a cached prompt prefix ended where the pins did | An option keeps the memories the last context held in their order, first; measured, it lengthened the repeated prefix only from 0.02% to 4.5% of a context, since consecutive contexts shared 21% of their memories |
+| 172 | The name Silt was taken on every package registry, and `.silt` named its files, its magic bytes and its labels | Renamed Varvo throughout: files `.vv`, magic `VRV`, labels `varvo.`, `"format": "varvo"`. A Silt store is refused and migrated into a new folder (Migrating a Silt store) |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -324,7 +325,7 @@ List-valued fields (`keep`, `keywords`) hold each string as `u32` length + UTF-8
 
 Segments and the archive hold the data; the index, centroids and focus files are small caches replaced whole by atomic replace.
 
-### Segment (`.silt`, file\_type 1)
+### Segment (`.vv`, file\_type 1)
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -343,7 +344,7 @@ records\_bytes is the length from offset 64 to the start of the footer, and reco
 
 **Reading an open segment after a crash:** read records from offset 64 in order. Stop at the first record whose sync, length or checksum is wrong, or that runs past the end of the file. That record and everything after it are a torn write, if nothing valid follows: the writer MUST truncate the file there before appending again. If a valid record does start further on (its sync bytes, length and checksums all pass, on an 8-byte boundary), the bad record is damage, not a torn write: nothing is truncated, and reading resumes at that valid record. The same holds in a sealed segment. The owner copies each damaged stretch to `damaged/<cluster>-<segment>-<offset>.bin` before anything else changes the segment, and reports it when the store opens, so damage never loses the records after it, nor anything silently. A record counts only if its zero padding is also present and zero, so the next record starts on an 8-byte boundary. A record whose checksums pass but whose content is invalid (an unknown critical tag, a value out of range) is not a torn write: the reader refuses the segment instead of truncating it, so nothing is lost silently.
 
-### Cluster cache (`cache.silt`, file\_type 13)
+### Cluster cache (`cache.vv`, file\_type 13)
 
 One per cluster, holding the cluster's three caches as sections: its index (file\_type 2), its vectors (file\_type 10) and its terms (file\_type 11), each exactly as described below, with its own header and checksums. A reader opens the one file and reads the sections it needs, so a recall opens one file per cluster instead of three. The three are written together, as one atomic replace, so they always describe the same records.
 
@@ -357,13 +358,13 @@ One per cluster, holding the cluster's three caches as sections: its index (file
 | 100 | 4 | reserved, zero |
 | 104 | … | The three sections, back to back in that order |
 
-A store that holds the older separate files (`index.silt`, `vectors.silt`, `terms.silt`) is read as having no cache: its index is rebuilt from the segments at open, and the next write of the caches replaces the three files with `cache.silt`. Below, "the index file", "the vectors file" and "the terms file" mean these sections.
+A store that holds the older separate files (`index.vv`, `vectors.vv`, `terms.vv`) is read as having no cache: its index is rebuilt from the segments at open, and the next write of the caches replaces the three files with `cache.vv`. Below, "the index file", "the vectors file" and "the terms file" mean these sections.
 
-### Index (`.silt`, file\_type 2)
+### Index (`.vv`, file\_type 2)
 
 One per cluster. A reader catches up by scanning only the segment bytes after `covered_through`.
 
-**When the caches are written.** A cluster's index, its vectors file, its terms file and its entry in `centroids.silt` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. The records after `covered_through` are held in RAM after every open (their index entries and terms), so the share rule alone would let that RAM grow with the store: a store that grows by a fifth everywhere rewrites no cluster. So, too: when the bytes written since `covered_through`, summed over every cluster the rules above leave alone, pass `segments.cache_unsaved_mb`, clusters are written in order of their share of new data, largest first, until that sum is below half the setting. The order frees the most RAM for the bytes rewritten, and stopping at half means a store just over the line is not rewritten at every close. A cluster whose caches were not written keeps its previous entry in `centroids.silt`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
+**When the caches are written.** A cluster's index, its vectors file, its terms file and its entry in `centroids.vv` are written together, and only when one of these holds: the bytes written to the cluster's segments since `covered_through` reach `segments.cache_rewrite_share` of all its segment bytes; a compaction retired one of its segments; or the cluster has no index file yet. Each rewrite is then paid for by that share of new data, so over a long life the bytes written for caches stay a fixed multiple of the bytes of memory, instead of growing with the store. The records after `covered_through` are held in RAM after every open (their index entries and terms), so the share rule alone would let that RAM grow with the store: a store that grows by a fifth everywhere rewrites no cluster. So, too: when the bytes written since `covered_through`, summed over every cluster the rules above leave alone, pass `segments.cache_unsaved_mb`, clusters are written in order of their share of new data, largest first, until that sum is below half the setting. The order frees the most RAM for the bytes rewritten, and stopping at half means a store just over the line is not rewritten at every close. A cluster whose caches were not written keeps its previous entry in `centroids.vv`, so that entry always matches its index: on open, catching up from `covered_through` adds the newer records to the centroid once. The locator follows the same rule over the whole store. The rule applies at sleep and at close alike.
 
 | Offset | Size | Field |
 | --- | --- | --- |
@@ -399,7 +400,7 @@ How records build the entries, in segment order: a version sets the entry from i
 
 Terms come from each version's `keywords` field. If a version has none, the writer derives them: lowercase the text, split on every character that is not a letter or a digit, and drop terms shorter than 2 characters. A memory holds a term while it is not deleted, its home is this cluster and its current version has the term. The terms are kept in the terms file, not in the index, so a reader never has to hold them all.
 
-### Vectors (`.silt`, file\_type 10)
+### Vectors (`.vv`, file\_type 10)
 
 One per cluster, written with its index (by atomic replace, during sleep and on close). It holds the embedding of every live entry, side by side, so recall reads one file instead of every segment. It is a cache: the segments rebuild it. At 8 bits, losing it or finding it stale changes no result. At 4 bits, losing it can change results a little: recall without it reads the segments and ranks every candidate exactly, while through it the meaning ranks past the rescored candidates (Recall, step 4a) are approximate, and fusion with keyword ranks gives them some weight. Measured on a 221k-memory store, recall through 4-bit files returned 96% of the hits 8-bit files return, with the same recall of the exact top 10 (BENCHMARKS, "4-bit vectors files"). A store that must give the same results whatever state its caches are in keeps 8 bits.
 
@@ -422,7 +423,7 @@ A row is: memory\_id (16), segment\_no `u32` of the record its embedding came fr
 
 Recall uses a row only if the memory's index entry is live and points at that row's segment and offset. Entries no row matches are read from the segments: the bytes after the covered point (one read per segment), then any entry still missing one record at a time. If the file is missing, fails its checks, or names another cluster, dims or encoding, recall reads the cluster's segments whole. Because a row holds the record's own embedding bytes, the results are exactly those of a full read.
 
-### Terms (`.silt`, file\_type 11)
+### Terms (`.vv`, file\_type 11)
 
 One per cluster, rebuilt from the records whenever the index is, and written before the index, so a terms file is never older than the index beside it. It lists, for each term, the memories that held it when it was written, and is built to be read one term at a time: a reader holds none of it.
 
@@ -449,17 +450,17 @@ A term list is: term length `u32`, the UTF-8 term, count `u32`, then for each me
 
 **Reading a term.** Hash it, read the block holding its slot, and scan forward from the slot until an empty one: a slot with the same hash names a list, which counts only if its term is the same bytes. A memory holds the term if an entry of the list points at the version its index entry points at now (and that entry is not deleted or a pointer), or if a version indexed since the reader's index was loaded holds it. A reader keeps the terms of only those versions. A version recorded in the file and still current is found there, and a newer one is in what the reader keeps, so the answer is exact even when the file was written by another process after the reader's index. If the file is missing or fails a check, a reader reads the current version of every live memory whose home is this cluster instead, and the owner writes the file again at the next sleep or close, whatever the new data, since every recall of that cluster is slow until then.
 
-### Centroids (`.silt`, file\_type 3)
+### Centroids (`.vv`, file\_type 3)
 
 Common header, model\_hash `u64`, dims `u16`, encoding `u8`, count `u32`, then per cluster: cluster\_no `u32`, live\_records `u32`, centroid vector, and last a file\_crc `u32` of every byte before it. A centroid is the mean embedding of the cluster's live memories; a cluster with none has a zero vector. At 1,024 float16 dimensions this is about 2 KB per cluster, so 10,000 clusters fit in about 20 MB of RAM.
 
-### Focus (`.silt`, file\_type 4)
+### Focus (`.vv`, file\_type 4)
 
 Common header, count `u32`, then per entry: memory\_id (16), added\_at `i64` (agent clock), pinned\_until `i64` (agent clock; the entry is never evicted before it; zero = not pinned), then a file\_crc `u32` of every byte before it. It lists only ids; contents come from the segments.
 
 Focus holds at most `focus.max_entries` memories (64 by default, *provisional*). Recall adds each returned memory, or refreshes its added\_at. When it is full, the entry with the lowest strength that is not pinned is removed. On open, every `pinned`-class memory found in the indexes is added back, so losing the focus file never loses pinned memories.
 
-### Archive (`.silt`, file\_type 6)
+### Archive (`.vv`, file\_type 6)
 
 Common header, then compressed blocks: compressed\_len `u32`, raw\_len `u32`, crc `u32` of the two lengths and the compressed bytes, then a [Zstandard](https://www.rfc-editor.org/rfc/rfc8878) frame holding whole records as they were in their segment, each with its zero padding, except that a version record is stored without its embedding (embed\_dims 0, checksums recomputed). Archived versions are only fetched by id, never by meaning, so the embedding would be dead weight: in a simulated year it was most of what decay added to disk. A block holds at most 64 MiB of records (raw\_len ≤ 67,108,864): a writer with more splits them into several blocks, back to back, between records, and a reader refuses a block that claims more, before allocating anything for it, so a crafted length can't make it allocate without bound. A record must therefore fit one block, and a store's `max_record_bytes` is at most 64 MiB. Archive files are append-only like segments; only Delete rewrites them. A writer starts the next file, `a` and the next number, once the current one reaches `archive.file_mb` (0: each archiving transaction starts a new file); readers take every numbered file in order. Wherever this spec says a version is moved to the archive, it means: copied into an archive block now, while its original bytes stay in their segment until compaction drops them.
 
@@ -474,20 +475,20 @@ An archive file other than the newest may be kept elsewhere, an object store for
 - **Snapshots** list stubs beside the archive files: a snapshot's stubs name the same copies, which are never changed, only removed by a purge or a fetch back, in either store; the snapshot's reads of those files then fail with an error that names them. Encrypting a store (`encrypt_into`) needs every archive file hot.
 
 
-### Locator (`.silt`, file\_type 8)
+### Locator (`.vv`, file\_type 8)
 
-One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close, when the rule above calls for it. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. Records are read cluster by cluster, not in the order they were written, so after catching up or rebuilding, each memory read takes its home and pointer from the clusters' indexes: home is the cluster holding its live version, pointer the cluster holding its live pointer, or zero. Its two largest parts live in files of their own, read a piece at a time: the words in `words.silt` and the memories in `places.silt`. RAM holds only what changed since those were written.
+One per store. It is kept in RAM while the store is open and written by atomic replace during sleep and on clean close, when the rule above calls for it. It records how far it covered each cluster and the archive; on open it is caught up from the records and archive blocks after those points. If it is missing or damaged, it is rebuilt by reading every cluster's segments and the archive. Records are read cluster by cluster, not in the order they were written, so after catching up or rebuilding, each memory read takes its home and pointer from the clusters' indexes: home is the cluster holding its live version, pointer the cluster holding its live pointer, or zero. Its two largest parts live in files of their own, read a piece at a time: the words in `words.vv` and the memories in `places.vv`. RAM holds only what changed since those were written.
 
 Common header; covered points: count `u32`, then per cluster cluster\_no `u32`, segment\_no `u32`, offset `u64`; the archive's covered point: archive file number `u32`, offset `u64`; then four sections, each a count `u32` followed by sorted entries; and last a file\_crc `u32` of every byte before it.
 
 | Section | Entry | Used for |
 | --- | --- | --- |
-| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`. Written empty: the memories are in `places.silt` (see "Places"). A reader still accepts a locator that holds them, from a store written before `places.silt`, and then has every memory | Delete, `links`, `sources`, pointers, recall detail |
-| Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. Written empty: the words are in `words.silt` (see "Words"). A reader still accepts a locator that holds them, from a store written before `words.silt`, and then has every word | Exact-word search across the store |
+| Memories | memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), archived count `u32`, then its archived versions oldest first: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`. Written empty: the memories are in `places.vv` (see "Places"). A reader still accepts a locator that holds them, from a store written before `places.vv`, and then has every memory | Delete, `links`, `sources`, pointers, recall detail |
+| Terms | term length `u32`, the UTF-8 term, cluster count `u32`, then the sorted cluster numbers `u32` that hold it. Written empty: the words are in `words.vv` (see "Words"). A reader still accepts a locator that holds them, from a store written before `words.vv`, and then has every word | Exact-word search across the store |
 | Cache keys | key hash (32), memory\_id (16) | Finding a cached tool result by its exact call |
-| Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order. Written empty: a session is a term (see "Replay"). A locator that holds sessions is from a store written before session terms: on open, the owner deletes every cluster's `cache.silt`, then `words.silt`, `places.silt` and `locator.silt` last, and they are rebuilt from the records, now with session terms | Replaying an episode in order |
+| Sessions | session\_no `u64`, count `u32`, then its memory ids (16 each) in write order. Written empty: a session is a term (see "Replay"). A locator that holds sessions is from a store written before session terms: on open, the owner deletes every cluster's `cache.vv`, then `words.vv`, `places.vv` and `locator.vv` last, and they are rebuilt from the records, now with session terms | Replaying an episode in order |
 
-### Words (`words.silt`, file\_type 12)
+### Words (`words.vv`, file\_type 12)
 
 One per store: each word of the store and the clusters holding it, for the exact-word step of recall. It is built to be read one word at a time, so a reader holds none of it, and only the words noted since it was written. It is written with the locator, before it, so it is never older than the locator. It is a cache: if it is missing, or fails its checks when the store opens (the header, every list's CRC, the words ascending, each list in its slot and every slot accounted for), the locator is rebuilt from the records. A reader does these checks with the lists read in order through a buffer, holding one list and, for each slot, a 4-byte digest of its hash, offset and length (0 for an empty slot), not the words or the 16-byte slots. A list that fails later, when read, is skipped (the word loses only its exact-word clusters), and a save that finds one rebuilds the locator from the records instead of merging.
 
@@ -495,9 +496,9 @@ Common header, then block\_count `u32` (at least 1), word\_count `u32`, a CRC32C
 
 A save writes every word: the file's and those noted since. After a delete's purge, which rebuilds the locator from the records alone, it writes only what the records hold, so a deleted memory's words go with it. A cluster may have lost a word since; recall reads that cluster's own terms file.
 
-### Places (`places.silt`, file\_type 14)
+### Places (`places.vv`, file\_type 14)
 
-One per store: each memory's home cluster, pointer cluster and archived versions, as the locator's memories section held them. Its rows are fixed-size and sorted by memory\_id, so a reader finds one memory by binary search, holding none of them, and only the memories noted since it was written. It is written with the locator, before `words.silt` and the locator, so it is never older than the locator. It is a cache: if it is missing, or fails its checks when the store opens, the locator is rebuilt from the records. Those checks are the header's, the file's length (exactly 56 + 36 × (row\_count + archived\_count) bytes), and every row's and archived version's CRC, with the rows ascending. A row that failed later would hide its memory, so all are checked; a reader does this in a fixed-size buffer, holding none of them.
+One per store: each memory's home cluster, pointer cluster and archived versions, as the locator's memories section held them. Its rows are fixed-size and sorted by memory\_id, so a reader finds one memory by binary search, holding none of them, and only the memories noted since it was written. It is written with the locator, before `words.vv` and the locator, so it is never older than the locator. It is a cache: if it is missing, or fails its checks when the store opens, the locator is rebuilt from the records. Those checks are the header's, the file's length (exactly 56 + 36 × (row\_count + archived\_count) bytes), and every row's and archived version's CRC, with the rows ascending. A row that failed later would hide its memory, so all are checked; a reader does this in a fixed-size buffer, holding none of them.
 
 Common header, then row\_count `u32`, archived\_count `u32`, a CRC32C `u32` of bytes 0–47 and 4 zero bytes (56 bytes). Then row\_count rows of 36 bytes, ascending by memory\_id with no repeats: memory\_id (16), home cluster `u32`, pointer cluster `u32` (zero if none), first archived `u32`, archived count `u32`, and a CRC32C `u32` of the row's 32 bytes before it. Then archived\_count archived versions of 36 bytes: version\_id (16), level `u8`, 3 zero bytes, archive file number `u32`, offset `u64`, and a CRC32C `u32` of the 32 bytes before it. A row's archived versions are entries first … first + count − 1, oldest first; the rows' ranges follow each other in row order, from 0, and together cover every entry. The file ends there.
 
@@ -525,7 +526,7 @@ Any change that touches more than one file goes through the journal first, so a 
 
 **Needs the journal:** rewrite with archiving, gisting, cluster split and merge, compaction, re-placement after a model change, delete, any atomic file replace done as part of a larger change.
 
-### Journal file (`.silt`, file\_type 5)
+### Journal file (`.vv`, file\_type 5)
 
 Common header, then entries. Each entry: sync `JRN1` (4), entry\_len `u32` (the whole entry, crc included), tx\_id `u64`, entry\_type `u8`, 3 reserved bytes, payload, crc `u32` over everything before it. Entries are not padded. A reader stops at the first entry whose sync, length or crc is wrong. Paths are relative to the store folder, written as `u32` length + UTF-8; recovery refuses an empty or absolute path or one with `..`, so a damaged journal can never touch a file outside the store.
 
@@ -654,7 +655,7 @@ Three lookups go through the locator instead of the centroids:
 
 - **Recall detail:** given a memory id and a level, return its newest archived version at that level, or its most detailed one if no level is given. The memory's level does not change, and it counts as one access.
 - **Cache lookup:** given a tool name and its arguments, hash them, find the memory id under Cache keys, and return it if it has not expired.
-- **Replay:** given a session number, return that session's memories in write order. A version with session\_no n ≠ 0 holds the term `session:` and n in decimal, in its cluster's terms and in `words.silt`, like the text's words. It is derived from the header, never stored in the body, and no cue can produce it (the tokenizer splits on `:`); it is not counted in BM25's lengths. Replay reads the clusters that `words.silt` lists for the term, then each cluster's list, and returns the live memories whose current version is still in session n, sorted by memory\_id (UUIDv7 order is write order). Nothing per session or per memory is held in RAM.
+- **Replay:** given a session number, return that session's memories in write order. A version with session\_no n ≠ 0 holds the term `session:` and n in decimal, in its cluster's terms and in `words.vv`, like the text's words. It is derived from the header, never stored in the body, and no cue can produce it (the tokenizer splits on `:`); it is not counted in BM25's lengths. Replay reads the clusters that `words.vv` lists for the term, then each cluster's list, and returns the live memories whose current version is still in session n, sorted by memory\_id (UUIDv7 order is write order). Nothing per session or per memory is held in RAM.
 
 ### Assemble context
 
@@ -671,9 +672,9 @@ The stable part is never cut to fit: pinned memories are what the agent must alw
 
 ### Context and the model's KV cache
 
-Silt does not hold or manage the model's KV cache, the per-token keys and values a model keeps for what it has read. It decides what fills it: the context it assembles is the part of every prompt that grows with what is remembered. This section is informative.
+Varvo does not hold or manage the model's KV cache, the per-token keys and values a model keeps for what it has read. It decides what fills it: the context it assembles is the part of every prompt that grows with what is remembered. This section is informative.
 
-- **What a token costs.** With grouped-query attention, a token held in the KV cache takes 2 × layers × KV heads × head dimension × bytes per value. It depends on the model, not on its size: Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 57,344 bytes a token, and a model with multi-head latent attention, which stores one compressed vector per token and layer, takes much less at a larger parameter count. So a context budget is best set in tokens from the model's KV bytes per token and the memory a session may spend, not from its context window. Measured on LoCoMo with Qwen2.5-7B (BENCHMARKS, "Free runs on a local model"): Silt's 20 recalled turns are about 860 tokens, 49 MB of KV a question, against about 19,900 tokens, 1.1 GB, for the whole conversation.
+- **What a token costs.** With grouped-query attention, a token held in the KV cache takes 2 × layers × KV heads × head dimension × bytes per value. It depends on the model, not on its size: Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 57,344 bytes a token, and a model with multi-head latent attention, which stores one compressed vector per token and layer, takes much less at a larger parameter count. So a context budget is best set in tokens from the model's KV bytes per token and the memory a session may spend, not from its context window. Measured on LoCoMo with Qwen2.5-7B (BENCHMARKS, "Free runs on a local model"): Varvo's 20 recalled turns are about 860 tokens, 49 MB of KV a question, against about 19,900 tokens, 1.1 GB, for the whole conversation.
 - **What can be reused.** A model or provider reuses the KV cache of a prompt's prefix when its bytes repeat. The stable part comes first and keeps the same bytes while the pins don't change, and the meter counts the contexts whose stable part matched the previous one (`stable_prefix_reused`), so a caller can see how often that prefix was reusable. The fresh part changes with every cue and is not reusable; keep it after the stable part.
 
 ### Related
@@ -685,7 +686,7 @@ The memories connected to one: through its `links` (the memory ids it names), an
 A tool's result kept so the same call isn't made twice, and dropped as soon as what it depends on changes.
 
 - **Opt in:** only tools listed in `cache.tools` are cached. A put or lookup for any other tool is refused. A tool with effects (sending, writing, paying, deploying) must never be listed: its "result" is not a fact to reuse.
-- **Key:** SHA-256 of `silt.tool`, one zero byte, the tool name, one zero byte, its listed `version`, one zero byte, the arguments normalized, one zero byte, and an environment string the caller may give (a working folder, a commit), empty if none. Arguments that parse as JSON are written back compactly with every object's keys sorted; other arguments have their whitespace collapsed. So `{"b":1, "a":2}` and `{"a":2,"b":1}` are one call.
+- **Key:** SHA-256 of `varvo.tool`, one zero byte, the tool name, one zero byte, its listed `version`, one zero byte, the arguments normalized, one zero byte, and an environment string the caller may give (a working folder, a commit), empty if none. Arguments that parse as JSON are written back compactly with every object's keys sorted; other arguments have their whitespace collapsed. So `{"b":1, "a":2}` and `{"a":2,"b":1}` are one call.
 - **Put:** a `cache` memory at trust 1 and source_kind 2 (tool), with `cache_key` set, expiring after the tool's `ttl_seconds` of wall time. A call that returned nothing is cached as an empty text with `"empty": true` in its provenance, for `empty_ttl_seconds` (shorter, since the thing may appear). Its provenance also names the tool, and holds its validators and tags.
 - **Validators:** files the result depends on, each as path, size and modification time (µs). A lookup checks each with `stat`. A file that changed or is gone makes the result a miss, without any action from the caller.
 - **Tags:** names for what the result depends on that `stat` can't see, a database table for example. Each is the keyword term `tag:` and the name in lowercase, beside the text's own words. Invalidating a tag deletes every live result holding it (Delete).
@@ -698,12 +699,12 @@ A short summary of what is known in a scope (a project, a user, a task: any name
 - **Scope:** a memory is in scope S if it holds the keyword term `scope:` and S in lowercase. The caller sets it on write, beside the text's own words.
 - **Sources:** the live memories in the scope at trust `brief.min_trust` or more, excluding the brief itself and `cache` memories, strongest first (Bₑ, then the newest), at most `brief.max_sources`. A lower-trust memory is never a source: the brief opens every session, so one poisoned page must not reach it. It stays reachable through recall.
 - **Put:** a text written from the sources by the caller's model, with the sources' memory ids. A source below the trust floor, or not in the scope, is refused. The text is cut at a word boundary to `brief.max_tokens` tokens, counted as the meter counts them. The brief is a `normal` memory with source\_kind 4, the lowest trust of its sources, `sources` set to their current versions, and the term `brief:` and S. A later put for the same scope writes a new version of the same memory, and the old one goes to the archive.
-- **Stale:** a brief is stale when one of its sources has changed or gone since, or when `brief.refresh_after` or more memories in the scope were written or changed after it. Silt has no model of its own, so it says so, and the caller writes a new one.
+- **Stale:** a brief is stale when one of its sources has changed or gone since, or when `brief.refresh_after` or more memories in the scope were written or changed after it. Varvo has no model of its own, so it says so, and the caller writes a new one.
 - Deleting a source deletes the brief (Delete, step 2).
 
 ### Exact text: reuse and duplicates
 
-- **The term:** a version with text holds the term `text:` and the first 16 bytes, in hex, of SHA-256 of its text lowercased with whitespace collapsed, in its cluster's terms and in `words.silt`, like the session term: derived from the text, never stored in the body, not counted in BM25's lengths, and never produced by a cue. A faded version holds its own shorter text's term.
+- **The term:** a version with text holds the term `text:` and the first 16 bytes, in hex, of SHA-256 of its text lowercased with whitespace collapsed, in its cluster's terms and in `words.vv`, like the session term: derived from the text, never stored in the body, not counted in BM25's lengths, and never produced by a cue. A faded version holds its own shorter text's term.
 - **Finding a text:** the term's live memories whose current text, normalized the same way, equals the text's (a hash match alone is not enough). Nothing counts as a use.
 - **Reusing an embedding:** a caller about to embed a text may take the stored embedding of a memory holding exactly that text instead. It is the same model's embedding of the same text, quantized as the store keeps it.
 - **Writing without duplicates:** for a `normal` or `pinned` memory, a live memory of the same class with exactly that text (and the same scope terms, if any) is found first. At the same trust, the write records one access on it and returns its id, if that trust is 2 or more; from a tool or the web (trust 1 or 0) it writes nothing, so a page repeating itself doesn't keep its claim alive. At higher trust (the user confirms what a tool said), it writes a new version of that memory at the new trust. At lower trust, it returns its id and writes nothing, so a less trusted source repeating a fact never makes it stronger. With no such memory, it is an ordinary write. `episode` memories are never deduplicated (replay needs every turn), nor `cache` ones (they have their keys). Text that is similar but not the same is the business of Rewrite on surprise.
@@ -712,14 +713,14 @@ A short summary of what is known in a scope (a project, a user, a task: any name
 
 An answer a model gave from memories, kept so the same question isn't paid for twice, and never reused once what it rests on has changed.
 
-- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `silt.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2). Its embedding is the question's, so a question put another way can find it. With sources, its keywords carry one more term: `answers:` and the first 16 bytes, in hex, of SHA-256 of the model id, one zero byte, and the source memory\_ids sorted, 16 bytes each.
+- **Put:** a question, the model's id, the answer, and the memories it was made from. It is stored as a `cache` memory (it expires like one) whose `cache_key` is SHA-256 of `varvo.answer`, one zero byte, the model id, one zero byte, and the question lowercased with its whitespace collapsed; `sources` lists each source's memory\_id and the version\_id it had. Its source\_kind is 4 (derived) and its trust the lowest of its sources' (rule 2). Its embedding is the question's, so a question put another way can find it. With sources, its keywords carry one more term: `answers:` and the first 16 bytes, in hex, of SHA-256 of the model id, one zero byte, and the source memory\_ids sorted, 16 bytes each.
 - **Get:** the same question and model id give the answer back only if every source is still live at the listed version: a source rewritten, faded, merged or deleted since makes it a miss. A caller may also pass the memories its own recall returns now; then those must be exactly the sources, so a memory that has become relevant since also makes it a miss.
 - **Get, put another way:** a question, its embedding, the model id, and the memories the caller's recall returns for it now. If Get finds no answer for this exact question, the answers made by the same model from exactly those memories (found by their `answers:` term), every one still live at the listed version, are candidates; the one whose embedding is closest to the question's is returned if their cosine is at least `cache.answer_similarity`. Two questions recall the same memories when they are about the same thing, and they ask the same when their meaning is close: neither alone is enough (two questions over the same memories, "where does Maya live" and "when did Maya move", need different answers).
 - Closeness alone never counts. Deleting a source deletes the answer too (Delete, step 2).
 
 ### State
 
-Named state an agent must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a `pinned` memory (it never fades) whose `cache_key` is SHA-256 of `silt.state`, one zero byte, then its name; the locator's cache keys find it.
+Named state an agent must keep exactly and update safely: a workflow's step, a checkpoint, a counter. A state is a `pinned` memory (it never fades) whose `cache_key` is SHA-256 of `varvo.state`, one zero byte, then its name; the locator's cache keys find it.
 
 - **Get:** by name, the state's current text and its version\_id, or none.
 - **Put:** by name, a new text, and the version\_id the caller last read (none for a new state). If the state's current version is not that one, the put is refused as stale and nothing changes, so of two writers racing, one wins and the other learns it lost (compare-and-swap). Otherwise a new version is written by the journal, as a rewrite is, with the old version archived: every value a state held stays retrievable. The trust rules apply: a lower-trust put to a state is refused.
@@ -727,7 +728,7 @@ Named state an agent must keep exactly and update safely: a workflow's step, a c
 
 ### Keyed facts
 
-A fact about something that can change, such as where a person lives or a project's deadline, may be written with a **key**: what the fact is about, without its value, as `subject | property`, for example `maya | city`. The key is split at its first `|`, and each part lowercased with its whitespace collapsed; the key is then `subject | property`, those two parts so joined. Its `cache_key` is SHA-256 of `silt.fact`, one zero byte, then the key; the locator's cache keys find it. Its keywords carry two terms: `subject:` and the subject, by which a subject's facts are found, and `key:` and the key.
+A fact about something that can change, such as where a person lives or a project's deadline, may be written with a **key**: what the fact is about, without its value, as `subject | property`, for example `maya | city`. The key is split at its first `|`, and each part lowercased with its whitespace collapsed; the key is then `subject | property`, those two parts so joined. Its `cache_key` is SHA-256 of `varvo.fact`, one zero byte, then the key; the locator's cache keys find it. Its keywords carry two terms: `subject:` and the subject, by which a subject's facts are found, and `key:` and the key.
 
 - **The same key, written a little differently.** With no live memory holding the key exactly, a live keyed fact with the same subject holds it if one property's words contain the other's (words of fewer than 2 characters, and `a an the of in to for by at is was`, left out): a model writes `sport` once and `sport associated` the next time. The write then takes that fact's key. On MemoryAgentBench's facts, keys written by a 7B model and matched this way were right in 96–97% of matches and found 83–90% of the conflicts (exact keys alone: 72–78%).
 - **Write keyed:** with no live memory holding the key, an ordinary write that carries it. With one, the same text (case and spacing ignored) counts one access on it. A different text replaces it, if the trust rules let the new source replace the old (as for rewrite on surprise): a new version of the same memory, written by the journal as a rewrite is, with the old version archived and the key kept. A source that may not replace it leaves a conflict note on it instead, and the memory is unchanged.
@@ -744,7 +745,7 @@ What a store has saved and spent, counted so a user can check the claim. Not a s
 - **Counters:** `recalls`; `hits_returned`; `tokens_returned` (in the returned texts); `faded_hits_returned` (level above 0); `tool_cache_hits` and `tool_cache_misses`; `answer_cache_hits` and `answer_cache_misses`; `contexts`, and `stable_prefix_reused` (a context whose stable part's hash equals this program's previous one); `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (gisting and judging). An unknown counter is kept and summed like the rest, so a newer writer's counters survive an older reader.
 - **Reading:** the store's meter is the sum, counter by counter, of every valid file.
 - **Folding:** a program holds an `flock` on `meter/<program id>.lock` while it is open (not on the counter file, which atomic replace swaps for a new one). Its replace's temporary file is made in `meter/` itself, named `<program id>.json.` and a random suffix: `tmp/` is emptied by the owner on open, which would race a guest's write. The owner, at sleep, adds each other file it can lock (its program has gone) into `meter/folded.json`, which has the same layout with `program` set to `folded` and a `folded` list of the ids it holds, then deletes the program's files (its `.json`, `.lock` and any leftover temporary file). A file whose id is already in that list is deleted without being added again, so a crash between the two steps counts nothing twice. Ids whose files are gone are dropped from the list at the next fold.
-- **Prices:** `cost.input_per_million_tokens`, `cost.helper_input_per_million_tokens` and `cost.helper_output_per_million_tokens` in `MANIFEST`, absent by default. When set, a reader may turn counters into amounts. Silt never ships a price.
+- **Prices:** `cost.input_per_million_tokens`, `cost.helper_input_per_million_tokens` and `cost.helper_output_per_million_tokens` in `MANIFEST`, absent by default. When set, a reader may turn counters into amounts. Varvo never ships a price.
 
 ### Rewrite on surprise
 
@@ -833,7 +834,7 @@ Every version carries a trust level, and trust can only go down as content is co
 
 A copy of the store in another folder, made while it runs and kept up to date incrementally, for an agent whose disk may vanish (a sandbox) or a backup taken without stopping. Only the owner takes one.
 
-- **Consistent point:** with no maintenance step running and none allowed to start until the copy ends, flush every write and drain every guest inbox, pause the writers, and record the length of each file of the store's source of truth (`MANIFEST`, every cluster segment, every archive file) and of `focus.silt` and `clock.silt`; then let the writers run again. Every byte up to those lengths is in whole records; what is appended later is not in the snapshot. With maintenance held off, no file in the list is replaced or retired while it is copied.
+- **Consistent point:** with no maintenance step running and none allowed to start until the copy ends, flush every write and drain every guest inbox, pause the writers, and record the length of each file of the store's source of truth (`MANIFEST`, every cluster segment, every archive file) and of `focus.vv` and `clock.vv`; then let the writers run again. Every byte up to those lengths is in whole records; what is appended later is not in the snapshot. With maintenance held off, no file in the list is replaced or retired while it is copied.
 - **What it holds:** those files at those lengths, in the same paths, the store's folders (`clusters/`, `archive/`, `journal/`, `tmp/`, `inbox/`, empty where no listed file goes), and `SNAPSHOT`. The folder is made owner-only (0700), as the store's is. No cache, journal, inbox or meter: the snapshot opens as a store whose caches are rebuilt from the segments and the archive, so the folder is itself a store, opened with `open` (on a copy, to keep the snapshot).
 - **`SNAPSHOT`:** JSON with the store id, the time it was taken, and per file its path, length and the source file's identity (its inode), with a CRC32C of that listing, as the meter's files carry one. It is written last, by atomic replace, after every file is synced.
 - **Incremental:** a file whose path, identity and recorded length match the previous `SNAPSHOT`, and whose copy still has that length, gets only its bytes past that length appended. Any other file is copied whole, to a temporary file renamed into place. A file in the previous `SNAPSHOT` that is gone from the store now (a retired segment, an archive rewritten by a purge) is removed from the snapshot. So a delete reaches the snapshot at the first snapshot after the purge.
@@ -843,17 +844,17 @@ A copy of the store in another folder, made while it runs and kept up to date in
 
 Written now so v0.1 leaves room for it: nothing below changes a v0.1 byte. A v0.1 reader meets an encrypted file as a header with an unknown `flags` bit, which it MUST refuse (Common file header), so an encrypted store can never be misread as plain.
 
-- **Keys.** Each store has one data key: 32 random bytes, never stored in the clear. `MANIFEST` gains an `encryption` object: `cipher` (`"xchacha20poly1305"`), `kdf` (how the key that wraps it is made), `nonce` (24 bytes, hex) and `wrapped_key` (the data key encrypted with XChaCha20-Poly1305 under the wrapping key, with associated data `silt.key`, one zero byte and the store id: 48 bytes, hex). `kdf` is either `{"name": "argon2id", "m_kib", "t", "p", "salt"}`, the wrapping key being Argon2id of a passphrase with those parameters and a 16-byte salt (hex), or `{"name": "external", "key_id"}`, a 32-byte key the caller supplies from a keychain or KMS, named by the id. Changing the passphrase or the outside key rewraps the data key and touches nothing else. From the data key, HKDF-SHA-256 (salt: the store id) derives the **record key** (info `silt.record`) and one **page key** per file (info `silt.page`, one zero byte, the file's path relative to the store).
-- **Records** in segments, inboxes and the journal's APPEND entries, and archive blocks' compressed bytes, are stored encrypted, all under the one record key, so the bytes copied between those files (compaction, archiving, journaling, draining) stay valid where they land. An encrypted record is: sync `RCE1` (4), length `u32` (the whole record, CRC included, before padding), a random 24-byte nonce, the plain record (its own framing and CRCs, unpadded) encrypted with XChaCha20-Poly1305 and its 16-byte tag, with associated data `silt.record`, one zero byte and the store id; then a CRC32C `u32` of every byte before it, and zero padding to a multiple of 8. The torn-write rule and damage detection read the sync, length and CRC, so they work without the key. An encrypted archive block keeps its two lengths (the compressed length now counting the nonce and tag) and its CRC, and its bytes are the nonce, then the Zstandard frame encrypted the same way with associated data `silt.block`, a zero byte and the store id. The records inside an encrypted block are plain, as in an unencrypted block: the block is sealed once, as a whole, and a writer opens each record before it strips the embedding. Records carry no position in their associated data: an attacker who can write the folder could put an older record back (no rollback protection), but not alter one or make one up.
-- **Caches** (`cache.silt`, `centroids.silt`, `words.silt`, `places.silt`, `locator.silt`, `focus.silt`, `clock.silt`) are written whole by atomic replace, and read in pieces. On disk: the plain common header (40 bytes, with the encrypted bit set and its CRC computed with the bit; a reader clears the bit and recomputes the CRC to get back the plain file, so the layout's own checksums see the plain bytes), a random 16-byte salt, then the rest of the plain file in pages of 4,080 bytes, each encrypted with XChaCha20-Poly1305 under the file's page key into 4,096 bytes (the last page shorter by what it lacks), with the nonce the salt followed by the page number `u64`, and associated data `silt.page`, a zero byte, the store id and the page number. Offsets inside every layout above stay those of the plain file: plain offset o ≥ 40 is in page (o − 40) div 4,080. A file written again gets a new salt.
+- **Keys.** Each store has one data key: 32 random bytes, never stored in the clear. `MANIFEST` gains an `encryption` object: `cipher` (`"xchacha20poly1305"`), `kdf` (how the key that wraps it is made), `nonce` (24 bytes, hex) and `wrapped_key` (the data key encrypted with XChaCha20-Poly1305 under the wrapping key, with associated data `varvo.key`, one zero byte and the store id: 48 bytes, hex). `kdf` is either `{"name": "argon2id", "m_kib", "t", "p", "salt"}`, the wrapping key being Argon2id of a passphrase with those parameters and a 16-byte salt (hex), or `{"name": "external", "key_id"}`, a 32-byte key the caller supplies from a keychain or KMS, named by the id. Changing the passphrase or the outside key rewraps the data key and touches nothing else. From the data key, HKDF-SHA-256 (salt: the store id) derives the **record key** (info `varvo.record`) and one **page key** per file (info `varvo.page`, one zero byte, the file's path relative to the store).
+- **Records** in segments, inboxes and the journal's APPEND entries, and archive blocks' compressed bytes, are stored encrypted, all under the one record key, so the bytes copied between those files (compaction, archiving, journaling, draining) stay valid where they land. An encrypted record is: sync `RCE1` (4), length `u32` (the whole record, CRC included, before padding), a random 24-byte nonce, the plain record (its own framing and CRCs, unpadded) encrypted with XChaCha20-Poly1305 and its 16-byte tag, with associated data `varvo.record`, one zero byte and the store id; then a CRC32C `u32` of every byte before it, and zero padding to a multiple of 8. The torn-write rule and damage detection read the sync, length and CRC, so they work without the key. An encrypted archive block keeps its two lengths (the compressed length now counting the nonce and tag) and its CRC, and its bytes are the nonce, then the Zstandard frame encrypted the same way with associated data `varvo.block`, a zero byte and the store id. The records inside an encrypted block are plain, as in an unencrypted block: the block is sealed once, as a whole, and a writer opens each record before it strips the embedding. Records carry no position in their associated data: an attacker who can write the folder could put an older record back (no rollback protection), but not alter one or make one up.
+- **Caches** (`cache.vv`, `centroids.vv`, `words.vv`, `places.vv`, `locator.vv`, `focus.vv`, `clock.vv`) are written whole by atomic replace, and read in pieces. On disk: the plain common header (40 bytes, with the encrypted bit set and its CRC computed with the bit; a reader clears the bit and recomputes the CRC to get back the plain file, so the layout's own checksums see the plain bytes), a random 16-byte salt, then the rest of the plain file in pages of 4,080 bytes, each encrypted with XChaCha20-Poly1305 under the file's page key into 4,096 bytes (the last page shorter by what it lacks), with the nonce the salt followed by the page number `u64`, and associated data `varvo.page`, a zero byte, the store id and the page number. Offsets inside every layout above stay those of the plain file: plain offset o ≥ 40 is in page (o − 40) div 4,080. A file written again gets a new salt.
 - **The header bit:** bit 7 of `flags`, set in every encrypted file, segments included (whose records are then all `RCE1`).
 - **Decrypted pages.** The OS page cache holds only ciphertext, so an encrypted store keeps up to `recall.decrypted_pages_mb` of decrypted cache pages in its own memory, the least recently used going first, keyed by the file's salt and the page number. A file written again has a new salt, so a page of an older version is never served. They are plain text in the program's memory, like the key itself, and are gone when it closes.
 - **Opening.** A store with an `encryption` object opens only with its passphrase or outside key: without one, a reader refuses before reading any other file, and a wrong one fails to unwrap the data key, so nothing is misread. A key given for a store without `encryption` is refused too. A new store's passphrase is stretched with Argon2id at m\_kib 65,536, t 3, p 4 ([RFC 9106](https://www.rfc-editor.org/rfc/rfc9106)'s second recommended option); these are written into `kdf`, so a store keeps the cost it was made with.
 - **Changing the key.** Only the owner changes it: it opens the data key with the old secret, wraps it with the new one, and replaces `MANIFEST` and its copy as any setting change does. No other file changes, and guests keep the data key they hold.
-- **What it protects:** a lost disk, a backup or a copied folder, read without the key. Not a running program that holds the key, and not what leaves Silt in recall results or prompts.
+- **What it protects:** a lost disk, a backup or a copied folder, read without the key. Not a running program that holds the key, and not what leaves Varvo in recall results or prompts.
 - **What it leaves visible:** file sizes and names, the number of clusters, segments and records, record lengths, store ids, and when files change. Padding records to fixed sizes would hide lengths at a cost in disk; it is left out.
 - **Delete** stays as it is: the purge removes the ciphertext. Destroying a memory's key instead (crypto-shredding) would need one key per memory; it is left out.
-- **Turning it on** for an existing store copies it into a new, empty folder. The plain store's owner opens and closes it first, which runs recovery and drains every inbox, and then holds its lock for the whole copy. The copy takes every record of every segment, in the same order and sealed, every archive block opened and sealed again, `focus.silt` and `clock.silt` sealed, and the meter as it is. The other caches aren't copied: the new store rebuilds them when it first opens, and it must then hold as many memories as the plain one. Ids and versions don't change. A segment's damaged stretches can't be sealed as records, so they are left out and counted in the report (the plain store keeps them). A crash leaves the plain store as it was and the new folder incomplete, to be deleted. The plain files stay on disk until they are deleted, and a deleted file can stay readable on an SSD, so a store that must never be readable should start encrypted. Readers still accept a plain cache file in an encrypted store, each file telling which it is by its header bit.
+- **Turning it on** for an existing store copies it into a new, empty folder. The plain store's owner opens and closes it first, which runs recovery and drains every inbox, and then holds its lock for the whole copy. The copy takes every record of every segment, in the same order and sealed, every archive block opened and sealed again, `focus.vv` and `clock.vv` sealed, and the meter as it is. The other caches aren't copied: the new store rebuilds them when it first opens, and it must then hold as many memories as the plain one. Ids and versions don't change. A segment's damaged stretches can't be sealed as records, so they are left out and counted in the report (the plain store keeps them). A crash leaves the plain store as it was and the new folder incomplete, to be deleted. The plain files stay on disk until they are deleted, and a deleted file can stay readable on an SSD, so a store that must never be readable should start encrypted. Readers still accept a plain cache file in an encrypted store, each file telling which it is by its header bit.
 
 ## Concurrency and versioning
 
@@ -883,11 +884,11 @@ A record that fails the trust rules is dropped. "Current" and "home" include rec
 
 **Seeing the latest.** Segments only grow, so a guest sees new records by reading past where it last stopped. It reloads an index, the centroids or the locator when that file has been replaced. A guest's write is visible to itself at once and to other programs after the next drain, at most about 0.1 seconds later.
 
-**Inbox files.** One per guest, `inbox/<guest id>.silt` (file\_type 9; the guest id is a new UUIDv7 each time a guest opens, written as 32 lowercase hex digits): the common header, then ordinary records of kinds 1–3 with cluster\_no zero. Guests never queue pointers; sleep adds them. `inbox/<guest id>.mark` is 12 bytes: the offset `u64` drained through, then a CRC32C of those 8 bytes. With no `.mark`, draining starts at offset 40. The owner never cuts a guest's file: it drains up to the first record that fails its checks, and deletes the inbox once drained to there and its lock is free (the inbox first, then its `.mark`). The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
+**Inbox files.** One per guest, `inbox/<guest id>.vv` (file\_type 9; the guest id is a new UUIDv7 each time a guest opens, written as 32 lowercase hex digits): the common header, then ordinary records of kinds 1–3 with cluster\_no zero. Guests never queue pointers; sleep adds them. `inbox/<guest id>.mark` is 12 bytes: the offset `u64` drained through, then a CRC32C of those 8 bytes. With no `.mark`, draining starts at offset 40. The owner never cuts a guest's file: it drains up to the first record that fails its checks, and deletes the inbox once drained to there and its lock is free (the inbox first, then its `.mark`). The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
 
 **When the owner exits or dies,** its `OWNER` lock is released by the operating system. The next guest to notice takes the lock, runs recovery, and becomes the owner. Until then guests keep reading and queueing as normal.
 
-**Per-program state.** Each program keeps its own locator copy and its own focus in RAM; only the owner writes `locator.silt`, `clock.silt` and `focus.silt`. The agent clock advances when the owner sees activity from any program. The locks below are between the owner's threads.
+**Per-program state.** Each program keeps its own locator copy and its own focus in RAM; only the owner writes `locator.vv`, `clock.vv` and `focus.vv`. The agent clock advances when the owner sees activity from any program. The locks below are between the owner's threads.
 
 ### Platforms: Linux and macOS
 
@@ -910,7 +911,7 @@ One-time scans read without caching: sleep's maintenance (compaction, vectors fi
 | Lock | Held by | Protects |
 | --- | --- | --- |
 | `<store>/OWNER` | The owner program, for as long as it runs | Every file only the owner writes: segments, journal, archive, the caches, `MANIFEST` |
-| `inbox/<guest id>.silt` | That guest, for as long as it runs | Its inbox, which the owner drains but never cuts while the lock is held |
+| `inbox/<guest id>.vv` | That guest, for as long as it runs | Its inbox, which the owner drains but never cuts while the lock is held |
 
 - Locks are advisory OS file locks (`flock` on Unix, `LockFileEx` on Windows), released by the operating system when their program exits or dies.
 - Inside the owner, each cluster is written by one thread, the one that owns its group of clusters (thread-per-shard). Whatever changes several clusters or a store-wide file (the journal, sleep's steps, `MANIFEST`) first pauses every such thread, one pause at a time; a pause makes every queued append durable before it starts.
@@ -942,9 +943,23 @@ The clock and focus files are written at most once per group commit and on clean
 - A store is upgraded by rewriting `MANIFEST` with the new version after every file has been converted.
 - **An opt-in feature that changes how bytes are stored** (encryption at rest) may come in a minor version on one condition: a store that doesn't use it stays readable by older readers, and one that does is refused by them with a clear reason, an unknown `flags` bit in the common header, never misread.
 
+### Migrating a Silt store
+
+Varvo's format was first called Silt. A Silt store's `MANIFEST` says `"format": "silt"`, its files begin with the magic `0x89 S L T 0x0D 0x0A 0x1A 0x0A` and end in `.silt`, and where this spec names a `varvo.` label (a key derivation, a cache key) it used the same label beginning `silt.`. A reader refuses a Silt store with an error that names `varvo migrate`.
+
+**Migrate** copies a Silt store into a new, empty folder in this format, and never changes the source:
+
+- `MANIFEST` (and its copy) with `"format": "varvo"`; an encrypted store's data key wrapped again under `varvo.key`, with the same passphrase or outside key.
+- Every segment and archive file, and `focus` and `clock`, under its name ending `.vv`, with the new magic and its header CRC recomputed. Every record and archive block of an encrypted store is decrypted under the `silt.` keys and encrypted again under the `varvo.` ones; a plain store's records are unchanged.
+- In segments, a keyed fact's `cache_key` is computed again from the key in its keywords, and an answer's from the model and question in its provenance: the same 32 bytes in length, so every record keeps its offset, and its checksum is computed again. Archived versions keep theirs: no lookup reads an archived key.
+- The caches (cluster caches, centroids, locator, words, places) are not copied: the first open rebuilds them. Nor are the meter's counters: they count what one program saved and spent.
+- A store with a transaction in its journal that was not applied, records queued in an inbox, or an archive file offloaded is refused: open and close it with Silt, or fetch the archive back, first.
+
+A named state's and a tool result's `cache_key` hash a name or arguments the store does not keep, so they cannot be computed again. A migrated store keeps them as they were, and getting a state or a tool result looks up the `varvo.` key first, then the `silt.` one; a put writes the `varvo.` key, so each moves at its next write.
+
 ### Versioning policy
 
-- **Draft (0.x, now):** anything may change between versions. Every change to bytes or required behavior is listed in Review findings and in `CHANGELOG.md`, with how existing stores are carried over: caches rebuilt on open where that is enough (they always can be: Design rules), otherwise `silt export` and `silt import` into a new store.
+- **Draft (0.x, now):** anything may change between versions. Every change to bytes or required behavior is listed in Review findings and in `CHANGELOG.md`, with how existing stores are carried over: caches rebuilt on open where that is enough (they always can be: Design rules), otherwise `varvo export` and `varvo import` into a new store.
 - **1.0** comes once the public benchmarks have set the provisional values and the conformance kit covers every file. From then on, within one major version: a 1.x reader reads every 1.x store under the minor-version rules above, a writer never drops data it doesn't understand, and the conformance kit of 1.0 keeps passing.
 - **A new major version** comes with a way across: a tool that converts a store, keeping every memory and version, or a reader for the old version. Readers of the old version refuse the new one by its `format_major`.
 - **Deprecated** parts stay readable for the rest of their major version; writers stop producing them at the next minor version, and the CHANGELOG says so.
@@ -956,7 +971,7 @@ Every v0.1 decision is made. The last column says what the benchmarks must check
 
 | Decision | Choice (2026-11-23) | Check after benchmarks |
 | --- | --- | --- |
-| Name | Silt; magic bytes `SLT`; files `.silt` | Name and extension still free on package registries before public release |
+| Name | Varvo; magic bytes `SLT`; files `.vv` | Name and extension still free on package registries before public release |
 | Decay clock | Agent clock; an idle gap counts as at most 30 minutes | Is 30 minutes right? Does decay per active hour match real agent use? |
 | Importance | Header byte: 0 normal, 1 important, 2 critical; adds 0.5 per level to strength | Do important memories last long enough without crowding recall? Tune the 0.5 |
 | Durability | Writes grouped, fsync at most every 100 ms | Data lost in crash tests; write speed with and without grouping |
@@ -1051,7 +1066,7 @@ A full re-read after those fixes found 3 more problems that would break a store 
 
 | # | Problem | Fix |
 | --- | --- | --- |
-| 45 | `clock.silt` had no checksum | It ends with a CRC32C of the whole file, like the other caches |
+| 45 | `clock.vv` had no checksum | It ends with a CRC32C of the whole file, like the other caches |
 | 46 | "Readers never take locks" could not hold for the in-RAM index a writer is changing in the same program | Readers take only a short in-RAM read lock to copy index data, never an OS file lock, and never wait for an fsync |
 
 ### Found while building the journal, archive and trust rules (2026-11-23)
@@ -1116,14 +1131,14 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 97 | The in-process vector cache was on by default (256 MiB), holding RAM of its own against design idea 4 (the OS page cache is the working memory) | Off by default; kept as an option |
 | 98 | With the in-process cache off, half of recall went to reading and decoding whole segments, text included, to reach the embeddings | A per-cluster vectors file (file\_type 10) beside the index, read through the OS page cache; a row counts only while the index still points at its record |
 | 99 | Recall recomputed every row's norm, a second dot product per row | The row stores the norm |
-| 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Silt holds no vectors in RAM of its own |
+| 100 | Recall had two ways to skip reading segments, the vectors file and an in-process RAM cache; the RAM cache keeps a second copy of what the OS page cache holds | The in-process cache and `recall.cache_bytes` are removed; Varvo holds no vectors in RAM of its own |
 | 101 | float16 was the default embedding encoding; int8 was never measured | Measured: same recall on LongMemEval-S, half the bytes recall reads and stores. New stores default to int8; existing stores keep their encoding |
 | 102 | Every sleep and close rewrote every changed cluster's index and vectors file and the whole locator: bytes written grew with the store, not with the new data (19-22x write amplification after 30 simulated days, rising) | Caches are rewritten only once the new data reaches a share of the cluster (0.25), or after a compaction; centroids are saved with their index |
 | 103 | Each cluster's fades, and each merge, were a transaction of their own, so a sleep's syncs grew with the cluster count; every sync writes filesystem metadata too | One transaction for all of a sleep's fades and one for all its merges: 138 syncs fell to 77 at 60 simulated days, and a sleep without a cache rewrite wrote 0.60 MB instead of 1.41 MB |
 | 104 | Sleep's scans and the rebuilds on open read every segment through the page cache, pushing out the vectors files recall needs | They read with the don't-cache hint. With 100k memories in a 420 MB container: recall 5.7 ms before a full scan and 6.9 ms after, against 7.1 and 7.7 ms without the hint |
 | 105 | The index's keyword section repeated each memory's 16-byte id under every term | Terms list entry numbers (4 bytes) into the sorted entries; an index written the old way fails its checks and is rebuilt from the segments |
 | 106 | Every recall wrote one access record per hit: at 1,000 recalls a day, write amplification was 80.9x against 6.6x at 20, and segments almost doubled | Uses are counted in the index at once and written in batches, at most three records per memory with a count; access records gain an earlier-uses field at offset 44 |
-| 107 | Every cluster's term lists stayed in RAM from open to close: at 100k memories, 45 of Silt's 124 MB, growing with every memory | A per-cluster terms file (file\_type 11) read one term at a time through the OS page cache; the index keeps only its entries, and RAM holds the terms of versions indexed since the file was read |
+| 107 | Every cluster's term lists stayed in RAM from open to close: at 100k memories, 45 of Varvo's 124 MB, growing with every memory | A per-cluster terms file (file\_type 11) read one term at a time through the OS page cache; the index keeps only its entries, and RAM holds the terms of versions indexed since the file was read |
 | 108 | Keyword ranking read and split the text of every memory holding a cue term, most of a recall's time when cue terms are common | The terms file keeps each version's token count and each term's occurrences, so a memory it lists is ranked without reading its text |
 | 109 | A terms file that failed its checks was written again only once a quarter of the cluster was new, so every recall of the cluster read all its versions until then (30x slower) | A reader that finds the file unreadable marks the cluster, and the next sleep or close writes its caches |
 | 110 | Sleep fsynced each open segment twice in a row: the pause before maintenance made every unsynced append durable, then each transaction fsynced its clusters again with nothing new to write. Each fsync costs a drive cache flush; with fading on, that was 60 of a day's 212 | An open segment remembers how far it was fsynced, and an fsync with nothing new since is skipped |
@@ -1131,10 +1146,10 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 112 | A store copied without its empty `tmp/` folder failed to open with "No such file", since opening may rewrite `MANIFEST` through `tmp/` | Opening recreates a missing `tmp/`; it only holds scratch files. Found by a random-damage test |
 | 113 | int8 lost 1.6% of the exact top 10 (98.38% agreement, against 99.98% for float16; 90.08% against 90.84% recall@10 end to end on 221k sentences), mostly to a few large dimensions setting each vector's scale | A rotation before int8 (random signs, a permutation and a Hadamard transform per block, from a seed in `MANIFEST`): 99.44% agreement at the same size. Measured against centring and per-vector min–max (LVQ, 99.44%) and a stored dense rotation (99.36–99.60%); this one needs no stored matrix and is exact on every machine |
 | 114 | A memory got a pointer only if a second centroid was within 0.01 of the nearest (34% of memories), so a recall had to read 24 clusters to find 90.4% of the true top 10 | Every memory spills to a second cluster picked by SOAR's rule. On 221k real sentences: 92.5% at 16 clusters in 4.3 ms (was 90.4% at 24 in 4.5 ms), 95.2% at 24. Costs 50% more vectors-file bytes and 37% more segment bytes. Measured first against spilling near boundaries only (same recall per vector read) and to the plain second-nearest cluster (1.5 to 2 points lower) |
-| 115 | Every cluster's index entries stayed in RAM from open to close: at 100k memories, 29 MB of Silt's 40 MB heap, growing with every memory | Readers keep the entries in the index file, read through the OS page cache, and hold in RAM only those changed since it was written: heap 40.3 → 17.9 MB at 100k memories |
-| 116 | The locator's word lists stayed in RAM: at 100k memories, 11 MB of the 18 MB heap left after #115 | `words.silt` (file\_type 12), in the terms file's hashed layout, read one word at a time; RAM holds only the words noted since it was written |
-| 117 | A recall opened three cache files in each of its 16 clusters: 0.59 ms of opens alone per recall, at 100k memories | One `cache.silt` per cluster holding the three as sections, read through one open: 1.17 against 1.79 ms to read a recall's caches |
-| 118 | The locator's per-memory map stayed in RAM: about 48 bytes a memory, 48 MB at 1M memories | `places.silt` (file\_type 14): fixed 36-byte sorted rows, each checksummed, found by binary search; RAM holds only the memories noted since it was written |
+| 115 | Every cluster's index entries stayed in RAM from open to close: at 100k memories, 29 MB of Varvo's 40 MB heap, growing with every memory | Readers keep the entries in the index file, read through the OS page cache, and hold in RAM only those changed since it was written: heap 40.3 → 17.9 MB at 100k memories |
+| 116 | The locator's word lists stayed in RAM: at 100k memories, 11 MB of the 18 MB heap left after #115 | `words.vv` (file\_type 12), in the terms file's hashed layout, read one word at a time; RAM holds only the words noted since it was written |
+| 117 | A recall opened three cache files in each of its 16 clusters: 0.59 ms of opens alone per recall, at 100k memories | One `cache.vv` per cluster holding the three as sections, read through one open: 1.17 against 1.79 ms to read a recall's caches |
+| 118 | The locator's per-memory map stayed in RAM: about 48 bytes a memory, 48 MB at 1M memories | `places.vv` (file\_type 14): fixed 36-byte sorted rows, each checksummed, found by binary search; RAM holds only the memories noted since it was written |
 | 119 | A locator rebuilt from the records kept no pointer for some memories that have one: it replays cluster by cluster, and a memory that moved, or whose pointer was retired and added again, came out wrong (found comparing a saved locator with a rebuild; already in main) | After catching up or rebuilding, home and pointer come from the clusters' indexes, which settle each cluster's own records |
 | 120 | Pointer repair checked only memories written or moved since the last sleep, so a memory kept the spill pointer chosen when the store had far fewer clusters. A store grown in batches of 10,000 found 91.4% of the true top 10 at 24 clusters against 95.3% for one built at once; one full check raised it to 94.4% | Also check every memory of the clusters nearest a cluster that a split or merge created or removed |
 | 121 | Recall returned a faded memory's gist with nothing to say it was one, so an agent took the details sleep had cut as never known. In an audit scenario, six of eight answers were missing that way though every fact was in the archive | Each recalled memory carries its level |
@@ -1143,18 +1158,18 @@ A full re-read after those fixes found 3 more problems that would break a store 
 | 124 | Only trust 3 could pin, so an agent (trust 2 at most) could keep no exact state of its own: task progress faded like any memory. In the audit, "next is step 4" was among the facts lost | Pinned needs trust 2 or more; rule 1 keeps the user's pins out of the agent's reach |
 | 125 | Write step 1 said long content is split, but a store can't embed the parts. The code accepted a 1.5 MB write and failed only at its wait, so a caller that didn't wait never learned it was dropped | Refused at the write call, before anything is queued; a batch is checked whole first. The caller splits |
 | 126 | Assembling the context of a turn (pinned facts always in, then what recall finds, within a budget) was left to every caller, and the scope claimed working memory and context management without an operation for them | Assemble context: a stable part of pinned memories that keeps the same bytes while they don't change, then recall's results packed into the budget |
-| 127 | The spec had drifted from the code: a store `LOCK` and per-cluster `LOCK` files that no implementation creates (the owner lock and thread-per-shard pauses do that work), a store layout without `words.silt` and `places.silt`, "embed the cue" though the store never embeds, and a scope claiming embedding caches and checkpoints no operation defines | Locks describe `OWNER`, inbox locks and pauses; the layout lists every file; the caller embeds; the scope says what is not covered yet |
-| 128 | The torn-write rule cut an open segment at its first bad record, and a sealed segment's records after one were never read. A crash leaves nothing valid after a torn write, but a flipped bit on disk does: every good, acknowledged record after it was dropped without a word. Found by `silt verify` | A bad record with a valid one after it is damage: reading resumes at the valid record, the damaged bytes are copied to `damaged/`, and the open reports it. Only a tail with nothing valid after it is cut |
+| 127 | The spec had drifted from the code: a store `LOCK` and per-cluster `LOCK` files that no implementation creates (the owner lock and thread-per-shard pauses do that work), a store layout without `words.vv` and `places.vv`, "embed the cue" though the store never embeds, and a scope claiming embedding caches and checkpoints no operation defines | Locks describe `OWNER`, inbox locks and pauses; the layout lists every file; the caller embeds; the scope says what is not covered yet |
+| 128 | The torn-write rule cut an open segment at its first bad record, and a sealed segment's records after one were never read. A crash leaves nothing valid after a torn write, but a flipped bit on disk does: every good, acknowledged record after it was dropped without a word. Found by `varvo verify` | A bad record with a valid one after it is damage: reading resumes at the valid record, the damaged bytes are copied to `damaged/`, and the open reports it. Only a tail with nothing valid after it is cut |
 | 129 | An archive block's raw\_len came from the file and was trusted up to 4 GB once its CRC passed, and a CRC doesn't stop someone who can write the file: a crafted block could make a reader allocate that much | A block holds at most 64 MiB of records; writers split, readers refuse more; `max_record_bytes` is at most 64 MiB |
 | 130 | The 0700 mode was set when a store was created and never checked again, so a store copied or unpacked with wider modes stayed readable by other users | The owner narrows the folder back to 0700 on open |
 | 131 | Recall had no filter, no way to rerank and no citations: an agent couldn't ask for "only what the user said", couldn't put a cross-encoder over the candidates, and couldn't say where an answer came from | Optional filters (trust, class, source, session, time) applied while taking the top K; an optional caller's reranker over the top N; each hit carries its version id, source, provenance and time |
 | 132 | An agent had no safe way to keep named state: a pinned memory could hold it, but updating it went through rewrite on surprise, which takes a near-identical text ("step 4" to "step 5") as consistent and changes nothing, and two writers racing could both believe they won | State: a pinned memory found by name, updated by compare-and-swap on its version, its history archived |
-| 133 | An agent could link memories (the `links` field) but not through the API, and had no way to ask what is connected to a memory, so multi-hop questions ("who else works with Priya's manager?") needed a separate graph store | Entities as `entity:` keyword terms and links set on write; Related walks both, through the indexes Silt already keeps |
+| 133 | An agent could link memories (the `links` field) but not through the API, and had no way to ask what is connected to a memory, so multi-hop questions ("who else works with Priya's manager?") needed a separate graph store | Entities as `entity:` keyword terms and links set on write; Related walks both, through the indexes Varvo already keeps |
 | 134 | The same question was answered again and again from the same memories, paying for a model call each time, with no safe way to reuse an answer | Answer cache: an answer keyed by its exact question and model, with its sources' versions; reused only while every source is unchanged |
 | 135 | Agents sharing a store (a planner and a coder, a team of assistants) had no identity: one agent could write over another's conclusions at equal trust, and recall couldn't ask for one agent's memories | An `agent` key in provenance; another named agent's contradiction becomes a conflict note; recall can filter by agent |
-| 136 | Opening a store checked `words.silt` and `places.silt` by decoding every word and row into RAM: at 500k memories, a 112 MB peak on every open, growing with the store | Both are still checked whole on open, so a damaged cache still changes no result, but streamed: RAM holds `words.silt`'s slot table and one list, and a 1 MiB buffer of `places.silt`'s rows. A save that finds damage arising later rebuilds instead of failing |
-| 137 | The locator held every session's memory ids in RAM (about 25 bytes per memory) and wrote them all to `locator.silt` at each save (16 bytes per memory): the last part of the locator that grew with the store | A session is a term derived from the header, found through `words.silt` and the clusters' terms like an exact word; the locator's sessions section is written empty |
-| 138 | There was no way to see what Silt saved or spent, so no cost claim could be checked | A meter: per-program counter files (one writer each), summed by readers, folded by the owner once their program has gone; prices only from the user |
+| 136 | Opening a store checked `words.vv` and `places.vv` by decoding every word and row into RAM: at 500k memories, a 112 MB peak on every open, growing with the store | Both are still checked whole on open, so a damaged cache still changes no result, but streamed: RAM holds `words.vv`'s slot table and one list, and a 1 MiB buffer of `places.vv`'s rows. A save that finds damage arising later rebuilds instead of failing |
+| 137 | The locator held every session's memory ids in RAM (about 25 bytes per memory) and wrote them all to `locator.vv` at each save (16 bytes per memory): the last part of the locator that grew with the store | A session is a term derived from the header, found through `words.vv` and the clusters' terms like an exact word; the locator's sessions section is written empty |
+| 138 | There was no way to see what Varvo saved or spent, so no cost claim could be checked | A meter: per-program counter files (one writer each), summed by readers, folded by the owner once their program has gone; prices only from the user |
 | 139 | A memory that didn't fit the context budget was dropped, though half of it would have fit, and the caller couldn't tell a faded memory from a full one | One that doesn't fit is cut at a word boundary when 8 or more words fit; each fresh memory says whether it is full, short (faded) or cut |
 | 140 | The tool cache took any call for any tool, at one lifetime, and kept a result after the file or table it came from had changed | Tool cache: tools opt in with a version and lifetimes, keys normalize their arguments, empty results expire sooner, and validators and tags drop a result once what it depends on changes |
 | 141 | Fading and merging called the helper model for every due memory, so a paid helper could eat what fading saves, and a short memory cost a call to save a few tokens | A token budget per sleep, spent on the most-used memories first; what doesn't fit waits for the next sleep, never cut blindly; memories under `helper_model.min_tokens` don't fade |

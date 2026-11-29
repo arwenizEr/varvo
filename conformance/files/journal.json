@@ -9,7 +9,7 @@
     {
       "paths": [
         "clusters/c00000009",
-        "tmp/places.silt.1a2b"
+        "tmp/places.vv.1a2b"
       ],
       "tx_id": 1,
       "type": "BEGIN"
@@ -84,8 +84,8 @@
     },
     {
       "crc": 305419896,
-      "path": "places.silt",
-      "tmp": "tmp/places.silt.1a2b",
+      "path": "places.vv",
+      "tmp": "tmp/places.vv.1a2b",
       "tx_id": 1,
       "type": "REPLACE_FILE"
     },
@@ -123,5 +123,5 @@
       "type": "CREATE_CLUSTER"
     }
   ],
-  "read_through": 855
+  "read_through": 849
 }

@@ -11,7 +11,7 @@ import json
 import shutil
 
 import numpy as np
-import silt_memory
+import varvo
 
 from retrieval import DATA, MODEL, QUERY_PREFIX, embed
 
@@ -32,11 +32,11 @@ def prefix(budget="4000", turns="400"):
             said = [t["text"] for k in keys for t in conv[k]]
             path = DATA / "stores" / f"prefix-{n}"
             shutil.rmtree(path, ignore_errors=True)
-            s = silt_memory.Store.create(str(path), MODEL, 384)
+            s = varvo.Store.create(str(path), MODEL, 384)
             s.write_many(said, embed(said).tolist())
             s.close()
-            silt_memory.Store.set_setting(str(path), "recall.context_keep_order", "true" if keep else "false")
-            s = silt_memory.Store.open(str(path))
+            varvo.Store.set_setting(str(path), "recall.context_keep_order", "true" if keep else "false")
+            s = varvo.Store.open(str(path))
             cues = said[: int(turns)]
             q = embed(cues, QUERY_PREFIX)
             last = None

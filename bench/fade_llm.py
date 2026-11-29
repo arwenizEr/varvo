@@ -1,11 +1,11 @@
 """Does a fade keep the answer? LongMemEval-S questions, each answered from only the rounds that
 hold its answer (the data marks them), in five forms: as written; trimmed (level 1) or as a gist
-(level 2) by the local model, as a Silt Gister would write them; and cut to a half or a quarter of
+(level 2) by the local model, as a Varvo Gister would write them; and cut to a half or a quarter of
 their words, the same bytes saved with no model. The reader and LongMemEval's judge are the same
 for all, so the difference is what the fade lost. Retrieval is left out on purpose: this measures
 the fade itself, not which memories fade (THEORY, Proposition 4, measures that).
 
-    SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py fade_llm 120
+    VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py fade_llm 120
 """
 
 import re

@@ -1,15 +1,15 @@
 {
-  "format": "silt",
+  "format": "varvo",
   "format_major": 0,
   "format_minor": 1,
-  "store_id": "01a217ed-39eb-704a-860f-550e02e4fca7",
+  "store_id": "01a22859-8907-779a-b418-fc6f1133733f",
   "created_at": 0,
   "embedding": {
     "model_id": "kit-model",
     "dims": 4,
     "encoding": "int8",
     "metric": "cosine",
-    "rotation": 12104800595946573702
+    "rotation": 4572054196697438388
   },
   "clusters": {
     "target_records": 512,
@@ -24,14 +24,22 @@
     "meaning_weight": 0.7,
     "strength_weight": 0.0,
     "strength_offset": 5.5,
-    "exact_term_clusters": 8
+    "exact_term_clusters": 8,
+    "decrypted_pages_mb": 256,
+    "vector_bits": 4,
+    "rescore": 50,
+    "context_keep_order": false
   },
   "segments": {
     "seal_bytes": 8388608,
     "max_record_bytes": 1048576,
     "compact_below": 0.5,
     "compact_open_bytes": 1048576,
-    "cache_rewrite_share": 0.25
+    "cache_rewrite_share": 0.25,
+    "cache_unsaved_mb": 16
+  },
+  "archive": {
+    "file_mb": 64
   },
   "strength": {
     "decay": 0.5,
@@ -48,7 +56,8 @@
     "fast_threshold": 0.02
   },
   "cache": {
-    "default_ttl_seconds": 604800
+    "default_ttl_seconds": 604800,
+    "answer_similarity": 0.9
   },
   "durability": {
     "group_commit_ms": 100
@@ -72,5 +81,5 @@
     "max_sources": 50,
     "refresh_after": 20
   },
-  "checksum": "crc32c:d044a55e"
+  "checksum": "crc32c:191e793f"
 }

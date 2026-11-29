@@ -1,4 +1,4 @@
-"""Latent vectors, the idea of multi-head latent attention applied to Silt's vectors section
+"""Latent vectors, the idea of multi-head latent attention applied to Varvo's vectors section
 (THEORY, "Latent vectors"): project each embedding onto the top k principal directions of the
 store's own embeddings, scan with those, and rescore the best R candidates with the full vectors
 every record already holds. Does recall survive, and how much smaller is the scan?
@@ -13,7 +13,7 @@ from retrieval import QUERY_PREFIX, embed
 
 
 def int8(X):
-    """Silt's int8 encoding: per-vector scale, values rounded to [-127, 127]."""
+    """Varvo's int8 encoding: per-vector scale, values rounded to [-127, 127]."""
     s = np.abs(X).max(axis=1, keepdims=True) / 127 + 1e-12
     return np.round(X / s).astype(np.int8), s
 

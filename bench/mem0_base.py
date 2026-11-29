@@ -1,12 +1,12 @@
-"""Mem0 as a baseline, on the same local model, embedding model, reader and scoring as Silt.
+"""Mem0 as a baseline, on the same local model, embedding model, reader and scoring as Varvo.
 
 Mem0 (mem0ai 2.2.1) calls a model whenever it stores something: it extracts facts and decides to
 add, update or delete against what it holds. Here that model is the same local one, served by
-`mlx_lm.server` (OpenAI's API on 127.0.0.1), its embeddings are bge-small as Silt's are, and its
+`mlx_lm.server` (OpenAI's API on 127.0.0.1), its embeddings are bge-small as Varvo's are, and its
 vectors go to a local Qdrant folder. Mem0's telemetry is turned off.
 
     bench/.venv/bin/mlx_lm.server --model mlx-community/Qwen2.5-7B-Instruct-4bit --port 8080 &
-    SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mem0_mab 6k sh,mh
+    VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mem0_mab 6k sh,mh
 """
 
 import json
@@ -20,7 +20,7 @@ import answer
 import mab
 from retrieval import DATA, MODEL
 
-PORT = int(os.environ.get("SILT_MEM0_PORT", "8080"))
+PORT = int(os.environ.get("VARVO_MEM0_PORT", "8080"))
 CHUNK = 10  # facts per add, as MemoryAgentBench feeds a memory system
 
 

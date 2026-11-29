@@ -6,19 +6,19 @@ any accepted answer), so no judge model is needed.
 Systems:
   full          - every fact in the prompt
   rag           - plain vector search: the k facts nearest the question
-  silt          - every fact written to a Silt store; recall fuses meaning and keywords
-  silt_rewrite  - the same, but each new fact goes through rewrite on surprise: the local model
+  varvo          - every fact written to a Varvo store; recall fuses meaning and keywords
+  varvo_rewrite  - the same, but each new fact goes through rewrite on surprise: the local model
                   judges it against the nearest stored fact, and a contradiction replaces it, so
                   recall only finds the newest
-  silt_key      - keyed facts: the local model writes each fact's key (subject | property), and a
+  varvo_key      - keyed facts: the local model writes each fact's key (subject | property), and a
                   fact whose key is already held replaces that memory (the old one is archived)
-  silt_key_walk3 - the same, keeping the 5 walked facts nearest the question, in their own list
-  silt_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
+  varvo_key_walk3 - the same, keeping the 5 walked facts nearest the question, in their own list
+  varvo_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
                   entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
 
-The reader (and silt_rewrite's judge) is the model in SILT_LLM, a local MLX one for free runs.
-    SILT_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mab 6k sh,mh
+The reader (and varvo_rewrite's judge) is the model in VARVO_LLM, a local MLX one for free runs.
+    VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mab 6k sh,mh
 """
 
 import json
@@ -164,7 +164,7 @@ def key_of(fact):
 
 def build_keyed(name, fs, e):
     """A store of keyed facts (SPEC "Keyed facts"), as the library makes it: each fact written with
-    the key the model gives, and Silt's write_keyed matching it exactly or by its property's words
+    the key the model gives, and Varvo's write_keyed matching it exactly or by its property's words
     within the subject. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""
     store = fresh_store(name)
     serial, matched, replaced, about = {}, 0, 0, {}
@@ -211,7 +211,7 @@ def listed_from(texts):
     return sorted(out)
 
 
-def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
+def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"):
     data, k = rows(), int(k)
     report = {"model": MODEL, "llm": answer.LLM, "k": k, "runs": {}}
     built = {}  # single- and multi-hop share each size's facts, so one store serves both
@@ -221,9 +221,9 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
         e = embed([f for _, f in fs])
         qe = embed(list(r["questions"]), QUERY_PREFIX)
         for system in systems.split(","):
-            base = "silt_key" if system.startswith("silt_key_walk") else system.removesuffix("_iter")
-            if base.startswith("silt") and base not in built:
-                make = build_keyed if base == "silt_key" else lambda n, f, x: build(n, f, x, base == "silt_rewrite")
+            base = "varvo_key" if system.startswith("varvo_key_walk") else system.removesuffix("_iter")
+            if base.startswith("varvo") and base not in built:
+                make = build_keyed if base == "varvo_key" else lambda n, f, x: build(n, f, x, base == "varvo_rewrite")
                 built[base] = make(f"mab-{size}-{base}", fs, e)
             prompts = {}
             if system.endswith("_iter"):
@@ -235,21 +235,21 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                     pick = fs
                 elif system == "rag":
                     pick = sorted(fs[j] for j in np.argsort(-(e @ v))[:k])
-                elif system == "silt_key_walk":
-                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
-                    pick = walk(built["silt_key"][0], built["silt_key"][4], hits)
-                elif system == "silt_key_walk3":
+                elif system == "varvo_key_walk":
+                    hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
+                    pick = walk(built["varvo_key"][0], built["varvo_key"][4], hits)
+                elif system == "varvo_key_walk3":
                     # the walk, its facts kept only as far as they are close to the question: the five nearest
-                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
-                    walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]
+                    hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in walk(built["varvo_key"][0], built["varvo_key"][4], hits) if x[0] not in hits]
                     if walked:
                         we = embed([f for _, f in walked])
                         walked = sorted(walked[j] for j in np.argsort(-(we @ v))[:5])
                     prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
                     continue
-                elif system == "silt_key_walk2":
-                    hits = dict(listed_from(h[1] for h in built["silt_key"][0].recall(q, v.tolist(), k=k)))
-                    walked = [x for x in walk(built["silt_key"][0], built["silt_key"][4], hits) if x[0] not in hits]
+                elif system == "varvo_key_walk2":
+                    hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
+                    walked = [x for x in walk(built["varvo_key"][0], built["varvo_key"][4], hits) if x[0] not in hits]
                     prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
                     continue
                 else:
@@ -263,9 +263,9 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,silt,silt_rewrite", k="10"):
                 {"question": q, "answers": list(a), "response": out[str(i)], "right": ok} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
             ], indent=1))
             run = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "facts": len(fs)}
-            if base == "silt_rewrite":
+            if base == "varvo_rewrite":
                 run["judge_calls"], run["rewrites"] = built[base][2], built[base][3]
-            if base == "silt_key":
+            if base == "varvo_key":
                 run["key_matches"], run["replaced"] = built[base][2], built[base][3]
             report["runs"][f"{kind}_{size}_{system}"] = run
             print(kind, size, system, run, flush=True)

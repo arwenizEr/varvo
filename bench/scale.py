@@ -5,7 +5,7 @@ exact top 10 comes from a chunked brute-force search. No GPU: the embeddings are
 """
 import time
 import numpy as np
-import silt_memory
+import varvo
 from retrieval import DATA, MODEL, setup
 
 
@@ -57,7 +57,7 @@ def scale(*sizes):
         path = DATA / "stores" / "scale"
         import shutil
         shutil.rmtree(path, ignore_errors=True)
-        store = silt_memory.Store.create(str(path), MODEL, V.shape[1], strength_weight=0.0)
+        store = varvo.Store.create(str(path), MODEL, V.shape[1], strength_weight=0.0)
         t0 = time.perf_counter()
         ids = []
         for s in range(0, n, 50_000):  # a bulk load, then batches with a sleep after each, as a store grows

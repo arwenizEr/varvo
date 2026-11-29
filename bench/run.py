@@ -1,4 +1,4 @@
-"""Silt benchmarks. Usage:
+"""Varvo benchmarks. Usage:
     python3 bench/run.py fsync [seconds per mode]
     python3 bench/run.py writes [seconds per mode]
     python3 bench/run.py year [days]
@@ -108,7 +108,7 @@ def benchmarks(name):
 
 # `all`, in this order: the free ones (local compute, downloaded data), then those that call Claude.
 FREE = ["fsync", "writes", "year", "guests", "ram", "deletion", "poison", "recall", "locomo", "strength", "grow", "encryption", "scale", "lme_m", "domains", "demo"]
-PAID = [("longmemeval", ["silt,rag", "500", "20"]), ("locomo_qa", ["silt,rag,full", "600", "20"])]
+PAID = [("longmemeval", ["varvo,rag", "500", "20"]), ("locomo_qa", ["varvo,rag,full", "600", "20"])]
 
 
 def run(name, args):

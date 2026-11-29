@@ -1,7 +1,7 @@
 """Importers from other tools: run with bench/.venv/bin/python bench/tests/test_importers.py"""
 import hashlib, json, tempfile
-import silt_memory
-from silt_memory import importers
+import varvo
+from varvo import importers
 
 
 def embed(texts):
@@ -9,7 +9,7 @@ def embed(texts):
 
 
 def main():
-    s = silt_memory.Store.create(tempfile.mkdtemp() + "/s", "m", 8)
+    s = varvo.Store.create(tempfile.mkdtemp() + "/s", "m", 8)
     # Mem0
     mem0 = {"results": [{"id": "m1", "memory": "Prefers green tea", "user_id": "alice", "created_at": "2025-01-02T03:04:05Z", "metadata": {"category": "food"}}, {"id": "m2", "memory": "Lives in Porto", "user_id": "alice"}, {"id": "m3", "memory": ""}]}
     ids = importers.from_mem0(s, mem0, embed)

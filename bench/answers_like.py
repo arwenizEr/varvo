@@ -4,7 +4,7 @@ the question; the reworded one should be served the answer (a hit), while the co
 questions should not (a wrong answer served). Measured at several cosine thresholds, from the same
 recalls, so the threshold is chosen from data.
 
-    SILT_LLM=mlx:... python3 bench/run.py answers_like 300
+    VARVO_LLM=mlx:... python3 bench/run.py answers_like 300
 """
 import collections
 import json
@@ -34,7 +34,7 @@ def answers_like(n="300", k="10", seed="0"):
         store = fresh_store(f"answers-like-{conv}")
         ids = store.write_many(texts, answer.embeddings(texts).tolist())
         store.close()
-        store = __import__("silt_memory").Store.open(str(DATA / "stores" / f"answers-like-{conv}"))
+        store = __import__("varvo").Store.open(str(DATA / "stores" / f"answers-like-{conv}"))
         recall = lambda q, e: [h[0] for h in store.recall(q, e.tolist(), k=int(k))]
         put = []
         for x in group:

@@ -1,13 +1,13 @@
 """The Python binding's lookups and rewrite: run with bench/.venv/bin/python bench/tests/test_binding.py"""
 import tempfile
-import silt_memory
+import varvo
 
 
 def main():
     first = tempfile.mkdtemp() + "/s"
-    silt_memory.Store.create(first, "m", 4).close()
-    silt_memory.Store.set_setting(first, "helper_model.min_tokens", "0")  # a Python helper counts as a model
-    s = silt_memory.Store.open(first)
+    varvo.Store.create(first, "m", 4).close()
+    varvo.Store.set_setting(first, "helper_model.min_tokens", "0")  # a Python helper counts as a model
+    s = varvo.Store.open(first)
     home = s.write("Maya lives in Lisbon near the river", [0.0, 1.0, 0.0, 0.0], keep=["Lisbon"])
     s.flush()
     assert s.current(home) == ("Maya lives in Lisbon near the river", 0, 3)
@@ -31,7 +31,7 @@ def main():
 
     # sessions, classes, the tool cache and focus, as the Rust API has them
     path = tempfile.mkdtemp() + "/p"
-    s = silt_memory.Store.create(path, "m", 4)
+    s = varvo.Store.create(path, "m", 4)
     turns = [s.write(t, [0.0, 0.0, 1.0, 0.1 * i], session_no=7) for i, t in enumerate(["user asks for a flight to Oslo", "agent searches", "agent books SK 4123"])]
     s.write("weather Paris: sunny, 21 C", [1.0, 0.0, 0.0, 0.0], trust=1, source_kind=2, provenance='{"tool":"weather"}', memory_class="cache", cache_key=("weather", '{"city":"Paris"}'))
     rule = s.write("Always answer in Turkish", [0.0, 0.0, 0.0, 1.0], memory_class="pinned")
@@ -79,8 +79,8 @@ def main():
     assert s.meter()["tokens_returned"] == before + 1000 * n and "caller" in s.meter()["tokenizers"]
     s.close()
     # the tool cache: opt the tool in, then a hit, a changed file, a tag, and cached()
-    silt_memory.Store.set_setting(path, "cache.tools.search", '{"version": "1", "ttl_seconds": 3600}')
-    s = silt_memory.Store.open(path)
+    varvo.Store.set_setting(path, "cache.tools.search", '{"version": "1", "ttl_seconds": 3600}')
+    s = varvo.Store.open(path)
     try:
         s.tool_put("send_email", "{}", "sent", [1.0, 0.0, 0.0, 0.0])
         raise AssertionError("a tool not listed was cached")
@@ -97,14 +97,14 @@ def main():
     assert s.tool_invalidate("docs") >= 1 and s.tool_get("search", '{"q": "b"}') is None
     runs = []
     for _ in range(2):
-        assert silt_memory.cached(s, "search", '{"q": "c"}', lambda: runs.append(1) or "ran", [1.0, 0.0, 0.0, 0.0]) == "ran"
+        assert varvo.cached(s, "search", '{"q": "c"}', lambda: runs.append(1) or "ran", [1.0, 0.0, 0.0, 0.0]) == "ran"
     assert len(runs) == 1
     snap = tempfile.mkdtemp() + "/snap"
     r = s.snapshot(snap)
     assert r["files"] >= 3 and r["copied"] == r["files"], r
     assert s.snapshot(snap)["copied"] < r["copied"], "the second copies only what changed"
     s.close()
-    t = silt_memory.Store.open(snap)
+    t = varvo.Store.open(snap)
     assert t.stats()["memories"] >= 1, "the snapshot opens as a store"
     t.close()
     print("ok")

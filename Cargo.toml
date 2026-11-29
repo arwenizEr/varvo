@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/silt-core", "crates/silt-py", "crates/silt-cli", "crates/silt-ffi", "crates/silt-node"]
+members = ["crates/varvo-core", "crates/varvo-py", "crates/varvo-cli", "crates/varvo-ffi", "crates/varvo-node"]
 # the Python and Node bindings link against their runtimes: built with maturin and napi (docs/guide)
-default-members = ["crates/silt-core", "crates/silt-cli", "crates/silt-ffi"]
+default-members = ["crates/varvo-core", "crates/varvo-cli", "crates/varvo-ffi"]
 
 [workspace.package]
 version = "0.1.0"

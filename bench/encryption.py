@@ -8,7 +8,7 @@ import shutil
 import time
 
 import numpy as np
-import silt_memory
+import varvo
 from retrieval import DATA, MODEL, setup
 
 PASSPHRASE = "benchmark passphrase"
@@ -28,7 +28,7 @@ def encryption():
         path = DATA / "stores" / f"encryption-{name}"
         shutil.rmtree(path, ignore_errors=True)
         t0 = time.perf_counter()
-        store = silt_memory.Store.create(str(path), MODEL, emb.shape[1], strength_weight=0.0, **k)
+        store = varvo.Store.create(str(path), MODEL, emb.shape[1], strength_weight=0.0, **k)
         index = {}
         for s in range(0, n, 50_000):
             ids = store.write_many(texts[s:min(s + 50_000, n)], emb[s:min(s + 50_000, n)].tolist())
@@ -39,11 +39,11 @@ def encryption():
         opens = []
         for _ in range(5):
             t = time.perf_counter()
-            store = silt_memory.Store.open(str(path), **k)
+            store = varvo.Store.open(str(path), **k)
             opens.append(time.perf_counter() - t)
             store.close()
         r["open_ms"] = round(sorted(opens)[2] * 1e3, 1)
-        store = silt_memory.Store.open(str(path), **k)
+        store = varvo.Store.open(str(path), **k)
         r["by_probe"] = {}
         for probe in (12, 24):
             for qi in range(len(queries)):  # warm the page cache

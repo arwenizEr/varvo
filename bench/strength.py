@@ -3,7 +3,7 @@ agent's would: each session written in turn, 10 minutes of agent time per sessio
 questions in order, 20 seconds apart. One fresh store per weight, so uses don't carry over."""
 import json, re, shutil
 import numpy as np
-import silt_memory
+import varvo
 from retrieval import DATA, LOCOMO_URL, MODEL, QUERY_PREFIX, embed
 
 
@@ -31,7 +31,7 @@ def strength(*weights):
         qemb = embed([q for q, _, _ in qas], QUERY_PREFIX)
         for w in weights:
             path = DATA / "stores" / f"strength{n}"; shutil.rmtree(path, ignore_errors=True)
-            s = silt_memory.Store.create(str(path), MODEL, 384, strength_weight=w)
+            s = varvo.Store.create(str(path), MODEL, 384, strength_weight=w)
             dia = {}
             for sess, t, e in zip(sessions, texts, embs):
                 ids = s.write_many(t, e.tolist())
