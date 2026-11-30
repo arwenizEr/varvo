@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **Keys match a property written with another ending** (SPEC #175): `performer` finds `performed by`, `founder` finds `founded by`, `citizenship country` finds `citizen of`. Conflicts found at 32k: 742 of 824 (695 before) for one more wrong match. Multi-hop with the walk: 64% at 32k (59%), 48% at 262k (40%, p = 0.02).
 - **The walk takes the facts the question asks about** (SPEC #174): past 3 facts a subject holds, those whose property the question names come first, and a word that only asks or links ("who", "what") is never a subject alone. Multi-hop 59% and 40% at 32k and 262k (57% and 38%), with fewer facts per question.
 - **The walk starts from the question** (SPEC #173): MCP `recall` (and the guide's advice for `facts_named_in`) walks from the subjects the question names, three hops, instead of from the hits. On MemoryAgentBench with a 7B reader: multi-hop 69%, 57% and 38% at 6k, 32k and 262k facts (66%, 56%, 32% from the hits), single-hop 92%, 92% and 88% (90%, 87%, 84%).
 - **Fixed: the walk missed subjects keyed without punctuation or articles.** A subject is now matched as a text writes it or folded ("Ford F-Series" finds `ford fseries`, "Blood on the Tracks" finds `blood on tracks`).

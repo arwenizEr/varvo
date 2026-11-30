@@ -167,3 +167,24 @@ fn the_walk_takes_the_facts_the_question_asks_about() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Property words are compared by their stems: `performed by` and `performer`, `founded by` and
+/// `founder`, `citizen of` and `citizenship country` are one property; `capital` is not `city`.
+#[test]
+fn a_property_written_with_another_ending_finds_the_held_fact() {
+    let root = scratch("stems");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let e = [1.0, 0.2, 0.0, 0.0];
+    for (old, new, same) in [
+        ("hey jude | performed by", "hey jude | performer", true),
+        ("humboldt university | founded by", "humboldt university | founder", true),
+        ("lionel richie | citizen of", "lionel richie | citizenship country", true),
+        ("oslo | capital", "oslo | city", false),
+    ] {
+        let (first, _) = s.write_keyed(old, &fact("first version", e, 3)).unwrap();
+        let (second, what) = s.write_keyed(new, &fact("second version", e, 3)).unwrap();
+        assert_eq!(first == second, same, "{old} / {new}: {what:?}");
+    }
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

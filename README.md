@@ -27,7 +27,7 @@ All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [
 
 A small model answers here, so compare the columns with each other, not with published scores.
 
-**Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop: **91%** at 6k and at 262k facts, against 79% and 80% for plain vector search and 39% with every fact in the prompt. Multi-hop, walking from what the question names to the facts those lead to: **68%** at 6k and **40%** at 262k, against 18% and 6%, with single-hop at 93% and 88%. Mem0 on the same model scored 54% and 8% at 6k. On LoCoMo the same 7B model scores Varvo and plain vector search level (43.3% and 45.0%, not a significant difference).
+**Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop: **93%** at 6k and **91%** at 262k facts, against 79% and 80% for plain vector search and 39% with every fact in the prompt. Multi-hop, walking from what the question names to the facts those lead to: **67%** at 6k and **48%** at 262k, against 18% and 6%, with single-hop at 92% and 89%. Mem0 on the same model scored 54% and 8% at 6k. On LoCoMo the same 7B model scores Varvo and plain vector search level (43.3% and 45.0%, not a significant difference).
 
 **Finding the answer sessions** (no LLM): on LongMemEval-M, all 500 questions over 1.23 million rounds, Varvo's top 5 holds **71.2%** of the answer sessions against 67.7% for exact vector search; its top 10, **80.9%** against 76.9%.
 
