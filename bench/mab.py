@@ -16,6 +16,7 @@ Systems:
   varvo_key_qwalk - the walk started from the subjects the question names, not from what recall
                   found: their newest facts, then two hops, in their own list after the hits
   varvo_key_qlib  - the same through the library alone: store.facts_named_in([question], 3)
+  varvo_key_qlib4 - the same with four hops, for chains of four relations
   varvo_key_walk - keyed facts, and recall walks from each recalled fact to the facts about the
                   entities it names (two hops), as a graph memory would
   <system>_iter - iterative readout: the reader may ask for up to 3 more lookups before answering
@@ -271,9 +272,9 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
                     walked = [x for x in qwalk(built["varvo_key"][0], built["varvo_key"][4], q) if x[0] not in hits]
                     prompts[str(i)] = prompt_two(sorted(hits.items()), walked, q)
                     continue
-                elif system == "varvo_key_qlib":
+                elif system in ("varvo_key_qlib", "varvo_key_qlib4"):
                     hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
-                    walked = sorted({int(n): t for n, t in (x[1].partition(". ")[::2] for x in built["varvo_key"][0].facts_named_in([q], 3))}.items())
+                    walked = sorted({int(n): t for n, t in (x[1].partition(". ")[::2] for x in built["varvo_key"][0].facts_named_in([q], 4 if system.endswith("4") else 3))}.items())
                     prompts[str(i)] = prompt_two(sorted(hits.items()), [x for x in walked if x[0] not in hits], q)
                     continue
                 elif system == "varvo_key_walk2":
