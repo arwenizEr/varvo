@@ -147,9 +147,12 @@ impl Store {
 
     /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
     /// `hops` times (SPEC "Keyed facts", the walk): a multi-hop question names only the first
-    /// entity of its chain. Each as its key and current version, at most 3 per subject.
+    /// entity of its chain. Each as its key and current version, at most 3 per subject: first
+    /// those whose property's words the texts hold ("the continent of ..." takes a country's
+    /// continent before its capital).
     pub fn facts_named_in(&self, texts: &[String], hops: usize) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
         const PER: usize = 3;
+        let asked: std::collections::HashSet<String> = texts.iter().flat_map(|t| crate::store::tokens(t)).collect();
         let (mut out, mut seen_ids, mut seen_subjects) = (Vec::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
         let mut frontier: Vec<(Option<String>, String)> = texts.iter().map(|t| (None, t.clone())).collect();
         for _ in 0..hops {
@@ -159,7 +162,10 @@ impl Store {
                     if !seen_subjects.insert(subject.clone()) {
                         continue;
                     }
-                    for (key, v) in self.facts_about(&subject)?.into_iter().take(PER) {
+                    let mut facts = self.facts_about(&subject)?;
+                    // stable: among equally relevant facts, the order facts_about gives
+                    facts.sort_by_key(|(key, _)| std::cmp::Reverse(property_words(&split_key(key).1).iter().filter(|w| asked.contains(*w)).count()));
+                    for (key, v) in facts.into_iter().take(PER) {
                         if seen_ids.insert(v.memory_id) {
                             next.push((Some(subject.clone()), v.body.text.clone().unwrap_or_default()));
                             out.push((key, v));
@@ -186,7 +192,9 @@ impl Store {
                 for n in 1..=5.min(words.len() - i) {
                     let run = words[i..i + n].join(" ");
                     let run = if trim { run.trim_matches(|c: char| ".,;:!?\"'".contains(c)).to_owned() } else { run };
-                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
+                    // a word that only asks or links ("who", "what") is never a subject alone, though a key may hold it ("the who")
+                    const ASKS: [&str; 14] = ["who", "whom", "whose", "what", "which", "where", "when", "why", "how", "is", "was", "are", "of", "in"];
+                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) && !ASKS.contains(&run.as_str()) {
                         runs.push(run);
                     }
                 }

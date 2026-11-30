@@ -146,3 +146,24 @@ fn the_walk_matches_subjects_written_with_or_without_punctuation_and_articles() 
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// Past 3 facts a subject holds, the walk takes those the question asks about; a question word
+/// alone is no subject, even when a key holds it.
+#[test]
+fn the_walk_takes_the_facts_the_question_asks_about() {
+    let root = scratch("walk-asked");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    let e = |i: usize| { let mut v = [0.1f32; 4]; v[i % 4] = 1.0; v };
+    s.write_keyed("Fernando Lugo | citizen of", &fact("Fernando Lugo is a citizen of the United Kingdom.", e(0), 3)).unwrap();
+    for (i, (p, t)) in [("capital", "The capital of the United Kingdom is London."), ("official language", "The official language of the United Kingdom is English."), ("head of state", "The head of state of the United Kingdom is Charles III."), ("continent", "The United Kingdom is located in the continent of Europe.")].into_iter().enumerate() {
+        s.write_keyed(&format!("United Kingdom | {p}"), &fact(t, e(i + 1), 3)).unwrap();
+    }
+    s.write_keyed("who | city of founding", &fact("The Who was founded in the city of London.", e(2), 3)).unwrap();
+    let q = "To which continent does Fernando Lugo belong, by who he is a citizen of?";
+    let walked: Vec<String> = s.facts_named_in(&[q.into()], 2).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
+    assert!(walked.contains(&"The United Kingdom is located in the continent of Europe.".to_string()), "{walked:?}");
+    assert!(!walked.iter().any(|t| t.contains("The Who")), "\"who\" alone is not a subject: {walked:?}");
+    assert_eq!(walked.len(), 4, "Lugo's fact and 3 of the country's: {walked:?}");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

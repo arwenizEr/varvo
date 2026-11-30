@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **The walk takes the facts the question asks about** (SPEC #174): past 3 facts a subject holds, those whose property the question names come first, and a word that only asks or links ("who", "what") is never a subject alone. Multi-hop 59% and 40% at 32k and 262k (57% and 38%), with fewer facts per question.
 - **The walk starts from the question** (SPEC #173): MCP `recall` (and the guide's advice for `facts_named_in`) walks from the subjects the question names, three hops, instead of from the hits. On MemoryAgentBench with a 7B reader: multi-hop 69%, 57% and 38% at 6k, 32k and 262k facts (66%, 56%, 32% from the hits), single-hop 92%, 92% and 88% (90%, 87%, 84%).
 - **Fixed: the walk missed subjects keyed without punctuation or articles.** A subject is now matched as a text writes it or folded ("Ford F-Series" finds `ford fseries`, "Blood on the Tracks" finds `blood on tracks`).
 - **Renamed Varvo** (SPEC #172): Silt was taken on every package registry. Files end in `.vv`, begin with the magic `0x89 V R V`, and the labels in key derivations and cache keys begin `varvo.`; the crates are `varvo-core`, `varvo-cli`, `varvo-ffi`, `varvo-node` and `varvo-py`, the Python and npm packages `varvo`, the C library `libvarvo` (`varvo.h`, `varvo_*`), the commands `varvo` and `varvo-mcp`, and the default store `~/.varvo/memory`. `SILT_*` variables are still read when the `VARVO_*` one isn't set.
