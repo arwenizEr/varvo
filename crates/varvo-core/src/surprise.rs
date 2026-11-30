@@ -75,7 +75,20 @@ pub fn subject_term(subject: &str) -> String {
 
 fn property_words(p: &str) -> std::collections::BTreeSet<String> {
     const STOP: [&str; 11] = ["a", "an", "the", "of", "in", "to", "for", "by", "at", "is", "was"];
-    crate::store::tokens(p).into_iter().filter(|w| !STOP.contains(&w.as_str())).collect()
+    crate::store::tokens(p).into_iter().filter(|w| !STOP.contains(&w.as_str())).map(|w| stem(&w)).collect()
+}
+
+/// A word without a final `ship`, `ing`, `ed`, `er`, `or` or `s`, the first it ends with, if at
+/// least 4 letters remain (SPEC "Keyed facts"): `performer` and `performed` are `perform`.
+fn stem(w: &str) -> String {
+    for suffix in ["ship", "ing", "ed", "er", "or", "s"] {
+        if let Some(root) = w.strip_suffix(suffix) {
+            if root.chars().count() >= 4 {
+                return root.to_owned();
+            }
+        }
+    }
+    w.to_owned()
 }
 
 impl Store {
@@ -152,7 +165,7 @@ impl Store {
     /// continent before its capital).
     pub fn facts_named_in(&self, texts: &[String], hops: usize) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
         const PER: usize = 3;
-        let asked: std::collections::HashSet<String> = texts.iter().flat_map(|t| crate::store::tokens(t)).collect();
+        let asked: std::collections::HashSet<String> = texts.iter().flat_map(|t| crate::store::tokens(t)).map(|w| stem(&w)).collect();
         let (mut out, mut seen_ids, mut seen_subjects) = (Vec::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
         let mut frontier: Vec<(Option<String>, String)> = texts.iter().map(|t| (None, t.clone())).collect();
         for _ in 0..hops {
