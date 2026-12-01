@@ -300,6 +300,25 @@ impl PyStore {
         Ok(self.store()?.facts_about(subject).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
     }
 
+    /// The key a live keyed fact holds, or None for a memory written without one.
+    fn key_of(&mut self, id: &str) -> PyResult<Option<String>> {
+        let id = parse_hex(id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        self.store()?.key_of(id).map_err(err)
+    }
+
+    /// The held key a fact written with `key` would replace, or None: the key itself, or the same
+    /// subject's key whose property words hold this one's or are held by them.
+    fn key_held(&mut self, key: &str) -> PyResult<Option<String>> {
+        self.store()?.key_held(key).map_err(err)
+    }
+
+    /// The subjects of keyed facts that `text` names (runs of one to five of its words, as written
+    /// or without punctuation).
+    #[pyo3(signature = (text, own=None))]
+    fn subjects_named_in(&mut self, text: &str, own: Option<&str>) -> PyResult<Vec<String>> {
+        Ok(self.store()?.subjects_named_in(text, own))
+    }
+
     /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
     /// `hops` times (the walk), as `(key, text, id)`: for a question that names only the first
     /// entity of a chain.
@@ -432,12 +451,13 @@ impl PyStore {
 
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; `gist="dialogue"` uses
     /// the built-in Dialogue fade (no model: a chat round keeps the user's words); without it nothing
-    /// fades or merges (`Keep`), and the rest of the housekeeping still runs. Returns what it did.
-    #[pyo3(signature = (gist=None))]
-    fn sleep(&mut self, gist: Option<Py<PyAny>>) -> PyResult<std::collections::HashMap<&'static str, usize>> {
+    /// fades or merges (`Keep`), and the rest of the housekeeping still runs. `user` names the
+    /// user's role for the Dialogue fade ("user" by default). Returns what it did.
+    #[pyo3(signature = (gist=None, user="user"))]
+    fn sleep(&mut self, gist: Option<Py<PyAny>>, user: &str) -> PyResult<std::collections::HashMap<&'static str, usize>> {
         let dialogue = gist.as_ref().is_some_and(|g| Python::attach(|py| g.extract::<String>(py).is_ok_and(|s| s == "dialogue")));
         let r = match gist {
-            _ if dialogue => self.store()?.sleep(&varvo_core::Dialogue),
+            _ if dialogue => self.store()?.sleep(&varvo_core::Dialogue { user: user.into() }),
             Some(f) => self.store()?.sleep(&PyGister(f)),
             None => self.store()?.sleep(&varvo_core::Keep),
         }
@@ -476,14 +496,16 @@ impl PyStore {
     /// rows that fit the rest of `budget` characters, best first; `forms` says for each whether it
     /// is "full", "short" (a faded version) or "cut" (cut at a word boundary to fit).
     /// `count(text) -> int` measures the budget in your units, for example with the model's tokenizer.
-    #[pyo3(signature = (text, embedding, budget=4000, count=None))]
-    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>)> {
-        let c = match count {
-            None => self.store()?.assemble_context(text, &embedding, budget),
-            // a count that fails is taken as the text's length in characters
-            Some(f) => self.store()?.assemble_context_with(text, &embedding, budget, &|t: &str| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
-        }
-        .map_err(err)?;
+    /// `whole=True` gives faded memories their verbatim text: for a question about what the
+    /// assistant said, which a conversation faded to the user's words no longer holds.
+    #[pyo3(signature = (text, embedding, budget=4000, count=None, whole=false))]
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>, whole: bool) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>)> {
+        // a count that fails is taken as the text's length in characters
+        let size = |t: &str| match &count {
+            Some(f) => f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len()),
+            None => t.len(),
+        };
+        let c = self.store()?.assemble_context_full(text, &embedding, budget, &size, whole).map_err(err)?;
         let forms = c.forms.iter().map(|f| match f {
             varvo_core::Form::Full => "full",
             varvo_core::Form::Short => "short",

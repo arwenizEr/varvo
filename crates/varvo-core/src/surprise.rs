@@ -74,27 +74,52 @@ pub fn subject_term(subject: &str) -> String {
 }
 
 fn property_words(p: &str) -> std::collections::BTreeSet<String> {
-    const STOP: [&str; 11] = ["a", "an", "the", "of", "in", "to", "for", "by", "at", "is", "was"];
-    crate::store::tokens(p).into_iter().filter(|w| !STOP.contains(&w.as_str())).map(|w| stem(&w)).collect()
-}
-
-/// A word without a final `ship`, `ing`, `ed`, `er`, `or` or `s`, the first it ends with, if at
-/// least 4 letters remain (SPEC "Keyed facts"): `performer` and `performed` are `perform`.
-fn stem(w: &str) -> String {
-    for suffix in ["ship", "ing", "ed", "er", "or", "s"] {
-        if let Some(root) = w.strip_suffix(suffix) {
-            if root.chars().count() >= 4 {
-                return root.to_owned();
-            }
-        }
-    }
-    w.to_owned()
+    crate::store::tokens(p).into_iter().collect()
 }
 
 impl Store {
     /// Checks new information `c` about the memory `memory_id` against it and acts on the outcome.
     pub fn rewrite_on_surprise(&self, memory_id: Id, c: &NewMemory, judge: &dyn Judge) -> std::result::Result<Action, Error> {
         self.surprise(memory_id, c, Some(judge))
+    }
+
+    /// The key a live keyed fact holds, or `None` for a memory written without one.
+    pub fn key_of(&self, id: Id) -> std::result::Result<Option<String>, Error> {
+        Ok(self.current(id)?.and_then(|(_, _, v)| v.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned)))
+    }
+
+    /// The held key a fact written with `key` would replace, if any (SPEC "Keyed facts"): the key
+    /// itself, or the same subject's key whose property's words hold this one's or are held by
+    /// them. A caller that resolves keys with its own model asks this first.
+    pub fn key_held(&self, key: &str) -> std::result::Result<Option<String>, Error> {
+        Ok(self.held(key)?.map(|(k, _, _)| k))
+    }
+
+    fn held(&self, key: &str) -> std::result::Result<Option<(String, Id, (u32, crate::format::IndexEntry, VersionRecord))>, Error> {
+        let (subject, property) = split_key(key);
+        let key = format!("{subject} | {property}");
+        let k = crate::lookups::cache_key("varvo.fact", &key);
+        let exact = self.inner.locator.read().unwrap().cache_keys.get(&k).copied();
+        if let Some(id) = exact {
+            if let Some(cur) = self.current(id)?.filter(|(_, _, v)| v.body.cache_key == Some(k)) {
+                return Ok(Some((key, id, cur)));
+            }
+        }
+        if property.is_empty() {
+            return Ok(None);
+        }
+        // the same subject's fact whose property's words hold this one's, or are held by them:
+        // a model writes "sport" once and "sport associated" the next time
+        let words = property_words(&property);
+        for id in self.with_term(&subject_term(&subject))? {
+            let Some(cur) = self.current(id)? else { continue };
+            let Some(held_key) = cur.2.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned) else { continue };
+            let other = property_words(&split_key(&held_key).1);
+            if !other.is_empty() && !words.is_empty() && (words.is_subset(&other) || other.is_subset(&words)) {
+                return Ok(Some((held_key, id, cur)));
+            }
+        }
+        Ok(None)
     }
 
     /// Writes a fact with a key, what it is about without its value (SPEC "Keyed facts"): a
@@ -105,29 +130,12 @@ impl Store {
         let _one = WRITES.lock().unwrap_or_else(|e| e.into_inner());
         // checked as given: only this call may put a fact's key on an ordinary memory
         self.check(c)?;
-        let (subject, property) = split_key(key);
-        let mut key = format!("{subject} | {property}");
-        let mut k = crate::lookups::cache_key("varvo.fact", &key);
-        let held = self.inner.locator.read().unwrap().cache_keys.get(&k).copied();
-        let mut current = match held {
-            Some(id) => self.current(id)?.filter(|(_, _, v)| v.body.cache_key == Some(k)).map(|cur| (id, cur)),
-            None => None,
+        let (subject, _) = split_key(key);
+        let (key, current) = match self.held(key)? {
+            Some((held_key, id, cur)) => (held_key, Some((id, cur))),
+            None => (split_key(key).0 + " | " + &split_key(key).1, None),
         };
-        if current.is_none() && !property.is_empty() {
-            // the same subject's fact whose property's words hold this one's, or are held by them:
-            // a model writes "sport" once and "sport associated" the next time
-            let words = property_words(&property);
-            for id in self.with_term(&subject_term(&subject))? {
-                let Some(cur) = self.current(id)? else { continue };
-                let Some(held_key) = cur.2.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned) else { continue };
-                let other = property_words(&split_key(&held_key).1);
-                if !other.is_empty() && !words.is_empty() && (words.is_subset(&other) || other.is_subset(&words)) {
-                    (key, k) = (held_key.clone(), crate::lookups::cache_key("varvo.fact", &held_key));
-                    current = Some((id, cur));
-                    break;
-                }
-            }
-        }
+        let k = crate::lookups::cache_key("varvo.fact", &key);
         let c = NewMemory { cache_key: Some(k), terms: vec![subject_term(&subject), format!("key:{key}")], ..c.clone() };
         let Some((id, (home, _, v))) = current else {
             let (id, p) = self.write_checked(&c)?;
@@ -165,7 +173,7 @@ impl Store {
     /// continent before its capital).
     pub fn facts_named_in(&self, texts: &[String], hops: usize) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
         const PER: usize = 3;
-        let asked: std::collections::HashSet<String> = texts.iter().flat_map(|t| crate::store::tokens(t)).map(|w| stem(&w)).collect();
+        let asked: std::collections::HashSet<String> = texts.iter().flat_map(|t| crate::store::tokens(t)).collect();
         let (mut out, mut seen_ids, mut seen_subjects) = (Vec::new(), std::collections::HashSet::new(), std::collections::HashSet::new());
         let mut frontier: Vec<(Option<String>, String)> = texts.iter().map(|t| (None, t.clone())).collect();
         for _ in 0..hops {
@@ -195,19 +203,17 @@ impl Store {
     /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
     pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
-        // each run as written, and folded: punctuation gone and a, an, the dropped, the way a key's
-        // subject is often written ("Ford F-Series" is held as "ford fseries")
+        // each run as written, and folded: every character that is not a letter or digit dropped,
+        // the way a key often writes a name ("Ford F-Series" held as "ford fseries")
         let written: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
-        let folded: Vec<String> = written.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty() && !["a", "an", "the"].contains(&w.as_str())).collect();
+        let folded: Vec<String> = written.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect();
         let mut runs: Vec<String> = Vec::new();
         for (words, trim) in [(&written, true), (&folded, false)] {
             for i in 0..words.len() {
                 for n in 1..=5.min(words.len() - i) {
                     let run = words[i..i + n].join(" ");
-                    let run = if trim { run.trim_matches(|c: char| ".,;:!?\"'".contains(c)).to_owned() } else { run };
-                    // a word that only asks or links ("who", "what") is never a subject alone, though a key may hold it ("the who")
-                    const ASKS: [&str; 14] = ["who", "whom", "whose", "what", "which", "where", "when", "why", "how", "is", "was", "are", "of", "in"];
-                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) && !ASKS.contains(&run.as_str()) {
+                    let run = if trim { run.trim_matches(|c: char| !c.is_alphanumeric()).to_owned() } else { run };
+                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
                         runs.push(run);
                     }
                 }

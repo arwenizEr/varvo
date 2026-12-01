@@ -59,22 +59,6 @@ pub(crate) fn answer_key_labelled(label: &str, model: &str, question: &str) -> [
     cache_key(&format!("{label}.answer"), &format!("{model}\0{q}"))
 }
 
-/// Whether a cue asks what the assistant said (SPEC "Assemble context"): then a faded memory,
-/// which kept the user's words, is given whole.
-pub fn asks_what_was_said(cue: &str) -> bool {
-    let l = format!(" {} ", cue.to_lowercase().split_whitespace().collect::<Vec<_>>().join(" ").replace(['?', '!', ',', '.', ';'], " "));
-    let has = |p: &str| l.contains(&format!(" {p} "));
-    let any = |head: &str, tails: &[&str]| tails.iter().any(|t| has(&format!("{head} {t}")));
-    any("you", &["told", "said", "recommended", "suggested", "mentioned", "gave", "provided", "listed", "wrote", "explained", "shared"])
-        || has("did you")
-        || has("remind me what you")
-        || has("remind me of what you")
-        || any("your", &["previous", "last", "earlier", "answer", "suggestion", "recommendation", "response", "advice"])
-        || any("in our", &["previous", "last", "earlier"])
-        || ["previous", "last", "earlier"].iter().any(|w| has(&format!("our {w} chat")) || has(&format!("our {w} conversation")))
-        || ["what was the ", "what were the "].iter().any(|w| l.find(w).is_some_and(|i| l[i..].contains(" you ")))
-}
-
 /// The term an answer carries for its model and its exact set of sources (SPEC "Answer cache"),
 /// so the answers made from what a recall finds now are found in one lookup. None without sources.
 fn answers_term(model: &str, sources: &[Id]) -> Option<String> {
@@ -363,6 +347,13 @@ impl Store {
     /// `assemble_context` with the budget in the caller's own units: `size(text)` counts one
     /// memory's line, for example with the model's tokenizer.
     pub fn assemble_context_with(&self, text: &str, embedding: &[f32], budget: usize, size: &dyn Fn(&str) -> usize) -> Result<Context> {
+        self.assemble_context_full(text, embedding, budget, size, false)
+    }
+
+    /// `assemble_context_with`, and with `whole` a faded memory's verbatim text, for a cue that
+    /// asks what the assistant said (SPEC "Assemble context"): a conversation faded by `Dialogue`
+    /// kept only the user's words. The caller decides, with its own model, in any language.
+    pub fn assemble_context_full(&self, text: &str, embedding: &[f32], budget: usize, size: &dyn Fn(&str) -> usize, whole: bool) -> Result<Context> {
         let agent = self.agent_time();
         let mut pinned: Vec<Id> = self.focus().iter().filter(|e| e.pinned_until > agent).map(|e| e.memory_id).collect();
         pinned.sort_unstable();
@@ -388,7 +379,6 @@ impl Store {
             *e = (*e).max(h.trust);
         }
         let (mut left, mut fresh, mut forms) = (budget.saturating_sub(used), Vec::new(), Vec::new());
-        let whole = asks_what_was_said(text);
         for mut h in hits {
             let n = norm(&h.text);
             if kept.contains(&h.memory_id) || best[&n] > h.trust || taken.contains(&n) {

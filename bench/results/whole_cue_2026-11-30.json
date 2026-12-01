@@ -1,0 +1,24 @@
+{
+  "benchmark": "whole_cue",
+  "date": "2026-11-30",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 500,
+    "assistant_questions": 56,
+    "model_caught": 50,
+    "model_false_alarms": 5,
+    "accuracy_on_fade_set": {
+      "model_decides": 0.6833,
+      "the_data_label": 0.7,
+      "never_whole": 0.5667,
+      "always_whole": 0.625
+    },
+    "fade_set": 120
+  }
+}

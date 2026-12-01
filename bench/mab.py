@@ -34,6 +34,9 @@ import numpy as np
 import answer
 from retrieval import DATA, MODEL, QUERY_PREFIX, embed, fresh_store
 
+# the model that writes and resolves keys, once at write time; the reader's by default
+KEY_LLM = __import__("os").environ.get("VARVO_KEY_LLM") or answer.LLM
+
 URL = "https://huggingface.co/datasets/ai-hyz/MemoryAgentBench/resolve/main/data/Conflict_Resolution-00000-of-00001.parquet"
 FILE = DATA / "memoryagentbench" / "Conflict_Resolution.parquet"
 JUDGE_COS = 0.7  # below this, the nearest stored fact is about something else: no judge call
@@ -167,29 +170,21 @@ def judge(old, new):
     return "contradicts" if "conflict: yes" in text.lower() else "adds"
 
 
-def key_of(fact):
-    """The fact's key, what it is about without the value: 'subject | property', normalized."""
-    text, _, _ = answer.ask(
-        f"Fact: {fact}\n"
-        "Write what this fact is about, without its value, as 'subject | property'. The value is the answer the "
-        "fact gives; the subject is what it is about. Examples: 'The capital of France is Paris.' -> 'France | "
-        "capital'; 'The author of Hamlet is William Shakespeare.' -> 'Hamlet | author'; 'John was born in the city "
-        "of Leeds.' -> 'John | city of birth'; 'Rugby was created in the country of England.' -> 'Rugby | "
-        "country of origin'. Write only that line.",
-        24,
-    )
-    line = text.strip().splitlines()[0] if text.strip() else ""
-    return " | ".join(norm(x) for x in line.split("|")[:2])
-
-
 def build_keyed(name, fs, e):
-    """A store of keyed facts (SPEC "Keyed facts"), as the library makes it: each fact written with
-    the key the model gives, and Varvo's write_keyed matching it exactly or by its property's words
-    within the subject. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""
+    """A store of keyed facts (SPEC "Keyed facts"), exactly as the library makes them: the key from
+    the library's prompt (varvo.facts.KEY_PROMPT), resolved against the held keys by the same model
+    (varvo.facts.resolve_key), then written with write_keyed. A fact the model gives no key is an
+    ordinary memory. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""
+    from varvo.facts import KEY_PROMPT, key_from_reply, resolve_key
     store = fresh_store(name)
     serial, matched, replaced, about = {}, 0, 0, {}
     for (n, f), v in zip(fs, e):
-        k = key_of(f)
+        k = key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, KEY_LLM)[0])
+        if k is None:
+            serial[store.write(f"{n}. {f}", v.tolist())] = n
+            continue
+        # the reply's first word is the answer: a few tokens are enough
+        k = resolve_key(store, f, k, lambda p: answer.ask(p, 4, KEY_LLM)[0], embedding=v.tolist())
         mid, what = store.write_keyed(k, f"{n}. {f}", v.tolist())
         serial[mid] = n
         matched += what != "written"

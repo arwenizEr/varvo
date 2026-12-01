@@ -127,28 +127,29 @@ fn the_walk_finds_subjects_after_a_reopen() {
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A subject held as its key wrote it, folded ("ford fseries", "blood on tracks"), is named by a
-/// text that writes it in full, and the other way round.
+/// A subject held as its key wrote it without punctuation ("ford fseries") is named by a text that
+/// writes it with punctuation, in any script; a quote mark of any kind is not part of a name.
 #[test]
-fn the_walk_matches_subjects_written_with_or_without_punctuation_and_articles() {
+fn the_walk_matches_subjects_written_with_or_without_punctuation() {
     let root = scratch("walk-folded");
     let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
     s.write_keyed("ford fseries | maker", &fact("The company that produced Ford F-Series is Ford Motor Company.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
-    s.write_keyed("blood on tracks | performer", &fact("Blood on the Tracks was performed by Bob Dylan.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
     s.write_keyed("Ford Motor Company | founder", &fact("Ford Motor Company was founded by Henry Ford.", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
-    let q = "Who founded the maker of the Ford F-Series, and who performed \"Blood on the Tracks\"?";
+    s.write_keyed("Blood on the Tracks | performer", &fact("Blood on the Tracks was performed by Bob Dylan.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Çalıkuşu | yazar", &fact("Çalıkuşu romanını Reşat Nuri Güntekin yazdı.", [0.0, 0.0, 0.0, 1.0], 3)).unwrap();
+    let q = "Who founded the maker of the Ford F-Series, who performed \"Blood on the Tracks\", and who wrote «Çalıkuşu»?";
     let mut named = s.subjects_named_in(q, None);
     named.sort();
-    assert_eq!(named, ["blood on tracks", "ford fseries"]);
+    assert_eq!(named, ["blood on the tracks", "ford fseries", "çalıkuşu"]);
     let walked: Vec<String> = s.facts_named_in(&[q.into()], 2).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
     assert!(walked.contains(&"Ford Motor Company was founded by Henry Ford.".to_string()), "the second hop, from the folded subject's fact: {walked:?}");
-    assert_eq!(s.subjects_named_in("Ford Motor Company was founded by Henry Ford.", Some("ford motor company")), Vec::<String>::new(), "its own subject, as written or folded, is not followed");
+    assert_eq!(s.subjects_named_in("Ford Motor Company was founded by Henry Ford.", Some("ford motor company")), Vec::<String>::new(), "its own subject is not followed");
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Past 3 facts a subject holds, the walk takes those the question asks about; a question word
-/// alone is no subject, even when a key holds it.
+/// Past 3 facts a subject holds, the walk takes those the question asks about; a key keeps its
+/// subject as written, so "The Who" is not named by a question that only asks "who".
 #[test]
 fn the_walk_takes_the_facts_the_question_asks_about() {
     let root = scratch("walk-asked");
@@ -158,33 +159,28 @@ fn the_walk_takes_the_facts_the_question_asks_about() {
     for (i, (p, t)) in [("capital", "The capital of the United Kingdom is London."), ("official language", "The official language of the United Kingdom is English."), ("head of state", "The head of state of the United Kingdom is Charles III."), ("continent", "The United Kingdom is located in the continent of Europe.")].into_iter().enumerate() {
         s.write_keyed(&format!("United Kingdom | {p}"), &fact(t, e(i + 1), 3)).unwrap();
     }
-    s.write_keyed("who | city of founding", &fact("The Who was founded in the city of London.", e(2), 3)).unwrap();
+    s.write_keyed("The Who | city of founding", &fact("The Who was founded in the city of London.", e(2), 3)).unwrap();
     let q = "To which continent does Fernando Lugo belong, by who he is a citizen of?";
     let walked: Vec<String> = s.facts_named_in(&[q.into()], 2).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
     assert!(walked.contains(&"The United Kingdom is located in the continent of Europe.".to_string()), "{walked:?}");
-    assert!(!walked.iter().any(|t| t.contains("The Who")), "\"who\" alone is not a subject: {walked:?}");
+    assert!(!walked.iter().any(|t| t.contains("The Who")), "{walked:?}");
     assert_eq!(walked.len(), 4, "Lugo's fact and 3 of the country's: {walked:?}");
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
 
-/// Property words are compared by their stems: `performed by` and `performer`, `founded by` and
-/// `founder`, `citizen of` and `citizenship country` are one property; `capital` is not `city`.
+/// key_held says which held key a write would replace: the key itself, or the same subject's key
+/// whose property words hold the new one's or are held by them; nothing else is guessed (a caller
+/// with a model resolves the rest, `varvo.facts.resolve_key`).
 #[test]
-fn a_property_written_with_another_ending_finds_the_held_fact() {
-    let root = scratch("stems");
+fn key_held_names_the_key_a_write_would_replace() {
+    let root = scratch("key-held");
     let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
-    let e = [1.0, 0.2, 0.0, 0.0];
-    for (old, new, same) in [
-        ("hey jude | performed by", "hey jude | performer", true),
-        ("humboldt university | founded by", "humboldt university | founder", true),
-        ("lionel richie | citizen of", "lionel richie | citizenship country", true),
-        ("oslo | capital", "oslo | city", false),
-    ] {
-        let (first, _) = s.write_keyed(old, &fact("first version", e, 3)).unwrap();
-        let (second, what) = s.write_keyed(new, &fact("second version", e, 3)).unwrap();
-        assert_eq!(first == second, same, "{old} / {new}: {what:?}");
-    }
+    s.write_keyed("Hey Jude | performed by", &fact("Hey Jude was performed by The Beatles.", [1.0, 0.2, 0.0, 0.0], 3)).unwrap();
+    assert_eq!(s.key_held("hey jude |  Performed By").unwrap().as_deref(), Some("hey jude | performed by"));
+    assert_eq!(s.key_held("hey jude | performed").unwrap().as_deref(), Some("hey jude | performed by"), "words held by the other's");
+    assert_eq!(s.key_held("hey jude | performer").unwrap(), None, "another word: the caller's model decides");
+    assert_eq!(s.key_held("let it be | performed by").unwrap(), None);
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }

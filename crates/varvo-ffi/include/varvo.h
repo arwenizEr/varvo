@@ -127,6 +127,8 @@ int varvo_sleep_with(VarvoStore *store, VarvoGist gist, void *user);
 /* A sleep with the built-in Dialogue fade, no model: conversation memories written as "user: ..." /
  * "assistant: ..." turns keep the user's words whole and lose the replies first. */
 int varvo_sleep_dialogue(VarvoStore *store);
+/* varvo_sleep_dialogue with another name for the user's role ("kullanıcı:", "customer:"). */
+int varvo_sleep_dialogue_as(VarvoStore *store, const char *user);
 /* Recall with filters: trust at least min_trust; classes and sources as bitmasks (bit 0 normal or
  * user, 1 pinned or agent, 2 cache or tool, 3 episode or web, 4 derived, 5 system; 0: any);
  * session_no 0: any. Free with varvo_hits_free. */
@@ -134,6 +136,10 @@ VarvoHits *varvo_recall_filtered(VarvoStore *store, const char *text, const floa
                                size_t k, uint8_t min_trust, uint32_t classes, uint32_t sources, uint64_t session_no);
 /* A turn's context in budget characters, as JSON: stable, stable_hash, fresh, forms. */
 char *varvo_context_json(VarvoStore *store, const char *text, const float *embedding, size_t dims, size_t budget);
+/* varvo_context_json, and with whole non-zero faded memories in their verbatim text: for a question
+ * about what the assistant said. */
+char *varvo_context_whole_json(VarvoStore *store, const char *text, const float *embedding, size_t dims, size_t budget,
+                               int whole);
 /* The tool cache (tools listed in cache.tools). varvo_tool_get sets *found; its text is NULL when
  * the cached call returned nothing. result NULL: it returned nothing. Free texts with varvo_string_free. */
 char *varvo_tool_get(VarvoStore *store, const char *tool, const char *args, const char *env, int *found);

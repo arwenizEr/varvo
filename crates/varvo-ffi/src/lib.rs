@@ -340,7 +340,18 @@ pub unsafe extern "C" fn varvo_delete(store: *mut VarvoStore, id: *const u8) -> 
 #[no_mangle]
 pub unsafe extern "C" fn varvo_sleep_dialogue(store: *mut VarvoStore) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(s.0.sleep(&varvo_core::Dialogue).map(|_| ()).map_err(|e| format!("{e:?}")))
+    status(s.0.sleep(&varvo_core::Dialogue::default()).map(|_| ()).map_err(|e| format!("{e:?}")))
+}
+
+/// # Safety
+/// `store` is a live store; `user` is NUL-terminated: the role whose words are kept.
+#[no_mangle]
+pub unsafe extern "C" fn varvo_sleep_dialogue_as(store: *mut VarvoStore, user: *const c_char) -> i32 {
+    let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
+    status((|| {
+        let user = unsafe { text(user, "user") }?.to_owned();
+        s.0.sleep(&varvo_core::Dialogue { user }).map(|_| ()).map_err(|e| format!("{e:?}"))
+    })())
 }
 
 /// # Safety
@@ -769,10 +780,17 @@ pub unsafe extern "C" fn varvo_recall_filtered(store: *mut VarvoStore, text_: *c
 /// As for `varvo_recall_filtered`.
 #[no_mangle]
 pub unsafe extern "C" fn varvo_context_json(store: *mut VarvoStore, text_: *const c_char, embedding: *const f32, dims: usize, budget: usize) -> *mut c_char {
+    unsafe { varvo_context_whole_json(store, text_, embedding, dims, budget, 0) }
+}
+
+/// # Safety
+/// As for `varvo_recall_filtered`.
+#[no_mangle]
+pub unsafe extern "C" fn varvo_context_whole_json(store: *mut VarvoStore, text_: *const c_char, embedding: *const f32, dims: usize, budget: usize, whole: i32) -> *mut c_char {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
     let r = (|| {
         let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
-        s.0.assemble_context(t, e, budget).map_err(|e| format!("{e:?}"))
+        s.0.assemble_context_full(t, e, budget, &|t: &str| t.len(), whole != 0).map_err(|e| format!("{e:?}"))
     })();
     match r {
         Ok(c) => {

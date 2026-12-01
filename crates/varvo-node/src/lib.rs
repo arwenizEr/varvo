@@ -627,10 +627,11 @@ impl Store {
         Ok(hex(&self.store()?.put_state(&name, &m, expected).map_err(err)?))
     }
 
-    /// A turn's context within `budget` characters (default 4000).
+    /// A turn's context within `budget` characters (default 4000). `whole` gives faded memories
+    /// their verbatim text, for a question about what the assistant said.
     #[napi]
-    pub fn assemble_context(&self, text: String, embedding: Vec<f64>, budget: Option<u32>) -> Result<Context> {
-        let c = self.store()?.assemble_context(&text, &floats(&embedding), budget.unwrap_or(4000) as usize).map_err(err)?;
+    pub fn assemble_context(&self, text: String, embedding: Vec<f64>, budget: Option<u32>, whole: Option<bool>) -> Result<Context> {
+        let c = self.store()?.assemble_context_full(&text, &floats(&embedding), budget.unwrap_or(4000) as usize, &|t: &str| t.len(), whole.unwrap_or(false)).map_err(err)?;
         let forms = c.forms.iter().map(|f| match f {
             varvo_core::Form::Full => "full".to_string(),
             varvo_core::Form::Short => "short".to_string(),
@@ -727,14 +728,15 @@ impl Store {
     #[napi(ts_return_type = "Promise<SleepReport>", ts_args_type = "gist?: (text: string, level: number, keep: string[]) => string | Promise<string>")]
     pub fn sleep(&self, gist: Option<Function<FnArgs<(String, u8, Vec<String>)>, Either<String, Promise<String>>>>) -> Result<AsyncTask<Sleep>> {
         let gist = gist.map(|f| f.build_threadsafe_function().callee_handled::<false>().build()).transpose()?;
-        Ok(AsyncTask::new(Sleep(self.store()?.clone(), gist, false)))
+        Ok(AsyncTask::new(Sleep(self.store()?.clone(), gist, None)))
     }
 
     /// `sleep` with the built-in Dialogue fade, no model needed: conversation memories written as
     /// `user: ...` / `assistant: ...` turns keep the user's words whole and lose the replies first.
+    /// `user` names the user's role, `"user"` by default.
     #[napi(ts_return_type = "Promise<SleepReport>")]
-    pub fn sleep_dialogue(&self) -> Result<AsyncTask<Sleep>> {
-        Ok(AsyncTask::new(Sleep(self.store()?.clone(), None, true)))
+    pub fn sleep_dialogue(&self, user: Option<String>) -> Result<AsyncTask<Sleep>> {
+        Ok(AsyncTask::new(Sleep(self.store()?.clone(), None, Some(user.unwrap_or_else(|| "user".into())))))
     }
 
     /// Makes every write so far durable.
@@ -849,7 +851,7 @@ impl Store {
 }
 
 /// A sleep off the main thread: with a JS summarizer, the built-in Dialogue fade, or neither.
-pub struct Sleep(Arc<varvo_core::Store>, Option<GistFn>, bool);
+pub struct Sleep(Arc<varvo_core::Store>, Option<GistFn>, Option<String>);
 
 impl Task for Sleep {
     type Output = varvo_core::SleepReport;
@@ -858,7 +860,7 @@ impl Task for Sleep {
     fn compute(&mut self) -> Result<Self::Output> {
         match self.1.take() {
             Some(f) => self.0.sleep(&AsyncGister(f)).map_err(err),
-            None if self.2 => self.0.sleep(&varvo_core::Dialogue).map_err(err),
+            None if self.2.is_some() => self.0.sleep(&varvo_core::Dialogue { user: self.2.clone().unwrap_or_default() }).map_err(err),
             None => self.0.sleep(&varvo_core::Keep).map_err(err),
         }
     }
