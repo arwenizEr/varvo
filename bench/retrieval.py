@@ -3,6 +3,7 @@
 Data and embeddings are cached in bench/data/ (not committed).
 """
 
+import atexit
 import json
 import pathlib
 import shutil
@@ -63,6 +64,7 @@ def sentences():
 def fresh_store(name, **kw):
     path = DATA / "stores" / name
     shutil.rmtree(path, ignore_errors=True)
+    atexit.register(shutil.rmtree, path, ignore_errors=True)  # built again by every run
     path.parent.mkdir(parents=True, exist_ok=True)
     # these benchmarks measure the index and keyword fusion, so strength stays out of the ranking
     return varvo.Store.create(str(path), MODEL, 384, strength_weight=0.0, **kw)

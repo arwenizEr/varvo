@@ -18,6 +18,9 @@ MODELS = {
     "intfloat/e5-base-v2": ("query: ", "passage: "),
     "sentence-transformers/all-mpnet-base-v2": ("", ""),
     "BAAI/bge-large-en-v1.5": ("Represent this sentence for searching relevant passages: ", ""),
+    # static models (model2vec): a lookup table, one vector per token, averaged; no network to run
+    "minishlab/potion-retrieval-32M": ("", ""),
+    "minishlab/potion-multilingual-128M": ("", ""),
 }
 
 
@@ -45,6 +48,12 @@ _models = {}
 
 
 def embed(model, texts, prefix):
+    if model.startswith("minishlab/"):  # through FastEmbed, as varvo-mcp would run it
+        from fastembed import TextEmbedding
+        if model not in _models:
+            _models.clear()
+            _models[model] = TextEmbedding(model)
+        return np.array(list(_models[model].embed([prefix + t for t in texts], batch_size=256)), dtype=np.float32)
     from sentence_transformers import SentenceTransformer
     if model not in _models:
         _models.clear()  # one model in memory at a time
