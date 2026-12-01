@@ -1,0 +1,47 @@
+{
+  "benchmark": "mab",
+  "date": "2026-12-01",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "sh_32k_varvo_key": {
+        "accuracy": 0.9,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 835,
+        "replaced": 835
+      },
+      "sh_32k_varvo_key_qlib": {
+        "accuracy": 0.86,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 835,
+        "replaced": 835
+      },
+      "mh_32k_varvo_key": {
+        "accuracy": 0.13,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 835,
+        "replaced": 835
+      },
+      "mh_32k_varvo_key_qlib": {
+        "accuracy": 0.59,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 835,
+        "replaced": 835
+      }
+    }
+  },
+  "note": "keys written and resolved by Qwen3.5-9B-4bit, answers by the 7B; SPEC #176"
+}
