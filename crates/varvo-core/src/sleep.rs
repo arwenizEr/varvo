@@ -90,15 +90,24 @@ impl Gister for Truncate {
 /// chat round's facts are mostly the user's own words, and the reply is long: on LongMemEval the
 /// user's words alone answered as many questions as the whole round, except questions about what
 /// the assistant said, in 12% of the text (BENCHMARKS, "What a fade keeps"). Text without a
-/// `user:` turn and another speaker's turn fades as `Truncate` does. No model, no cost.
-pub struct Dialogue;
+/// `user:` turn and another speaker's turn fades as `Truncate` does. No model, no cost. `user` is
+/// the role whose words are kept, `"user"` by default; any name, in any language ("kullanıcı").
+pub struct Dialogue {
+    pub user: String,
+}
+
+impl Default for Dialogue {
+    fn default() -> Self {
+        Dialogue { user: "user".into() }
+    }
+}
 
 /// A turn's speaker, if `line` starts one: an optional `[...]` and a one-word name before `:`.
 fn speaker(line: &str) -> Option<String> {
     let l = line.trim_start();
     let l = if l.starts_with('[') { l.split_once(']').map_or(l, |x| x.1).trim_start() } else { l };
     let (name, _) = l.split_once(':')?;
-    (!name.is_empty() && name.len() <= 20 && name.chars().all(|c| c.is_alphabetic() || c == '_')).then(|| name.to_lowercase())
+    (!name.is_empty() && name.chars().count() <= 20 && name.chars().all(|c| c.is_alphabetic() || c == '_')).then(|| name.to_lowercase())
 }
 
 impl Gister for Dialogue {
@@ -106,7 +115,7 @@ impl Gister for Dialogue {
         let mut turns: Vec<(bool, Vec<&str>)> = Vec::new(); // (the user's?, lines)
         for line in text.lines() {
             match (speaker(line), turns.last_mut()) {
-                (Some(who), _) => turns.push((who == "user", vec![line])),
+                (Some(who), _) => turns.push((who == self.user.to_lowercase(), vec![line])),
                 (None, Some(t)) => t.1.push(line),
                 (None, None) => turns.push((false, vec![line])),
             }
@@ -360,16 +369,18 @@ mod dialogue {
     #[test]
     fn keeps_the_users_words_and_halves_or_drops_the_reply() {
         let round = "[2023/05/20] user: I adopted a cat named Miso last week.\nassistant: Congratulations! Cats need a litter box, fresh water, regular vet visits and a lot of patience while they settle in.";
-        let one = Dialogue.shorten(round, 1, &[]);
+        let one = Dialogue::default().shorten(round, 1, &[]);
         assert!(one.starts_with("[2023/05/20] user: I adopted a cat named Miso last week.\nassistant: Congratulations!"), "{one}");
         assert!(one.len() < round.len() && !one.contains("patience"), "{one}");
-        assert_eq!(Dialogue.shorten(round, 2, &[]), "[2023/05/20] user: I adopted a cat named Miso last week.");
+        assert_eq!(Dialogue::default().shorten(round, 2, &[]), "[2023/05/20] user: I adopted a cat named Miso last week.");
         // no user turn, or only the user's: the same as Truncate
-        assert_eq!(Dialogue.shorten("Caroline: I went to a support group yesterday.", 1, &[]), super::Truncate.shorten("Caroline: I went to a support group yesterday.", 1, &[]));
-        assert_eq!(Dialogue.shorten("user: just me talking here", 2, &[]), super::Truncate.shorten("user: just me talking here", 2, &[]));
+        assert_eq!(Dialogue::default().shorten("Caroline: I went to a support group yesterday.", 1, &[]), super::Truncate.shorten("Caroline: I went to a support group yesterday.", 1, &[]));
+        assert_eq!(Dialogue::default().shorten("user: just me talking here", 2, &[]), super::Truncate.shorten("user: just me talking here", 2, &[]));
         // a continuation line belongs to its turn; a colon inside a sentence starts nothing
-        let two = Dialogue.shorten("user: my list:\n- eggs\n- milk\nassistant: Noted: eggs and milk, and I can remind you tomorrow.", 2, &[]);
+        let two = Dialogue::default().shorten("user: my list:\n- eggs\n- milk\nassistant: Noted: eggs and milk, and I can remind you tomorrow.", 2, &[]);
         assert_eq!(two, "user: my list:\n- eggs\n- milk");
-        assert!(!Dialogue.is_model());
+        assert!(!Dialogue::default().is_model());
+        let tr = Dialogue { user: "Kullanıcı".into() };
+        assert_eq!(tr.shorten("kullanıcı: Kedimin adı Miso.\nasistan: Ne güzel bir isim, Miso için mama önerebilirim.", 2, &[]), "kullanıcı: Kedimin adı Miso.", "another language's role name");
     }
 }

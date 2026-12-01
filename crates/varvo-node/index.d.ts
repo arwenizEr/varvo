@@ -74,8 +74,11 @@ export declare class Store {
    * version. Throws "Stale" if another write got there first: read it again and retry.
    */
   putState(name: string, value: string, embedding: Array<number>, expected?: string | undefined | null, options?: WriteOptions | undefined | null): string
-  /** A turn's context within `budget` characters (default 4000). */
-  assembleContext(text: string, embedding: Array<number>, budget?: number | undefined | null): Context
+  /**
+   * A turn's context within `budget` characters (default 4000). `whole` gives faded memories
+   * their verbatim text, for a question about what the assistant said.
+   */
+  assembleContext(text: string, embedding: Array<number>, budget?: number | undefined | null, whole?: boolean | undefined | null): Context
   /** One session's memories in the order they were written. */
   replay(sessionNo: number): Array<Item>
   /** A cached tool result by its exact call, until it expires. */
@@ -117,8 +120,9 @@ export declare class Store {
   /**
    * `sleep` with the built-in Dialogue fade, no model needed: conversation memories written as
    * `user: ...` / `assistant: ...` turns keep the user's words whole and lose the replies first.
+   * `user` names the user's role, `"user"` by default.
    */
-  sleepDialogue(): Promise<SleepReport>
+  sleepDialogue(user?: string | undefined | null): Promise<SleepReport>
   /** Makes every write so far durable. */
   flush(): void
   /** Flushes and closes the store; it can't be used after. */

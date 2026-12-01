@@ -16,6 +16,9 @@ bench/results/llm_spend.jsonl, and a batch whose estimated cost would take the t
 SPEND_CAP is refused before it is sent.
 """
 
+import subprocess
+import gc
+import fcntl
 import ast
 import collections
 import hashlib
@@ -32,7 +35,8 @@ ROOT = DATA.parent.parent
 LME = DATA / "longmemeval"
 LME_URL = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json"
 JUDGE_URL = "https://raw.githubusercontent.com/xiaowu0162/LongMemEval/main/src/evaluation/evaluate_qa.py"
-LLM = os.environ.get("VARVO_LLM", "claude-haiku-5-5")
+# free and local by default; a paid model only with VARVO_PAID=yes as well (the owner allows no spending)
+LLM = os.environ.get("VARVO_LLM", "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit")
 LOCAL_MAX_TOKENS = int(os.environ.get("VARVO_LOCAL_MAX_TOKENS", "300"))  # a local reader thinks briefly
 SPEND_CAP = float(os.environ.get("VARVO_SPEND_CAP", "10.0"))
 LEDGER = ROOT / "bench/results/llm_spend.jsonl"
@@ -48,6 +52,8 @@ def client():
             k, _, v = line.partition("=")
             if k.strip() == "ANTHROPIC_API_KEY":
                 os.environ["ANTHROPIC_API_KEY"] = v.strip()
+    if os.environ.get("VARVO_PAID") != "yes":
+        raise SystemExit(f"VARVO_LLM={LLM} is a paid model: benchmarks run on free local models (mlx:...)")
     import anthropic
 
     return anthropic.Anthropic()
@@ -63,38 +69,76 @@ def cost(inp, out, long=False):
 
 
 _local = {}
+_lock = None  # held by the one process allowed to run a local model
+STOP = DATA / "STOP"  # create this file to end a run cleanly; a kill in the middle of GPU work can hang holding its memory
 
 
-def ask(prompt, max_tokens):
+def memory_free():
+    """Percent of memory macOS counts as free (100 where it doesn't say)."""
+    r = subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True)
+    return int(r.stdout) if r.returncode == 0 and r.stdout.strip().isdigit() else 100
+
+
+def guard(loading=False):
+    """Two models at once, and killed runs stuck holding 12 GB, made the Mac panic on 2026-12-01: one
+    process runs a model at a time, none loads without room for it, and a run ends before memory does."""
+    global _lock
+    if _lock is None:
+        f = open(DATA / "model.lock", "w")
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            f.close()
+            raise SystemExit("another benchmark is running a local model: wait for it")
+        _lock = f
+    free, least = memory_free(), 55 if loading else 10
+    if free < least:
+        raise SystemExit(f"only {free}% of memory is free, {least}% needed: stopped before the machine runs out")
+    if STOP.exists():
+        raise SystemExit(f"stopped by {STOP}")
+
+
+def ask(prompt, max_tokens, model=None):
     """One prompt through the local MLX model (greedy), cached on disk by prompt. Returns
     (text, tokens read, tokens written); both 0 for a cached answer. The model's KV cache is kept
     for the prefix the next prompt shares, so a shared history (a conversation before each of its
     questions) is read once."""
     from mlx_lm import load, stream_generate
-    from mlx_lm.models.cache import make_prompt_cache, trim_prompt_cache
+    from mlx_lm.models.cache import can_trim_prompt_cache, make_prompt_cache, trim_prompt_cache
     from mlx_lm.sample_utils import make_sampler
 
-    name = LLM.split(":", 1)[1]
+    name = (model or LLM).split(":", 1)[1]
     if name not in _local:
+        import mlx.core as mx
+        _local.clear()  # one model in memory
+        gc.collect()
+        mx.clear_cache()
+        guard(loading=True)
+        mx.set_cache_limit(1 << 30)
+        mx.set_memory_limit(10 << 30)
         m, tok = load(name)
         cache = DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12]
         cache.mkdir(parents=True, exist_ok=True)
         _local[name] = {"m": m, "tok": tok, "kv": make_prompt_cache(m), "tokens": [], "dir": cache}
     st = _local[name]
     f = st["dir"] / (hashlib.sha256(f"{max_tokens}\0{prompt}".encode()).hexdigest() + ".txt")
-    if f.exists():
+    if f.exists() and os.environ.get("VARVO_LLM_CACHE") != "off":  # off: answer afresh, to time it
         return f.read_text(), 0, 0
+    guard()
     tok = st["tok"]
-    ids = tok.encode(tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False))
+    ids = tok.encode(tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False, enable_thinking=False))
     same = 0
-    while same < min(len(ids) - 1, len(st["tokens"])) and ids[same] == st["tokens"][same]:
-        same += 1
-    trim_prompt_cache(st["kv"], st["kv"][0].offset - same)
+    if can_trim_prompt_cache(st["kv"]):  # reuse the work on the prompt's shared start
+        while same < min(len(ids) - 1, len(st["tokens"])) and ids[same] == st["tokens"][same]:
+            same += 1
+        trim_prompt_cache(st["kv"], st["kv"][0].offset - same)
+    else:  # a model whose attention keeps a state that can't be rewound (Qwen3.5): a fresh cache
+        st["kv"] = make_prompt_cache(st["m"])
     text, made = "", []
     for r in stream_generate(st["m"], tok, ids[same:], max_tokens=max_tokens, sampler=make_sampler(temp=0.0), prompt_cache=st["kv"]):
         text += r.text
         made.append(r.token)
-    st["tokens"] = (ids + made)[: st["kv"][0].offset]
+    st["tokens"] = (ids + made)[: st["kv"][0].offset] if can_trim_prompt_cache(st["kv"]) else []
     f.write_text(text)
     return text, len(ids) - same, len(made)
 
