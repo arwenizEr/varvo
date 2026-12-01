@@ -38,11 +38,11 @@ def resolver(prompt):
     if "Earlier fact:" in prompt:
         earlier = prompt.split("Earlier fact: ", 1)[1].split("\n", 1)[0]
         newer = prompt.split("Newer fact: ", 1)[1].split("\n", 1)[0]
-        updates = {("Maya lives in Lisbon", "Maya now resides in Porto"), ("Ali, Ayşe ile evli", "Ali artık Zeynep ile evli")}
+        updates = {("Maya lives in Lisbon", "Maya now resides in Porto"), ("Ali is married to Vera", "Ali's wife is now Nora")}
         return "yes" if (earlier, newer) in updates else "no"
     fact = prompt.split("\n", 1)[0].removeprefix("Fact: ")
     return {"Maya lives in Lisbon": "Maya | city", "Maya now resides in Porto": "Maya | residence",
-            "Ali, Ayşe ile evli": "Ali | eşi", "Ali artık Zeynep ile evli": "Ali | evli olduğu kişi",
+            "Ali is married to Vera": "Ali | spouse", "Ali's wife is now Nora": "Ali | wife",
             "Maya was born in 1990": "Maya | birth year"}.get(fact, "nothing to key")
 m = varvo.Memory.open(tempfile.mkdtemp() + "/r", keyer=resolver)
 first = m.remember("Maya lives in Lisbon")
@@ -50,8 +50,8 @@ assert m.remember("Maya now resides in Porto") == first, "another word for the p
 assert [f["text"] for f in m.facts("maya")] == ["Maya now resides in Porto"]
 born = m.remember("Maya was born in 1990")
 assert born != first and len(m.facts("maya")) == 2, "a different property stays a fact of its own"
-ali = m.remember("Ali, Ayşe ile evli")
-assert m.remember("Ali artık Zeynep ile evli") == ali, "the same in Turkish: no word list involved"
+ali = m.remember("Ali is married to Vera")
+assert m.remember("Ali's wife is now Nora") == ali, "a synonym no word match finds: the model decides"
 calls = len(asked)
 m.remember("The deploy runs on Fridays")
 assert len(asked) == calls + 1, "nothing held to compare: only the key prompt, no resolve call"

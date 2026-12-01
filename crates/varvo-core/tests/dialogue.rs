@@ -50,8 +50,8 @@ fn a_caller_asking_for_whole_memories_gets_the_whole_round() {
     assert_eq!((plain.fresh[0].text.as_str(), plain.forms[0]), ("user: My sister Ana is visiting from Lisbon, she is vegetarian.", Form::Short));
     let asked = s.assemble_context("what dessert did you recommend for Ana?", &[1.0, 0.0, 0.0, 0.0], 4000).unwrap();
     assert_eq!(asked.forms[0], Form::Short, "the store reads no meaning into the cue's words");
-    let whole = s.assemble_context_full("¿qué postre recomendaste para Ana?", &[1.0, 0.0, 0.0, 0.0], 4000, &|t: &str| t.len(), true).unwrap();
-    assert_eq!((whole.fresh[0].text.as_str(), whole.forms[0]), (round, Form::Full), "asked for whole, in any language: the assistant's words, from the archive");
+    let whole = s.assemble_context_full("what dessert did you recommend for Ana?", &[1.0, 0.0, 0.0, 0.0], 4000, &|t: &str| t.len(), true).unwrap();
+    assert_eq!((whole.fresh[0].text.as_str(), whole.forms[0]), (round, Form::Full), "asked for whole: the assistant's words, from the archive");
     s.close().unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

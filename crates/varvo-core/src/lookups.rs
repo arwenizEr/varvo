@@ -352,7 +352,7 @@ impl Store {
 
     /// `assemble_context_with`, and with `whole` a faded memory's verbatim text, for a cue that
     /// asks what the assistant said (SPEC "Assemble context"): a conversation faded by `Dialogue`
-    /// kept only the user's words. The caller decides, with its own model, in any language.
+    /// kept only the user's words. The caller decides, with its own model.
     pub fn assemble_context_full(&self, text: &str, embedding: &[f32], budget: usize, size: &dyn Fn(&str) -> usize, whole: bool) -> Result<Context> {
         let agent = self.agent_time();
         let mut pinned: Vec<Id> = self.focus().iter().filter(|e| e.pinned_until > agent).map(|e| e.memory_id).collect();

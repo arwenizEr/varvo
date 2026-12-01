@@ -23,7 +23,7 @@ cc my_program.c -I crates/varvo-ffi/include target/release/libvarvo_ffi.a -lpthr
 | `varvo_delete(store, id)` | Deletes a memory; the next sleep removes its bytes from every file |
 | `varvo_sleep(store)` | Housekeeping when idle: expiry, purges, compaction, pointer repair. Nothing fades (see `varvo_sleep_with` and `varvo_sleep_dialogue`) |
 | `varvo_sleep_dialogue(store)` | A sleep with the built-in `Dialogue` fade, no model: conversation memories (`user: ...` / `assistant: ...` turns) keep the user's words whole and lose the replies first |
-| `varvo_sleep_dialogue_as(store, user)` | `varvo_sleep_dialogue` with another name for the user's role (`"kullanıcı"`, `"customer"`) |
+| `varvo_sleep_dialogue_as(store, user)` | `varvo_sleep_dialogue` with another name for the user's role (`"customer"`, `"client"`) |
 | `varvo_current_text(store, id)` | A memory's current text, as a string you free with `varvo_string_free`; `NULL` if the memory is gone |
 | `varvo_close(store)` | Waits for every write, saves the caches and frees the store |
 | `varvo_create_encrypted(path, model_id, dims, passphrase, key, key_id)` | Creates an encrypted store. Give a passphrase (`key` `NULL`), or 32 key bytes from your keychain (`passphrase` `NULL`) named `key_id` |

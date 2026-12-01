@@ -18,7 +18,7 @@ DOMAINS = ["a person's home and family", "a person's work and employer", "a soft
            "a person's preferences and tastes", "a device or vehicle", "money, prices and accounts",
            "an event, trip or appointment", "a school or university", "an organisation's leaders",
            "a recipe or product", "a scientific or historical topic"]
-LANGUAGES = ["English", "English", "English", "Turkish", "German", "Spanish", "French", "Portuguese", "Italian", "Dutch"]
+LANGUAGES = ["English", "English", "English", "German", "Spanish", "French", "Portuguese", "Italian", "Dutch"]
 ASK = (
     "Write 8 short facts in {lang} about {domain}, each about something that can change, each a single "
     "sentence with one value (a name, place, number, date or choice). Vary the subjects and the wording. "

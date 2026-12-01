@@ -35,7 +35,7 @@ ROOT = DATA.parent.parent
 LME = DATA / "longmemeval"
 LME_URL = "https://huggingface.co/datasets/xiaowu0162/longmemeval-cleaned/resolve/main/longmemeval_s_cleaned.json"
 JUDGE_URL = "https://raw.githubusercontent.com/xiaowu0162/LongMemEval/main/src/evaluation/evaluate_qa.py"
-# free and local by default; a paid model only with VARVO_PAID=yes as well (the owner allows no spending)
+# A free local model by default; a paid one also needs VARVO_PAID=yes.
 LLM = os.environ.get("VARVO_LLM", "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit")
 LOCAL_MAX_TOKENS = int(os.environ.get("VARVO_LOCAL_MAX_TOKENS", "300"))  # a local reader thinks briefly
 SPEND_CAP = float(os.environ.get("VARVO_SPEND_CAP", "10.0"))
@@ -70,7 +70,7 @@ def cost(inp, out, long=False):
 
 _local = {}
 _lock = None  # held by the one process allowed to run a local model
-STOP = DATA / "STOP"  # create this file to end a run cleanly; a kill in the middle of GPU work can hang holding its memory
+STOP = DATA / "STOP"  # create this file to end a run cleanly: a process killed during GPU work can keep its memory
 
 
 def memory_free():
@@ -80,8 +80,8 @@ def memory_free():
 
 
 def guard(loading=False):
-    """Two models at once, and killed runs stuck holding 12 GB, made the Mac panic on 2026-12-01: one
-    process runs a model at a time, none loads without room for it, and a run ends before memory does."""
+    """Lets one process run a local model, refuses to load one without enough free memory, and ends the
+    run when memory gets low."""
     global _lock
     if _lock is None:
         f = open(DATA / "model.lock", "w")

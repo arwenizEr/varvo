@@ -184,3 +184,4 @@
 {"label": "mab-sh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 35, "input_tokens": 8175, "output_tokens": 4207, "seconds": 368, "cost": 0.0}
 {"label": "mab-mh-6k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 25, "input_tokens": 5253, "output_tokens": 4840, "seconds": 389, "cost": 0.0}
 {"label": "mab-mh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 50, "input_tokens": 12105, "output_tokens": 8821, "seconds": 728, "cost": 0.0}
+{"label": "mab-ar-ruler_qa2_421K-varvo-10", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 58, "input_tokens": 81746, "output_tokens": 2561, "seconds": 767, "cost": 0.0}

@@ -34,7 +34,7 @@ def main():
     s = varvo.Store.create(path, "m", 4)
     turns = [s.write(t, [0.0, 0.0, 1.0, 0.1 * i], session_no=7) for i, t in enumerate(["user asks for a flight to Oslo", "agent searches", "agent books SK 4123"])]
     s.write("weather Paris: sunny, 21 C", [1.0, 0.0, 0.0, 0.0], trust=1, source_kind=2, provenance='{"tool":"weather"}', memory_class="cache", cache_key=("weather", '{"city":"Paris"}'))
-    rule = s.write("Always answer in Turkish", [0.0, 0.0, 0.0, 1.0], memory_class="pinned")
+    rule = s.write("Always answer in English", [0.0, 0.0, 0.0, 1.0], memory_class="pinned")
     s.flush()
     assert [r[0] for r in s.replay(7)] == turns and s.replay(7)[2][1] == "agent books SK 4123"
     assert s.cache_get("weather", '{"city":"Paris"}')[1] == "weather Paris: sunny, 21 C"
