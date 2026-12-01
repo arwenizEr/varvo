@@ -8,9 +8,8 @@ A keyed fact replaces the one before it with the same key, `subject | property`.
     memory.remember("Maya moved to Porto")   # keyed "maya | city", replacing "Maya lives in Lisbon"
 
 A key the store already holds, or one whose property words hold the held one's, replaces it. For
-anything else, `resolve_key` shows your model the keys held for the same subject, and for any
-subject named inside it, and lets it say whether the new fact restates one of them: no word list,
-so it works in any language and domain.
+anything else, `resolve_key` finds the held facts the new one may update, by subject and by meaning, and
+asks your model about each.
 """
 import re
 from typing import Optional

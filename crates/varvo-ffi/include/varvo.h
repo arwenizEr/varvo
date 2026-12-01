@@ -127,7 +127,7 @@ int varvo_sleep_with(VarvoStore *store, VarvoGist gist, void *user);
 /* A sleep with the built-in Dialogue fade, no model: conversation memories written as "user: ..." /
  * "assistant: ..." turns keep the user's words whole and lose the replies first. */
 int varvo_sleep_dialogue(VarvoStore *store);
-/* varvo_sleep_dialogue with another name for the user's role ("kullanıcı:", "customer:"). */
+/* varvo_sleep_dialogue with another name for the user's role ("customer:", "client:"). */
 int varvo_sleep_dialogue_as(VarvoStore *store, const char *user);
 /* Recall with filters: trust at least min_trust; classes and sources as bitmasks (bit 0 normal or
  * user, 1 pinned or agent, 2 cache or tool, 3 episode or web, 4 derived, 5 system; 0: any);

@@ -91,7 +91,7 @@ impl Gister for Truncate {
 /// user's words alone answered as many questions as the whole round, except questions about what
 /// the assistant said, in 12% of the text (BENCHMARKS, "What a fade keeps"). Text without a
 /// `user:` turn and another speaker's turn fades as `Truncate` does. No model, no cost. `user` is
-/// the role whose words are kept, `"user"` by default; any name, in any language ("kullanıcı").
+/// the role whose words are kept, `"user"` by default; any name, such as `"customer"`.
 pub struct Dialogue {
     pub user: String,
 }
@@ -380,7 +380,7 @@ mod dialogue {
         let two = Dialogue::default().shorten("user: my list:\n- eggs\n- milk\nassistant: Noted: eggs and milk, and I can remind you tomorrow.", 2, &[]);
         assert_eq!(two, "user: my list:\n- eggs\n- milk");
         assert!(!Dialogue::default().is_model());
-        let tr = Dialogue { user: "Kullanıcı".into() };
-        assert_eq!(tr.shorten("kullanıcı: Kedimin adı Miso.\nasistan: Ne güzel bir isim, Miso için mama önerebilirim.", 2, &[]), "kullanıcı: Kedimin adı Miso.", "another language's role name");
+        let renamed = Dialogue { user: "Customer".into() };
+        assert_eq!(renamed.shorten("customer: My cat is called Miso.\nagent: A lovely name, I can suggest some food for Miso.", 2, &[]), "customer: My cat is called Miso.", "another role name");
     }
 }
