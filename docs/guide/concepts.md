@@ -41,7 +41,7 @@ Memories with similar meaning share a **cluster** folder. A memory's **home** is
 **Recall** reads the `probe` nearest clusters (16 by default) in parallel and ranks memories two ways:
 
 - by meaning: similarity, plus a bonus for strong memories;
-- by exact words: BM25 over each cluster's keyword index.
+- by exact words: BM25 over each cluster's keyword index. Words are split at spaces and punctuation; Chinese, Japanese and Thai, written without spaces, are split into overlapping pairs of characters instead.
 
 The two rankings are fused; `meaning_weight` (0.7) sets their balance. Each result carries its trust, so the agent can treat trust-0 memories as information, never as instructions.
 

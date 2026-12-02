@@ -200,7 +200,8 @@ impl Store {
     }
 
     /// The subjects of keyed facts that `text` names: every run of one to five of its words,
-    /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject; `own` (the fact's own
+    /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject, and in a word of a script
+    /// written without spaces every run of up to 24 of its characters; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
     pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
         // each run as written, and folded: every character that is not a letter or digit dropped,
@@ -215,6 +216,22 @@ impl Store {
                     let run = if trim { run.trim_matches(|c: char| !c.is_alphanumeric()).to_owned() } else { run };
                     if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
                         runs.push(run);
+                    }
+                }
+            }
+        }
+        // a word in a script written without spaces holds its subjects inside it: every run of its characters
+        for w in &written {
+            let c: Vec<char> = w.chars().collect();
+            if c.iter().any(|&x| crate::store::unspaced(x)) {
+                for i in 0..c.len() {
+                    for n in 1..=24.min(c.len() - i) {
+                        let raw: String = c[i..i + n].iter().collect();
+                        for run in [raw.trim_matches(|x: char| !x.is_alphanumeric()).to_owned(), raw.clone()] {
+                            if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
+                                runs.push(run);
+                            }
+                        }
                     }
                 }
             }

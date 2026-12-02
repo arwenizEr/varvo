@@ -184,3 +184,25 @@ fn key_held_names_the_key_a_write_would_replace() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A script written without spaces gives its character pairs as terms, others the same words as
+/// before; the walk finds a subject inside such a word (SPEC #179).
+#[test]
+fn scripts_without_spaces_give_character_pairs_and_the_walk_finds_their_subjects() {
+    use varvo_core::store::tokens;
+    assert_eq!(tokens("罗马尼亚的首都"), ["罗马", "马尼", "尼亚", "亚的", "的首", "首都"]);
+    assert_eq!(tokens("Nat King Cole的音乐 茶"), ["nat", "king", "cole", "的音", "音乐", "茶"]);
+    assert_eq!(tokens("İstanbul'da yaşıyor, a b2 x"), ["istanbul", "da", "yaşıyor", "b2"], "other scripts: as before, İ lowercased to i");
+    assert_eq!(tokens("東京タワーは333メートル"), ["東京", "京タ", "タワ", "ワー", "ーは", "333", "メー", "ート", "トル"]);
+    let root = scratch("walk-unspaced");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_keyed("《双城记》 | 作者", &fact("《双城记》的作者是查尔斯·狄更斯。", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("查尔斯·狄更斯 | 国籍", &fact("查尔斯·狄更斯是英国公民。", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("英国 | 首都", &fact("英国的首都是伦敦。", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
+    let q = "《双城记》的作者是哪国公民？";
+    assert!(s.subjects_named_in(q, None).contains(&"《双城记》".to_string()), "{:?}", s.subjects_named_in(q, None));
+    let walked: Vec<String> = s.facts_named_in(&[q.into()], 3).unwrap().into_iter().map(|(_, v)| v.body.text.unwrap()).collect();
+    assert!(walked.contains(&"查尔斯·狄更斯是英国公民。".to_string()) && walked.contains(&"英国的首都是伦敦。".to_string()), "{walked:?}");
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
