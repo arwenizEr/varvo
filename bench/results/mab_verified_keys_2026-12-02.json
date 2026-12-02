@@ -1,0 +1,75 @@
+{
+ "benchmark": "mab",
+ "date": "2026-12-02",
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "result": {
+  "model": "BAAI/bge-small-en-v1.5",
+  "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+  "k": 10,
+  "runs": {
+   "sh_32k_varvo_key": {
+    "accuracy": 0.92,
+    "questions": 100,
+    "facts": 2310,
+    "key_matches": 797,
+    "replaced": 797
+   },
+   "sh_32k_varvo_key_qlib": {
+    "accuracy": 0.92,
+    "questions": 100,
+    "facts": 2310,
+    "key_matches": 797,
+    "replaced": 797
+   },
+   "mh_32k_varvo_key": {
+    "accuracy": 0.14,
+    "questions": 100,
+    "facts": 2310,
+    "key_matches": 797,
+    "replaced": 797
+   },
+   "mh_32k_varvo_key_qlib": {
+    "accuracy": 0.61,
+    "questions": 100,
+    "facts": 2310,
+    "key_matches": 797,
+    "replaced": 797
+   },
+   "sh_6k_varvo_key": {
+    "accuracy": 0.92,
+    "questions": 100,
+    "facts": 455,
+    "key_matches": 151,
+    "replaced": 151
+   },
+   "sh_6k_varvo_key_qlib": {
+    "accuracy": 0.92,
+    "questions": 100,
+    "facts": 455,
+    "key_matches": 151,
+    "replaced": 151
+   },
+   "mh_6k_varvo_key": {
+    "accuracy": 0.32,
+    "questions": 100,
+    "facts": 455,
+    "key_matches": 151,
+    "replaced": 151
+   },
+   "mh_6k_varvo_key_qlib": {
+    "accuracy": 0.62,
+    "questions": 100,
+    "facts": 455,
+    "key_matches": 151,
+    "replaced": 151
+   }
+  }
+ },
+ "note": "keys written and resolved by Qwen3.5-9B-4bit, a held key checked before it merges (SPEC #177), answers by the 7B. Paired against mab_general_keys_32k_2026-12-02.json at 32k: single-hop 3 better 1 worse, with the walk 8 better 2 worse (p=0.11); multi-hop 2/1, with the walk 5/3. Merges at 32k against the benchmark's conflicts (facts repeating a sentence with its value changed): about 78 of 835 merges joined facts about different subjects before, none of 797 after; missed conflicts 48 -> 23."
+}

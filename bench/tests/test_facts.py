@@ -41,6 +41,10 @@ def resolver(prompt):
         updates = {("Maya lives in Lisbon", "Maya now resides in Porto"), ("Ali is married to Vera", "Ali's wife is now Nora")}
         return "yes" if (earlier, newer) in updates else "no"
     fact = prompt.split("\n", 1)[0].removeprefix("Fact: ")
+    if "is taken by another fact" in prompt:
+        return {"The head of state of Romania is Klaus Iohannis": "Romania | head of state"}.get(fact, "nothing to key")
+    if "head of state" in fact:
+        return "head of state | name"  # a role as the subject, as a model sometimes writes
     return {"Maya lives in Lisbon": "Maya | city", "Maya now resides in Porto": "Maya | residence",
             "Ali is married to Vera": "Ali | spouse", "Ali's wife is now Nora": "Ali | wife",
             "Maya was born in 1990": "Maya | birth year"}.get(fact, "nothing to key")
@@ -52,6 +56,15 @@ born = m.remember("Maya was born in 1990")
 assert born != first and len(m.facts("maya")) == 2, "a different property stays a fact of its own"
 ali = m.remember("Ali is married to Vera")
 assert m.remember("Ali's wife is now Nora") == ali, "a synonym no word match finds: the model decides"
+# a held key: taken without a call when the facts read as one sentence with one part changed, asked
+# about otherwise, and written again when the model says the held fact is about something else
+italy = m.remember("The head of state of Italy is Sergio Mattarella")
+calls = len(asked)
+assert m.remember("The head of state of Italy is Alassane Ouattara") == italy and len(asked) == calls + 1, "one part changed: no resolve call"
+romania = m.remember("The head of state of Romania is Klaus Iohannis")
+assert romania != italy, "a key naming a role, held by another country's fact: written again"
+assert [f["text"] for f in m.facts("romania")] == ["The head of state of Romania is Klaus Iohannis"]
+assert [f["text"] for f in m.facts("head of state")] == ["The head of state of Italy is Alassane Ouattara"]
 calls = len(asked)
 m.remember("The deploy runs on Fridays")
 assert len(asked) == calls + 1, "nothing held to compare: only the key prompt, no resolve call"

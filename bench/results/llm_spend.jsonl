@@ -210,3 +210,11 @@
 {"label": "mab-sh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 99, "input_tokens": 20267, "output_tokens": 11771, "seconds": 1010, "cost": 0.0}
 {"label": "mab-mh-6k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 19412, "output_tokens": 18881, "seconds": 1519, "cost": 0.0}
 {"label": "mab-mh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 100, "input_tokens": 23334, "output_tokens": 17731, "seconds": 1466, "cost": 0.0}
+{"label": "mab-sh-32k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 20, "input_tokens": 4438, "output_tokens": 2090, "seconds": 188, "cost": 0.0}
+{"label": "mab-sh-32k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 54, "input_tokens": 16978, "output_tokens": 4253, "seconds": 434, "cost": 0.0}
+{"label": "mab-mh-32k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 30, "input_tokens": 6694, "output_tokens": 6442, "seconds": 517, "cost": 0.0}
+{"label": "mab-mh-32k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 73, "input_tokens": 24125, "output_tokens": 13156, "seconds": 1133, "cost": 0.0}
+{"label": "mab-sh-6k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 13, "input_tokens": 2507, "output_tokens": 2025, "seconds": 169, "cost": 0.0}
+{"label": "mab-sh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 29, "input_tokens": 7391, "output_tokens": 3021, "seconds": 274, "cost": 0.0}
+{"label": "mab-mh-6k-varvo_key", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 14, "input_tokens": 2793, "output_tokens": 2318, "seconds": 190, "cost": 0.0}
+{"label": "mab-mh-6k-varvo_key_qlib", "batch": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit", "requests": 100, "generated": 35, "input_tokens": 9007, "output_tokens": 5971, "seconds": 500, "cost": 0.0}
