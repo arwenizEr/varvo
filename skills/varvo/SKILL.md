@@ -35,3 +35,12 @@ python3 scripts/memory.py context "what should I know about Maya" --budget 4000
 ```
 
 Returns the pinned memories first (put them at the start of the prompt: they stay the same, so a model's prompt cache reuses them), then what fits of recall's results.
+
+## Long outputs and compaction
+
+```bash
+cargo test 2>&1 | python3 scripts/memory.py offload --tail 40   # stored whole; you see the tail and ids
+```
+
+Pipe an output too long to read through `offload`: recall finds any part of it later ("why did step 150 fail"). If your harness runs `scripts/memory.py precompact` as a PreCompact hook, the session's messages are stored before they are summarized, so a detail the summary dropped can still be recalled.
+

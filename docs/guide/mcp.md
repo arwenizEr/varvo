@@ -47,6 +47,20 @@ python3 ~/.claude/skills/varvo/scripts/memory.py remember "Maya lives in Porto" 
 python3 ~/.claude/skills/varvo/scripts/memory.py facts "Maya"
 ```
 
+Two more commands serve an agent harness (the program that runs the model):
+
+- **`offload`** keeps a long tool output out of the prompt. It stores stdin as a document (source `tool`), and prints only its last lines and the ids of its parts; recall finds any part later.
+
+  ```bash
+  cargo test 2>&1 | python3 ~/.claude/skills/varvo/scripts/memory.py offload --tail 40
+  ```
+
+- **`precompact`** keeps a session before the harness compacts it into a summary: it reads the hook's JSON on stdin and stores the text of every user and assistant message in the transcript (`transcript_path`, one JSON entry a line), each as a document of source `tool`, with origin `session:<session_id>`. Tool calls and their results are left out, and a message stored before is the same memory, so running it at every compaction stores each message once. For Claude Code, in `~/.claude/settings.json`:
+
+  ```json
+  {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/skills/varvo/scripts/memory.py precompact"}]}]}}
+  ```
+
 ## Options
 
 | Option | Default | What it does |
