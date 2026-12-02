@@ -65,6 +65,11 @@ romania = m.remember("The head of state of Romania is Klaus Iohannis")
 assert romania != italy, "a key naming a role, held by another country's fact: written again"
 assert [f["text"] for f in m.facts("romania")] == ["The head of state of Romania is Klaus Iohannis"]
 assert [f["text"] for f in m.facts("head of state")] == ["The head of state of Italy is Alassane Ouattara"]
+# words alone: any script with spaces; one without them is never taken as one part changed
+from varvo.facts import _one_change
+assert _one_change("İstanbul'da yaşıyor Ayşe Kaya", "Ankara'da yaşıyor Ayşe Kaya")
+assert not _one_change("Ayşe Kaya İstanbul'da yaşıyor", "Mehmet Demir Ankara'da oturuyor")
+assert not _one_change("意大利的国家元首是马塔雷拉", "罗马尼亚的国家元首是约翰尼斯")
 calls = len(asked)
 m.remember("The deploy runs on Fridays")
 assert len(asked) == calls + 1, "nothing held to compare: only the key prompt, no resolve call"
