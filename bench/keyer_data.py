@@ -42,19 +42,22 @@ def keyer_data(prompts="120", seed="0"):
                 continue
             if isinstance(r, dict) and all(key_from_reply(str(r.get(k, ""))) for k in ("key", "later_key", "other_key")) and r.get("fact") and r.get("later") and r.get("other"):
                 rows.append(r)
+    import pyarrow.parquet as pq
+    import re
+    held_out = {f for r in pq.read_table(DATA / "memoryagentbench" / "Conflict_Resolution.parquet").to_pylist() for f in re.findall(r"^\d+\. (.*)$", r["context"], re.M)}
+
+    def clean(key):  # no value in the key, and a property that says more than the subject
+        subject, _, prop = key.partition(" | ")
+        return not any(c.isdigit() for c in prop) and prop.lower() != subject.lower()
+
+    rows = [r for r in rows if not {r["fact"], r["later"], r["other"]} & held_out and all(clean(key_from_reply(r[k])) for k in ("key", "later_key", "other_key"))]
     examples = []
     for r in rows:
-        key = key_from_reply(r["key"])
-        examples.append([KEY_PROMPT.format(fact=r["fact"]), key])
+        examples.append([KEY_PROMPT.format(fact=r["fact"]), key_from_reply(r["key"])])
         examples.append([KEY_PROMPT.format(fact=r["other"]), key_from_reply(r["other_key"])])
-        # held: the fact and an unrelated one. The restatement names the held key; the same subject's
-        # other property is new
-        stranger = rng.choice(rows)
-        held = [(key, r["fact"]), (key_from_reply(stranger["key"]), stranger["fact"])]
-        rng.shuffle(held)
-        listed = "\n".join(f"- {k}: {t}" for k, t in held)
-        examples.append([RESOLVE_PROMPT.format(fact=r["later"], key=key_from_reply(r["later_key"]), held=listed), key])
-        examples.append([RESOLVE_PROMPT.format(fact=r["other"], key=key_from_reply(r["other_key"]), held=listed), "new"])
+        # the library's resolve question: the later fact replaces the fact, the other one doesn't
+        examples.append([RESOLVE_PROMPT.format(held=r["fact"], fact=r["later"]), "yes"])
+        examples.append([RESOLVE_PROMPT.format(held=r["fact"], fact=r["other"]), "no"])
     rng.shuffle(examples)
     OUT.mkdir(parents=True, exist_ok=True)
     cut = max(1, len(examples) // 10)

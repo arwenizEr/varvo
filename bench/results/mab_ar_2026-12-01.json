@@ -1,0 +1,37 @@
+{
+  "benchmark": "mab_ar",
+  "date": "2026-12-01",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "ruler_qa2_421K_varvo": {
+        "accuracy": 0.63,
+        "questions": 100,
+        "documents": 3307
+      },
+      "ruler_qa2_421K_rag": {
+        "accuracy": 0.65,
+        "questions": 100,
+        "documents": 3307
+      },
+      "ruler_qa1_197K_varvo": {
+        "accuracy": 0.51,
+        "questions": 100,
+        "documents": 1204
+      },
+      "ruler_qa1_197K_rag": {
+        "accuracy": 0.54,
+        "questions": 100,
+        "documents": 1204
+      }
+    }
+  }
+}
