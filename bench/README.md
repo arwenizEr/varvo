@@ -19,6 +19,8 @@ bench/.venv/bin/python bench/run.py locomo
 bench/.venv/bin/python bench/run.py demo       # the dashboard in bench/demo/, from the recorded run; `demo live` asks the model again
 bench/.venv/bin/python bench/run.py all        # every free benchmark in order (hours: lme_m and domains embed for most of it); a failure doesn't stop the rest
 bench/.venv/bin/python bench/run.py all --paid # also longmemeval and locomo_qa, which ask the local model for hours (VARVO_LLM)
+bench/.venv/bin/python bench/run.py gate BAAI/bge-reranker-v2-m3 50   # a reranker over LongMemEval-S's nearest rounds, and its best score as a "not in memory" gate
+bench/.venv/bin/python bench/run.py mab_lang 6k en,tr,zh rag,varvo_key,varvo_key_qlib   # MemoryAgentBench translated by the local model (VARVO_TRANSLATE_LLM)
 bench/.venv/bin/python bench/run.py lme_m      # LongMemEval-M retrieval, all 500 questions: a 2.7 GB download and ~13 h of embedding on an M1, resumable
 ```
 

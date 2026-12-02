@@ -945,6 +945,20 @@ FiQA (finance questions, BEIR test set, 648 questions), bge-small embeddings, th
 
 Both rerankers made results **worse** here, and the larger one more so. These are general web-search rerankers (MS MARCO) and FiQA's answers are forum posts, so on this data the embedding model's own order is better. The times are inflated by the busy machine, but even on a quiet one a cross-encoder costs far more than recall itself (about 4 ms). That's why `--rerank` is off by default: try it on your own data, with a reranker trained for it, before turning it on.
 
+## Reranking and a gate on agent memory (2026-12-02)
+
+`bench/run.py gate <model> 50` (`bench/results/gate_2026-12-02.json`): LongMemEval-S, all 500 questions. For each, the 50 rounds of its history nearest the question by meaning (bge-small cosine, not Varvo's fused recall) are rescored by a cross-encoder on the GPU (MPS) of the M1 with nothing else running. No answering model runs.
+
+| | Answer session in the top 5 rounds | In the top 10 | Time per question |
+| --- | --- | --- | --- |
+| Meaning alone | 95.3% | 97.0% | |
+| + `cross-encoder/ms-marco-MiniLM-L6-v2` | 97.7% | 98.5% | 0.85 s |
+| + `BAAI/bge-reranker-v2-m3` (multilingual) | **98.3%** | 98.7% | 13.6 s |
+
+On FiQA, rerankers made results worse (above); on an agent's own conversations they help: the multilingual reranker leaves 1.7% of answerable questions without their evidence in the top 5, against 4.7% for meaning alone. It costs a cross-encoder pass over 50 long rounds per question, seconds, against milliseconds for recall, so it stays an option (`recall_with`'s reranker) for an agent that can wait, not the default.
+
+**A gate on the best score does not tell "not in memory".** LongMemEval's 30 abstention questions ask about something the history never says, while mentioning what it does say. Their best score overlaps the answerable questions': the chance that an answerable question scores above an abstention question is 0.73 by meaning and 0.79 with the multilingual reranker (0.70 with MiniLM). A floor that keeps 95% of answerable questions stops only 27% of abstention questions (17% with MiniLM). So `context` does not refuse on scores; whether memory holds the answer is left to the model that reads it, which LongMemEval's judge scores on these questions.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
