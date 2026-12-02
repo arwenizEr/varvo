@@ -145,9 +145,42 @@ pub(crate) fn keywords_with(text: &str, entity_terms: &[String]) -> Option<Vec<S
     (!entity_terms.is_empty()).then(|| tokens(text).into_iter().chain(entity_terms.iter().cloned()).collect())
 }
 
-/// Lowercase, split on anything not a letter or digit, drop terms under 2 characters (SPEC "Index").
+/// Lowercase, split on anything not a letter or digit, drop terms under 2 characters; a script
+/// written without spaces gives its overlapping character pairs (SPEC "Index").
 pub fn tokens(text: &str) -> Vec<String> {
-    text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).map(str::to_owned).collect()
+    let mut out = Vec::new();
+    each_token(&lower(text), |t| out.push(t.to_owned()));
+    out
+}
+
+/// Lowercase, with İ as i (Unicode's simple mapping): the full one adds a combining dot, which is
+/// not a letter, so "İstanbul" split into "i" and "stanbul".
+fn lower(text: &str) -> String {
+    text.to_lowercase().replace("i\u{307}", "i")
+}
+
+/// A character of a script written without spaces between words (SPEC "Index").
+pub fn unspaced(c: char) -> bool {
+    matches!(c as u32, 0x3040..=0x30FF | 0x31F0..=0x31FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F | 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
+}
+
+fn each_token<'a>(low: &'a str, mut f: impl FnMut(&'a str)) {
+    for run in low.split(|c: char| !c.is_alphanumeric()) {
+        let at: Vec<(usize, char)> = run.char_indices().collect();
+        let end = |k: usize| at.get(k).map_or(run.len(), |x| x.0);
+        let mut i = 0;
+        while i < at.len() {
+            let u = unspaced(at[i].1);
+            let j = (i..at.len()).find(|&k| unspaced(at[k].1) != u).unwrap_or(at.len());
+            match (u, j - i) {
+                (false, n) if n >= 2 => f(&run[at[i].0..end(j)]),
+                (true, 1) => f(&run[at[i].0..end(j)]),
+                (true, _) => (i..j - 1).for_each(|k| f(&run[at[k].0..end(k + 2)])),
+                _ => {}
+            }
+            i = j;
+        }
+    }
 }
 
 /// A version's token count and how often each of `cue` (sorted) occurs in it: what BM25 needs
@@ -162,7 +195,7 @@ pub(crate) fn term_counts(body: &Body, cue: &[String]) -> (usize, Vec<u32>) {
     };
     match &body.keywords {
         Some(k) => k.iter().filter(|t| !t.is_empty()).for_each(|t| add(t)),
-        None => body.text.as_deref().unwrap_or("").to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|t| t.chars().count() >= 2).for_each(add),
+        None => each_token(&lower(body.text.as_deref().unwrap_or("")), add),
     }
     (n, tf)
 }
