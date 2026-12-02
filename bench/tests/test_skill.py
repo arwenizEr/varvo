@@ -18,6 +18,23 @@ run("remember", "A forum says Maya moved to Madrid", "--source", "web")
 hits = run("recall", "where does Maya live", "--k", "3")
 assert any(h["text"] == "Maya moved to Porto" for h in hits), hits
 assert "fresh" in run("context", "Maya", "--budget", "2000")
+# offload: a long output is kept, its tail printed; recall finds a line from its middle
+log = "\n".join(f"line {i}: step {i} passed" for i in range(300)).replace("step 150 passed", "step 150 FAILED: disk quota exceeded")
+out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "offload", "--tail", "5"], input=log, env=env, capture_output=True, text=True, check=True).stdout)
+assert out["lines"] == 300 and out["tail"].splitlines()[-1] == "line 299: step 299 passed" and out["ids"]
+assert any("disk quota" in h["text"] for h in run("recall", "why did step 150 fail", "--k", "3"))
+# precompact: the transcript's messages are kept, tool results left out
+t = pathlib.Path(tempfile.mkdtemp()) / "t.jsonl"
+t.write_text("\n".join(json.dumps(x) for x in [
+    {"type": "user", "message": {"role": "user", "content": "Use the staging bucket varvo-stage-7 for uploads"}},
+    {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Noted: uploads go to varvo-stage-7."}, {"type": "tool_use", "name": "Bash", "input": {}}]}},
+    {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "secret tool output"}]}},
+]) + "\nnot json\n")
+hook = json.dumps({"session_id": "s1", "transcript_path": str(t), "hook_event_name": "PreCompact"})
+out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], input=hook, env=env, capture_output=True, text=True, check=True).stdout)
+assert out["kept"] == 2, out
+hits = run("recall", "which bucket do uploads go to", "--k", "5")
+assert any("varvo-stage-7" in h["text"] for h in hits) and not any("secret tool output" in h["text"] for h in hits)
 text = (SCRIPT.parent.parent / "SKILL.md").read_text()
 assert text.startswith("---\nname: varvo\ndescription: "), "skill frontmatter"
 print("ok")

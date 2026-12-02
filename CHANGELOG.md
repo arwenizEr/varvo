@@ -93,6 +93,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Security fix** (#104): the owner now rechecks a guest's queued rewrite against the trust rules. Before, a guest that bypassed its own checks could replace a more trusted memory.
 
 ### MCP server
+- **The skill keeps long outputs and sessions:** `scripts/memory.py offload` stores a long tool output and prints its tail and ids; `precompact`, run as a harness's PreCompact hook, stores a session's user and assistant messages before they are summarized.
 - `--agent NAME` stamps writes for a shared store, and `recall` takes `agents` (#104).
 - New tools: `related` (#101), `state_get` and `state_put` (#96), `remember_document`, which splits long documents into parts (#99).
 - `--read-only` keeps only the tools that read; `--rerank` turns on a cross-encoder, off by default (#95, #97).
