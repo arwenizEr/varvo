@@ -9,7 +9,7 @@
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
     bench/.venv/bin/python bench/run.py strength [weights...]   # LoCoMo retrieval by recall.strength_weight, clock moving
-    bench/.venv/bin/python bench/run.py all [--paid]   # every benchmark in order; --paid adds the ones that call Claude
+    bench/.venv/bin/python bench/run.py all [--paid]   # every benchmark in order; --paid adds the long model runs (longmemeval, locomo_qa)
 
 Results go to bench/results/<name>_<date>.json with the machine they ran on.
 """

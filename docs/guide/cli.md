@@ -207,20 +207,33 @@ The arguments are the systems to compare, how many questions to use, and how man
 - `rag`: plain vector search;
 - `full`: the whole chat history in the prompt.
 
-Claude Haiku 5.5 answers from what was recalled, and judges the answers with LongMemEval's own prompts. Questions are sampled evenly across question types.
+A local model answers from what was recalled, and judges the answers with LongMemEval's own prompts. Questions are sampled evenly across question types. Each question's answer and verdict is saved in `bench/data/longmemeval/details_*.json`.
 
-It needs an Anthropic API key, in `ANTHROPIC_API_KEY` or in `.env` at the repository root (ignored by git). Every batch's real cost is added to `bench/results/llm_spend.jsonl`. A batch that would take the total past `VARVO_SPEND_CAP` (default $10) is refused before it is sent. Each question's answer and verdict is saved in `bench/data/longmemeval/details_*.json`.
+### Local models
+
+Every benchmark that asks a model runs it locally and free, with MLX on Apple silicon:
+
+```bash
+VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit bench/.venv/bin/python bench/run.py mab 6k sh,mh
+touch bench/data/STOP     # ends the running benchmark cleanly
+```
+
+- `VARVO_LLM` names the model (default `mlx:mlx-community/Qwen2.5-7B-Instruct-4bit`); `VARVO_KEY_LLM` names another for writing keys, and `repo@folder` loads a LoRA adapter. A paid model is refused unless `VARVO_PAID=yes` is set too.
+- One process runs a model at a time; a second is refused. A model loads only with 55% of memory free, and a run stops itself below 10%. On a 16 GB Mac, two models at once can freeze the machine.
+- To stop a run, create `bench/data/STOP` rather than killing it: a process killed in the middle of GPU work can keep its memory.
+- Answers are cached in `bench/data/llm_cache`, so a stopped run resumes where it was. `VARVO_LLM_CACHE=off` answers afresh, for timing.
+- Stores a run builds are removed when it ends.
 
 ### `demo`: Varvo against standard AI use, with a dashboard
 
 ```bash
 bench/.venv/bin/python bench/run.py demo        # free: replays the recorded answers
-bench/.venv/bin/python bench/run.py demo live   # asks Claude again, under the spend cap
+bench/.venv/bin/python bench/run.py demo live   # asks the model again (a paid model needs VARVO_PAID=yes)
 ```
 
 It replays one fictional conversation (`bench/demo/scenario.json`: eight sessions, twelve questions) into a Varvo store. The demo agent recalls before each of the user's messages, as a real agent would. It rewrites the memory she updates, checks a web claim against what it knows, and deletes the number she asks it to forget. Then each question is answered four ways: with no memory, with the whole history in the prompt, with plain vector search, and with Varvo.
 
-`live` asks Claude Haiku 5.5 for every answer and summary, and judges the answers with LongMemEval's prompts. It records everything in `bench/demo/recorded.json` and costs under one cent. Without `live`, the recorded run is replayed, so the numbers stay the same and nothing is spent. Both write `bench/results/demo_<date>.json` and `bench/demo/dashboard.html`, a single page that opens straight from disk.
+`live` asks the model for every answer and summary, and judges the answers with LongMemEval's prompts. It records everything in `bench/demo/recorded.json`. Without `live`, the recorded run is replayed, so the numbers stay the same and nothing is spent. Both write `bench/results/demo_<date>.json` and `bench/demo/dashboard.html`, a single page that opens straight from disk.
 
 ### `lme_m`: LongMemEval-M retrieval, all 500 questions
 
@@ -276,3 +289,27 @@ bench/.venv/bin/python bench/run.py locomo
 ```
 
 The share of answer turns found in the top 10 on LoCoMo, for keyword-only, meaning-only and fused ranking at every `meaning_weight` from 0 to 1.
+
+### More benchmarks
+
+Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method and results.
+
+| Command | What it measures |
+| --- | --- |
+| `mab 6k sh,mh varvo_key,varvo_key_qlib` | MemoryAgentBench, facts that change: keyed facts and the walk; sizes `6k`, `32k`, `262k` |
+| `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
+| `mem0_mab 6k sh,mh` | Mem0 on the same facts and model |
+| `tokens count 200 20`, `tokens answer 200 20 40` | Prompt tokens, KV memory, accuracy and time for the whole history, plain vector search and Varvo |
+| `keyer_data 120` | Training data for a small model that writes keys |
+| `whole_cue 120` | Whether the model can tell a question asks what the assistant said |
+| `fade_llm 120` | Whether a faded memory still answers |
+| `answers_like 300` | Cached answers for questions put another way |
+| `prefix` | How much of a context repeats from the turn before |
+| `static_embed` | Static embedding models against bge-small on BEIR |
+| `int4`, `int4_domains`, `int4_cold` | 4-bit vectors files: recall, three BEIR sets, cold recall (`int4_cold` needs `sudo`) |
+| `strength` | Whether strength helps recall |
+| `ram 500000` | Memory used while writing and recalling |
+| `deletion 20000 100` | That a deleted memory's text is in no file afterwards |
+| `poison 200` | That less trusted sources can't overwrite what the user said |
+| `route`, `latent`, `quantum` | Experiments behind docs/THEORY.md |
+
