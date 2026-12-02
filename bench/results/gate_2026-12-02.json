@@ -1,0 +1,46 @@
+{
+ "benchmark": "gate",
+ "date": "2026-12-02",
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "result": {
+  "runs": [
+   {
+    "model": "BAAI/bge-reranker-v2-m3",
+    "candidates": 50,
+    "questions": 500,
+    "abstention": 30,
+    "seconds_per_question": 13.611,
+    "evidence_meaning@5": 0.9532,
+    "evidence_meaning@10": 0.9702,
+    "evidence_rerank@5": 0.983,
+    "evidence_rerank@10": 0.9872,
+    "gate_auc_meaning": 0.7255,
+    "gate_stops_at_95_meaning": 0.2667,
+    "gate_auc_rerank": 0.787,
+    "gate_stops_at_95_rerank": 0.2667
+   },
+   {
+    "model": "cross-encoder/ms-marco-MiniLM-L6-v2",
+    "candidates": 50,
+    "questions": 500,
+    "abstention": 30,
+    "seconds_per_question": 0.847,
+    "evidence_meaning@5": 0.9532,
+    "evidence_meaning@10": 0.9702,
+    "evidence_rerank@5": 0.9766,
+    "evidence_rerank@10": 0.9851,
+    "gate_auc_meaning": 0.7255,
+    "gate_stops_at_95_meaning": 0.2667,
+    "gate_auc_rerank": 0.7009,
+    "gate_stops_at_95_rerank": 0.1667
+   }
+  ]
+ },
+ "note": "LongMemEval-S, 500 questions (30 abstention): the 50 rounds nearest by bge-small cosine, rescored by each cross-encoder on MPS while nothing else ran. Evidence: an answer session among the top 5 or 10 rounds. Gate: the best score of an answerable question against an abstention question's (AUC), and the share of abstention questions stopped at the floor keeping 95% of answerable ones."
+}
