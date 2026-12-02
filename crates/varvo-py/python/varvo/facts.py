@@ -67,8 +67,12 @@ def _words(text: str) -> list:
 
 
 def _one_change(earlier: str, newer: str) -> bool:
-    """The same sentence with one part changed, as a fact updated in place reads."""
-    ops = difflib.SequenceMatcher(None, _words(earlier), _words(newer), autojunk=False).get_opcodes()
+    """The same sentence with one part changed, as a fact updated in place reads. A text of fewer
+    than 3 words (a script written without spaces, as Chinese is) can't show that: never."""
+    a, b = _words(earlier), _words(newer)
+    if min(len(a), len(b)) < 3:
+        return False
+    ops = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
     return sum(op != "equal" for op, *_ in ops) == 1
 
 
