@@ -109,6 +109,7 @@ class Memory:
         with self.lock:
             # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
             emb = self.store.embedding_for(text) or self.doc(text)
+            given = key
             if key is None and self.keyer and not pinned and not keep and not entities and not scope:
                 from .facts import KEY_PROMPT, key_from_reply
                 try:
@@ -118,7 +119,7 @@ class Memory:
             if key and self.keyer and not pinned and not keep and not entities and not scope:
                 from .facts import resolve_key
                 try:  # the same thing worded another way keeps its held key
-                    key = resolve_key(self.store, text, key, self.keyer, embedding=emb)
+                    key = resolve_key(self.store, text, key, self.keyer, embedding=emb) or given  # a key you gave is kept
                 except Exception:
                     pass
             if key and not pinned and not keep and not entities and not scope:

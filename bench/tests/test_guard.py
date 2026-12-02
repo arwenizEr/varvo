@@ -34,4 +34,12 @@ refused("memory is free")
 answer.memory_free = lambda: 60
 answer.STOP.touch()
 refused("stopped by")
+# a cached answer needs no model, so neither the guard nor the STOP file stops it
+import hashlib
+name = answer.LLM.split(":", 1)[1]
+f = answer.DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12] / (hashlib.sha256(b"4\0hello").hexdigest() + ".txt")
+f.parent.mkdir(parents=True)
+f.write_text("cached")
+assert answer.ask("hello", 4) == ("cached", 0, 0)
+assert not answer._local
 print("ok")

@@ -170,6 +170,19 @@ def judge(old, new):
     return "contradicts" if "conflict: yes" in text.lower() else "adds"
 
 
+class Unnumbered:
+    """The store as resolve_key sees it: held facts without the serial this harness puts before each
+    text, so a fact reads as the library's caller would have written it."""
+    def __init__(self, store):
+        self.store = store
+
+    def __getattr__(self, name):
+        return getattr(self.store, name)
+
+    def facts_about(self, subject):
+        return [(k, re.sub(r"^\d+\. ", "", t), x) for k, t, x in self.store.facts_about(subject)]
+
+
 def build_keyed(name, fs, e):
     """A store of keyed facts (SPEC "Keyed facts"), exactly as the library makes them: the key from
     the library's prompt (varvo.facts.KEY_PROMPT), resolved against the held keys by the same model
@@ -184,8 +197,11 @@ def build_keyed(name, fs, e):
         if k is None:
             serial[store.write(f"{n}. {f}", v.tolist())] = n
             continue
-        # the reply's first word is the answer: a few tokens are enough
-        k = resolve_key(store, f, k, lambda p: answer.ask(p, 4, KEY_LLM)[0], embedding=v.tolist())
+        # a yes or no takes a few tokens, a key written again more
+        k = resolve_key(Unnumbered(store), f, k, lambda p: answer.ask(p, 64 if p.startswith("Fact:") else 4, KEY_LLM)[0], embedding=v.tolist())
+        if k is None:
+            serial[store.write(f"{n}. {f}", v.tolist())] = n
+            continue
         mid, what = store.write_keyed(k, f"{n}. {f}", v.tolist())
         serial[mid] = n
         matched += what != "written"

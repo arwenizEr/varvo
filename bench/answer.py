@@ -108,6 +108,10 @@ def ask(prompt, max_tokens, model=None):
     from mlx_lm.sample_utils import make_sampler
 
     name = (model or LLM).split(":", 1)[1]
+    cache = DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12]
+    f = cache / (hashlib.sha256(f"{max_tokens}\0{prompt}".encode()).hexdigest() + ".txt")
+    if f.exists() and os.environ.get("VARVO_LLM_CACHE") != "off":  # off: answer afresh, to time it
+        return f.read_text(), 0, 0  # a cached answer loads no model
     if name not in _local:
         import mlx.core as mx
         _local.clear()  # one model in memory
@@ -118,13 +122,9 @@ def ask(prompt, max_tokens, model=None):
         mx.set_memory_limit(10 << 30)
         repo, _, adapter = name.partition("@")  # "repo@adapter folder": a fine-tuned model
         m, tok = load(repo, adapter_path=adapter or None)
-        cache = DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12]
         cache.mkdir(parents=True, exist_ok=True)
-        _local[name] = {"m": m, "tok": tok, "kv": make_prompt_cache(m), "tokens": [], "dir": cache}
+        _local[name] = {"m": m, "tok": tok, "kv": make_prompt_cache(m), "tokens": []}
     st = _local[name]
-    f = st["dir"] / (hashlib.sha256(f"{max_tokens}\0{prompt}".encode()).hexdigest() + ".txt")
-    if f.exists() and os.environ.get("VARVO_LLM_CACHE") != "off":  # off: answer afresh, to time it
-        return f.read_text(), 0, 0
     guard()
     tok = st["tok"]
     ids = tok.encode(tok.apply_chat_template([{"role": "user", "content": prompt}], add_generation_prompt=True, tokenize=False, enable_thinking=False))
