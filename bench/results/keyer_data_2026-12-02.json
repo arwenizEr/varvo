@@ -1,0 +1,17 @@
+{
+  "benchmark": "keyer_data",
+  "date": "2026-12-02",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "facts": 653,
+    "examples": 2612,
+    "train": 2351,
+    "valid": 261
+  }
+}

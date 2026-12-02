@@ -116,7 +116,8 @@ def ask(prompt, max_tokens, model=None):
         guard(loading=True)
         mx.set_cache_limit(1 << 30)
         mx.set_memory_limit(10 << 30)
-        m, tok = load(name)
+        repo, _, adapter = name.partition("@")  # "repo@adapter folder": a fine-tuned model
+        m, tok = load(repo, adapter_path=adapter or None)
         cache = DATA / "llm_cache" / hashlib.sha256(name.encode()).hexdigest()[:12]
         cache.mkdir(parents=True, exist_ok=True)
         _local[name] = {"m": m, "tok": tok, "kv": make_prompt_cache(m), "tokens": [], "dir": cache}

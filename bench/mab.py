@@ -178,6 +178,7 @@ def build_keyed(name, fs, e):
     from varvo.facts import KEY_PROMPT, key_from_reply, resolve_key
     store = fresh_store(name)
     serial, matched, replaced, about = {}, 0, 0, {}
+    t0 = __import__("time").time()
     for (n, f), v in zip(fs, e):
         k = key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, KEY_LLM)[0])
         if k is None:
@@ -192,6 +193,7 @@ def build_keyed(name, fs, e):
         if what == "written":
             about.setdefault(k.split(" | ")[0], []).append(mid)
     store.flush()
+    print(f"  keyed {len(fs)} facts with {KEY_LLM} in {__import__('time').time() - t0:.0f} s", flush=True)
     return store, serial, matched, replaced, about
 
 

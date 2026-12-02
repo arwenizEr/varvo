@@ -665,6 +665,45 @@ The Conflict Resolution split of MemoryAgentBench (FactConsolidation): a numbere
 - **Not adopted:** iterative readout (the reader may ask for up to 3 more lookups) gained 2 points on multi-hop with keyed facts and lost 4 on single-hop; on plain Varvo it lost 13 single-hop.
 - **Published, for scale** (other models, so not comparable): Memory of Memory (arXiv 2609.25054) reports 95% single-hop and 41% multi-hop at 6k with Qwen3-4B and a 4B embedding model, by resolving each key at write time, as keyed facts do. The deterministic recipe of arXiv 2606.01435 reports 71% single-hop at 6k with gpt-4o-mini.
 
+## MemoryAgentBench: accurate retrieval (2026-12-01)
+
+RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents is the memory, one memory per document, and the local 7B answers from the 10 recalled (`bench/run.py mab_ar qa1,qa2 10`, `bench/results/mab_ar_2026-12-01.json`). 100 questions each, scored the benchmark's way.
+
+| Set | Documents | Varvo | Plain vector search | Varvo better / worse |
+| --- | --- | --- | --- | --- |
+| qa1 (SQuAD, 197K tokens) | 1,204 | 51% | 54% | 10 / 13 (p = 0.68) |
+| qa2 (HotpotQA, 421K tokens, two documents an answer) | 3,307 | 63% | 65% | 4 / 6 (p = 0.75) |
+
+- Level with plain vector search: neither difference is significant, and Varvo is not ahead on either set.
+- EventQA, the split's third task, is not run yet.
+
+## Tokens and time (2026-12-01)
+
+What giving a model its memory costs, counted on the local 7B, not in money: the whole history in the prompt, plain vector search and Varvo, on 200 LoCoMo questions, judged by the same model (`bench/run.py tokens`, `bench/results/tokens_2026-11-30.json`, `tokens_2026-12-01.json`). Tokens are each prompt counted with the reader's own tokenizer; KV memory is what those tokens hold in that model (57,344 bytes a token); time is 40 questions answered afresh, a shared prompt start read once, as a model server would.
+
+| System | Answered | Prompt tokens (mean) | KV memory | Seconds a question |
+| --- | --- | --- | --- | --- |
+| Whole history | 40.5% | 19,181 | 1,100 MB | 53.5 |
+| Plain vector search | 44.0% | 1,099 | 63 MB | 16.5 |
+| Varvo | 42.5% | 1,132 | 65 MB | 16.4 |
+
+- Against the whole history, Varvo reads 17 times fewer tokens, holds 17 times less in the model's memory and answers 3.3 times faster, with no loss in accuracy here. The time gap is smaller than the token gap because writing the answer takes the same time in every system, and the whole history's shared start is read once per conversation.
+- Against plain vector search there is no saving: the same tokens and time, and 1.5 points less, not a significant difference on 200 questions.
+
+## A small model trained to write keys (2026-12-02)
+
+Keyed facts need a model to write and resolve keys at write time; on MemoryAgentBench a 9B one does well and a 7B worse (SPEC #176). Could a small model trained for it do the job faster? Qwen3.5-9B wrote training data apart from every benchmark: 653 facts about things that change, in several languages and many domains, each with its key and a later fact that does or does not update it, as the library's own key and resolve prompts (`bench/run.py keyer_data`, 2,351 training examples; facts that also appear in MemoryAgentBench, and keys holding digits or repeating the subject, left out). A LoRA adapter (5.3M parameters, 600 steps of 4) was trained on Qwen2.5-1.5B-Instruct with `mlx_lm`; its loss on held-out examples fell from 6.32 to 0.195. Then MemoryAgentBench at 6k, the 7B answering (`bench/results/mab_keyer_2026-12-02.json`):
+
+| Keys written by | Single | Single, walk | Multi | Multi, walk | Facts merged | Keying 455 facts |
+| --- | --- | --- | --- | --- | --- | --- |
+| Qwen3.5-9B | 92% | 90% | 31% | 65% | 155 | — |
+| Qwen2.5-1.5B, trained | 76% | 78% | 25% | 38% | 173 | 761 s |
+| Qwen2.5-1.5B, untrained | 67% | 65% | 18% | 26% | 207 | 570 s |
+
+- Training helped: 11 to 13 points on every column, and 34 fewer merges. With about 159 real conflicts, most of the untrained model's extra merges hide a true fact.
+- It is far from good enough: 27 points under the 9B on multi-hop with the walk. Not adopted. A larger base model or more data would be next; 653 facts is little.
+- The trained model keyed more slowly than the untrained one, so it saves no time either.
+
 ## What a fade keeps (2026-11-28)
 
 Does a memory shortened by a fade still answer? 120 LongMemEval-S questions, 20 of each type, each answered from only the rounds that hold its answer (the data marks them), in several forms, by the local 7B reader and LongMemEval's judge (`bench/run.py fade_llm 120`; `bench/results/fade_llm_2026-11-28.json`, `fade_llm_user_2026-11-28.json`). Retrieval is left out, so the difference is what the fade lost.
