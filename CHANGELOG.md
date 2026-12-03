@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **A new key costs at most two model calls** (SPEC #183): `resolve_key` lists the candidates in one prompt (`RESOLVE_MANY`) and confirms the one the model names, instead of asking about each in turn. On MemoryAgentBench: 105 calls for 100 facts instead of 450, the same answers.
 - **The walk follows names with an ending after an apostrophe** (SPEC #181): Turkish "Blair Walsh'ın" names `blair walsh`. A word is also tried cut at its first and at its last apostrophe (SPEC #182: "Mike D'Antoni'nin" names `mike d'antoni`); the uncut forms are tried as before.
 - **Chinese, Japanese and Thai are searchable by their words** (SPEC #179): a run of a script written without spaces gives its overlapping character pairs as keyword terms, and the walk finds a subject inside such a run. Before, a whole sentence was one term. Other scripts keep the same terms. A store written before, holding such text, finds it by keyword after `varvo repair <store>` rebuilds its caches.
 - **Fixed: "İstanbul" was indexed as "stanbul"** (SPEC #180): terms lowercase İ to i.

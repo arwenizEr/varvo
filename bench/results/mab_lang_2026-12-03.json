@@ -302,7 +302,50 @@
      "key_matches": 93,
      "replaced": 93
     }
+   },
+   "en_resolve_list_only_not_adopted": {
+    "sh_6k-en_varvo_key": {
+     "accuracy": 0.76
+    },
+    "sh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.76
+    },
+    "note": "stopped after single-hop"
+   },
+   "en_resolve_list_then_confirm_spec_183": {
+    "sh_6k-en_varvo_key": {
+     "accuracy": 0.95,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 149,
+     "replaced": 149
+    },
+    "sh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.94,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 149,
+     "replaced": 149
+    },
+    "mh_6k-en_varvo_key": {
+     "accuracy": 0.28,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 149,
+     "replaced": 149
+    },
+    "mh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.69,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 149,
+     "replaced": 149
+    }
    }
+  },
+  "resolve_calls_first_100_en_facts": {
+   "each_candidate_in_turn": 450,
+   "list_then_confirm": 105
   }
  },
  "note": "MemoryAgentBench Conflict_Resolution 6k (455 facts, 100 single-hop and 100 multi-hop questions) translated by a local model (the 7B, or Qwen3.5-9B for tr_9b_*), keyed and resolved by Qwen3.5-9B, answered by the 7B, multilingual-e5-small for every language. An answer counts in English or as translated. Paired, Turkish multi-hop with the walk after #182 against before #181: 19 better, 4 worse, p = 0.003."
