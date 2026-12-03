@@ -200,7 +200,8 @@ impl Store {
     }
 
     /// The subjects of keyed facts that `text` names: every run of one to five of its words,
-    /// lowercased, its ends cut of `.,;:!?"'`, that is a held subject, and in a word of a script
+    /// lowercased, its ends cut of `.,;:!?"'`, as written, folded or cut at an apostrophe, that is a
+    /// held subject, and in a word of a script
     /// written without spaces every run of up to 24 of its characters; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
     pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
@@ -208,8 +209,10 @@ impl Store {
         // the way a key often writes a name ("Ford F-Series" held as "ford fseries")
         let written: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
         let folded: Vec<String> = written.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect();
+        // and each word cut at its first apostrophe: some languages join an ending to a name that way
+        let cut: Vec<String> = written.iter().map(|w| w.split(['\'', '\u{2019}']).next().unwrap_or(w).to_owned()).collect();
         let mut runs: Vec<String> = Vec::new();
-        for (words, trim) in [(&written, true), (&folded, false)] {
+        for (words, trim) in [(&written, true), (&folded, false), (&cut, true)] {
             for i in 0..words.len() {
                 for n in 1..=5.min(words.len() - i) {
                     let run = words[i..i + n].join(" ");

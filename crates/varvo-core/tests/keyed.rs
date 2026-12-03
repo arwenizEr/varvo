@@ -206,3 +206,19 @@ fn scripts_without_spaces_give_character_pairs_and_the_walk_finds_their_subjects
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A name with an ending joined by an apostrophe is named by its part before it (SPEC #181); the
+/// whole word is still tried, so "Zoë's Café" keeps its match.
+#[test]
+fn the_walk_names_a_subject_before_an_apostrophe() {
+    let root = scratch("walk-apostrophe");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_keyed("Blair Walsh | spor", &fact("Blair Walsh amerikan futbolu oynar.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Nicolae Ceaușescu | eş", &fact("Nicolae Ceaușescu, Elena Ceaușescu ile evlidir.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Zoë's Café | owner", &fact("Zoë's Café is owned by Zoë Marlowe.", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
+    let mut named = s.subjects_named_in("Blair Walsh'ın sporu ve Nicolae Ceaușescu’nun eşi kim? Zoë's Café kimin?", None);
+    named.sort();
+    assert_eq!(named, ["blair walsh", "nicolae ceaușescu", "zoë's café"]);
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
