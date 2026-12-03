@@ -1,0 +1,309 @@
+{
+ "benchmark": "mab_lang",
+ "date": "2026-12-02",
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "result": {
+  "model": "intfloat/multilingual-e5-small",
+  "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+  "key_llm": "mlx:mlx-community/Qwen3.5-9B-4bit",
+  "conditions": {
+   "translated_by_7b_before_179": {
+    "sh_6k-en_rag": {
+     "accuracy": 0.86,
+     "questions": 100,
+     "facts": 455
+    },
+    "sh_6k-en_varvo_key": {
+     "accuracy": 0.95,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 151,
+     "replaced": 151
+    },
+    "sh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.94,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 151,
+     "replaced": 151
+    },
+    "mh_6k-en_rag": {
+     "accuracy": 0.12,
+     "questions": 100,
+     "facts": 455
+    },
+    "mh_6k-en_varvo_key": {
+     "accuracy": 0.3,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 151,
+     "replaced": 151
+    },
+    "mh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.68,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 151,
+     "replaced": 151
+    },
+    "sh_6k-tr_rag": {
+     "accuracy": 0.56,
+     "questions": 100,
+     "facts": 455
+    },
+    "sh_6k-tr_varvo_key": {
+     "accuracy": 0.6,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 74,
+     "replaced": 74
+    },
+    "sh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.52,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 74,
+     "replaced": 74
+    },
+    "mh_6k-tr_rag": {
+     "accuracy": 0.05,
+     "questions": 100,
+     "facts": 455
+    },
+    "mh_6k-tr_varvo_key": {
+     "accuracy": 0.14,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 74,
+     "replaced": 74
+    },
+    "mh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.12,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 74,
+     "replaced": 74
+    },
+    "sh_6k-zh_rag": {
+     "accuracy": 0.53,
+     "questions": 100,
+     "facts": 455
+    },
+    "sh_6k-zh_varvo_key": {
+     "accuracy": 0.56,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 45,
+     "replaced": 45
+    },
+    "sh_6k-zh_varvo_key_qlib": {
+     "accuracy": 0.57,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 45,
+     "replaced": 45
+    },
+    "mh_6k-zh_rag": {
+     "accuracy": 0.12,
+     "questions": 100,
+     "facts": 455
+    },
+    "mh_6k-zh_varvo_key": {
+     "accuracy": 0.1,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 45,
+     "replaced": 45
+    },
+    "mh_6k-zh_varvo_key_qlib": {
+     "accuracy": 0.09,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 45,
+     "replaced": 45
+    }
+   },
+   "zh_7b_translation_after_179": {
+    "sh_6k-zh_varvo_key": {
+     "accuracy": 0.55,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 46,
+     "replaced": 46
+    },
+    "sh_6k-zh_varvo_key_qlib": {
+     "accuracy": 0.57,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 46,
+     "replaced": 46
+    },
+    "mh_6k-zh_varvo_key": {
+     "accuracy": 0.08,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 46,
+     "replaced": 46
+    },
+    "mh_6k-zh_varvo_key_qlib": {
+     "accuracy": 0.1,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 46,
+     "replaced": 46
+    }
+   },
+   "tr_9b_translation_before_181": {
+    "sh_6k-tr_rag": {
+     "accuracy": 0.68,
+     "questions": 100,
+     "facts": 455
+    },
+    "sh_6k-tr_varvo_key": {
+     "accuracy": 0.78,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 95,
+     "replaced": 95
+    },
+    "sh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.7,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 95,
+     "replaced": 95
+    },
+    "mh_6k-tr_rag": {
+     "accuracy": 0.07,
+     "questions": 100,
+     "facts": 455
+    },
+    "mh_6k-tr_varvo_key": {
+     "accuracy": 0.12,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 95,
+     "replaced": 95
+    },
+    "mh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.15,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 95,
+     "replaced": 95
+    }
+   },
+   "tr_9b_translation_after_181": {
+    "sh_6k-tr_varvo_key": {
+     "accuracy": 0.76,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    },
+    "sh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.67,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    },
+    "mh_6k-tr_varvo_key": {
+     "accuracy": 0.11,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    },
+    "mh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.28,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    }
+   },
+   "tr_9b_translation_after_182": {
+    "sh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.67,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    },
+    "mh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.3,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 94,
+     "replaced": 94
+    }
+   },
+   "key_prompt_both_parts_in_the_facts_language_not_adopted": {
+    "sh_6k-en_varvo_key": {
+     "accuracy": 0.93,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 154,
+     "replaced": 154
+    },
+    "sh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.95,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 154,
+     "replaced": 154
+    },
+    "mh_6k-en_varvo_key": {
+     "accuracy": 0.27,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 154,
+     "replaced": 154
+    },
+    "mh_6k-en_varvo_key_qlib": {
+     "accuracy": 0.63,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 154,
+     "replaced": 154
+    },
+    "sh_6k-tr_varvo_key": {
+     "accuracy": 0.8,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 93,
+     "replaced": 93
+    },
+    "sh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.73,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 93,
+     "replaced": 93
+    },
+    "mh_6k-tr_varvo_key": {
+     "accuracy": 0.13,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 93,
+     "replaced": 93
+    },
+    "mh_6k-tr_varvo_key_qlib": {
+     "accuracy": 0.14,
+     "questions": 100,
+     "facts": 455,
+     "key_matches": 93,
+     "replaced": 93
+    }
+   }
+  }
+ },
+ "note": "MemoryAgentBench Conflict_Resolution 6k (455 facts, 100 single-hop and 100 multi-hop questions) translated by a local model (the 7B, or Qwen3.5-9B for tr_9b_*), keyed and resolved by Qwen3.5-9B, answered by the 7B, multilingual-e5-small for every language. An answer counts in English or as translated. Paired, Turkish multi-hop with the walk after #182 against before #181: 19 better, 4 worse, p = 0.003."
+}
