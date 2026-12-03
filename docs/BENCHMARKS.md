@@ -678,6 +678,28 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 - Level with plain vector search: neither difference is significant, and Varvo is not ahead on either set.
 - EventQA, the split's third task, is not run yet.
 
+## MemoryAgentBench in other languages (2026-12-03)
+
+`bench/run.py mab_lang 6k en,tr,zh rag,varvo_key,varvo_key_qlib` (`bench/results/mab_lang_2026-12-03.json`): the 6k facts that change, with their 100 single-hop and 100 multi-hop questions and their answers, translated by a local model, then keyed and resolved by Qwen3.5-9B and answered by the 7B as in "Facts that change". Every language, English too, uses the multilingual `intfloat/multilingual-e5-small`, so the languages differ only in their text. An answer counts in English or as translated. Nothing was paid for.
+
+**The translation is part of what is measured,** and the 7B translates badly: it made up names ("İndirgon"), translated an answer wrongly ("rugby" as "kriket"), and in Chinese wrote the same name differently from one sentence to the next ("Steve Sax" in a question, "史蒂夫·萨克斯" in the fact), so only 54 of 100 Chinese multi-hop questions name any subject the keys hold. Qwen3.5-9B kept names as written, and 91 of 100 Turkish questions name one. Turkish was rerun with it; Chinese was not.
+
+| | Single-hop | | | Multi-hop | | |
+| --- | --- | --- | --- | --- | --- | --- |
+| | Plain vector search | Keyed facts | + the walk | Plain vector search | Keyed facts | + the walk |
+| English | 86% | 95% | 94% | 12% | 30% | **68%** |
+| Turkish, 7B translation | 56% | 60% | 52% | 5% | 14% | 12% |
+| Turkish, 9B translation | 68% | 78% | 70% | 7% | 12% | 15% |
+| the same, after SPEC #181 and #182 | | 76% | 67% | | 11% | **30%** |
+| Chinese, 7B translation | 53% | 56% | 57% | 12% | 10% | 9% |
+| the same, after SPEC #179 | | 55% | 57% | | 8% | 10% |
+
+- **Keyed facts help in every language on single-hop:** 9 points over plain vector search in English, 10 in Turkish (9B translation), 3 in Chinese (7B translation).
+- **The walk depends on finding names in text,** and that is where other languages broke it. Turkish joins endings to names with an apostrophe ("Blair Walsh'ın", "Mike D'Antoni'nin"), so no word run equalled a held subject: trying each word cut at its first and its last apostrophe (SPEC #181, #182) took Turkish multi-hop from 15% to 30% (19 better, 4 worse, p = 0.003; single-hop 3 better, 6 worse). Chinese has no spaces, so a sentence was one word and one keyword term: SPEC #179 splits such scripts into overlapping character pairs and lets the walk try runs of characters, which a three-hop Chinese test follows, but on this translation the names don't match, so multi-hop stayed at 10%.
+- **What is left in Turkish** (72 wrong multi-hop answers after #181): the 7B reader answering from its own knowledge with the facts in front of it ("Rome", "II. Elizabeth"), keys whose subject holds a role and an ending (`Twitter'ın baş yöneticisi` for Twitter), and facts the translation lost.
+- **Keying from scratch costs model calls in any language:** 455 facts took 73 to 78 minutes in Turkish and in Chinese (English, mostly from the cache, 12). A new key that no held key matches is checked against up to 8 candidates, one call each, and most answers are no.
+- **Asking for both key parts in the fact's language** (the property was often English for a Turkish fact) halved Turkish keying time and gave single-hop 80% and 73% with the walk, but multi-hop did not move (13% and 14%) and English multi-hop with the walk fell from 68% to 63% (2 better, 7 worse, p = 0.18): not adopted.
+
 ## Tokens and time (2026-12-01)
 
 What giving a model its memory costs, counted on the local 7B, not in money: the whole history in the prompt, plain vector search and Varvo, on 200 LoCoMo questions, judged by the same model (`bench/run.py tokens`, `bench/results/tokens_2026-11-30.json`, `tokens_2026-12-01.json`). Tokens are each prompt counted with the reader's own tokenizer; KV memory is what those tokens hold in that model (57,344 bytes a token); time is 40 questions answered afresh, a shared prompt start read once, as a model server would.
