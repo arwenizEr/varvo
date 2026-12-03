@@ -200,7 +200,7 @@ impl Store {
     }
 
     /// The subjects of keyed facts that `text` names: every run of one to five of its words,
-    /// lowercased, its ends cut of `.,;:!?"'`, as written, folded or cut at an apostrophe, that is a
+    /// lowercased, its ends cut of `.,;:!?"'`, as written, folded or cut at its first or last apostrophe, that is a
     /// held subject, and in a word of a script
     /// written without spaces every run of up to 24 of its characters; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
@@ -209,10 +209,13 @@ impl Store {
         // the way a key often writes a name ("Ford F-Series" held as "ford fseries")
         let written: Vec<String> = text.split_whitespace().map(|w| w.to_lowercase()).collect();
         let folded: Vec<String> = written.iter().map(|w| w.chars().filter(|c| c.is_alphanumeric()).collect::<String>()).filter(|w| !w.is_empty()).collect();
-        // and each word cut at its first apostrophe: some languages join an ending to a name that way
-        let cut: Vec<String> = written.iter().map(|w| w.split(['\'', '\u{2019}']).next().unwrap_or(w).to_owned()).collect();
+        // and each word cut at its first and at its last apostrophe: some languages join an ending to a
+        // name that way, and a name may hold one itself ("D'Antoni'nin")
+        let apostrophe = ['\'', '\u{2019}'];
+        let first: Vec<String> = written.iter().map(|w| w.split(apostrophe).next().unwrap_or(w).to_owned()).collect();
+        let last: Vec<String> = written.iter().map(|w| w.rsplit_once(apostrophe).map_or(w.as_str(), |(a, _)| a).to_owned()).collect();
         let mut runs: Vec<String> = Vec::new();
-        for (words, trim) in [(&written, true), (&folded, false), (&cut, true)] {
+        for (words, trim) in [(&written, true), (&folded, false), (&first, true), (&last, true)] {
             for i in 0..words.len() {
                 for n in 1..=5.min(words.len() - i) {
                     let run = words[i..i + n].join(" ");

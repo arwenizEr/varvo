@@ -5,7 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
-- **The walk follows names with an ending after an apostrophe** (SPEC #181): Turkish "Blair Walsh'ın" names `blair walsh`. A word is also tried cut at its first apostrophe; the uncut forms are tried as before.
+- **The walk follows names with an ending after an apostrophe** (SPEC #181): Turkish "Blair Walsh'ın" names `blair walsh`. A word is also tried cut at its first and at its last apostrophe (SPEC #182: "Mike D'Antoni'nin" names `mike d'antoni`); the uncut forms are tried as before.
 - **Chinese, Japanese and Thai are searchable by their words** (SPEC #179): a run of a script written without spaces gives its overlapping character pairs as keyword terms, and the walk finds a subject inside such a run. Before, a whole sentence was one term. Other scripts keep the same terms. A store written before, holding such text, finds it by keyword after `varvo repair <store>` rebuilds its caches.
 - **Fixed: "İstanbul" was indexed as "stanbul"** (SPEC #180): terms lowercase İ to i.
 - **Fixed: #177's held-key check passed every merge in scripts written without spaces** (SPEC #178). A text of fewer than 3 words is never taken as one sentence with one part changed, so the model is asked.

@@ -207,7 +207,8 @@ fn scripts_without_spaces_give_character_pairs_and_the_walk_finds_their_subjects
     fs::remove_dir_all(root).unwrap();
 }
 
-/// A name with an ending joined by an apostrophe is named by its part before it (SPEC #181); the
+/// A name with an ending joined by an apostrophe is named by its part before it, the first or the
+/// last (SPEC #181, #182); the
 /// whole word is still tried, so "Zoë's Café" keeps its match.
 #[test]
 fn the_walk_names_a_subject_before_an_apostrophe() {
@@ -216,9 +217,10 @@ fn the_walk_names_a_subject_before_an_apostrophe() {
     s.write_keyed("Blair Walsh | spor", &fact("Blair Walsh amerikan futbolu oynar.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
     s.write_keyed("Nicolae Ceaușescu | eş", &fact("Nicolae Ceaușescu, Elena Ceaușescu ile evlidir.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
     s.write_keyed("Zoë's Café | owner", &fact("Zoë's Café is owned by Zoë Marlowe.", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
-    let mut named = s.subjects_named_in("Blair Walsh'ın sporu ve Nicolae Ceaușescu’nun eşi kim? Zoë's Café kimin?", None);
+    s.write_keyed("Mike D'Antoni | pozisyon", &fact("Mike D'Antoni, point guard pozisyonunu oynar.", [0.0, 0.0, 0.0, 1.0], 3)).unwrap();
+    let mut named = s.subjects_named_in("Blair Walsh'ın sporu ve Nicolae Ceaușescu’nun eşi kim? Zoë's Café kimin? Mike D'Antoni'nin sporu?", None);
     named.sort();
-    assert_eq!(named, ["blair walsh", "nicolae ceaușescu", "zoë's café"]);
+    assert_eq!(named, ["blair walsh", "mike d'antoni", "nicolae ceaușescu", "zoë's café"]);
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
