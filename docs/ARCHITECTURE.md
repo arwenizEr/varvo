@@ -294,4 +294,4 @@ Databases that relied on `mmap` hit correctness and stall problems: page faults 
 
 ## Not in v0.1
 
-Managing the model's KV cache (Varvo only shapes what fills it: SPEC "Context and the model's KV cache"), replication across machines, Windows, a FUSE mount for inspection.
+Keeping the model's KV cache per memory is being studied, with no component yet (SPEC "Context and the model's KV cache"). Replication across machines, Windows, a FUSE mount for inspection.

@@ -10,7 +10,7 @@ This spec defines how an agent's memory is stored on an ordinary filesystem and 
 
 **Covered since the first draft:** reusing an embedding already made for a text (Exact text), a reranking hook (Recall), derived content that cites its sources (Answer cache, Brief), and task state kept exactly (State). **Not yet covered:** splitting documents (the MCP server does it before writing).
 
-**Not covered in v0.1:** managing the model's KV cache (Varvo shapes what fills it, see "Context and the model's KV cache"), replication across machines, a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded). Encryption at rest is covered ("Encryption at rest").
+**Being studied:** keeping a memory's KV cache, the model's keys and values for its text, so a context is loaded instead of computed again (see "Context and the model's KV cache"). **Not covered in v0.1:** replication across machines, a FUSE mount, and how embeddings or summaries are produced (any model may be used, as long as its id is recorded). Encryption at rest is covered ("Encryption at rest").
 
 **Status:** draft. Values marked *provisional* are starting points to be set by benchmarks. The name is Varvo, from *varve*: the layer of silt and clay a lake lays down in one year. Memories settle in layers, the newest on top, and the old ones stay readable.
 
@@ -289,6 +289,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 181 | The walk matched a name only as a whole word, so a name with an ending joined by an apostrophe (Turkish "Blair Walsh'ın", "Ceaușescu'nun") was never followed: on MemoryAgentBench translated to Turkish, the walk gave 15% multi-hop against 68% in English | A word is also tried cut at its first apostrophe |
 | 182 | #181 cut a word at its first apostrophe only, so a name holding one ("Mike D'Antoni'nin", "Figaro'nun Evliliği'nin") was cut inside the name | A word is also tried cut at its last apostrophe |
 | 183 | Resolving a new key asked the caller's model about each candidate in turn, up to 8 calls a fact, most answered no: keying 455 facts from scratch took 75 minutes | One call lists the candidates and the model names one or none; the one named is confirmed alone. 4.3 times fewer calls, the same answers; a list alone, without the confirmation, merged wrongly and cost 19 points of single-hop |
+| 184 | The spec put the model's KV cache out of scope, so keeping a memory's precomputed KV, which could spare computing every recalled memory again for each question, could not be studied | The KV cache is in scope as being studied: a memory's KV is a cache keyed by its version and the model, rebuilt from its text; no layout until measured |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -683,10 +684,11 @@ The stable part is never cut to fit: pinned memories are what the agent must alw
 
 ### Context and the model's KV cache
 
-Varvo does not hold or manage the model's KV cache, the per-token keys and values a model keeps for what it has read. It decides what fills it: the context it assembles is the part of every prompt that grows with what is remembered. This section is informative.
+The model's KV cache holds the per-token keys and values a model keeps for what it has read. Varvo decides what fills it: the context it assembles is the part of every prompt that grows with what is remembered. This section is informative, except where a rule is stated.
 
 - **What a token costs.** With grouped-query attention, a token held in the KV cache takes 2 × layers × KV heads × head dimension × bytes per value. It depends on the model, not on its size: Qwen2.5-7B (28 layers, 4 KV heads of 128, 16-bit) takes 57,344 bytes a token, and a model with multi-head latent attention, which stores one compressed vector per token and layer, takes much less at a larger parameter count. So a context budget is best set in tokens from the model's KV bytes per token and the memory a session may spend, not from its context window. Measured on LoCoMo with Qwen2.5-7B (BENCHMARKS, "Free runs on a local model"): Varvo's 20 recalled turns are about 860 tokens, 49 MB of KV a question, against about 19,900 tokens, 1.1 GB, for the whole conversation.
 - **What can be reused.** A model or provider reuses the KV cache of a prompt's prefix when its bytes repeat. The stable part comes first and keeps the same bytes while the pins don't change, and the meter counts the contexts whose stable part matched the previous one (`stable_prefix_reused`), so a caller can see how often that prefix was reusable. The fresh part changes with every cue and is not reusable; keep it after the stable part.
+- **Keeping a memory's KV (being studied).** A memory's text could be computed into KV once and kept, so a context made of recalled memories is loaded rather than computed again for each question. No byte layout is fixed until it is measured: what a model loses when memories computed apart are joined (each memory attends only to itself), how positions are shifted, and the bytes a memory takes (57,344 bytes a token for Qwen2.5-7B at 16 bits, about 5.7 MB for a 100-token memory, before quantizing). Whatever layout is chosen keeps three rules. A memory's KV is a cache, like an index: it is derived from the memory's text and the model, never the only copy of anything, and may be deleted and computed again. It is keyed by the memory's version id and the model's id, so a rewritten memory or another model never reuses it. And memory text stays data: KV computed from it is only ever read as context, never as instructions.
 
 ### Related
 
