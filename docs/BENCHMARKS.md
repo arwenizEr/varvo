@@ -824,6 +824,18 @@ SPEC #184: could each memory's keys and values be computed once and kept, so a q
 - **4 bits cost nothing more** than 16 bits (16% against 14%): the loss is in the facts not seeing each other, not in the quantizing.
 - **For memories this short, keeping their KV does not pay.** Mending the answers takes reading again almost every token of each fact, and reading them fact by fact is slower than reading the prompt once (3.1 s against 2.2 s). These facts are about 16 tokens; a memory of several hundred tokens (a conversation round) would need its first few tokens read again, a small share, so the measurement to make next is on LongMemEval's rounds.
 
+**On long memories (LongMemEval-S rounds).** The same, for 50 LongMemEval-S questions spread over the question types: the 10 chat rounds plain vector search finds (as many as fill the reader's 32,000 characters; 467 tokens a round on average), the reply judged by LongMemEval's own check prompt asked of the same local 7B, so the numbers compare the ways with each other, not with other systems (`bench/run.py kv_reuse lme 50 10 full,kv4,kv4+32,kv4+128`, `bench/results/kv_reuse_lme_2026-12-07.json`).
+
+| Way | Right | First token | Bytes a round (467 tokens) |
+| --- | --- | --- | --- |
+| The whole prompt read at once | **56%** | 35.6 s | — |
+| Each round's KV joined, 4 bits | 26% | **1.1 s** | 7.5 MB |
+| first 32 tokens of each round read again | 36% | 3.7 s | 7.5 MB |
+| first 128 tokens read again | 54% | 10.5 s | 7.5 MB |
+
+- **On long memories it pays.** Reading again each round's first 128 tokens (about a quarter of it) comes within one question of reading the whole prompt (54% against 56%; 9 of 50 answers differ, 4 of them better) and gives the first token 3.4 times sooner (10.5 s against 35.6 s on the M1).
+- **The cost is disk.** 7.5 MB a round at 4 bits, about 16 KB a token against some 4 bytes of text: a store of 10,000 rounds would hold 75 GB of KV. So a memory's KV can only be a cache for the memories recalled often, deleted and rebuilt from their text (as SPEC #184 says), not something every memory keeps.
+
 ## Static embedding models (2026-11-30, blink added 2026-12-07)
 
 From Qdrant's "Embedding at the speed of light": model2vec's potion models are a lookup table, one vector per token averaged over a text, with no network to run. Against bge-small, the MCP server's default, through Varvo's recall on three BEIR sets (`bench/run.py static_embed`, `bench/results/static_embed_2026-12-07.json`), nDCG@10 with keywords fused (meaning alone in brackets). The blink models (model2vec 0.11, 1 December) are not in FastEmbed yet, so they run through the `model2vec` package.

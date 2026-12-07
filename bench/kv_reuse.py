@@ -12,6 +12,10 @@ The same tokens in each, so only the facts not attending to each other (and the 
 Time to the first token counts loading the facts' KV from disk. Facts computed for one question are
 reused by the next. Qwen3.5's linear-attention layers keep a state that can't be joined: Qwen2.5 only.
 
+kinds "lme" asks LongMemEval-S instead: the k chat rounds plain vector search finds (hundreds of
+tokens each, as many as fill the reader's context), the reply judged by LongMemEval's own check
+prompt asked of the same local model.
+
     python3 bench/run.py kv_reuse [kinds] [n] [k] [modes]
 """
 import hashlib
@@ -62,28 +66,54 @@ def kv_reuse(kinds="sh,mh", n="100", k="10", modes="full,kv16,kv4"):
         model(mx.array(ids)[None], cache=cache)
         mx.eval([c.keys_and_values() for c in cache])
 
-    def generate(ids, cache, t0):
+    def generate(ids, cache, t0, long):
         text, first = "", None
-        for r in stream_generate(model, tok, ids, max_tokens=300, sampler=make_sampler(temp=0.0), prompt_cache=cache):
+        for r in stream_generate(model, tok, ids, max_tokens=600 if long else 300, sampler=make_sampler(temp=0.0), prompt_cache=cache):
             first = first or time.perf_counter() - t0
             text += r.text
         return text, first
 
-    def pieces(p):
-        """The templated prompt cut into its fixed start, one piece per fact line, and the rest."""
-        s = tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True, tokenize=False)
-        lines = s.split("\n")
-        first = next(i for i, x in enumerate(lines) if x[:1].isdigit())
-        last = max(i for i, x in enumerate(lines) if x[:1].isdigit() and ". " in x)
-        head = "\n".join(lines[:first]) + "\n"
-        tail = "\n" + "\n".join(lines[last + 1 :])
-        return head, [x + ("\n" if i < last else "") for i, x in enumerate(lines[first : last + 1], first)], tail
+    def chat(p):
+        return tok.apply_chat_template([{"role": "user", "content": p}], add_generation_prompt=True, tokenize=False)
+
+    def pieces(p, mems):
+        """The templated prompt cut into its fixed start, one piece per memory (with the separator
+        after it), and the rest."""
+        s, at = chat(p), []
+        for m in mems:  # searched from the end of the one before: a round can be picked twice
+            at.append(s.index(m, at[-1] + len(mems[len(at) - 1]) if at else 0))
+        end = at[-1] + len(mems[-1])
+        return s[: at[0]], [s[a:b] for a, b in zip(at, at[1:] + [end])], s[end:]
+
+    def say(p, max_tokens):
+        return "".join(r.text for r in stream_generate(model, tok, chat(p), max_tokens=max_tokens, sampler=make_sampler(temp=0.0)))
+
+    def questions(kind, n, k):
+        """(prompt, the recalled memories in prompt order, a scorer for the reply) per question."""
+        if kind == "lme":  # LongMemEval-S: whole chat rounds, hundreds of tokens each
+            check = answer.judge_prompt()
+            for x in answer.sample(answer.dataset(), n):
+                rs = [t for _, t in answer.rounds(x)]
+                q = embed([x["question"]], QUERY_PREFIX)[0]
+                picked = [rs[j] for j in np.argsort(-(answer.embeddings(rs) @ q))[:k]]
+                ctx = answer.context(picked)
+                mems = picked[: next(j for j in range(len(picked) + 1) if "\n\n".join(picked[:j]) == ctx)]
+                p = check(x["question_type"], x["question"], x["answer"], "{}", abstention="_abs" in x["question_id"])
+                yield answer.reader_prompt(x, ctx), mems, lambda t, p=p: "yes" in say(p.replace("{}", t), 10).lower()
+            answer.save_embeddings()
+            return
+        r = data[f"{kind}_6k"]
+        fs = facts(r["context"])
+        e = embed([f for _, f in fs])
+        for i, (q, v) in enumerate(zip(list(r["questions"])[:n], embed(list(r["questions"])[:n], QUERY_PREFIX))):
+            pick = sorted(fs[j] for j in np.argsort(-(e @ v))[:k])
+            yield prompt(pick, q), [f"{a}. {b}" for a, b in pick], lambda t, i=i: right(t, r["answers"][i])
 
     head_kv = {}  # the fixed start's KV, the same for every question
 
     def fact_kv(text, start, bits):
         """The fact's KV at positions from `start`, computed once after the fixed start and saved."""
-        f = store / f"{hashlib.sha256(text.encode()).hexdigest()}_{bits}.safetensors"
+        f = store / f"{hashlib.sha256((head_kv['text'] + text).encode()).hexdigest()}_{bits}.safetensors"
         if not f.exists():
             c = make_prompt_cache(model)
             for c_, (hk, hv) in zip(c, head_kv["kv"]):
@@ -108,33 +138,31 @@ def kv_reuse(kinds="sh,mh", n="100", k="10", modes="full,kv16,kv4"):
                 layers.append(tuple(mx.dequantize(d[f"{i}{nm}q"], d[f"{i}{nm}s"], d[f"{i}{nm}b"], group_size=64, bits=bits).astype(head_kv["kv"][0][0].dtype) for nm in "kv"))
         return layers
 
-    data = rows()
+    data = rows() if kinds != "lme" else None
     report = {"llm": answer.LLM, "k": int(k), "runs": {}}
     for kind in kinds.split(","):
-        r = data[f"{kind}_6k"]
-        fs = facts(r["context"])
-        e = embed([f for _, f in fs])
-        qs = list(r["questions"])[: int(n)]
-        qe = embed(qs, QUERY_PREFIX)
+        long = kind == "lme"
+        head_kv.clear()  # each dataset's prompt starts differently
         res = {m: {"right": [], "first_token_s": []} for m in modes.split(",")}
-        for i, (q, v) in enumerate(zip(qs, qe)):
+        tokens = []
+        for i, (p, mems, score) in enumerate(questions(kind, int(n), int(k))):
             answer.guard()
-            pick = sorted(fs[j] for j in np.argsort(-(e @ v))[: int(k)])
-            head, lines, tail = pieces(prompt(pick, q))
+            head, lines, tail = pieces(p, mems)
             h_ids = tok.encode(head, add_special_tokens=False)
             l_ids = [tok.encode(x, add_special_tokens=False) for x in lines]
             t_ids = tok.encode(tail, add_special_tokens=False)
             if "ids" not in head_kv:
                 c = make_prompt_cache(model)
                 run(h_ids, c)
-                head_kv.update(ids=h_ids, kv=[x.keys_and_values() for x in c])
+                head_kv.update(text=head, ids=h_ids, kv=[x.keys_and_values() for x in c])
             assert h_ids == head_kv["ids"]
+            tokens += [len(x) for x in l_ids]
             # full: every token read together
             c = make_prompt_cache(model)
             t0 = time.perf_counter()
             run(h_ids + sum(l_ids, []), c)
-            text, first = generate(t_ids, c, t0)
-            res["full"]["right"].append(right(text, r["answers"][i]))
+            text, first = generate(t_ids, c, t0, long)
+            res["full"]["right"].append(score(text))
             res["full"]["first_token_s"].append(first)
             for m in res:
                 if m == "full":
@@ -159,15 +187,16 @@ def kv_reuse(kinds="sh,mh", n="100", k="10", modes="full,kv16,kv4"):
                             nk = mx.concatenate([ck, rerotate(fk[..., a:, :], pos - len(h_ids), base, dims)], axis=2)
                             c_.state = (nk, mx.concatenate([cv, fv[..., a:, :]], axis=2), nk.shape[2])
                     pos += len(ids)
-                text, first = generate(t_ids, c, t0)
-                res[m]["right"].append(right(text, r["answers"][i]))
+                text, first = generate(t_ids, c, t0, long)
+                res[m]["right"].append(score(text))
                 res[m]["first_token_s"].append(first)
             if (i + 1) % 10 == 0:
-                print(f"  {kind} {i + 1}/{len(qs)}", {m: sum(x["right"]) for m, x in res.items()}, flush=True)
+                print(f"  {kind} {i + 1}", {m: sum(x["right"]) for m, x in res.items()}, flush=True)
         files = list(store.glob("*.safetensors"))
         for m, x in res.items():
-            run_ = {"accuracy": round(sum(x["right"]) / len(qs), 4), "questions": len(qs),
-                    "first_token_s_median": round(float(np.median(x["first_token_s"])), 3)}
+            run_ = {"accuracy": round(sum(x["right"]) / len(x["right"]), 4), "questions": len(x["right"]),
+                    "first_token_s_median": round(float(np.median(x["first_token_s"])), 3),
+                    "tokens_per_memory_mean": round(float(np.mean(tokens)))}
             if m != "full":
                 both = [a != b for a, b in zip(x["right"], res["full"]["right"])]
                 run_["differs_from_full"] = sum(both)
@@ -175,7 +204,7 @@ def kv_reuse(kinds="sh,mh", n="100", k="10", modes="full,kv16,kv4"):
                 bits = m[2:].partition("+")[0]
                 fb = [os.path.getsize(f) for f in files if f.stem.endswith(f"_{bits}")]
                 run_["facts_saved"], run_["bytes_per_fact"] = len(fb), int(np.mean(fb)) if fb else 0
-            report["runs"][f"{kind}_6k_{m}"] = run_
+            report["runs"][f"{kind}_{m}" if long else f"{kind}_6k_{m}"] = run_
             print(kind, m, run_, flush=True)
     shutil.rmtree(store)  # gigabytes of KV: nothing kept after the run
     return report
