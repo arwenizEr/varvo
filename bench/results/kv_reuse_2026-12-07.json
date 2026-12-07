@@ -1,0 +1,117 @@
+{
+  "benchmark": "kv_reuse",
+  "date": "2026-12-07",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "sh_6k_full": {
+        "accuracy": 0.7,
+        "questions": 50,
+        "first_token_s_median": 2.196
+      },
+      "sh_6k_kv16": {
+        "accuracy": 0.14,
+        "questions": 50,
+        "first_token_s_median": 0.628,
+        "differs_from_full": 34,
+        "better_than_full": 3,
+        "facts_saved": 300,
+        "bytes_per_fact": 880354
+      },
+      "sh_6k_kv4": {
+        "accuracy": 0.16,
+        "questions": 50,
+        "first_token_s_median": 0.632,
+        "differs_from_full": 33,
+        "better_than_full": 3,
+        "facts_saved": 300,
+        "bytes_per_fact": 258524
+      },
+      "sh_6k_kv16+4": {
+        "accuracy": 0.22,
+        "questions": 50,
+        "first_token_s_median": 1.972,
+        "differs_from_full": 30,
+        "better_than_full": 3,
+        "facts_saved": 300,
+        "bytes_per_fact": 880354
+      },
+      "sh_6k_kv16+8": {
+        "accuracy": 0.22,
+        "questions": 50,
+        "first_token_s_median": 3.142,
+        "differs_from_full": 28,
+        "better_than_full": 2,
+        "facts_saved": 300,
+        "bytes_per_fact": 880354
+      },
+      "sh_6k_kv16+16": {
+        "accuracy": 0.6,
+        "questions": 50,
+        "first_token_s_median": 3.144,
+        "differs_from_full": 11,
+        "better_than_full": 3,
+        "facts_saved": 300,
+        "bytes_per_fact": 880354
+      },
+      "mh_6k_full": {
+        "accuracy": 0.28,
+        "questions": 50,
+        "first_token_s_median": 2.205
+      },
+      "mh_6k_kv16": {
+        "accuracy": 0.02,
+        "questions": 50,
+        "first_token_s_median": 0.626,
+        "differs_from_full": 15,
+        "better_than_full": 1,
+        "facts_saved": 387,
+        "bytes_per_fact": 879412
+      },
+      "mh_6k_kv4": {
+        "accuracy": 0.04,
+        "questions": 50,
+        "first_token_s_median": 0.628,
+        "differs_from_full": 12,
+        "better_than_full": 0,
+        "facts_saved": 387,
+        "bytes_per_fact": 258259
+      },
+      "mh_6k_kv16+4": {
+        "accuracy": 0.06,
+        "questions": 50,
+        "first_token_s_median": 1.981,
+        "differs_from_full": 13,
+        "better_than_full": 1,
+        "facts_saved": 387,
+        "bytes_per_fact": 879412
+      },
+      "mh_6k_kv16+8": {
+        "accuracy": 0.06,
+        "questions": 50,
+        "first_token_s_median": 3.144,
+        "differs_from_full": 15,
+        "better_than_full": 2,
+        "facts_saved": 387,
+        "bytes_per_fact": 879412
+      },
+      "mh_6k_kv16+16": {
+        "accuracy": 0.18,
+        "questions": 50,
+        "first_token_s_median": 3.148,
+        "differs_from_full": 5,
+        "better_than_full": 0,
+        "facts_saved": 387,
+        "bytes_per_fact": 879412
+      }
+    }
+  }
+}
