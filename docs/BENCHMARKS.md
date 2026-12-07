@@ -807,19 +807,20 @@ The blend is never worse than the best round on any set and gains half a point (
 
   With keywords too, nDCG@10 moved by at most 0.0004. New stores now default to 4 bits (SPEC #168); stores made before keep 8. Cold recall (`bench/run.py int4_cold`, `sudo purge` before each query, 60 queries): on a quiet machine, with the rescore hinting all its reads first (`os_io::will_need`), **45.6 ms typical at 4 bits against 47.6 ms at 8**, slowest 1% 93.0 against 79.2 ms (`bench/results/int4_cold_2026-11-30.json`). Half the vectors bytes save a little in the typical case; the rescore's scattered single-record reads cost the tail. A first run, without the hint and sharing the machine with a model benchmark, gave 79.7 against 71.0 ms (`int4_cold_2026-11-29.json`). 4 bits stays the default: the same recall, 45% smaller vectors files, and cold recall no slower in the typical case.
 
-## Static embedding models (2026-11-30)
+## Static embedding models (2026-11-30, blink added 2026-12-07)
 
-From Qdrant's "Embedding at the speed of light": model2vec's potion models are a lookup table, one vector per token averaged over a text, with no network to run. Against bge-small, the MCP server's default, through Varvo's recall on three BEIR sets (`bench/run.py static_embed`, `bench/results/static_embed_2026-11-30.json`), nDCG@10:
+From Qdrant's "Embedding at the speed of light": model2vec's potion models are a lookup table, one vector per token averaged over a text, with no network to run. Against bge-small, the MCP server's default, through Varvo's recall on three BEIR sets (`bench/run.py static_embed`, `bench/results/static_embed_2026-12-07.json`), nDCG@10 with keywords fused (meaning alone in brackets). The blink models (model2vec 0.11, 1 December) are not in FastEmbed yet, so they run through the `model2vec` package.
 
-| Data set | bge-small | potion-retrieval-32M | potion-multilingual-128M |
-| --- | --- | --- | --- |
-| SciFact (science) | 0.707 | 0.667 (meaning alone 0.633) | 0.541 (0.451) |
-| NFCorpus (medicine) | 0.353 | 0.320 (0.308) | 0.242 (0.174) |
-| FiQA (finance questions) | 0.385 | 0.220 (0.189) | 0.154 (0.102) |
+| Data set | bge-small | potion-retrieval-32M | potion-multilingual-128M | blink-8M | blink-multilingual-64M |
+| --- | --- | --- | --- | --- | --- |
+| SciFact (science) | 0.710 (0.714) | 0.670 (0.634) | 0.540 (0.451) | 0.675 (0.654) | 0.612 (0.570) |
+| NFCorpus (medicine) | 0.354 (0.343) | 0.319 (0.308) | 0.242 (0.173) | 0.332 (0.311) | 0.303 (0.273) |
+| FiQA (finance questions) | 0.384 (0.399) | 0.220 (0.188) | 0.154 (0.102) | 0.241 (0.209) | 0.200 (0.159) |
 
-- Keyword fusion lifts the static models most: +0.03 to +0.09 nDCG on SciFact and NFCorpus, where it changes bge-small by under 0.01. That is Varvo's recall as it is; nothing was tuned.
-- Close on short factual text, far behind on FiQA's opinion questions, and the multilingual model, the general choice, is the weakest. So they are an option for `varvo-mcp --model`, not the default.
-- Embedding speed was measured while a model benchmark shared the machine, so it is not quoted; a quiet rerun is still to do.
+- Keyword fusion lifts the static models most: +0.02 to +0.07 nDCG, where it changes bge-small by about 0.01. That is Varvo's recall as it is; nothing was tuned.
+- **blink-8M is the best static model here:** above potion-retrieval-32M on all three sets at a quarter of its parameters, 0.035 under bge-small on SciFact and 0.022 on NFCorpus, still far behind on FiQA's opinion questions. **blink-multilingual-64M** is well above potion-multilingual-128M (+0.07, +0.06 and +0.05) at half its size, so it replaces it as the multilingual choice; it is still under the English-only models on English text.
+- **Speed, on a quiet machine** (4,096 FiQA posts, M1 CPU): bge-small through FastEmbed 8 posts a second and 36 ms a query; potion-retrieval-32M through FastEmbed 14,687 a second and 0.23 ms; blink-8M and blink-multilingual-64M through model2vec's Rust 526,000 and 511,000 a second and 0.01 ms. The static models differ more by runtime than by model: FastEmbed runs potion through ONNX, model2vec 0.11 runs blink in Rust.
+- So static models stay an option, not the default. `varvo-mcp --model` takes FastEmbed models, so blink can be used only by a caller embedding with `model2vec` until FastEmbed lists it.
 
 ## LongMemEval-M retrieval (2026-11-25)
 
