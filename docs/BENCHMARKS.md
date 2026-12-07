@@ -807,6 +807,23 @@ The blend is never worse than the best round on any set and gains half a point (
 
   With keywords too, nDCG@10 moved by at most 0.0004. New stores now default to 4 bits (SPEC #168); stores made before keep 8. Cold recall (`bench/run.py int4_cold`, `sudo purge` before each query, 60 queries): on a quiet machine, with the rescore hinting all its reads first (`os_io::will_need`), **45.6 ms typical at 4 bits against 47.6 ms at 8**, slowest 1% 93.0 against 79.2 ms (`bench/results/int4_cold_2026-11-30.json`). Half the vectors bytes save a little in the typical case; the rescore's scattered single-record reads cost the tail. A first run, without the hint and sharing the machine with a model benchmark, gave 79.7 against 71.0 ms (`int4_cold_2026-11-29.json`). 4 bits stays the default: the same recall, 45% smaller vectors files, and cold recall no slower in the typical case.
 
+## A memory's KV cache, kept and joined (2026-12-07)
+
+SPEC #184: could each memory's keys and values be computed once and kept, so a question's context is loaded instead of read again? On the 6k facts that change (MemoryAgentBench FactConsolidation), the 10 facts plain vector search finds for each of 50 single-hop and 50 multi-hop questions, answered by the local Qwen2.5-7B (`bench/run.py kv_reuse sh,mh 50 10 full,kv16,kv4,kv16+4,kv16+8,kv16+16`, `bench/results/kv_reuse_2026-12-07.json`). Each fact's KV is computed after the prompt's fixed start, saved, then loaded, rotated on to its place in the context (RoPE rotations compose, so this is exact) and joined. All ways read the same tokens; a fact read alone just doesn't attend to the facts before it. Time to the first token counts loading the saved KV, from a warm disk.
+
+| Way | Single-hop | Multi-hop | First token | Bytes a fact (about 16 tokens) |
+| --- | --- | --- | --- | --- |
+| The whole prompt read at once | **70%** | **28%** | 2.2 s | — |
+| Each fact's KV joined, 16 bits | 14% | 2% | **0.63 s** | 880 KB |
+| The same, 4 bits | 16% | 4% | 0.63 s | 259 KB |
+| 16 bits, each fact's first 4 tokens read again (as EPIC does) | 22% | 6% | 2.0 s | 880 KB |
+| first 8 tokens read again | 22% | 6% | 3.1 s | 880 KB |
+| first 16 tokens read again | 60% | 18% | 3.1 s | 880 KB |
+
+- **The joining is right; reading facts apart is what breaks.** Saving all ten facts as one block and joining it gave the same next-token logits as reading the prompt (largest difference 0.05), and reading every token again gives the same answers. Facts read apart send the model straight to "Answer:" without working through them, and FactConsolidation needs exactly that: which of two facts is newer.
+- **4 bits cost nothing more** than 16 bits (16% against 14%): the loss is in the facts not seeing each other, not in the quantizing.
+- **For memories this short, keeping their KV does not pay.** Mending the answers takes reading again almost every token of each fact, and reading them fact by fact is slower than reading the prompt once (3.1 s against 2.2 s). These facts are about 16 tokens; a memory of several hundred tokens (a conversation round) would need its first few tokens read again, a small share, so the measurement to make next is on LongMemEval's rounds.
+
 ## Static embedding models (2026-11-30, blink added 2026-12-07)
 
 From Qdrant's "Embedding at the speed of light": model2vec's potion models are a lookup table, one vector per token averaged over a text, with no network to run. Against bge-small, the MCP server's default, through Varvo's recall on three BEIR sets (`bench/run.py static_embed`, `bench/results/static_embed_2026-12-07.json`), nDCG@10 with keywords fused (meaning alone in brackets). The blink models (model2vec 0.11, 1 December) are not in FastEmbed yet, so they run through the `model2vec` package.
