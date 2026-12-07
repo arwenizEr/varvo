@@ -7,20 +7,27 @@ import time
 
 from domains import dataset, measure
 
-MODELS = ("BAAI/bge-small-en-v1.5", "minishlab/potion-retrieval-32M", "minishlab/potion-multilingual-128M")
+MODELS = ("BAAI/bge-small-en-v1.5", "minishlab/potion-retrieval-32M", "minishlab/potion-multilingual-128M",
+          "minishlab/blink-8M", "minishlab/blink-multilingual-64M")
 
 
 def speed(model, texts):
     """Documents a second, embedding `texts` with FastEmbed on the CPU (after one warm-up batch)."""
-    from fastembed import TextEmbedding
-    m = TextEmbedding(model)
-    list(m.embed(texts[:64]))
+    from domains import static_model
+    if model.startswith("minishlab/"):
+        m = static_model(model)
+        run = m.encode if hasattr(m, "encode") else lambda x: list(m.embed(x, batch_size=256))
+    else:
+        from fastembed import TextEmbedding
+        m = TextEmbedding(model)
+        run = lambda x: list(m.embed(x, batch_size=256))
+    run(texts[:64])
     t = time.perf_counter()
-    list(m.embed(texts, batch_size=256))
+    run(texts)
     docs = len(texts) / (time.perf_counter() - t)
     t = time.perf_counter()
     for q in texts[:200]:
-        list(m.embed([q]))
+        run([q])
     return {"docs_per_second": round(docs), "one_query_ms": round((time.perf_counter() - t) / 200 * 1e3, 2)}
 
 

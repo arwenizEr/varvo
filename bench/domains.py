@@ -21,6 +21,8 @@ MODELS = {
     # static models (model2vec): a lookup table, one vector per token, averaged; no network to run
     "minishlab/potion-retrieval-32M": ("", ""),
     "minishlab/potion-multilingual-128M": ("", ""),
+    "minishlab/blink-8M": ("", ""),
+    "minishlab/blink-multilingual-64M": ("", ""),
 }
 
 
@@ -47,13 +49,25 @@ def dataset(name):
 _models = {}
 
 
+def static_model(model):
+    """FastEmbed's TextEmbedding when it lists the model, else model2vec's StaticModel."""
+    from fastembed import TextEmbedding
+    if any(m["model"] == model for m in TextEmbedding.list_supported_models()):
+        return TextEmbedding(model)
+    from model2vec import StaticModel
+    return StaticModel.from_pretrained(model)
+
+
 def embed(model, texts, prefix):
     if model.startswith("minishlab/"):  # through FastEmbed, as varvo-mcp would run it
-        from fastembed import TextEmbedding
         if model not in _models:
             _models.clear()
-            _models[model] = TextEmbedding(model)
-        return np.array(list(_models[model].embed([prefix + t for t in texts], batch_size=256)), dtype=np.float32)
+            _models[model] = static_model(model)
+        m = _models[model]
+        if hasattr(m, "encode"):  # model2vec, for a model FastEmbed doesn't list yet
+            v = m.encode([prefix + t for t in texts]).astype(np.float32)
+            return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
+        return np.array(list(m.embed([prefix + t for t in texts], batch_size=256)), dtype=np.float32)
     from sentence_transformers import SentenceTransformer
     if model not in _models:
         _models.clear()  # one model in memory at a time

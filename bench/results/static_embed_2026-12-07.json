@@ -1,0 +1,470 @@
+{
+  "benchmark": "static_embed",
+  "date": "2026-12-07",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "speed_fiqa_4096_docs": {
+      "BAAI/bge-small-en-v1.5": {
+        "docs_per_second": 8,
+        "one_query_ms": 36.39
+      },
+      "minishlab/potion-retrieval-32M": {
+        "docs_per_second": 14687,
+        "one_query_ms": 0.23
+      },
+      "minishlab/potion-multilingual-128M": {
+        "docs_per_second": 9992,
+        "one_query_ms": 0.43
+      },
+      "minishlab/blink-8M": {
+        "docs_per_second": 525878,
+        "one_query_ms": 0.01
+      },
+      "minishlab/blink-multilingual-64M": {
+        "docs_per_second": 511353,
+        "one_query_ms": 0.01
+      }
+    },
+    "scifact BAAI/bge-small-en-v1.5": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "BAAI/bge-small-en-v1.5",
+      "dims": 384,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.0,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.7127,
+          "recall@100": 0.9417
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.7136,
+          "recall@100": 0.9433
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.7136,
+          "recall@100": 0.9433
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.7095,
+          "recall@100": 0.9683
+        }
+      },
+      "varvo_recall_ms_typical": 3.41
+    },
+    "scifact minishlab/potion-retrieval-32M": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "minishlab/potion-retrieval-32M",
+      "dims": 512,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.0,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.6331,
+          "recall@100": 0.9342
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.6337,
+          "recall@100": 0.9376
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.6337,
+          "recall@100": 0.9376
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.6701,
+          "recall@100": 0.9603
+        }
+      },
+      "varvo_recall_ms_typical": 3.5
+    },
+    "scifact minishlab/potion-multilingual-128M": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "minishlab/potion-multilingual-128M",
+      "dims": 256,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.0,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.4514,
+          "recall@100": 0.808
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.4514,
+          "recall@100": 0.8087
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.4514,
+          "recall@100": 0.8087
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.5403,
+          "recall@100": 0.9083
+        }
+      },
+      "varvo_recall_ms_typical": 3.26
+    },
+    "scifact minishlab/blink-8M": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "minishlab/blink-8M",
+      "dims": 256,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.1,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.6559,
+          "recall@100": 0.9363
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.6541,
+          "recall@100": 0.9297
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.6541,
+          "recall@100": 0.9297
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.6747,
+          "recall@100": 0.952
+        }
+      },
+      "varvo_recall_ms_typical": 3.33
+    },
+    "scifact minishlab/blink-multilingual-64M": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "minishlab/blink-multilingual-64M",
+      "dims": 256,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.0,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.5733,
+          "recall@100": 0.893
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.5701,
+          "recall@100": 0.898
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.5701,
+          "recall@100": 0.898
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.6124,
+          "recall@100": 0.9403
+        }
+      },
+      "varvo_recall_ms_typical": 3.27
+    },
+    "nfcorpus BAAI/bge-small-en-v1.5": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "BAAI/bge-small-en-v1.5",
+      "dims": 384,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.3437,
+          "recall@100": 0.311
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3432,
+          "recall@100": 0.3106
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.3432,
+          "recall@100": 0.3106
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3535,
+          "recall@100": 0.3265
+        }
+      },
+      "varvo_recall_ms_typical": 2.13
+    },
+    "nfcorpus minishlab/potion-retrieval-32M": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "minishlab/potion-retrieval-32M",
+      "dims": 512,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.8,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.3076,
+          "recall@100": 0.2878
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3077,
+          "recall@100": 0.2884
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.3077,
+          "recall@100": 0.2884
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3193,
+          "recall@100": 0.3058
+        }
+      },
+      "varvo_recall_ms_typical": 2.23
+    },
+    "nfcorpus minishlab/potion-multilingual-128M": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "minishlab/potion-multilingual-128M",
+      "dims": 256,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.1731,
+          "recall@100": 0.191
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.173,
+          "recall@100": 0.1888
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.173,
+          "recall@100": 0.1888
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.2418,
+          "recall@100": 0.2464
+        }
+      },
+      "varvo_recall_ms_typical": 2.01
+    },
+    "nfcorpus minishlab/blink-8M": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "minishlab/blink-8M",
+      "dims": 256,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.3118,
+          "recall@100": 0.293
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3113,
+          "recall@100": 0.2904
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.3113,
+          "recall@100": 0.2904
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3324,
+          "recall@100": 0.3044
+        }
+      },
+      "varvo_recall_ms_typical": 2.02
+    },
+    "nfcorpus minishlab/blink-multilingual-64M": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "minishlab/blink-multilingual-64M",
+      "dims": 256,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.2721,
+          "recall@100": 0.278
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.2727,
+          "recall@100": 0.2795
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.2727,
+          "recall@100": 0.2795
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3031,
+          "recall@100": 0.3008
+        }
+      },
+      "varvo_recall_ms_typical": 2.02
+    },
+    "fiqa BAAI/bge-small-en-v1.5": {
+      "dataset": "fiqa",
+      "industry": "finance",
+      "model": "BAAI/bge-small-en-v1.5",
+      "dims": 384,
+      "documents": 57638,
+      "queries": 648,
+      "clusters": 122,
+      "load_seconds": 55.3,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.4035,
+          "recall@100": 0.6963
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3985,
+          "recall@100": 0.6802
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.4012,
+          "recall@100": 0.6871
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3838,
+          "recall@100": 0.7004
+        }
+      },
+      "varvo_recall_ms_typical": 5.28
+    },
+    "fiqa minishlab/potion-retrieval-32M": {
+      "dataset": "fiqa",
+      "industry": "finance",
+      "model": "minishlab/potion-retrieval-32M",
+      "dims": 512,
+      "documents": 57638,
+      "queries": 648,
+      "clusters": 117,
+      "load_seconds": 58.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.1876,
+          "recall@100": 0.4843
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.1881,
+          "recall@100": 0.4761
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.1874,
+          "recall@100": 0.4844
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.2195,
+          "recall@100": 0.5283
+        }
+      },
+      "varvo_recall_ms_typical": 6.1
+    },
+    "fiqa minishlab/potion-multilingual-128M": {
+      "dataset": "fiqa",
+      "industry": "finance",
+      "model": "minishlab/potion-multilingual-128M",
+      "dims": 256,
+      "documents": 57638,
+      "queries": 648,
+      "clusters": 118,
+      "load_seconds": 50.8,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.1036,
+          "recall@100": 0.3469
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.1017,
+          "recall@100": 0.3446
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.1034,
+          "recall@100": 0.3509
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.1541,
+          "recall@100": 0.427
+        }
+      },
+      "varvo_recall_ms_typical": 5.55
+    },
+    "fiqa minishlab/blink-8M": {
+      "dataset": "fiqa",
+      "industry": "finance",
+      "model": "minishlab/blink-8M",
+      "dims": 256,
+      "documents": 57638,
+      "queries": 648,
+      "clusters": 119,
+      "load_seconds": 51.9,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.2089,
+          "recall@100": 0.5314
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.2086,
+          "recall@100": 0.5223
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.2088,
+          "recall@100": 0.53
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.2405,
+          "recall@100": 0.561
+        }
+      },
+      "varvo_recall_ms_typical": 5.47
+    },
+    "fiqa minishlab/blink-multilingual-64M": {
+      "dataset": "fiqa",
+      "industry": "finance",
+      "model": "minishlab/blink-multilingual-64M",
+      "dims": 256,
+      "documents": 57638,
+      "queries": 648,
+      "clusters": 118,
+      "load_seconds": 59.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.1614,
+          "recall@100": 0.4403
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.1586,
+          "recall@100": 0.4343
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.1623,
+          "recall@100": 0.4424
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.1997,
+          "recall@100": 0.495
+        }
+      },
+      "varvo_recall_ms_typical": 5.9
+    }
+  }
+}
