@@ -308,6 +308,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `static_embed` | Static embedding models against bge-small on BEIR |
 | `kv_reuse sh,mh 50 10 full,kv16,kv4,kv16+8` | Each recalled fact's KV cache saved, loaded and joined instead of read again: accuracy, time to the first token, bytes a fact |
 | `kv_reuse lme 50 10 full,kv4,kv4+128` | The same on LongMemEval-S chat rounds (long memories), judged by the same local model |
+| `kv_budget 10 0,100,300,1000` | On LoCoMo's question stream, how often a recalled round's KV would already be kept within each disk budget (LRU, LFU, ACT-R); no model run |
 | `int4`, `int4_domains`, `int4_cold` | 4-bit vectors files: recall, three BEIR sets, cold recall (`int4_cold` needs `sudo`) |
 | `strength` | Whether strength helps recall |
 | `ram 500000` | Memory used while writing and recalling |

@@ -208,3 +208,70 @@ def kv_reuse(kinds="sh,mh", n="100", k="10", modes="full,kv16,kv4"):
             print(kind, m, run_, flush=True)
     shutil.rmtree(store)  # gigabytes of KV: nothing kept after the run
     return report
+
+
+def kv_budget(k="10", budgets_mb="0,100,300,1000,3000", again="128", bytes_per_token="16120"):
+    """Which memories' KV to keep within a disk budget, on a real stream of recalls: each LoCoMo
+    conversation's questions in order, the k rounds plain vector search finds for each. No model is
+    run: a recalled round whose KV is kept costs its first `again` tokens read again, any other its
+    every token (the long-memory measurement above found 128 enough). Kept KV is evicted by one of:
+    lru (least recently recalled), lfu (fewest recalls) or actr (ACT-R base level over the past
+    recalls on the question clock, decay 0.5, as Varvo's strength). bytes_per_token: Qwen2.5-7B's KV
+    at 4 bits (7.5 MB for 467 tokens)."""
+    import math
+
+    from transformers import AutoTokenizer
+
+    tok = AutoTokenizer.from_pretrained("mlx-community/Qwen2.5-7B-Instruct-4bit")
+    by_conv = {}
+    for x in answer.locomo_questions():
+        by_conv.setdefault(x["question_id"].split("-")[0], []).append(x)
+    streams = []  # per conversation: per question, the recalled rounds as (text hash, tokens)
+    for qs in by_conv.values():
+        rs = [t for _, t in answer.rounds(qs[0])]
+        e = answer.embeddings(rs)
+        n = [len(tok.encode(t)) for t in rs]
+        q = embed([x["question"] for x in qs], QUERY_PREFIX)
+        streams.append([[(j, n[j]) for j in np.argsort(-(e @ v))[: int(k)]] for v in q])
+    answer.save_embeddings()
+
+    def score(policy, hist, now):
+        if policy == "lru":
+            return hist[-1]
+        if policy == "lfu":
+            return (len(hist), hist[-1])
+        return math.log(sum((now - t + 1) ** -0.5 for t in hist))
+
+    a, bpt, report = int(again), int(bytes_per_token), {"k": int(k), "again": int(again), "bytes_per_token": int(bytes_per_token), "conversations": len(streams), "questions": sum(map(len, streams)), "runs": {}}
+    for mb in map(int, budgets_mb.split(",")):
+        for policy in ("lru", "lfu", "actr") if mb else ("none",):
+            total = computed = hits = rounds_ = 0
+            for stream in streams:
+                kept, hist, used, size = set(), {}, 0, dict(x for r in stream for x in r)
+                for now, recalled in enumerate(stream):
+                    for j, n in recalled:
+                        total += n
+                        rounds_ += 1
+                        if j in kept:
+                            hits += 1
+                            computed += min(a, n)
+                        else:
+                            computed += n
+                        hist.setdefault(j, []).append(now)
+                    now_ids = {i for i, _ in recalled}
+                    for j, n in recalled:  # computed now: kept if it fits, evicting the weakest not in use
+                        if j in kept or not mb:
+                            continue
+                        while used + n * bpt > mb << 20:
+                            out = [i for i in kept if i not in now_ids]
+                            if not out:
+                                break
+                            w = min(out, key=lambda i: score(policy, hist[i], now))
+                            kept.discard(w)
+                            used -= size[w] * bpt
+                        if used + n * bpt <= mb << 20:
+                            kept.add(j)
+                            used += n * bpt
+            report["runs"][f"{mb}MB_{policy}"] = {"round_hits": round(hits / rounds_, 4), "tokens_computed": round(computed / total, 4)}
+            print(mb, policy, report["runs"][f"{mb}MB_{policy}"], flush=True)
+    return report

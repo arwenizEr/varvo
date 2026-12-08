@@ -836,6 +836,17 @@ SPEC #184: could each memory's keys and values be computed once and kept, so a q
 - **On long memories it pays.** Reading again each round's first 128 tokens (about a quarter of it) comes within one question of reading the whole prompt (54% against 56%; 9 of 50 answers differ, 4 of them better) and gives the first token 3.4 times sooner (10.5 s against 35.6 s on the M1).
 - **The cost is disk.** 7.5 MB a round at 4 bits, about 16 KB a token against some 4 bytes of text: a store of 10,000 rounds would hold 75 GB of KV. So a memory's KV can only be a cache for the memories recalled often, deleted and rebuilt from their text (as SPEC #184 says), not something every memory keeps.
 
+**Which memories to keep, within a disk budget.** Whether a store would recall the same memories often enough for kept KV to be used, on a real stream: each of LoCoMo's 10 conversations with its questions in order (1,540 questions), the 10 rounds plain vector search finds for each, no model run (`bench/run.py kv_budget`, `bench/results/kv_budget_2026-12-08.json`). A round recalled is kept if it fits the conversation's budget, evicting the least recently recalled (LRU), the least often (LFU) or the weakest by ACT-R base level on the question clock (Varvo's strength).
+
+| Budget a conversation | LRU | LFU | ACT-R |
+| --- | --- | --- | --- |
+| 100 MB | 48.6% | 53.6% | 53.1% |
+| 300 MB | 73.9% | 74.0% | 74.0% |
+| 1 GB or more | 74.3% | 74.3% | 74.3% |
+
+- **Three recalls in four find their round's KV already kept,** once the budget holds the rounds a conversation's questions touch (300 MB here); the other quarter are first recalls. Under a tight budget, keeping by count or by strength beats keeping by recency by 5 points.
+- **But LoCoMo's rounds are short:** about 50 tokens (a whole conversation is 17,000 to 33,000 tokens), so reading 128 tokens again is reading all of each, and kept KV saves nothing here, as with the 16-token facts. With LongMemEval's 467-token rounds the same 74% would cut the tokens computed to about 46%. A stream of long memories recalled again and again is what would show the saving; neither benchmark has one.
+
 ## Static embedding models (2026-11-30, blink added 2026-12-07)
 
 From Qdrant's "Embedding at the speed of light": model2vec's potion models are a lookup table, one vector per token averaged over a text, with no network to run. Against bge-small, the MCP server's default, through Varvo's recall on three BEIR sets (`bench/run.py static_embed`, `bench/results/static_embed_2026-12-07.json`), nDCG@10 with keywords fused (meaning alone in brackets). The blink models (model2vec 0.11, 1 December) are not in FastEmbed yet, so they run through the `model2vec` package.
