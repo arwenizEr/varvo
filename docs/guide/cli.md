@@ -298,6 +298,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | --- | --- |
 | `mab 6k sh,mh varvo_key,varvo_key_qlib` | MemoryAgentBench, facts that change: keyed facts and the walk; sizes `6k`, `32k`, `262k` |
 | `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
+| `mab_eventqa 20 10` | MemoryAgentBench EventQA: pick a novel's next event from six, its passages recalled from memory |
 | `mem0_mab 6k sh,mh` | Mem0 on the same facts and model |
 | `tokens count 200 20`, `tokens answer 200 20 40` | Prompt tokens, KV memory, accuracy and time for the whole history, plain vector search and Varvo |
 | `keyer_data 120` | Training data for a small model that writes keys |

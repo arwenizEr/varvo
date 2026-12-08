@@ -678,7 +678,16 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 | qa2 (HotpotQA, 421K tokens, two documents an answer) | 3,307 | 63% | 65% | 4 / 6 (p = 0.75) |
 
 - Level with plain vector search: neither difference is significant, and Varvo is not ahead on either set.
-- EventQA, the split's third task, is not run yet.
+
+**EventQA** (2026-12-08, `bench/run.py mab_eventqa 20 10`, `bench/results/mab_eventqa_2026-12-08.json`): a novel is the memory, cut at line ends into passages of about 2,000 characters (about 160 a novel), one memory each. A question lists the events so far and six possible next ones; the 10 passages recalled for the whole question go to the local 7B in the novel's order, and it replies with one event, scored the benchmark's way. The first 20 questions of each of the five novels at 64K tokens.
+
+| Novel | 1 | 2 | 3 | 4 | 5 | All 100 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Varvo | 16 | 19 | 12 | 17 | 13 | **77%** |
+| Plain vector search | 16 | 18 | 11 | 16 | 11 | 72% |
+
+- Varvo is ahead on four novels and level on one, 5 points in all; the run kept no per-question answers, so no paired test, and on 100 questions 5 points may be noise. If it is real, keyword matching is the likely reason (the six choices differ in names and objects the passage holds word for word); that was not tested.
+- The 64K novels are the split's smallest; the 131K and full-length ones remain.
 
 ## MemoryAgentBench in other languages (2026-12-03)
 
