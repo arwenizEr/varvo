@@ -690,6 +690,19 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 - **At 131K** (`bench/run.py mab_eventqa 20 10 varvo,rag 131072`, `bench/results/mab_eventqa_131k_2026-12-08.json`), novels twice as long, with each answer kept: Varvo 73% (12, 20, 12, 13, 16), plain vector search 69% (12, 18, 12, 14, 13); 8 questions better and 4 worse, p = 0.39. Both sizes point Varvo's way by 4 to 5 points, neither is significant.
 - **Full length** (`bench/run.py mab_eventqa 20 10 varvo,rag full`, `bench/results/mab_eventqa_full_2026-12-08.json`), the whole novels (about 2.3 million characters, over 1,000 passages each): Varvo 55% (9, 11, 12, 12, 11), plain vector search 57% (10, 13, 10, 12, 12); 7 better and 9 worse, p = 0.80. Level, and both fall about 20 points from the 64K novels: with ten passages of a thousand, the one that tells the next event is found less often. Over the three sizes Varvo is level with plain vector search, as on RULER-QA.
 
+**Test-time learning** (2026-12-08, `bench/run.py mab_ttl 20`, `bench/results/mab_ttl_2026-12-08.json`), MemoryAgentBench's five classification sets: 5,897 to 8,296 examples, each a text and a bare label number, are the memory, one memory each, and the label of each of 100 new texts is answered from the 20 recalled examples by the local 7B. "Vote" is the most common label of plain vector search's 20 examples, with no model.
+
+| Set | Varvo | Plain vector search | Vote, no model |
+| --- | --- | --- | --- |
+| banking77 | 95% | 95% | 91% |
+| clinic150 | 87% | 86% | 89% |
+| nlu | 82% | 85% | 83% |
+| trec coarse | 81% | 78% | 75% |
+| trec fine | 48% | 50% | 54% |
+| Mean | 78.6% | 78.8% | 78.4% |
+
+- Level: Varvo 24 questions better and 25 worse than plain vector search over the 500 (p = 1.0), and the 7B adds nothing on average over a vote of the recalled labels. Recall decides here; the reader only copies the labels it is shown. The recommendation task (recsys_redial), scored by a ranked list, is not run.
+
 ## MemoryAgentBench in other languages (2026-12-03)
 
 `bench/run.py mab_lang 6k en,tr,zh rag,varvo_key,varvo_key_qlib` (`bench/results/mab_lang_2026-12-03.json`): the 6k facts that change, with their 100 single-hop and 100 multi-hop questions and their answers, translated by a local model, then keyed and resolved by Qwen3.5-9B and answered by the 7B as in "Facts that change". Every language, English too, uses the multilingual `intfloat/multilingual-e5-small`, so the languages differ only in their text. An answer counts in English or as translated. Nothing was paid for.

@@ -109,3 +109,45 @@ def mab_eventqa(n="20", k="10", systems="varvo,rag", size="65536"):
     for system, x in res.items():
         report["runs"][f"eventqa_{size}_{system}"] = {"accuracy": round(sum(x) / len(x), 4), "questions": len(x), "novels": len(rows)}
     return report
+
+
+TTL = DATA / "memoryagentbench" / "Test_Time_Learning.parquet"
+
+
+def mab_ttl(k="20", systems="varvo,rag,vote"):
+    """MemoryAgentBench Test-Time Learning, its five classification sets: thousands of examples, each a
+    text and a bare label number, are the memory (one memory each); a new text's label is answered
+    from the k recalled examples by the local 7B, or by their most common label with no model (vote,
+    over plain vector search). Recommendation (recsys_redial) is left out: it is scored by a ranked list."""
+    import collections
+
+    k, report = int(k), {"llm": answer.LLM, "k": int(k), "runs": {}}
+    for r in pq.read_table(TTL).to_pylist():
+        name = r["metadata"]["source"]
+        if not name.startswith("icl_"):
+            continue
+        ex = [(m[1].strip(), m[2]) for m in re.finditer(r"(?s)(.*?)\nlabel: (\d+)\n*", r["context"])]
+        e = embed([t for t, _ in ex])
+        qs = list(r["questions"])
+        qe = embed(qs, QUERY_PREFIX)
+        import torch
+
+        torch.mps.empty_cache()  # the embedder's GPU memory let go before the reader loads
+        store = fresh_store(f"mab-ttl-{name}")
+        pos = {i: j for j, i in enumerate(store.write_many([f"{t}\nlabel: {l}" for t, l in ex], e.tolist()))}
+        store.flush()
+        for system in systems.split(","):
+            picks = [np.argsort(-(e @ v))[:k] if system in ("rag", "vote") else [pos[h[0]] for h in store.recall(q, v.tolist(), k=k)] for q, v in zip(qs, qe)]
+            if system == "vote":
+                said = [collections.Counter(ex[j][1] for j in p).most_common(1)[0][0] for p in picks]
+            else:
+                prompts = {str(i): "Here are examples of texts, each with its label number:\n\n" + "\n\n".join(f"{ex[j][0]}\nlabel: {ex[j][1]}" for j in p)
+                           + f"\n\nWhich label does this text have?\n{q}\nReply with the label number only." for i, (q, p) in enumerate(zip(qs, picks))}
+                out = answer.run_batch(f"mab-ttl-{name}-{system}-{k}", prompts, 10, "low")
+                said = [(re.findall(r"\d+", out[str(i)]) or [""])[0] for i in range(len(qs))]
+            score = [s in a for s, a in zip(said, r["answers"])]
+            (TTL.parent / f"details_ttl_{name}_{system}_{k}.json").write_text(json.dumps([{"question": q, "answers": list(a), "said": s, "right": ok} for q, a, s, ok in zip(qs, r["answers"], said, score)], indent=1))
+            report["runs"][f"{name}_{system}"] = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "examples": len(ex)}
+            print(name, system, report["runs"][f"{name}_{system}"], flush=True)
+        store.close()
+    return report

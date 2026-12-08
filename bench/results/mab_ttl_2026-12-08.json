@@ -1,0 +1,92 @@
+{
+  "benchmark": "mab_ttl",
+  "date": "2026-12-08",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 20,
+    "runs": {
+      "icl_banking77_5900shot_balance_varvo": {
+        "accuracy": 0.95,
+        "questions": 100,
+        "examples": 5897
+      },
+      "icl_banking77_5900shot_balance_rag": {
+        "accuracy": 0.95,
+        "questions": 100,
+        "examples": 5897
+      },
+      "icl_banking77_5900shot_balance_vote": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "examples": 5897
+      },
+      "icl_clinic150_7050shot_balance_varvo": {
+        "accuracy": 0.87,
+        "questions": 100,
+        "examples": 7050
+      },
+      "icl_clinic150_7050shot_balance_rag": {
+        "accuracy": 0.86,
+        "questions": 100,
+        "examples": 7050
+      },
+      "icl_clinic150_7050shot_balance_vote": {
+        "accuracy": 0.89,
+        "questions": 100,
+        "examples": 7050
+      },
+      "icl_nlu_8296shot_balance_varvo": {
+        "accuracy": 0.82,
+        "questions": 100,
+        "examples": 8296
+      },
+      "icl_nlu_8296shot_balance_rag": {
+        "accuracy": 0.85,
+        "questions": 100,
+        "examples": 8296
+      },
+      "icl_nlu_8296shot_balance_vote": {
+        "accuracy": 0.83,
+        "questions": 100,
+        "examples": 8296
+      },
+      "icl_trec_coarse_6600shot_balance_varvo": {
+        "accuracy": 0.81,
+        "questions": 100,
+        "examples": 6600
+      },
+      "icl_trec_coarse_6600shot_balance_rag": {
+        "accuracy": 0.78,
+        "questions": 100,
+        "examples": 6600
+      },
+      "icl_trec_coarse_6600shot_balance_vote": {
+        "accuracy": 0.75,
+        "questions": 100,
+        "examples": 6600
+      },
+      "icl_trec_fine_6400shot_balance_varvo": {
+        "accuracy": 0.48,
+        "questions": 100,
+        "examples": 6400
+      },
+      "icl_trec_fine_6400shot_balance_rag": {
+        "accuracy": 0.5,
+        "questions": 100,
+        "examples": 6400
+      },
+      "icl_trec_fine_6400shot_balance_vote": {
+        "accuracy": 0.54,
+        "questions": 100,
+        "examples": 6400
+      }
+    }
+  }
+}
