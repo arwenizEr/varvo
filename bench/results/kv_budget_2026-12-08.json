@@ -1,0 +1,72 @@
+{
+  "benchmark": "kv_budget",
+  "date": "2026-12-08",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "k": 10,
+    "again": 128,
+    "bytes_per_token": 16120,
+    "conversations": 10,
+    "questions": 1540,
+    "runs": {
+      "0MB_none": {
+        "round_hits": 0.0,
+        "tokens_computed": 1.0
+      },
+      "100MB_lru": {
+        "round_hits": 0.486,
+        "tokens_computed": 1.0
+      },
+      "100MB_lfu": {
+        "round_hits": 0.5363,
+        "tokens_computed": 1.0
+      },
+      "100MB_actr": {
+        "round_hits": 0.5308,
+        "tokens_computed": 1.0
+      },
+      "300MB_lru": {
+        "round_hits": 0.7392,
+        "tokens_computed": 1.0
+      },
+      "300MB_lfu": {
+        "round_hits": 0.74,
+        "tokens_computed": 1.0
+      },
+      "300MB_actr": {
+        "round_hits": 0.74,
+        "tokens_computed": 1.0
+      },
+      "1000MB_lru": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      },
+      "1000MB_lfu": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      },
+      "1000MB_actr": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      },
+      "3000MB_lru": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      },
+      "3000MB_lfu": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      },
+      "3000MB_actr": {
+        "round_hits": 0.7427,
+        "tokens_computed": 1.0
+      }
+    }
+  }
+}
