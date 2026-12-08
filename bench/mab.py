@@ -134,12 +134,15 @@ def qwalk(store, about, question, hops=2, per=3):
 
 def prompt_two(direct, walked, question):
     """The recalled facts first, then the facts the walk led to, in their own section: a single
-    fact's question is answered from the first, a chain's needs both."""
+    fact's question is answered from the first, a chain's needs both. With nothing walked, the plain
+    prompt: the section heading alone changed 6 to 9 single-hop answers in Turkish and Chinese."""
+    if not walked:
+        return prompt(direct, question)
     return (
         "Here is a knowledge pool of facts, each with its serial number. Newer facts have larger serial "
         "numbers, and when two facts conflict, the newer one is true.\n\n"
         "Facts found for the question:\n" + "\n".join(f"{n}. {f}" for n, f in direct)
-        + ("\n\nFacts about what those name, for a question that goes through another thing:\n" + "\n".join(f"{n}. {f}" for n, f in walked) if walked else "")
+        + "\n\nFacts about what those name, for a question that goes through another thing:\n" + "\n".join(f"{n}. {f}" for n, f in walked)
         + f"\n\nQuestion: {question}\n"
         "Use the facts above, the newest where they conflict; for a question that needs several facts, "
         "follow them step by step. End with a line 'Answer: <the answer>'."
@@ -258,7 +261,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
             if base.startswith("varvo") and base not in built:
                 make = build_keyed if base == "varvo_key" else lambda n, f, x: build(n, f, x, base == "varvo_rewrite")
                 built[base] = make(f"mab-{size}-{base}", fs, e)
-            prompts = {}
+            prompts, walked_n = {}, {}
             if system.endswith("_iter"):
                 out = {str(i): readout(built[base][0], q, k) for i, q in enumerate(r["questions"])}
             for i, (q, v) in enumerate(zip(r["questions"], qe)):
@@ -288,6 +291,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
                 elif system in ("varvo_key_qlib", "varvo_key_qlib4"):
                     hits = dict(listed_from(h[1] for h in built["varvo_key"][0].recall(q, v.tolist(), k=k)))
                     walked = sorted({int(n): t for n, t in (x[1].partition(". ")[::2] for x in built["varvo_key"][0].facts_named_in([q], 4 if system.endswith("4") else 3))}.items())
+                    walked_n[str(i)] = len([x for x in walked if x[0] not in hits])
                     prompts[str(i)] = prompt_two(sorted(hits.items()), [x for x in walked if x[0] not in hits], q)
                     continue
                 elif system == "varvo_key_walk2":
@@ -303,7 +307,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
             score = [right(out[str(i)], a) for i, a in enumerate(r["answers"])]
             # per question, for paired comparisons (kept out of git with the rest of bench/data)
             (FILE.parent / f"details_{kind}_{size}_{system}.json").write_text(json.dumps([
-                {"question": q, "answers": list(a), "response": out[str(i)], "right": ok} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
+                {"question": q, "answers": list(a), "response": out[str(i)], "right": ok, **({"walked": walked_n[str(i)]} if walked_n else {})} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
             ], indent=1))
             run = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "facts": len(fs)}
             if base == "varvo_rewrite":

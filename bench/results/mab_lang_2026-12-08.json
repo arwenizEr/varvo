@@ -1,0 +1,61 @@
+{
+  "benchmark": "mab_lang",
+  "date": "2026-12-08",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "intfloat/multilingual-e5-small",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "key_llm": "mlx:mlx-community/Qwen3.5-9B-4bit",
+    "runs": {
+      "sh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.71,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "mh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.29,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "sh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.67,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "mh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.25,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "sh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.94,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      },
+      "mh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.71,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      }
+    },
+    "note": "walk's reader prompt plain when nothing is walked; English from its own run the same day (VARVO_TRANSLATE_LLM unset), Turkish and Chinese with the 9B translation"
+  }
+}
