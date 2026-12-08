@@ -103,6 +103,7 @@ def mab_eventqa(n="20", k="10", systems="varvo,rag", size="65536"):
                 prompts[str(i)] = event_prompt([ps[j] for j in sorted(top)], q)  # in the novel's order
             out = answer.run_batch(f"mab-eventqa-{size}-{b}-{system}-{k}-{n}", prompts, 300, "low")
             res[system] += [right(out[str(i)], a) for i, a in enumerate(accepted)]
+            (FILE.parent / f"details_eventqa_{size}_{b}_{system}_{k}.json").write_text(json.dumps([{"question": q, "answers": list(a), "response": out[str(i)], "right": res[system][len(res[system]) - len(qs) + i]} for i, (q, a) in enumerate(zip(qs, accepted))], indent=1))
             print(b, system, sum(res[system]), len(res[system]), flush=True)
         store.close()
     for system, x in res.items():

@@ -687,7 +687,7 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 | Plain vector search | 16 | 18 | 11 | 16 | 11 | 72% |
 
 - Varvo is ahead on four novels and level on one, 5 points in all; the run kept no per-question answers, so no paired test, and on 100 questions 5 points may be noise. If it is real, keyword matching is the likely reason (the six choices differ in names and objects the passage holds word for word); that was not tested.
-- The 64K novels are the split's smallest; the 131K and full-length ones remain.
+- **At 131K** (`bench/run.py mab_eventqa 20 10 varvo,rag 131072`, `bench/results/mab_eventqa_131k_2026-12-08.json`), novels twice as long, with each answer kept: Varvo 73% (12, 20, 12, 13, 16), plain vector search 69% (12, 18, 12, 14, 13); 8 questions better and 4 worse, p = 0.39. Both sizes point Varvo's way by 4 to 5 points, neither is significant. The full-length novels remain.
 
 ## MemoryAgentBench in other languages (2026-12-03)
 
