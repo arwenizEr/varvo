@@ -11,6 +11,7 @@ the share of abstention questions it stops.
     python3 bench/run.py gate BAAI/bge-reranker-v2-m3 50
 
 `gate_llm` asks the local model instead, against the reader's own "I don't know" (its docstring).
+`rerank_answers` scores the reranker on answers (its docstring).
 """
 import json
 import time
@@ -96,3 +97,47 @@ def gate_llm(n="120", k="20"):
             "reader": {"answerable_right": share(ok, lambda r: r["right"]), "abstention_right": share(ab, lambda r: r["right"])},
             "gated": {"answerable_right": share(ok, lambda r: r["gate"] and r["right"]), "abstention_right": share(ab, lambda r: not r["gate"] or r["right"])},
             "gate_says_no": {"answerable": share(ok, lambda r: not r["gate"]), "answerable_reader_right": share(ok, lambda r: not r["gate"] and r["right"]), "abstention": share(ab, lambda r: not r["gate"])}}
+
+
+def rerank_answers(model="BAAI/bge-reranker-v2-m3", n="120", k="20", depth="50"):
+    """The reranker scored on answers: the same 150 questions as gate_llm, Varvo's recall as it is
+    against the same recall with the cross-encoder reordering its top `depth` rounds (the library's
+    `search(rerank=...)`) and keeping k. Each context fills answer.CONTEXT_CHARS in its order; the
+    local reader answers and LongMemEval's judge scores, as in answer.py. Every context is made
+    first and the cross-encoder let go before the reader loads."""
+    from sentence_transformers import CrossEncoder
+
+    data = answer.dataset()
+    qs = [x for x in data if x["question_id"].endswith("_abs")] + answer.sample([x for x in data if not x["question_id"].endswith("_abs")], int(n))
+    ce, k, ctx, t0 = CrossEncoder(model, device="mps", max_length=512), int(k), {}, time.time()
+    score = lambda q, texts: [float(s) for s in ce.predict([(q, t) for t in texts], batch_size=16, show_progress_bar=False)]
+    for x in qs:
+        answer.guard()
+        ctx[("varvo", x["question_id"])] = answer.recall("varvo", x, k)[0]
+        texts = [t for _, t in answer.rounds(x)]
+        store = answer.fresh_store(f"lme-rr-{x['question_id']}")
+        store.write_many(texts, answer.embeddings(texts).tolist())
+        hits = store.search(x["question"], embed([x["question"]], QUERY_PREFIX)[0].tolist(), k=k, rerank=score, rerank_depth=int(depth))
+        store.close()
+        ctx[("rerank", x["question_id"])] = answer.context([h["text"] for h in hits])
+    answer.save_embeddings()
+    rerank_s = round((time.time() - t0) / len(qs), 2)
+    del ce
+    import torch
+
+    torch.mps.empty_cache()
+    check, rows = answer.judge_prompt(), {}
+    for system in ("varvo", "rerank"):
+        for x in qs:
+            said = answer.ask(answer.reader_prompt(x, ctx[(system, x["question_id"])]), answer.LOCAL_MAX_TOKENS)[0]
+            ok = "yes" in answer.ask(check(x.get("judge_type", x["question_type"]), x["question"], x["answer"], said, abstention=x["question_id"].endswith("_abs")), answer.LOCAL_MAX_TOKENS)[0].lower()
+            rows.setdefault(x["question_id"], {"type": "abstention" if x["question_id"].endswith("_abs") else x["question_type"]})[system] = ok
+    (answer.LME / f"details_rerank_answers_{len(qs)}.json").write_text(json.dumps(rows, indent=1))
+    out = {"reranker": model, "depth": int(depth), "k": k, "llm": answer.LLM, "questions": len(qs), "rerank_seconds_per_question": rerank_s,
+           "better": sum(r["rerank"] and not r["varvo"] for r in rows.values()), "worse": sum(r["varvo"] and not r["rerank"] for r in rows.values())}
+    for system in ("varvo", "rerank"):
+        by = {}
+        for r in rows.values():
+            by.setdefault(r["type"], []).append(r[system])
+        out[system] = {"accuracy": round(sum(r[system] for r in rows.values()) / len(rows), 4), "by_type": {t: round(sum(v) / len(v), 4) for t, v in sorted(by.items())}}
+    return out
