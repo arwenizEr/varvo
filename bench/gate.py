@@ -9,7 +9,10 @@ best score beats an abstention question's); and, at the floor that keeps 95% of 
 the share of abstention questions it stops.
 
     python3 bench/run.py gate BAAI/bge-reranker-v2-m3 50
+
+`gate_llm` asks the local model instead, against the reader's own "I don't know" (its docstring).
 """
+import json
 import time
 
 import numpy as np
@@ -58,3 +61,38 @@ def gate(model="BAAI/bge-reranker-v2-m3", n="50"):
         out[f"gate_auc_{how}"] = round(auc(yes, nos), 4)
         out[f"gate_stops_at_95_{how}"] = round(floor_stops(yes, nos), 4)
     return out
+
+
+GATE = "Do the chats above hold what is needed to answer this question? Answer yes or no."
+
+
+def gate_llm(n="120", k="20"):
+    """The gate asked of the model itself, against the reader's own "I don't know": LongMemEval-S's 30
+    abstention questions and n answerable ones spread over the types, Varvo's recalled rounds as the
+    context. For each, the local model is asked whether the context holds what the question needs
+    (GATE, a few tokens), then the reader answers as in answer.py, and LongMemEval's judge scores
+    that answer. Gated, a no stands for "I don't know": right on an abstention question, wrong on
+    the rest. The gate's prompt starts as the reader's, so the model reads the context once."""
+    data = answer.dataset()
+    no = [x for x in data if x["question_id"].endswith("_abs")]
+    qs = no + answer.sample([x for x in data if not x["question_id"].endswith("_abs")], int(n))
+    check, rows, t0 = answer.judge_prompt(), [], time.time()
+    for i, x in enumerate(qs):
+        ctx, _ = answer.recall("varvo", x, int(k))
+        p = answer.reader_prompt(x, ctx)
+        said = answer.ask(p.rsplit("\n\n", 1)[0] + "\n\n" + GATE, 4)[0]
+        rows.append({"id": x["question_id"], "abs": x in no, "x": x, "gate": said.strip().lower().startswith("yes"),
+                     "response": answer.ask(p, answer.LOCAL_MAX_TOKENS)[0]})
+        if i % 25 == 24:
+            print(f"  {i + 1}/{len(qs)}, {time.time() - t0:.0f} s", flush=True)
+    answer.save_embeddings()
+    for r in rows:
+        x = r.pop("x")
+        r["right"] = "yes" in answer.ask(check(x.get("judge_type", x["question_type"]), x["question"], x["answer"], r["response"], abstention=r["abs"]), answer.LOCAL_MAX_TOKENS)[0].lower()
+    (answer.LME / f"details_gate_llm_{len(qs)}.json").write_text(json.dumps(rows, indent=1))
+    ok, ab = [r for r in rows if not r["abs"]], [r for r in rows if r["abs"]]
+    share = lambda xs, f: round(sum(map(f, xs)) / len(xs), 4)
+    return {"llm": answer.LLM, "k": int(k), "answerable": len(ok), "abstention": len(ab), "seconds": round(time.time() - t0),
+            "reader": {"answerable_right": share(ok, lambda r: r["right"]), "abstention_right": share(ab, lambda r: r["right"])},
+            "gated": {"answerable_right": share(ok, lambda r: r["gate"] and r["right"]), "abstention_right": share(ab, lambda r: not r["gate"] or r["right"])},
+            "gate_says_no": {"answerable": share(ok, lambda r: not r["gate"]), "answerable_reader_right": share(ok, lambda r: not r["gate"] and r["right"]), "abstention": share(ab, lambda r: not r["gate"])}}

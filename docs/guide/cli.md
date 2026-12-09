@@ -308,6 +308,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `fade_llm 120` | Whether a faded memory still answers |
 | `answers_like 300` | Cached answers for questions put another way |
 | `prefix` | How much of a context repeats from the turn before |
+| `gate 50`, `gate_llm 120 20` | Saying "not in memory" on LongMemEval-S: a floor on the reranker's best score; the local model asked whether the recalled context answers, against the reader's own "I don't know" |
 | `static_embed` | Static embedding models against bge-small on BEIR |
 | `kv_reuse sh,mh 50 10 full,kv16,kv4,kv16+8` | Each recalled fact's KV cache saved, loaded and joined instead of read again: accuracy, time to the first token, bytes a fact |
 | `kv_reuse lme 50 10 full,kv4,kv4+128` | The same on LongMemEval-S chat rounds (long memories), judged by the same local model |

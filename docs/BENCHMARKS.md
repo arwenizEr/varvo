@@ -1062,6 +1062,16 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 **A gate on the best score does not tell "not in memory".** LongMemEval's 30 abstention questions ask about something the history never says, while mentioning what it does say. Their best score overlaps the answerable questions': the chance that an answerable question scores above an abstention question is 0.73 by meaning and 0.79 with the multilingual reranker (0.70 with MiniLM). A floor that keeps 95% of answerable questions stops only 27% of abstention questions (17% with MiniLM). So `context` does not refuse on scores; whether memory holds the answer is left to the model that reads it, which LongMemEval's judge scores on these questions.
 
+**Asking the model is no gate either** (2026-12-09, `bench/run.py gate_llm 120 20`, `bench/results/gate_llm_2026-12-09.json`). The 30 abstention questions and 120 answerable ones spread over the types; Varvo's 20 recalled rounds as the context; the local 7B first asked whether the chats hold what the question needs (yes or no), then answering as in the LongMemEval run, judged by the same model with LongMemEval's prompt. Gated, a no stands for "I don't know".
+
+| | Answerable right | Abstention right |
+| --- | --- | --- |
+| The reader alone | 58.3% | 80.0% |
+| The gate, then the reader | 39.2% | 100% |
+
+- The gate stops every abstention question, but also 47.5% of the answerable ones, among them 23 the reader got right. It doubts what must be put together: it said no to 16 of 20 multi-session and 16 of 20 temporal questions, 12 of 20 single-session-user, none of the assistant's own words.
+- The reader alone already says "I don't know" on 24 of the 30, and gave up only 6 where the gate would have saved them. At LongMemEval's mix (6% abstention), the gate takes accuracy from about 60% to 43%. So the reader's own abstention stays; `context` adds no gate.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
