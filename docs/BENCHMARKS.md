@@ -1072,6 +1072,15 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 - The gate stops every abstention question, but also 47.5% of the answerable ones, among them 23 the reader got right. It doubts what must be put together: it said no to 16 of 20 multi-session and 16 of 20 temporal questions, 12 of 20 single-session-user, none of the assistant's own words.
 - The reader alone already says "I don't know" on 24 of the 30, and gave up only 6 where the gate would have saved them. At LongMemEval's mix (6% abstention), the gate takes accuracy from about 60% to 43%. So the reader's own abstention stays; `context` adds no gate.
 
+**The reranker scored on answers** (2026-12-09, `bench/run.py rerank_answers BAAI/bge-reranker-v2-m3 120 20 50`, `bench/results/rerank_answers_2026-12-09.json`): the same 150 questions, Varvo's recall as it is against the same recall with the multilingual cross-encoder reordering its top 50 rounds and keeping 20 (the library's `search(rerank=...)`), each context filled to 32,000 characters in its order; the local 7B reads and judges.
+
+| | All 150 | Abstention | Knowledge update | Multi-session | Assistant | Preference | User | Temporal |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Varvo | 62.0% | 80% | 70% | 35% | 100% | 25% | 65% | 50% |
+| Varvo + reranker | 64.7% | 83% | 60% | 45% | 100% | 40% | 70% | 45% |
+
+- Not a clear gain: 17 questions better, 13 worse (p = 0.58), for 14.7 s of reranking per question on the M1's GPU. Likely because the evidence it puts higher (98.3% in the top 5 against 95.3%) is mostly in the 20 recalled rounds already (not measured here), so the order changes what the reader sees first more than what it sees. It stays an option (`--rerank` in MCP), off by default.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
