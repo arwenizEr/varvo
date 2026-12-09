@@ -6,6 +6,8 @@ answers; scored the benchmark's way, an accepted answer within the reply's answe
 Systems: varvo (recall: meaning and keywords fused), rag (the k documents nearest by meaning).
     VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mab_ar qa1,qa2 10
 
+Test-time learning (`mab_ttl`) and movie recommendation (`mab_recsys`) are below, each with its docstring.
+
 EventQA (`mab_eventqa`): a novel is the memory, cut into passages of about 2,000 characters at
 line ends, one memory each; a question lists the events so far and six possible next ones, and
 the reader picks one from the k passages recalled for the whole question. Five novels at 64K tokens.
@@ -150,4 +152,93 @@ def mab_ttl(k="20", systems="varvo,rag,vote"):
             report["runs"][f"{name}_{system}"] = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "examples": len(ex)}
             print(name, system, report["runs"][f"{name}_{system}"], flush=True)
         store.close()
+    return report
+
+
+def _name(text):
+    """A name cleaned the benchmark's way (its extract_movie_name / clean_text_elements): no
+    parentheses, no leading number, one space between words."""
+    text = re.sub(r"\([^()]*\)", "", text.split("/")[-1].replace("_", " ").replace("-", " ").replace(">", " "))
+    return re.sub(r"\s+", " ", re.sub(r"^(?:\d+[\.\)、]?\s*[\-\—\–]?\s*)?", "", text)).strip()
+
+
+def _edits(a, b, cap):
+    """Levenshtein distance, or cap once every path is at least that long."""
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        prev, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            prev, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, prev + (x != y))
+        if min(row) >= cap:
+            return cap
+    return row[-1]
+
+
+def nearest(item, by_len):
+    """The candidate nearest by edit distance (the benchmark's find_nearest_movie): candidates are
+    tried by length difference, which bounds the distance from below, so the search stops early."""
+    t = item.lower()
+    best, pick = 1 << 30, None
+    for n in sorted(by_len, key=lambda n: abs(n - len(t))):
+        if abs(n - len(t)) >= best:
+            break
+        for c in by_len[n]:
+            d = _edits(t, c.lower(), best)
+            if d < best:
+                best, pick = d, c
+    return pick
+
+
+def recommended(reply, by_len, seen):
+    """The reply's list, the benchmark's way: the text after its first '1.', one item a line, each
+    taken to its nearest known name."""
+    _, sep, rest = reply.partition("1.")
+    items = (rest if sep else reply.replace(",", "\n")).split("\n")
+    return [seen.setdefault(x, nearest(x, by_len)) for x in (_name(i.strip()) for i in items)]
+
+
+RECSYS = (
+    "Pretend you are a movie recommender system. You need to recommend movies based on the dialogues you have "
+    "memorized. Now I will give you a new conversation between a user and you (a recommender system). Based on the "
+    "conversation, you reply me with 20 recommendations without extra sentences. \n\nFor Example:\n\n[Conversation]\n\n"
+    "The recommendations are: \n1.movie1\n2.movie2\n...\n\n Here is the conversation: {question} \n\n The recommendations are: \n"
+)
+
+
+def mab_recsys(n="200", k="10", systems="varvo,rag"):
+    """MemoryAgentBench Test-Time Learning, movie recommendation (ReDial): 8,928 dialogues between users
+    and a recommender are the memory (one memory each); for a new dialogue the local 7B reads the k
+    recalled ones and lists 20 movies, with the benchmark's own query. Scored the benchmark's way: each
+    listed line goes to the nearest of the 31,161 names in its entity2id.json by edit distance, and
+    Recall@1, @5 and @10 count the accepted movies found (Recall@5 is the paper's)."""
+    import collections
+
+    ids = json.loads((TTL.parent / "entity2id.json").read_text())  # from the dataset's repo, beside the parquet
+    name = {i: _name(e.strip("<>")) for e, i in ids.items()}
+    by_len = collections.defaultdict(list)
+    for c in set(name.values()):
+        by_len[len(c)].append(c)
+    r = next(r for r in pq.read_table(TTL).to_pylist() if r["metadata"]["source"].startswith("recsys_"))
+    dialogues = [d.strip() for d in re.split(r"\n*Dialogue \d+:\n", r["context"]) if d.strip()]
+    qs, gold = list(r["questions"])[: int(n)], [[name[int(i)] for i in a] for a in r["answers"][: int(n)]]
+    e = embed(dialogues)
+    qe = embed(qs, QUERY_PREFIX)
+    import torch
+
+    torch.mps.empty_cache()  # the embedder's GPU memory let go before the reader loads
+    store = fresh_store("mab-recsys")
+    pos = {i: j for j, i in enumerate(store.write_many(dialogues, e.tolist()))}
+    store.flush()
+    k, report, seen = int(k), {"llm": answer.LLM, "k": int(k), "dialogues": len(dialogues), "runs": {}}, {}
+    for system in systems.split(","):
+        picks = [np.argsort(-(e @ v))[:k] if system == "rag" else [pos[h[0]] for h in store.recall(q, v.tolist(), k=k)] for q, v in zip(qs, qe)]
+        prompts = {str(i): "Dialogues you have memorized:\n\n" + "\n\n".join(f"Dialogue {m + 1}:\n{dialogues[j]}" for m, j in enumerate(sorted(p)))
+                   + "\n\n" + RECSYS.format(question=q) for i, (q, p) in enumerate(zip(qs, picks))}
+        out = answer.run_batch(f"mab-recsys-{system}-{k}", prompts, 300, "low")
+        lists = [recommended(out[str(i)], by_len, seen) for i in range(len(qs))]
+        at = {c: [sum(m in l[:c] for m in g) / len(g) for l, g in zip(lists, gold)] for c in (1, 5, 10)}
+        (TTL.parent / f"details_recsys_{system}_{k}.json").write_text(json.dumps([{"question": q[-300:], "gold": g, "listed": l[:10], "recall@5": r5} for q, g, l, r5 in zip(qs, gold, lists, at[5])], indent=1))
+        report["runs"][f"recsys_{system}"] = {f"recall@{c}": round(sum(x) / len(x), 4) for c, x in at.items()} | {"questions": len(qs)}
+        print(system, report["runs"][f"recsys_{system}"], flush=True)
+    store.close()
     return report

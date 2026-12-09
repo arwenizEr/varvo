@@ -701,7 +701,16 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 | trec fine | 48% | 50% | 54% |
 | Mean | 78.6% | 78.8% | 78.4% |
 
-- Level: Varvo 24 questions better and 25 worse than plain vector search over the 500 (p = 1.0), and the 7B adds nothing on average over a vote of the recalled labels. Recall decides here; the reader only copies the labels it is shown. The recommendation task (recsys_redial), scored by a ranked list, is not run.
+- Level: Varvo 24 questions better and 25 worse than plain vector search over the 500 (p = 1.0), and the 7B adds nothing on average over a vote of the recalled labels. Recall decides here; the reader only copies the labels it is shown.
+
+**Movie recommendation** (2026-12-09, `bench/run.py mab_recsys 200 10`, `bench/results/mab_recsys_2026-12-09.json`), MemoryAgentBench's ReDial task: 8,928 dialogues between users and a recommender are the memory, one memory each; for each of 200 new dialogues the local 7B reads the 10 recalled ones and lists 20 movies, with the benchmark's own query. Scored the benchmark's way: each listed line goes to the nearest of the 31,161 names in the dataset's `entity2id.json` by edit distance, and Recall@k counts the accepted movies among the first k.
+
+| System | Recall@1 | Recall@5 | Recall@10 |
+| --- | --- | --- | --- |
+| Varvo | 2.8% | 13.3% | 21.4% |
+| Plain vector search | 2.8% | 14.8% | 19.8% |
+
+- Level: on Recall@5 Varvo is better on 11 questions and worse on 13 (p = 0.84). The paper's systems, with GPT-4o-mini reading ten 4,096-token chunks, score 9.8% to 16.2% (GPT-4o reading everything: 12.3%), so a local 7B over ten recalled dialogues is in the same range. The answer depends on the reader's own taste in movies more than on what is recalled.
 
 ## MemoryAgentBench in other languages (2026-12-03)
 
