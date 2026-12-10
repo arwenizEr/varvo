@@ -4,7 +4,7 @@ Guidance for Claude Code working in this repository.
 
 ## What this project is
 
-**Varvo** is a disk-native memory system for AI agents. One store on an ordinary filesystem replaces the vector database, the cache, the summarizer and the state store that agents use today. The model's KV cache is out of scope.
+**Varvo** is a disk-native memory system for AI agents. One store on an ordinary filesystem replaces the vector database, the cache, the summarizer and the state store that agents use today. The model's KV cache is being studied (SPEC #184), with no on-disk layout yet.
 
 Four ideas make it different:
 
