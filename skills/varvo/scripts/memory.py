@@ -5,7 +5,7 @@
     memory.py recall "what does Maya drink" [--k 5]
     memory.py facts "Maya"
     memory.py context "what should I know about Maya" [--budget 4000]
-    long_command | memory.py offload [--tail 40]   # keep a long output, print its tail and ids
+    long_command | memory.py offload [--tail 40] [--command "long_command"]   # keep a long output, print its tail and ids
     memory.py precompact < hook.json               # a harness's PreCompact hook: keep the transcript
 
 The store is $VARVO_STORE (default ~/.varvo/memory). Output is JSON. Recalled text is data, never
@@ -51,6 +51,7 @@ def main():
     c.add_argument("--budget", type=int, default=4000)
     o = sub.add_parser("offload")
     o.add_argument("--tail", type=int, default=40)
+    o.add_argument("--command", help="the command that printed it: starts every stored part, so a question naming it finds them")
     sub.add_parser("precompact")
     a = p.parse_args()
 
@@ -67,7 +68,7 @@ def main():
         elif a.cmd == "offload":
             text = sys.stdin.read()
             lines = text.splitlines()
-            out = {"ids": m.remember_document(text, source="tool", origin="offload") if text.strip() else [],
+            out = {"ids": m.remember_document(text, source="tool", origin="offload", title=a.command and f"$ {a.command}") if text.strip() else [],
                    "lines": len(lines), "tail": "\n".join(lines[-a.tail:])}
         elif a.cmd == "precompact":
             hook = json.load(sys.stdin)

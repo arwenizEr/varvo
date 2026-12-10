@@ -118,3 +118,63 @@ def cut_details(n="100", lines="100", tail="40", k="5", rerank="", read="yes"):
             "llm": answer.LLM, "right_from_tail": round(right["tail"] / max(1, asked), 4),
             "right_with_recall": round(right["recall"] / max(1, asked), 4),
             "source_in_recall": round(found / max(1, asked), 4)}
+
+
+ASK_NAMED = (
+    "Below is part of the output of a tool call in a coding session, and the call. Write one question "
+    "an engineer might later ask about a specific detail found only in this part (a number, a name, a "
+    "path, an error message), naming the call it came from as an engineer would (\"in the output of "
+    "...\"), and the answer. Reply in exactly two lines:\nQ: <question>\nA: <answer>\n\n"
+    "Call: {call}\n\nOutput part:\n{part}"
+)
+
+
+def _calls(path):
+    """Per session: (tool call as text, its result's text), the call a Bash command or the tool's name and input."""
+    calls, out = {}, []
+    for line in open(path, encoding="utf-8"):
+        try:
+            m = json.loads(line).get("message") or {}
+        except (ValueError, AttributeError):
+            continue
+        for b in m.get("content") if isinstance(m.get("content"), list) else []:
+            if not isinstance(b, dict):
+                continue
+            if b.get("type") == "tool_use":
+                i = b.get("input") or {}
+                calls[b.get("id")] = f"$ {i['command']}" if "command" in i else f"{b.get('name')} {json.dumps(i)[:300]}"
+            elif b.get("type") == "tool_result":
+                x = b.get("content")
+                out.append((calls.get(b.get("tool_use_id"), ""), x if isinstance(x, str) else "\n".join(y.get("text", "") for y in x or [] if isinstance(y, dict))))
+    return out
+
+
+def cut_named(n="100", lines="100", tail="40"):
+    """Questions that name the call an output came from: how often recall finds that output among
+    the long ones offloaded, with each part stored plain or starting with its call
+    (`remember_document(title=...)`). No reader; counts only."""
+    import random
+    import tempfile
+
+    import answer
+    import varvo
+
+    lines, tail = int(lines), int(tail)
+    long = [(c, t) for p in sorted(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl"))) for c, t in _calls(p) if t.count("\n") + 1 > lines]
+    qs = []
+    for i in random.Random(0).sample(range(len(long)), min(int(n), len(long))):
+        cut = "\n".join(long[i][1].splitlines()[:-tail])
+        mid = len(cut) // 2
+        qa = answer.ask(ASK_NAMED.format(call=long[i][0], part=cut[max(0, mid - 1500): mid + 1500]), 160)[0]
+        q = next((l[2:].strip() for l in qa.splitlines() if l.startswith("Q:")), "")
+        if q:
+            qs.append((i, q))
+    out = {"offloaded_results": len(long), "questions": len(qs)}
+    for name, titled in (("plain", False), ("titled", True)):
+        with tempfile.TemporaryDirectory() as d:
+            m = varvo.Memory.open(d)
+            owner = {id_: i for i, (c, t) in enumerate(long) for id_ in m.remember_document(t, source="tool", origin="offload", title=c if titled else None)}
+            out[name] = {k: round(sum(any(owner.get(h["id"]) == i for h in m.recall(q, k=k)) for i, q in qs) / max(1, len(qs)), 4) for k in (5, 10, 20)}
+            m.close()
+        print(name, out[name], flush=True)
+    return out

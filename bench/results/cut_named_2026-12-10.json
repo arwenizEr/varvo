@@ -1,0 +1,25 @@
+{
+  "benchmark": "cut_named",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "offloaded_results": 147,
+    "questions": 100,
+    "plain": {
+      "5": 0.58,
+      "10": 0.65,
+      "20": 0.72
+    },
+    "titled": {
+      "5": 0.72,
+      "10": 0.79,
+      "20": 0.87
+    }
+  }
+}

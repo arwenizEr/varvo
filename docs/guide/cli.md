@@ -312,6 +312,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `rerank_answers BAAI/bge-reranker-v2-m3 120 20 50` | The same questions answered from Varvo's recall with and without a cross-encoder reordering its top 50 rounds |
 | `hooks 100 40` | On this machine's Claude Code transcripts (counts only): the tool-result text saved by offloading results over 100 lines, keeping their last 40 |
 | `cut_details 100 100 40 5 [rerank] [no]` | Same transcripts: questions about details in the cut part of long results, answered from the kept tail alone and with Varvo's recall of the offloaded outputs (counts only). `rerank` names a fastembed cross-encoder; `no` skips the reader and reports how often the source output is in the top 5, 10 and 20 |
+| `cut_named 100 100 40` | Same transcripts: questions naming the call an output came from; how often recall finds that output, parts stored plain or each starting with its call (counts only) |
 | `compact 200 20` | LoCoMo after a compaction: the 7B's running summary alone, with Varvo's recall of the kept turns, Varvo alone and the whole history, each answered and judged by the local 7B |
 | `static_embed` | Static embedding models against bge-small on BEIR |
 | `kv_reuse sh,mh 50 10 full,kv16,kv4,kv16+8` | Each recalled fact's KV cache saved, loaded and joined instead of read again: accuracy, time to the first token, bytes a fact |

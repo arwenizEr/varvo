@@ -133,12 +133,14 @@ class Memory:
             self.store.flush()  # durable before it is reported as remembered
         return id_
 
-    def remember_document(self, text: str, source: str = "web", origin: Optional[str] = None, size: int = 1500) -> List[str]:
-        """A long document as parts of at most `size` characters, each its own memory."""
+    def remember_document(self, text: str, source: str = "web", origin: Optional[str] = None, size: int = 1500, title: Optional[str] = None) -> List[str]:
+        """A long document as parts of at most `size` characters, each its own memory; `title` (what
+        the document is, e.g. the command that printed it) starts every part, so recall finds a part
+        by it."""
         if source not in SOURCES:
             raise ValueError(f"source is one of {', '.join(SOURCES)}")
         kind, trust = SOURCES[source]
-        parts = chunks(text, max(200, size))
+        parts = [f"{title}\n{p}" if title else p for p in chunks(text, max(200, size))]
         with self.lock:
             ids = [self.store.write(p, self.doc(p), trust=trust, source_kind=kind, keep=[],
                                     provenance=self.prov({"origin": origin or "mcp", "source": source, "part": i + 1, "of": len(parts)}))
@@ -326,12 +328,14 @@ def server(memory: Memory, read_only: bool = False):
         return memory.detail(memory_id)
 
     @mcp.tool()
-    def remember_document(text: str, source: str = "web", origin: Optional[str] = None) -> dict:
+    def remember_document(text: str, source: str = "web", origin: Optional[str] = None, title: Optional[str] = None) -> dict:
         """Store a long document (a web page, a file, a report) to search later: it is split into
         parts of about 1,500 characters at paragraph and sentence breaks, each stored as its own
         memory, so recall finds the part that answers. source and origin as in `remember`; a
-        document from outside is "web" (the default). Returns the parts' ids."""
-        ids = memory.remember_document(text, source, origin)
+        document from outside is "web" (the default). title, what the document is (a file's path,
+        the command that printed it), starts every part, so a question naming it finds them.
+        Returns the parts' ids."""
+        ids = memory.remember_document(text, source, origin, title=title)
         return {"parts": len(ids), "ids": ids}
 
     @mcp.tool()

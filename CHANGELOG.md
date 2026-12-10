@@ -98,6 +98,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Security fix** (#104): the owner now rechecks a guest's queued rewrite against the trust rules. Before, a guest that bypassed its own checks could replace a more trusted memory.
 
 ### MCP server
+- **`remember_document` takes a `title`** (also `Memory.remember_document`, and the skill's `offload --command`): what the document is, a file's path or the command that printed it, starts every part, so a question naming it finds them. On real Claude Code sessions, questions naming the call found its offloaded output in the top 5 for 72%, against 58% without.
 - **The skill keeps long outputs and sessions:** `scripts/memory.py offload` stores a long tool output and prints its tail and ids; `precompact`, run as a harness's PreCompact hook, stores a session's user and assistant messages before they are summarized.
 - `--agent NAME` stamps writes for a shared store, and `recall` takes `agents` (#104).
 - New tools: `related` (#101), `state_get` and `state_put` (#96), `remember_document`, which splits long documents into parts (#99).
