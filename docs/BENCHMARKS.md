@@ -1103,6 +1103,14 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
   | Recall, then the MiniLM cross-encoder | 72% | 79% | 90% |
 
   The misses were not read (the text stays private). A likely cause: the questions name no command, so one about a log or a test run fits several outputs, while the agent asking would know which command it ran.
+- **Keeping the command with its output** (`bench/run.py cut_named 100 100 40`, `bench/results/cut_named_2026-12-10.json`): new questions on 100 of the same outputs, each naming the call it came from ("in the output of `cargo test`"), as the agent that ran it would. The 147 outputs stored plain, or each part starting with its call (`remember_document(title=...)`, the skill's `offload --command`):
+
+  | Source output among the top | 5 | 10 | 20 |
+  | --- | --- | --- | --- |
+  | Parts stored plain | 58% | 65% | 72% |
+  | Each part starting with its call | **72%** | **79%** | **87%** |
+
+  A tool output rarely repeats the call that printed it, so plain parts are matched on the question's other words only. The skill's `offload` now takes `--command`.
 
 ## What a compaction keeps (2026-12-10)
 

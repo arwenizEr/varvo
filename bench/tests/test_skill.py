@@ -23,6 +23,10 @@ log = "\n".join(f"line {i}: step {i} passed" for i in range(300)).replace("step 
 out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "offload", "--tail", "5"], input=log, env=env, capture_output=True, text=True, check=True).stdout)
 assert out["lines"] == 300 and out["tail"].splitlines()[-1] == "line 299: step 299 passed" and out["ids"]
 assert any("disk quota" in h["text"] for h in run("recall", "why did step 150 fail", "--k", "3"))
+# --command starts every stored part
+out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "offload", "--tail", "5", "--command", "make deploy-7"], input=log, env=env, capture_output=True, text=True, check=True).stdout)
+hits = run("recall", "make deploy-7 step 150", "--k", "20")
+assert len(out["ids"]) > 1 and {h["id"] for h in hits if h["text"].startswith("$ make deploy-7\n")} == set(out["ids"]), hits
 # precompact: the transcript's messages are kept, tool results left out
 t = pathlib.Path(tempfile.mkdtemp()) / "t.jsonl"
 t.write_text("\n".join(json.dumps(x) for x in [
