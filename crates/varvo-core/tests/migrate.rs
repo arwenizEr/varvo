@@ -42,7 +42,10 @@ fn everything_is_found(s: &Store) {
     assert_eq!(s.get_state("step").unwrap().map(|(v, _)| v).as_deref(), Some("3"), "a state kept under Silt's key");
     let facts: Vec<_> = s.facts_about("Ana").unwrap().into_iter().map(|(_, v)| v.body.text.unwrap_or_default()).collect();
     assert_eq!(facts, ["Ana lives in Oslo"], "the keyed fact, by its subject");
-    assert_eq!(s.answer_get("Where does Ana live?", "m1", None).unwrap().as_deref(), Some("Oslo"), "the answer, its key computed again");
+    // the fixture's answer was cached for 7 days from 2026-11-29: served while it lasts, never after
+    let answer = s.memories().unwrap().into_iter().filter_map(|(id, _, _)| s.current(id).unwrap()).map(|(_, _, v)| v).find(|v| v.body.text.as_deref() == Some("Oslo")).expect("the cached answer is carried over");
+    let live = answer.expires_at == 0 || answer.expires_at as i128 > std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i128;
+    assert_eq!(s.answer_get("Where does Ana live?", "m1", None).unwrap().as_deref(), live.then_some("Oslo"), "the answer, its key computed again");
     let hit = s.tool_get(&ToolCall { tool: "search", args: r#"{"q":"ana"}"#, env: "" }).unwrap();
     assert_eq!(hit.and_then(|r| r.text).as_deref(), Some("Ana: Oslo"), "a tool result kept under Silt's key");
     let m = NewMemory { text: "Ana lives in Bergen".into(), embedding: { let mut e = vec![0.0; 8]; e[1] = 1.0; e[4] = 0.5; e }, trust: 2, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() };

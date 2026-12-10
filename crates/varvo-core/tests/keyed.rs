@@ -224,3 +224,20 @@ fn the_walk_names_a_subject_before_an_apostrophe() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+/// A name ending in an abbreviation is held with its final dot, and the walk names it, mid-sentence,
+/// at the end of a question or in quotes (SPEC #185); a plain name before a full stop still matches.
+#[test]
+fn the_walk_names_a_subject_ending_in_a_dot() {
+    let root = scratch("walk-dot");
+    let s = Store::create(&root, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap();
+    s.write_keyed("Aiginiakos F.C. | sport", &fact("Aiginiakos F.C. is associated with the sport of basketball.", [1.0, 0.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Born in the U.S.A. | performer", &fact("Born in the U.S.A. was performed by Bruce Springsteen.", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
+    s.write_keyed("Paris | country", &fact("Paris is in France.", [0.0, 0.0, 1.0, 0.0], 3)).unwrap();
+    let mut named = s.subjects_named_in("Which sport does Aiginiakos F.C. play? Who performed \"Born in the U.S.A.\"? I live in Paris.", None);
+    named.sort();
+    assert_eq!(named, ["aiginiakos f.c.", "born in the u.s.a.", "paris"]);
+    assert_eq!(s.subjects_named_in("Who founded Aiginiakos F.C.?", None), ["aiginiakos f.c."]);
+    s.close().unwrap();
+    fs::remove_dir_all(root).unwrap();
+}

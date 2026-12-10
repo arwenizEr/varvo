@@ -200,7 +200,7 @@ impl Store {
     }
 
     /// The subjects of keyed facts that `text` names: every run of one to five of its words,
-    /// lowercased, its ends cut of `.,;:!?"'`, as written, folded or cut at its first or last apostrophe, that is a
+    /// lowercased, its ends cut of `.,;:!?"'` (once keeping a final `.`), as written, folded or cut at its first or last apostrophe, that is a
     /// held subject, and in a word of a script
     /// written without spaces every run of up to 24 of its characters; `own` (the fact's own
     /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
@@ -219,9 +219,15 @@ impl Store {
             for i in 0..words.len() {
                 for n in 1..=5.min(words.len() - i) {
                     let run = words[i..i + n].join(" ");
-                    let run = if trim { run.trim_matches(|c: char| !c.is_alphanumeric()).to_owned() } else { run };
-                    if !run.is_empty() && own != Some(run.as_str()) && !runs.contains(&run) {
-                        runs.push(run);
+                    // trimmed, and trimmed keeping one final dot: an abbreviation ends with one ("a.f.c.")
+                    let start = run.trim_start_matches(|c: char| !c.is_alphanumeric());
+                    let dotted = start.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '.');
+                    let dotted = dotted.trim_end_matches('.').to_owned() + if dotted.ends_with('.') { "." } else { "" };
+                    let forms = if trim { vec![start.trim_end_matches(|c: char| !c.is_alphanumeric()).to_owned(), dotted] } else { vec![run.clone()] };
+                    for run in forms {
+                        if !run.is_empty() && run != "." && own != Some(run.as_str()) && !runs.contains(&run) {
+                            runs.push(run);
+                        }
                     }
                 }
             }
