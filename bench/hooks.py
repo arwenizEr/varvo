@@ -63,12 +63,14 @@ READ = (
 )
 
 
-def cut_details(n="100", lines="100", tail="40", k="5"):
+def cut_details(n="100", lines="100", tail="40", k="5", rerank="", read="yes"):
     """Does a cut output cost the agent a detail? Long results from the same transcripts as `hooks`
     are offloaded into one store (as `memory.py offload` does); for a sample, the local model writes a
     question whose answer is in the cut part, and the reader answers from the kept tail alone, then
     from the tail plus Varvo's top k parts for the question; the model judges both. Counts only: no
-    question, answer or output text is written anywhere but the model cache under bench/data."""
+    question, answer or output text is written anywhere but the model cache under bench/data.
+    `rerank` names a fastembed cross-encoder for recall; `read=no` skips the reader and reports how
+    often the source output is among the top 5, 10 and 20 parts."""
     import random
     import tempfile
 
@@ -80,13 +82,13 @@ def cut_details(n="100", lines="100", tail="40", k="5"):
     long = [t for t in rs if t.count("\n") + 1 > lines]
     check = answer.judge_prompt()
     with tempfile.TemporaryDirectory() as d:
-        m = varvo.Memory.open(d)
+        m = varvo.Memory.open(d, rerank=varvo.mcp_server.fastembed_reranker(rerank) if rerank else None)
         owner = {}
         for i, t in enumerate(long):
             for id_ in m.remember_document(t, source="tool", origin="offload"):
                 owner[id_] = i
         picked = random.Random(0).sample(range(len(long)), min(int(n), len(long)))
-        right, found, asked = {"tail": 0, "recall": 0}, 0, 0
+        right, found, asked, within = {"tail": 0, "recall": 0}, 0, 0, {5: 0, 10: 0, 20: 0}
         for i in picked:
             ls = long[i].splitlines()
             cut = "\n".join(ls[:-tail])
@@ -98,6 +100,10 @@ def cut_details(n="100", lines="100", tail="40", k="5"):
             if not q or not a:
                 continue
             asked += 1
+            if read == "no":
+                for j in within:
+                    within[j] += any(owner.get(h["id"]) == i for h in m.recall(q, k=j))
+                continue
             kept = "\n".join(ls[-tail:])[-6000:]
             hits = m.recall(q, k=k)
             found += any(owner.get(h["id"]) == i for h in hits)
@@ -106,6 +112,8 @@ def cut_details(n="100", lines="100", tail="40", k="5"):
                 reply = answer.ask(READ.format(ctx=ctx, q=q), 200)[0]
                 right[name] += "yes" in answer.ask(check("single-session-user", q, a, reply), 10)[0].lower()
         m.close()
+    if read == "no":
+        return {"offloaded_results": len(long), "questions": asked, "rerank": rerank or None, "source_in_top": {j: round(v / max(1, asked), 4) for j, v in within.items()}}
     return {"offloaded_results": len(long), "questions": asked, "lines": lines, "tail": tail, "k": k,
             "llm": answer.LLM, "right_from_tail": round(right["tail"] / max(1, asked), 4),
             "right_with_recall": round(right["recall"] / max(1, asked), 4),
