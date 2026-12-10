@@ -1095,6 +1095,14 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 - Most tool output is short: half the results are 6 lines or fewer, nine in ten 37 or fewer. The harness already cuts the longest outputs and keeps them in a file, so what is left to save is a few long results. Offloading the 2% over 100 lines saves a sixth of the tool-result text the model reads.
 - **Whether a cut costs a detail** (`bench/run.py cut_details 100 100 40 5`, `bench/results/cut_details_2026-12-10.json`): the 147 results over 100 lines go into one store, as `offload` keeps them. For 100 of them the local 7B writes a question whose answer is in the middle of the cut part (a number, a name, a path, an error), then answers it from the last 40 lines alone, and from those lines plus Varvo's top 5 parts for the question; the same model judges both. From the tail alone 5% were right; with recall, 48%. The output the question came from was among the 5 parts for 68%. The questions are made to need the cut part, so this is the loss when a cut detail is needed, not how often it is.
+- **Finding the output a question is about** (`cut_details 100 100 40 5 "" no`, and with `Xenova/ms-marco-MiniLM-L-6-v2` as `rerank`; `bench/results/cut_find_2026-12-10.json`), the same questions, no reader:
+
+  | Source output among the top | 5 | 10 | 20 |
+  | --- | --- | --- | --- |
+  | Recall | 68% | 72% | 84% |
+  | Recall, then the MiniLM cross-encoder | 72% | 79% | 90% |
+
+  The misses were not read (the text stays private). A likely cause: the questions name no command, so one about a log or a test run fits several outputs, while the agent asking would know which command it ran.
 
 ## What a compaction keeps (2026-12-10)
 

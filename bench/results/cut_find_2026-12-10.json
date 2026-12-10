@@ -1,0 +1,34 @@
+{
+  "benchmark": "cut_find",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "plain": {
+      "offloaded_results": 147,
+      "questions": 100,
+      "rerank": null,
+      "source_in_top": {
+        "5": 0.68,
+        "10": 0.72,
+        "20": 0.84
+      }
+    },
+    "rerank": {
+      "offloaded_results": 147,
+      "questions": 100,
+      "rerank": "Xenova/ms-marco-MiniLM-L-6-v2",
+      "source_in_top": {
+        "5": 0.72,
+        "10": 0.79,
+        "20": 0.9
+      }
+    }
+  },
+  "note": "bench/run.py cut_details 100 100 40 5 '' no, then with Xenova/ms-marco-MiniLM-L-6-v2: two runs, one file"
+}
