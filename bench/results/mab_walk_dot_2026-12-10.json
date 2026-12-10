@@ -1,0 +1,33 @@
+{
+  "benchmark": "mab_walk_dot",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "sh_32k_varvo_key_qlib": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "mh_32k_varvo_key_qlib": {
+        "accuracy": 0.64,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      }
+    },
+    "note": "the walk after SPEC #185 (a run also tried with one final dot kept); keys by Qwen3.5-9B, partly made again; against mab_walk_plain_2026-12-08.json: single-hop 2 better, 1 worse; multi-hop 4 better, 1 worse"
+  }
+}
