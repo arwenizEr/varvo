@@ -1,0 +1,64 @@
+{
+  "benchmark": "compact",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "questions": 200,
+    "k": 20,
+    "systems": {
+      "summary": {
+        "accuracy": 0.05,
+        "by_type": {
+          "multi-hop": 0.08,
+          "open-domain": 0.1,
+          "single-hop": 0.02,
+          "temporal": 0.0
+        },
+        "context_chars_mean": 1842
+      },
+      "summary+varvo": {
+        "accuracy": 0.42,
+        "by_type": {
+          "multi-hop": 0.3,
+          "open-domain": 0.38,
+          "single-hop": 0.76,
+          "temporal": 0.24
+        },
+        "answer_sessions_recalled": 0.9052,
+        "context_chars_mean": 5328
+      },
+      "varvo": {
+        "accuracy": 0.44,
+        "by_type": {
+          "multi-hop": 0.32,
+          "open-domain": 0.44,
+          "single-hop": 0.72,
+          "temporal": 0.28
+        },
+        "answer_sessions_recalled": 0.9052,
+        "context_chars_mean": 3485
+      },
+      "full": {
+        "accuracy": 0.405,
+        "by_type": {
+          "multi-hop": 0.38,
+          "open-domain": 0.28,
+          "single-hop": 0.74,
+          "temporal": 0.22
+        },
+        "answer_sessions_recalled": 1.0,
+        "context_chars_mean": 79924
+      }
+    },
+    "spent_total_usd": 8.761,
+    "summary_chars_mean": 1914
+  }
+}

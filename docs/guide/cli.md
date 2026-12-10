@@ -311,6 +311,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `gate 50`, `gate_llm 120 20` | Saying "not in memory" on LongMemEval-S: a floor on the reranker's best score; the local model asked whether the recalled context answers, against the reader's own "I don't know" |
 | `rerank_answers BAAI/bge-reranker-v2-m3 120 20 50` | The same questions answered from Varvo's recall with and without a cross-encoder reordering its top 50 rounds |
 | `hooks 100 40` | On this machine's Claude Code transcripts (counts only): the tool-result text saved by offloading results over 100 lines, keeping their last 40 |
+| `compact 200 20` | LoCoMo after a compaction: the 7B's running summary alone, with Varvo's recall of the kept turns, Varvo alone and the whole history, each answered and judged by the local 7B |
 | `static_embed` | Static embedding models against bge-small on BEIR |
 | `kv_reuse sh,mh 50 10 full,kv16,kv4,kv16+8` | Each recalled fact's KV cache saved, loaded and joined instead of read again: accuracy, time to the first token, bytes a fact |
 | `kv_reuse lme 50 10 full,kv4,kv4+128` | The same on LongMemEval-S chat rounds (long memories), judged by the same local model |

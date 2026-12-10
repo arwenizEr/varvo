@@ -1094,7 +1094,23 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 | 200 lines | 39 (0.6%) | 8.0% | 7.4% |
 
 - Most tool output is short: half the results are 6 lines or fewer, nine in ten 37 or fewer. The harness already cuts the longest outputs and keeps them in a file, so what is left to save is a few long results. Offloading the 2% over 100 lines saves a sixth of the tool-result text the model reads.
-- Not measured: whether the agent then misses a detail that was cut. That needs questions about each session, so the other half of the roadmap item, the details recalled after a compaction, stays open.
+- Not measured: whether the agent then misses a detail that was cut. That needs questions about each session.
+
+## What a compaction keeps (2026-12-10)
+
+`bench/run.py compact 200 20` (`bench/results/compact_2026-12-10.json`). A harness whose context fills replaces the old turns with a summary the model writes. Here each LoCoMo conversation is compacted as it goes: after each session the local 7B rewrites its running summary with that session in it (at most about 500 words, names, dates, events, plans and preferences kept). Then the same 200 LoCoMo questions as `bench/run.py tokens`, the same reader and judge (Qwen2.5-7B), with four contexts:
+
+| Context | Accuracy | Multi-hop | Temporal | Open-domain | Single-hop | Context, chars |
+| --- | --- | --- | --- | --- | --- | --- |
+| The summary alone | 5.0% | 8% | 0% | 10% | 2% | 1,842 |
+| Summary + Varvo's 20 turns | 42.0% | 30% | 24% | 38% | 76% | 5,328 |
+| Varvo's 20 turns | **44.0%** | 32% | 28% | 44% | 72% | 3,485 |
+| The whole history | 40.5% | 38% | 22% | 28% | 74% | 79,924 |
+
+- A compaction keeps almost none of the details questions ask about: with the summary alone the reader declined 162 of 200 questions. The summaries averaged 1,842 characters for histories of about 80,000.
+- Varvo's recall of the turns the `precompact` hook keeps brings the answers back: 42% with the summary, as good as the whole history (28 better, 25 worse) at a fifteenth of its length.
+- The summary adds nothing on top of recall (18 better, 22 worse than Varvo alone); it got 4 questions right that Varvo alone missed.
+- One summarizer and one reader, both 7B; a larger model writes a longer, better summary. Real harnesses compact once the context is full, not after every session, so their summaries cover more turns each.
 
 ## Warm recall on a quiet machine (2026-11-27)
 
