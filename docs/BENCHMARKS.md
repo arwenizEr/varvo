@@ -1126,7 +1126,20 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 - A compaction keeps almost none of the details questions ask about: with the summary alone the reader declined 162 of 200 questions. The summaries averaged 1,842 characters for histories of about 80,000.
 - Varvo's recall of the turns the `precompact` hook keeps brings the answers back: 42% with the summary, as good as the whole history (28 better, 25 worse) at a fifteenth of its length.
 - The summary adds nothing on top of recall (18 better, 22 worse than Varvo alone); it got 4 questions right that Varvo alone missed.
-- One summarizer and one reader, both 7B; a larger model writes a longer, better summary. Real harnesses compact once the context is full, not after every session, so their summaries cover more turns each.
+- One summarizer and one reader, both 7B; a larger model may write a better summary.
+
+**Compacting when the context fills** (`bench/run.py compact 200 20 32000`, `bench/results/compact_2026-12-11.json`), as a harness does: sessions stay word for word until the next one would pass 32,000 characters (about 8,000 tokens); then the model folds them into its summary. At a question the context holds the summary and the sessions since the last compaction, on average 23,616 characters.
+
+| Context | Accuracy | Multi-hop | Temporal | Open-domain | Single-hop | Context, chars |
+| --- | --- | --- | --- | --- | --- | --- |
+| Summary + latest sessions | 18.0% | 18% | 4% | 20% | 30% | 23,616 |
+| Summary + latest sessions + Varvo's 20 turns | **45.5%** | 40% | 22% | 40% | 80% | 27,101 |
+| Varvo's 20 turns | 44.0% | 36% | 28% | 42% | 70% | 3,489 |
+| The whole history | 40.5% | 38% | 22% | 28% | 74% | 79,924 |
+
+- Keeping the latest sessions whole helps only the questions about them: 18% against 5% for the summary alone, and the reader still declined 124 of 200.
+- Adding Varvo's recall: 64 better, 9 worse. That is the best of the four, though not clearly above Varvo alone (21 better, 18 worse) or the whole history (31 better, 21 worse), at a third of the whole history's length.
+- Varvo alone gave 44% here as in the run above, with its per-category numbers up to 4 points apart: some recalls differ between the two runs, so some answers do too.
 
 ## Warm recall on a quiet machine (2026-11-27)
 
