@@ -153,9 +153,9 @@ fn owned_key(passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<St
 #[pymethods]
 impl PyStore {
     #[staticmethod]
-    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None))]
+    #[pyo3(signature = (path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None, rotation_seed=None))]
     #[allow(clippy::too_many_arguments)]
-    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>) -> PyResult<Self> {
+    fn create(path: PathBuf, model_id: &str, dims: u16, target_records: Option<u32>, strength_weight: Option<f64>, encoding: Option<&str>, passphrase: Option<String>, key: Option<Vec<u8>>, key_id: Option<String>, rotation_seed: Option<u64>) -> PyResult<Self> {
         let mut m = Manifest::new(model_id, dims, new_id(), varvo_core::store::now_micros());
         match encoding {
             None => {}
@@ -167,6 +167,9 @@ impl PyStore {
         }
         if let Some(w) = strength_weight {
             m.recall.strength_weight = w;
+        }
+        if rotation_seed.is_some() {
+            m.embedding.rotation = rotation_seed; // SPEC #186: stores built alike recall alike
         }
         let s = match owned_key(passphrase, key, key_id)? {
             Some(k) => varvo_core::Store::create_encrypted(&path, &m, k.key()),
