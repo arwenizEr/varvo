@@ -291,6 +291,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 183 | Resolving a new key asked the caller's model about each candidate in turn, up to 8 calls a fact, most answered no: keying 455 facts from scratch took 75 minutes | One call lists the candidates and the model names one or none; the one named is confirmed alone. 4.3 times fewer calls, the same answers; a list alone, without the confirmation, merged wrongly and cost 19 points of single-hop |
 | 184 | The spec put the model's KV cache out of scope, so keeping a memory's precomputed KV, which could spare computing every recalled memory again for each question, could not be studied | The KV cache is in scope as being studied: a memory's KV is a cache keyed by its version and the model, rebuilt from its text; no layout until measured |
 | 185 | The walk cut every character that is not a letter or digit from a run's ends, so a name ending in an abbreviation ("Aiginiakos F.C.", "Born in the U.S.A."), held with its final dot, was never named: 5 of the 26 MemoryAgentBench 32k multi-hop questions whose answer was never in the prompt walked nothing for this | A run is also tried with one final `.` kept |
+| 186 | Each new store's seed came from its random id, so int8 rounding differed between two stores built from the same embeddings: on 200 LoCoMo questions the top 20 recalled came out in another order for about 82% of them, and as another set for about 19%, which changes a reader's prompt and its answers between runs that should match (float16 stores gave identical recalls) | The creator may give the seed |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -521,7 +522,7 @@ A save writes every memory: the file's, with those noted since in their place. A
 
 int8 rounds each value to one of 255 steps of the vector's largest value, so a few large dimensions waste most of the steps of the rest. Rotating a vector first spreads every dimension's weight evenly, and cosine similarity is unchanged by a rotation. On 221k sentences with bge-small-en-v1.5, int8's top 10 agreed with exact search for 98.38% of results without rotation and 99.44% with it (float16: 99.98%), at the same size.
 
-When `MANIFEST`'s `embedding.rotation` holds a seed (`u64`), every embedding a writer stores, and every cue recall compares, is first transformed as below; readers compare everything in that space. New stores get a seed (the store id's last 8 bytes, as a little-endian `u64`); a store without one stores embeddings as given. A model change keeps the seed and transforms the new model's embeddings at their own dimensions.
+When `MANIFEST`'s `embedding.rotation` holds a seed (`u64`), every embedding a writer stores, and every cue recall compares, is first transformed as below; readers compare everything in that space. New stores get a seed (the store id's last 8 bytes, as a little-endian `u64`) unless the creator gives one, so two stores built from the same embeddings compare them alike; a store without one stores embeddings as given. A model change keeps the seed and transforms the new model's embeddings at their own dimensions.
 
 The transform of a vector x of n float32 values, all arithmetic in float32:
 
