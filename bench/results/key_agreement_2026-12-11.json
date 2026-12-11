@@ -1,0 +1,30 @@
+{
+  "benchmark": "key_agreement",
+  "date": "2026-12-11",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "zh": {
+      "pairs": 141,
+      "same_key": 70,
+      "subject_differs": 41,
+      "subject_not_in_other_text": 38,
+      "latin_against_chinese": 16,
+      "property_differs": 30
+    },
+    "tr": {
+      "pairs": 141,
+      "same_key": 50,
+      "property_differs": 56,
+      "subject_differs": 35,
+      "subject_not_in_other_text": 32,
+      "latin_against_chinese": 0
+    }
+  },
+  "note": "bench/run.py key_agreement 6k zh, then tr; translations and keys by Qwen3.5-9B (VARVO_TRANSLATE_LLM, VARVO_KEY_LLM), first keys only, before resolve_key"
+}

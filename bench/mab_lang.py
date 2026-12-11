@@ -64,3 +64,44 @@ def mab_lang(size="6k", langs="en,tr,zh", systems="rag,varvo_key,varvo_key_qlib"
     for lang in langs.split(","):
         report["runs"].update(mab.mab(f"{size}-{lang}", "sh,mh", systems)["runs"])
     return report
+
+
+def key_agreement(size="6k", lang="zh"):
+    """Why keys merge fewer conflicts in another language: the pairs of facts whose first English
+    keys (KEY_PROMPT, VARVO_KEY_LLM) are equal, and the keys the same model writes for their
+    translations, before any resolution: equal, differing only in the property, or in the subject;
+    a differing subject the other fact's text doesn't hold, and of those, one in Latin letters and
+    the other in Chinese characters. Translations and keys come from the model cache."""
+    import collections
+    import re
+
+    from varvo.facts import KEY_PROMPT, key_from_reply
+
+    keys = {}
+    for code in ("en", lang):
+        fs = mab.facts(rows(size, code)[f"sh_{size}-{code}"]["context"])
+        keys[code] = {n: (f, key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, mab.KEY_LLM)[0])) for n, f in fs}
+    groups = collections.defaultdict(list)
+    for n, (_, k) in keys["en"].items():
+        if k:
+            groups[k.lower()].append(n)
+    latin, han = re.compile("[a-z]"), re.compile("[一-鿿]")
+    out = collections.Counter()
+    for g in groups.values():
+        for a, b in zip(sorted(g), sorted(g)[1:]):
+            (ta, ka), (tb, kb) = keys[lang][a], keys[lang][b]
+            out["pairs"] += 1
+            if not ka or not kb:
+                out["unkeyed"] += 1
+                continue
+            (sa, pa), (sb, pb) = ([x.strip().lower() for x in k.split("|", 1)] for k in (ka, kb))
+            if (sa, pa) == (sb, pb):
+                out["same_key"] += 1
+            elif sa == sb:
+                out["property_differs"] += 1
+            else:
+                out["subject_differs"] += 1
+                if sa not in tb.lower() or sb not in ta.lower():
+                    out["subject_not_in_other_text"] += 1
+                    out["latin_against_chinese"] += any(latin.search(x) and not han.search(x) for x in (sa, sb)) and any(han.search(x) for x in (sa, sb))
+    return dict(out)
