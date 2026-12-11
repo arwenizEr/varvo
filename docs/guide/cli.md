@@ -297,6 +297,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | Command | What it measures |
 | --- | --- |
 | `mab 6k sh,mh varvo_key,varvo_key_qlib` | MemoryAgentBench, facts that change: keyed facts and the walk; sizes `6k`, `32k`, `262k` |
+| `mab_chains 32k [varvo_key_qlib]` | Where a run's missed multi-hop questions break: the answer in the prompt, or reachable by exact subject links within 3 and 4 hops (`varvo_key_qlib4` is the four-hop walk) |
 | `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
 | `mab_eventqa 20 10` | MemoryAgentBench EventQA: pick a novel's next event from six, its passages recalled from memory |
 | `mab_ttl 20` | MemoryAgentBench test-time learning: label new texts from the 20 recalled labelled examples (five classification sets) |

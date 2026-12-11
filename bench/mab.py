@@ -25,6 +25,8 @@ The reader (and varvo_rewrite's judge) is the model in VARVO_LLM, a local MLX on
     VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py mab 6k sh,mh
 """
 
+import collections
+import functools
 import json
 import re
 import string
@@ -319,3 +321,46 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
     for s, *_ in built.values():
         s.close()
     return report
+
+
+def mab_chains(size="32k", system="varvo_key_qlib"):
+    """Where the missed multi-hop questions of a run break (its details file): the answer in the
+    prompt (the reader's miss), or not; and for those, whether exact links reach it, an oracle
+    following whole subject names (a question's to its subjects' current keyed facts, theirs to the
+    subjects they name) within 3 and 4 hops. Keys come from the model cache."""
+    r = rows()[f"mh_{size}"]
+    fs = facts(r["context"])
+    e = embed([f for _, f in fs])
+    qe = embed(list(r["questions"]), QUERY_PREFIX)
+    store, _, _, _, about = build_keyed(f"mab-chains-{size}", fs, e)
+    det = json.loads((FILE.parent / f"details_mh_{size}_{system}.json").read_text())
+    cur = {s.lower(): [re.sub(r"^\d+\. ", "", t) for _, t, _ in store.facts_about(s)] for s in about}
+    pat = {s: re.compile(r"(?<!\w)" + re.escape(s) + r"(?!\w)") for s in cur}
+    named = functools.lru_cache(None)(lambda text: frozenset(s for s in cur if s in text.lower() and pat[s].search(text.lower())))
+
+    def reach(q, hops):
+        seen, frontier, got = set(), set(named(q)), []
+        for _ in range(hops):
+            nxt = set()
+            for s in frontier - seen:
+                seen.add(s)
+                got += cur[s]
+                for f in cur[s]:
+                    nxt |= named(f)
+            frontier = nxt
+        return " ".join(got).lower()
+
+    out = collections.Counter()
+    for i, (q, v) in enumerate(zip(r["questions"], qe)):
+        if det[i]["right"]:
+            continue
+        hops = 4 if system.endswith("4") else 3
+        shown = " ".join(h[1] for h in store.recall(q, v.tolist(), k=10)) + " " + " ".join(x[1] for x in store.facts_named_in([q], hops))
+        ans = [a.lower() for a in det[i]["answers"]]
+        inprompt = any(a in shown.lower() for a in ans)
+        out["missed"] += 1
+        out["answer_in_prompt"] += inprompt
+        out["links_reach_within_3"] += not inprompt and any(a in reach(q, 3) for a in ans)
+        out["links_reach_within_4"] += not inprompt and any(a in reach(q, 4) for a in ans)
+    store.close()
+    return dict(out)
