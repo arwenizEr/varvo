@@ -5,7 +5,12 @@ in it. Then the same questions and reader as `tokens` (bench/answer.py's evaluat
 same local model), with four contexts: the summary alone, the summary plus Varvo's recall of the
 turns the `precompact` hook kept, Varvo alone, and the whole history.
 
-    python3 bench/run.py compact 200 20
+With `budget` (characters), compaction waits, as a harness's does, until the sessions not yet
+summarized would pass the budget; the context then holds the summary and the sessions since the
+last compaction, word for word.
+
+    python3 bench/run.py compact 200 20          # after every session
+    python3 bench/run.py compact 200 20 32000    # when the context fills
 """
 import answer
 
@@ -21,39 +26,55 @@ PROMPT = (
 )
 
 
-def summary(x):
-    """The running summary after the conversation's last session; each step cached by `ask`."""
-    s = "(none yet)"
+MANY = PROMPT.replace("then the next session.", "then the next sessions.").replace("Next session ({date})", "Next sessions ({date})")
+
+
+def summary(x, budget=0):
+    """The running summary after the conversation's last session, and the sessions since the last
+    compaction (none with no budget); each step cached by `ask`."""
+    s, pending = "(none yet)", []
     for date, sess in zip(x["haystack_dates"], x["haystack_sessions"]):
         text = "\n".join(f"{t['role']}: {t['content']}" for t in sess)
-        s = answer.ask(PROMPT.format(summary=s, date=date, session=text), SUMMARY_TOKENS)[0].strip()
-    return s
+        if not budget:
+            s = answer.ask(PROMPT.format(summary=s, date=date, session=text), SUMMARY_TOKENS)[0].strip()
+            continue
+        if pending and sum(len(p) for _, p in pending) + len(text) > budget:
+            body = "\n\n".join(f"[{d}]\n{p}" for d, p in pending)
+            s = answer.ask(MANY.format(summary=s, date=f"{pending[0][0]} to {pending[-1][0]}", session=body), SUMMARY_TOKENS)[0].strip()
+            pending = []
+        pending.append((date, text))
+    return s, "\n\n".join(f"[{d}]\n{p}" for d, p in pending)
 
 
-def compact(n="200", k="20"):
+def compact(n="200", k="20", budget="0"):
     qs = answer.sample(answer.locomo_questions(), int(n))
     sums = {}
     for x in qs:
         conv = x["question_id"].split("-")[0]
         if conv not in sums:
-            sums[conv] = summary(x)
-            print(f"  {conv}: summary {len(sums[conv])} chars", flush=True)
+            sums[conv] = summary(x, int(budget))
+            print(f"  {conv}: summary {len(sums[conv][0])} chars, {len(sums[conv][1])} kept whole", flush=True)
     plain = answer.recall
 
+    name = "summary" if not int(budget) else "compacted"
+
     def recall(system, x, k):
-        s = "Summary of the earlier chats:\n" + sums[x["question_id"].split("-")[0]]
-        if system == "summary":
+        s, recent = sums[x["question_id"].split("-")[0]]
+        s = "Summary of the earlier chats:\n" + s + (f"\n\nThe latest chats, word for word:\n{recent}" if recent else "")
+        if system == name:
             return s, set()
-        if system == "summary+varvo":
+        if system == name + "+varvo":
             c, found = plain("varvo", x, k)
             return s + "\n\n" + c, found
         return plain(system, x, k)
 
     answer.recall = recall
     try:
-        out = answer.evaluate("locomo", qs, "summary,summary+varvo,varvo,full", int(k))
+        out = answer.evaluate("locomo", qs, f"{name},{name}+varvo,varvo,full", int(k))
     finally:
         answer.recall = plain
-    out["summary_chars_mean"] = round(sum(map(len, sums.values())) / len(sums))
-    out["systems"]["summary"].pop("answer_sessions_recalled")
+    out["budget"] = int(budget)
+    out["summary_chars_mean"] = round(sum(len(s) for s, _ in sums.values()) / len(sums))
+    out["kept_whole_chars_mean"] = round(sum(len(r) for _, r in sums.values()) / len(sums))
+    out["systems"][name].pop("answer_sessions_recalled")
     return out
