@@ -112,3 +112,15 @@ def main():
 
 if __name__ == "__main__":
     main()
+# SPEC #186: the same rotation seed, the same recall from two stores built alike
+import tempfile as _t, random as _r
+_rng = _r.Random(7)
+_vecs = [[_rng.gauss(0, 1) for _ in range(16)] for _ in range(300)]
+_hits = []
+for _ in range(2):
+    _s = varvo.Store.create(_t.mkdtemp() + "/s", "m", 16, rotation_seed=42)
+    _s.write_many([f"memory {i}" for i in range(300)], _vecs)
+    _hits.append([h[1] for h in _s.recall("memory", _vecs[3], k=20)])
+    _s.close()
+assert _hits[0] == _hits[1], _hits
+print("ok: rotation seed")

@@ -667,7 +667,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 | Method | What it does |
 | --- | --- |
-| `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`). With `passphrase` (a string) or `key` (32 bytes, named `key_id`) the store is encrypted |
+| `Store.create(path, model_id, dims, target_records=None, strength_weight=None, encoding=None, passphrase=None, key=None, key_id=None, rotation_seed=None)` | New store; optionally set those two settings, and `encoding` (`"int8"`, the default, or `"float16"`). With `passphrase` (a string) or `key` (32 bytes, named `key_id`) the store is encrypted. `rotation_seed` (an integer) fixes `embedding.rotation`, which otherwise comes from the store's random id: two int8 stores built from the same embeddings then recall alike, as runs you compare should |
 | `store.get(memory_id)` | One memory's current version in full, or None: `id`, `text`, `level`, `trust`, `source`, `provenance`, `created_at`, `version_id` |
 | `Store.open(path, passphrase=None, key=None)` | Opens a store as its owner; an encrypted store needs its passphrase or key |
 | `Store.join(path, passphrase=None, key=None)` | Opens as the owner if no other program does, otherwise as a guest |

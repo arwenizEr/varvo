@@ -1144,6 +1144,19 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 - Adding Varvo's recall: 64 better, 9 worse. That is the best of the four, though not clearly above Varvo alone (21 better, 18 worse) or the whole history (31 better, 21 worse), at a third of the whole history's length.
 - Varvo alone gave 44% here as in the run above, with its per-category numbers up to 4 points apart: some recalls differ between the two runs, so some answers do too.
 
+## Runs that should match (2026-12-11)
+
+`bench/run.py rotation_noise 200 5 random` and `... 1` (`bench/results/rotation_noise_2026-12-11.json`): the 200 LoCoMo questions used for answer accuracy, one store per conversation built five times from the same embeddings, the top 20 compared with the first build's.
+
+| Rotation seed | Top 20 in another order | Top 20 another set | Answer sessions recalled |
+| --- | --- | --- | --- |
+| From each store's random id (before SPEC #186) | 161–168 of 200 | 38–42 | 90.52% every time |
+| The same seed for every store | 0 | 0 | 90.52% |
+
+- Each store took its rotation seed from its random id, so int8 rounded each embedding a little differently and near-ties swapped places: the same retrieval quality, but another prompt for the reader. float16 stores, which round almost nothing, recalled alike.
+- So every comparison above between two runs that built fresh stores carries this noise, as well as the change it measures. On the 200 LoCoMo questions, Varvo's answers scored 44% in two such runs, with categories up to 4 points apart. Small paired differences, such as 4 better and 1 worse, are within it.
+- Benchmarks now give every store the same seed (`rotation_seed=1` in `bench/retrieval.py`'s `fresh_store`). A rerun then sends the reader the same prompts, so the model cache answers them, and a paired comparison measures only the change. The numbers above were measured before this and are not rerun.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
