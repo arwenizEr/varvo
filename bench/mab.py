@@ -309,7 +309,7 @@ def mab(size="6k", kinds="sh,mh", systems="full,rag,varvo,varvo_rewrite", k="10"
             score = [right(out[str(i)], a) for i, a in enumerate(r["answers"])]
             # per question, for paired comparisons (kept out of git with the rest of bench/data)
             (FILE.parent / f"details_{kind}_{size}_{system}.json").write_text(json.dumps([
-                {"question": q, "answers": list(a), "response": out[str(i)], "right": ok, **({"walked": walked_n[str(i)]} if walked_n else {})} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
+                {"question": q, "answers": list(a), "response": out[str(i)], "right": ok, "prompt": prompts.get(str(i)), **({"walked": walked_n[str(i)]} if walked_n else {})} for i, (q, a, ok) in enumerate(zip(r["questions"], r["answers"], score))
             ], indent=1))
             run = {"accuracy": round(sum(score) / len(score), 4), "questions": len(score), "facts": len(fs)}
             if base == "varvo_rewrite":
