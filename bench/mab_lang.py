@@ -105,3 +105,59 @@ def key_agreement(size="6k", lang="zh"):
                     out["subject_not_in_other_text"] += 1
                     out["latin_against_chinese"] += any(latin.search(x) and not han.search(x) for x in (sa, sb)) and any(han.search(x) for x in (sa, sb))
     return dict(out)
+
+
+def walk_cost(size="6k", langs="en,tr,zh"):
+    """Why the walk costs single-hop answers more in other languages: single-hop questions answered
+    over keyed facts alone (varvo_key) and with the walk (varvo_key_qlib). For each answer the walk
+    turned wrong, whether the wrong final answer is in a walked fact and not in a recalled one; and,
+    for every walked fact, whether its English original has the same first English key as a recalled
+    fact's, so it restates something recall already found (a conflict the keys didn't merge). And the
+    same split by question: whether the recalled facts already hold two facts with one English key."""
+    import json
+
+    from varvo.facts import KEY_PROMPT, key_from_reply
+
+    data = {}
+    for lang in langs.split(","):
+        data.update(rows(size, lang))
+    en = dict(mab.facts(rows(size, "en")[f"sh_{size}-en"]["context"]))
+    key = {n: (key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, mab.KEY_LLM)[0]) or "").lower() for n, f in en.items()}
+    mab.rows, mab.embed, mab.QUERY_PREFIX, mab.MODEL = (lambda: data), embed, "query: ", ML
+
+    def listed(block):
+        return [(int(n), f) for n, f in (line.split(". ", 1) for line in block.strip().splitlines() if ". " in line and line.split(". ", 1)[0].isdigit())]
+
+    report = {}
+    for lang in langs.split(","):
+        run = mab.mab(f"{size}-{lang}", "sh", "varvo_key,varvo_key_qlib")["runs"]
+        plain, walk = (json.loads((mab.FILE.parent / f"details_sh_{size}-{lang}_{s}.json").read_text()) for s in ("varvo_key", "varvo_key_qlib"))
+        out = {"plain": run[f"sh_{size}-{lang}_varvo_key"]["accuracy"], "walk": run[f"sh_{size}-{lang}_varvo_key_qlib"]["accuracy"],
+               "better": 0, "worse": 0, "walked_any": 0, "walked_facts": 0, "walked_restating": 0,
+               "worse_answer_in_walked_only": 0, "worse_answer_from_restating": 0, "split": {}}
+        for p, w in zip(plain, walk):
+            out["better"] += w["right"] and not p["right"]
+            head, sep, tail = w["prompt"].partition("Facts about what those name")
+            walked = listed(tail.split("\n", 1)[1].split("\n\nQuestion:")[0]) if sep else []
+            direct = listed(head.split("Facts found for the question:")[-1]) if sep else []
+            seen = {key[n] for n, _ in direct if key.get(n)}
+            restating = [(n, f) for n, f in walked if key.get(n) and key[n] in seen]
+            recalled = listed(p["prompt"].split("\n\nQuestion:")[0])
+            held = [key[n] for n, _ in recalled if key.get(n)]
+            group = out["split"].setdefault(("unmerged" if len(held) > len(set(held)) else "merged") + ("_walked" if walked else ""), {"questions": 0, "plain_right": 0, "walk_right": 0})
+            group["questions"] += 1
+            group["plain_right"] += p["right"]
+            group["walk_right"] += w["right"]
+            out["walked_any"] += bool(walked)
+            out["walked_facts"] += len(walked)
+            out["walked_restating"] += len(restating)
+            if p["right"] and not w["right"]:
+                out["worse"] += 1
+                final = mab.norm(w["response"].rsplit("Answer:", 1)[-1])
+                holds = lambda fs: final and any(final in mab.norm(f) for _, f in fs)
+                if holds(walked) and not holds(direct):
+                    out["worse_answer_in_walked_only"] += 1
+                    out["worse_answer_from_restating"] += bool(holds(restating))
+        report[lang] = out
+        print(lang, out, flush=True)
+    return report
