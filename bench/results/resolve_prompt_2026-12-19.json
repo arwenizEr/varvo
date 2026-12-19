@@ -1,0 +1,242 @@
+{
+  "benchmark": "resolve_prompt",
+  "date": "2026-12-19",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "note": "resolve_key's questions before SPEC #187 ('no longer true', before) and after ('replaces'), one rotation seed; bench/run.py mab_lang 6k en,tr,zh varvo_key,varvo_key_qlib and mab 32k sh,mh varvo_key,varvo_key_qlib",
+  "result": {
+    "before": {
+      "sh_6k-en_varvo_key": {
+        "accuracy": 0.95,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      },
+      "sh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.93,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      },
+      "mh_6k-en_varvo_key": {
+        "accuracy": 0.28,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      },
+      "mh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.7,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 149,
+        "replaced": 149
+      },
+      "sh_6k-tr_varvo_key": {
+        "accuracy": 0.76,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "sh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.71,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "mh_6k-tr_varvo_key": {
+        "accuracy": 0.1,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "mh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.3,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 91,
+        "replaced": 91
+      },
+      "sh_6k-zh_varvo_key": {
+        "accuracy": 0.74,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "sh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.67,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "mh_6k-zh_varvo_key": {
+        "accuracy": 0.19,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "mh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.27,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "sh_32k_varvo_key": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "sh_32k_varvo_key_qlib": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "mh_32k_varvo_key": {
+        "accuracy": 0.14,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "mh_32k_varvo_key_qlib": {
+        "accuracy": 0.65,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      }
+    },
+    "after": {
+      "sh_6k-en_varvo_key": {
+        "accuracy": 0.96,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 161,
+        "replaced": 161
+      },
+      "sh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.93,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 161,
+        "replaced": 161
+      },
+      "mh_6k-en_varvo_key": {
+        "accuracy": 0.28,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 161,
+        "replaced": 161
+      },
+      "mh_6k-en_varvo_key_qlib": {
+        "accuracy": 0.73,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 161,
+        "replaced": 161
+      },
+      "sh_6k-tr_varvo_key": {
+        "accuracy": 0.85,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 146,
+        "replaced": 146
+      },
+      "sh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.83,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 146,
+        "replaced": 146
+      },
+      "mh_6k-tr_varvo_key": {
+        "accuracy": 0.16,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 146,
+        "replaced": 146
+      },
+      "mh_6k-tr_varvo_key_qlib": {
+        "accuracy": 0.38,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 146,
+        "replaced": 146
+      },
+      "sh_6k-zh_varvo_key": {
+        "accuracy": 0.78,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 131,
+        "replaced": 131
+      },
+      "sh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.74,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 131,
+        "replaced": 131
+      },
+      "mh_6k-zh_varvo_key": {
+        "accuracy": 0.17,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 131,
+        "replaced": 131
+      },
+      "mh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.32,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 131,
+        "replaced": 131
+      },
+      "sh_32k_varvo_key": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 840,
+        "replaced": 840
+      },
+      "sh_32k_varvo_key_qlib": {
+        "accuracy": 0.94,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 840,
+        "replaced": 840
+      },
+      "mh_32k_varvo_key": {
+        "accuracy": 0.15,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 840,
+        "replaced": 840
+      },
+      "mh_32k_varvo_key_qlib": {
+        "accuracy": 0.67,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 840,
+        "replaced": 840
+      }
+    }
+  }
+}
