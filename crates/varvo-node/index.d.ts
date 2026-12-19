@@ -208,6 +208,11 @@ export interface CreateOptions {
   passphrase?: string
   key?: Buffer
   keyId?: string
+  /**
+   * The int8 rotation's seed (SPEC #186): stores created with one seed from the same embeddings
+   * recall alike. A seed from the store's id by default.
+   */
+  rotationSeed?: number
 }
 
 /** What an encrypting copy did. */

@@ -72,6 +72,9 @@ pub struct CreateOptions {
     pub passphrase: Option<String>,
     pub key: Option<Buffer>,
     pub key_id: Option<String>,
+    /// The int8 rotation's seed (SPEC #186): stores created with one seed from the same embeddings
+    /// recall alike. A seed from the store's id by default.
+    pub rotation_seed: Option<i64>,
 }
 
 /// How a memory is written; every field is optional.
@@ -453,6 +456,9 @@ impl Store {
             }
             if let Some(t) = o.target_records {
                 m.clusters.target_records = t;
+            }
+            if let Some(s) = o.rotation_seed {
+                m.embedding.rotation = Some(u64::try_from(s).map_err(|_| Error::from_reason("rotationSeed is 0 or more"))?);
             }
             key = owned_key(Some(&KeyOptions { passphrase: o.passphrase.clone(), key: o.key.as_ref().map(|b| b.to_vec().into()), key_id: o.key_id.clone() }))?;
         }

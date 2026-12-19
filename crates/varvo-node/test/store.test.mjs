@@ -244,3 +244,16 @@ test('a store in Silt\'s format is migrated into Varvo\'s', () => {
   assert.equal(s.getState('step').value, '3')
   s.close()
 })
+
+test('one rotation seed: stores of the same embeddings recall alike', () => {
+  const recalled = () => {
+    const s = Store.create(folder(), 'test-model', 4, { rotationSeed: 1 })
+    s.writeMany(Array.from({ length: 40 }, (_, i) => `note ${i}`), Array.from({ length: 40 }, (_, i) => e(i)))
+    s.flush()
+    const hits = s.recall('note', e(3.5), 10).map((h) => [h.text, h.similarity])
+    s.close()
+    return hits
+  }
+  assert.deepEqual(recalled(), recalled())
+  assert.throws(() => Store.create(folder(), 'test-model', 4, { rotationSeed: -1 }), /rotationSeed is 0 or more/)
+})

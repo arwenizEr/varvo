@@ -41,7 +41,7 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 
 | Call | What it does |
 | --- | --- |
-| `Store.create(path, modelId, dims, options?)` | A new, empty store. `options`: `encoding` (`"int8"`, the default, or `"float16"`), `targetRecords`, and `passphrase` or `key` (a 32-byte `Buffer`, named `keyId`) to encrypt it |
+| `Store.create(path, modelId, dims, options?)` | A new, empty store. `options`: `encoding` (`"int8"`, the default, or `"float16"`), `targetRecords`, `rotationSeed` (the int8 rotation's seed, 0 or more: stores created with one seed from the same embeddings recall alike; from the store's id by default), and `passphrase` or `key` (a 32-byte `Buffer`, named `keyId`) to encrypt it |
 | `Store.open(path, key?)` | Opens a store as its only owner. `key`: `{ passphrase }` or `{ key }` for an encrypted store |
 | `Store.join(path, key?)` | Opens as the owner if no other program has the store open, else as a guest whose writes the owner applies |
 | `Store.changeKey(path, old, next)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
