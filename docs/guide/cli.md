@@ -300,6 +300,8 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `mab_chains 32k [varvo_key_qlib]` | Where a run's missed multi-hop questions break: the answer in the prompt, or reachable by exact subject links within 3 and 4 hops (`varvo_key_qlib4` is the four-hop walk) |
 | `key_agreement 6k zh` | For the facts whose first English keys are equal, the keys the key model writes for their translations (`zh`, `tr`): equal, differing in the property, or in the subject, and why (from the model cache) |
 | `walk_cost 6k en,tr,zh` | Single-hop over keyed facts with and without the walk, per language: how many walked facts restate a recalled one, where the wrong answers came from, and the answers split by whether recall already held two facts with one English key |
+| `merge_misses 6k zh` | For the facts whose first English keys are equal, where the later one's resolution went in the translated store: the same first key, the earlier fact not among `resolve_key`'s candidates, among them but not picked, picked but not confirmed, or merged (from the model cache) |
+| `confirm_prompts 6k en,tr,zh` | `resolve_key`'s one-fact question before SPEC #187 ("no longer true") against its question now, asked about pairs that should merge and pairs that should not; counts the yes answers |
 | `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
 | `mab_eventqa 20 10` | MemoryAgentBench EventQA: pick a novel's next event from six, its passages recalled from memory |
 | `mab_ttl 20` | MemoryAgentBench test-time learning: label new texts from the 20 recalled labelled examples (five classification sets) |
