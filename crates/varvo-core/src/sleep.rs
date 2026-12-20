@@ -271,6 +271,9 @@ impl Store {
                 let b = strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64;
                 if b < s.level_thresholds[2] {
                     if let Record::Version(v) = self.read_record(no, e.segment_no, e.offset)? {
+                        if v.body.media.is_some() {
+                            continue; // a merged memory stands for no file (SPEC "Media")
+                        }
                         let x = v.embedding.to_f32();
                         cands.push((*id, *e, v, x));
                     }

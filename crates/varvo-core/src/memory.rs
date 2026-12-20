@@ -43,6 +43,9 @@ pub struct NewMemory {
     pub ttl_seconds: Option<u64>,
     /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
     pub cache_key: Option<[u8; 32]>,
+    /// The file the memory stands for (SPEC "Media"): JSON with `type` (`image/png`) and `uri`.
+    /// The embedding is then the file's, the text what the caller says about it.
+    pub media: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -61,6 +64,8 @@ pub struct Hit {
     pub source_kind: u8,
     pub provenance: Option<String>,
     pub created_at: i64,
+    /// The file it stands for, if any (SPEC "Media"): JSON with `type` and `uri`.
+    pub media: Option<String>,
 }
 
 /// What recall may return (SPEC "Recall", step 6); `Filter::default()` lets everything through.
@@ -79,6 +84,8 @@ pub struct Filter {
     pub created_before: Option<i64>,
     /// Only memories these agents wrote: the `agent` key of their provenance (SPEC rule 7).
     pub agents: Option<Vec<String>>,
+    /// Only these kinds (SPEC "Media"): `text`, or a media type's first part (`image`, `video`).
+    pub kinds: Option<Vec<String>>,
 }
 
 impl Filter {
@@ -90,6 +97,7 @@ impl Filter {
             && self.created_after.is_none_or(|t| v.created_at > t)
             && self.created_before.is_none_or(|t| v.created_at < t)
             && self.agents.as_ref().is_none_or(|a| v.body.provenance.as_deref().and_then(crate::surprise::agent_of).is_some_and(|x| a.contains(&x)))
+            && self.kinds.as_ref().is_none_or(|k| k.contains(&crate::store::kind_of(&v.body).unwrap_or_else(|| "text".into())))
     }
 }
 
@@ -643,6 +651,7 @@ impl Store {
                 links: (!m.links.is_empty()).then(|| m.links.clone()),
                 sources: (!m.sources.is_empty()).then(|| m.sources.clone()),
                 keywords: crate::store::keywords_with(&m.text, &m.entities.iter().map(|e| crate::store::entity_term(e)).chain(m.terms.iter().cloned()).collect::<Vec<_>>()),
+                media: m.media.clone(),
                 ..Default::default()
             },
         });
@@ -723,6 +732,20 @@ impl Store {
                 }
                 if !cs.is_empty() && cs.len() <= limit {
                     nos.extend(cs.iter().filter(|c| !nos.contains(c)).copied().collect::<Vec<_>>());
+                }
+            }
+            // a kind other than text: also its own nearest clusters, as a text cue's nearest
+            // clusters hold texts (SPEC "Media")
+            let kinds: Vec<String> = filter.kinds.iter().flatten().filter(|k| *k != "text").map(|k| crate::store::kind_term(k)).collect::<BTreeSet<_>>().into_iter().collect(); // sorted, as words.vv is read
+            if !kinds.is_empty() {
+                let from_file = if loc.words_all { vec![Vec::new(); kinds.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), &kinds) };
+                let ranked = self.nearest(q, usize::MAX);
+                for (t, mut cs) in kinds.iter().zip(from_file) {
+                    for c in loc.terms.get(t).into_iter().flatten() {
+                        crate::store::insert_sorted(&mut cs, *c);
+                    }
+                    let own: Vec<u32> = ranked.iter().map(|(no, _)| *no).filter(|no| cs.binary_search(no).is_ok()).take(probe).collect();
+                    nos.extend(own.into_iter().filter(|c| !nos.contains(c)).collect::<Vec<_>>());
                 }
             }
         }
@@ -921,7 +944,7 @@ impl Store {
                 Some((x, n)) => dot(q, &x) / (qn * n),
                 None => similarity,
             };
-            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, provenance: v.body.provenance, created_at: v.created_at });
+            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, provenance: v.body.provenance, created_at: v.created_at, media: v.body.media });
         }
         if let Some((f, _)) = rerank {
             let scores = f(text, &hits);
@@ -1015,6 +1038,15 @@ impl crate::store::Inner {
         let body = m.text.len() + m.provenance.len() + m.keep.iter().map(|k| k.len() + 8).sum::<usize>() + 256;
         if 160 + body + 2 * m.embedding.len() + 8 > self.ctx.max_record {
             return Err(Error::TooLarge);
+        }
+        if let Some(x) = &m.media {
+            let ok = serde_json::from_str::<serde_json::Value>(x).ok().is_some_and(|v| {
+                let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
+                t.split_once('/').is_some_and(|(a, b)| !a.trim().is_empty() && !b.trim().is_empty()) && v.get("uri").and_then(|u| u.as_str()).is_some_and(|u| !u.is_empty())
+            });
+            if !ok {
+                return Err(Error::BadInput("media is JSON with a type such as image/png and a uri"));
+            }
         }
         if m.cache_key.is_some() && m.class != CLASS_CACHE && m.class != CLASS_PINNED {
             return Err(Error::BadInput("only cache memories and named state have a cache key"));

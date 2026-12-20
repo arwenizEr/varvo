@@ -154,6 +154,25 @@ let emb = match store.embedding_for(text)? { Some(e) => e, None => my_model.embe
 let (id, _) = store.write_unique(&NewMemory { text: text.into(), embedding: emb, ..memory })?;
 ```
 
+### Memories that stand for a file: `NewMemory { media, .. }` and `Filter { kinds, .. }`
+
+A memory can stand for an image, a video or a sound: set `media` to JSON with the file's `type` (`"image/png"`) and `uri` (a path or a URL), the embedding to the file's, from a model that puts text and files in one space (CLIP, or a multimodal embedder), and the text to what you say about it (a caption, a file name). The store keeps no copy of the file; deleting the memory leaves it. A `media` without a `type` like `image/png` or without a `uri` is refused.
+
+Such models score a text cue far nearer any text than the right picture, so in a store that also holds texts, recall with no filter returns texts. Ask for the kind: `Filter { kinds: Some(vec!["image".into()]), .. }` keeps images, and also reads the nearest clusters that hold images, which the clusters nearest a text cue don't (BENCHMARKS, "Images as memories"). A memory's kind is the part of its type before `/`; one with no `media` is `"text"`. Two pictures with the same caption stay two memories under `write_unique`, `embedding_for` never returns a picture's embedding for its caption, and sleep never merges a media memory.
+
+```rust
+let (id, _) = store.write(&NewMemory {
+    text: "Maya and Leo at the lake, June".into(),
+    embedding: clip_image_embedding,
+    media: Some(r#"{"type":"image/jpeg","uri":"photos/lake.jpg"}"#.into()),
+    trust: 3,
+    ..Default::default()
+})?;
+let pictures = store.recall_with("the lake trip", &clip_text_embedding, RecallOpts { k: 5, probe: None, meaning_weight: Some(1.0) },
+    &Filter { kinds: Some(vec!["image".into()]), ..Default::default() }, None)?;
+let file = pictures[0].media.as_deref(); // {"type":"image/jpeg","uri":"photos/lake.jpg"}
+```
+
 ### `store.write_many(&[memory]) -> Result<Vec<Id>>`
 
 Writes many memories and returns once all are on disk. Every memory is checked first, so a batch with one bad memory writes none. Into an empty store, a batch of at least two clusters' worth is first split into clusters by k-means.
@@ -186,7 +205,7 @@ for h in &hits {
 }
 ```
 
-A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`. Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`, and `media`, the file it stands for, if any (see below). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
 
 **Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
 
@@ -203,7 +222,7 @@ let context: Vec<String> = store
 ### `store.recall_with(text, &embedding, RecallOpts, &Filter, rerank) -> Result<Vec<Hit>>`
 
 Recall with a filter, and optionally a reranker.
-- `Filter { min_trust, classes, sources, session, created_after, created_before, agents }` keeps only matching memories (`agents`: the `agent` key of their provenance, for a store several agents share); `Filter::default()` lets everything through. `filter.allows(&version)` tells you whether one version passes, the same test recall applies, for filtering versions you got some other way, such as from `replay` or `current`. It is applied while taking the top `k` from the ranked candidates, which goes on past those that fail, so you still get `k` while enough memories match in the clusters read.
+- `Filter { min_trust, classes, sources, session, created_after, created_before, agents, kinds }` keeps only matching memories (`agents`: the `agent` key of their provenance, for a store several agents share; `kinds`: `"text"`, or a file's kind such as `"image"`, see below); `Filter::default()` lets everything through. `filter.allows(&version)` tells you whether one version passes, the same test recall applies, for filtering versions you got some other way, such as from `replay` or `current`. It is applied while taking the top `k` from the ranked candidates, which goes on past those that fail, so you still get `k` while enough memories match in the clusters read.
 - `rerank: Some((&f, n))` passes the top `n` hits (at least `k`) and the cue to `f(cue, &hits) -> Vec<f64>`, one score per hit, and returns the `k` it scores highest: put a cross-encoder here. Only the hits returned count as used.
 
 ```rust
@@ -675,7 +694,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `Store.migrate(path, to, passphrase=None, key=None)` | Copies a store made under Varvo's first name, Silt, into `to`, a new folder, in Varvo's format; an encrypted one needs its passphrase or key, which opens the copy too. Returns `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. The Silt store is left as it was |
 | `Store.change_key(path, passphrase=None, key=None, new_passphrase=None, new_key=None, new_key_id=None)` | Wraps a closed encrypted store's data key with a new passphrase or key; the old one stops working |
 | `store.is_owner()`, `store.take_over()` | Whether this program owns the store; a guest becomes the owner once the owner has gone |
-| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None)` | Writes one memory; returns its id (hex). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
+| `store.write(text, embedding, trust=3, source_kind=0, provenance='{"origin":"python"}', keep=[], importance=0, session_no=0, memory_class="normal", cache_key=None, links=[], entities=[], scope=None, unique=False, media=None)` | Writes one memory; returns its id (hex). `media`: JSON naming the file the memory stands for, `'{"type":"image/png","uri":"photos/a.png"}'`, with the file's embedding (see "Memories that stand for a file"). Durable, and certain to be visible to `current` and `rewrite_on_surprise`, after `flush()`. Every 4,096 writes it also waits for the ones before, so their results are not held without limit and a failed write raises soon. `keep`: exact strings every faded version must still contain; `importance`: 0, 1 or 2. `session_no` groups memories for `replay`; `memory_class` is `"normal"`, `"pinned"` (never fades; trust 2 or higher: the agent's own state, or the user's instructions), `"cache"` (expires after `cache.default_ttl_seconds`; give `cache_key=(tool, args)` to find it with `cache_get`) or `"episode"` |
 | `store.rewrite_on_surprise(id, text, embedding, judge, trust=3, source_kind=0, provenance=...)` | Checks new information about a memory. `judge(memory_text, new_text)` returns `"consistent"`, `"adds"` or `"contradicts"`; anything else, or an exception, counts as `"adds"`. Returns `"accessed"`, `"noted"`, `"rewritten"` (the old version archived) or `"conflict_noted"` (a less trusted source: the memory is unchanged) |
 | `store.assemble_context(text, embedding, budget=4000, count=None, whole=False)` | A turn's context (`count(text) -> int` measures the budget in your units, a tokenizer for example; otherwise characters; `whole=True` gives faded memories their verbatim text, for a question about what the assistant said): `(stable, stable_hash, fresh, forms)`. `stable` is every pinned memory, one per line as `[trust N] text`, the same bytes while the pins don't change; `fresh` is recall's rows that fit the rest of `budget` characters, best first; `forms` gives each one's form, `"full"`, `"short"` (faded) or `"cut"` (cut to fit) |
 | `store.cache_get(tool, args)` | A cached tool result by its exact call, as `(id, text, trust)`, until it expires; `None` otherwise. Write `args` the same way every time |
@@ -689,7 +708,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
-| `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`. `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
+| `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`, `media` (the file it stands for, or `None`). `kinds`: `["image"]` for pictures, `["text"]` for texts (see "Memories that stand for a file"). `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
 | `store.related(id, depth=2, limit=50)`, `store.with_entity(name)` | Connected memories: `(id, depth)` pairs through links and shared entities; every memory about an entity. Set `links=[ids]` and `entities=[names]` on `write` |
 | `store.answer_get_like(question, embedding, model, recalled)` | The answer cache for a question put another way: an answer made from exactly the memories `recalled`, unchanged, for a question close in meaning |
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |

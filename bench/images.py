@@ -5,9 +5,11 @@ image is a memory whose text is its file name, and each caption is a cue that sh
 
 Measured: recall@1, @5 and @10 of exact search over the image embeddings, and of Varvo stores of them
 (int8, the default, and float16), by meaning alone; then the same cues against a store that also
-holds 4,000 text memories (every image's other four captions), each image's first caption the cue:
-whether a text cue still reaches a picture when texts about it are near, as CLIP scores text against
-text higher than text against images; and against 2,500 texts about other images only.
+holds the pictures as media memories (SPEC "Media") beside text memories: every image's other four
+captions, or 2,500 captions of other images only, or 20,000 such texts after a sleep has split the
+store into clusters. Each with no filter (CLIP scores text against text far higher than against
+images, so a text cue recalls texts), by kind (`kinds=["image"]`), and by source (the pictures were
+written by a tool), which filters as well but reads only the clusters nearest the cue.
 
     python3 bench/run.py images
 """
@@ -73,36 +75,44 @@ def images(model="sentence-transformers/clip-ViT-B-32"):
         report[encoding] = hits_at(ranked, truth)
         s.close()
         shutil.rmtree(path, ignore_errors=True)
-    # the same cues in a store that also holds texts: one caption of every other image per cue is
-    # too many stores, so each image's captions 2 to 5 are text memories, and only caption 1 cues
-    path, s = store("images-mixed", dims, "int8")
-    index = {s.write(p.name, v.tolist()): i for i, (p, v) in enumerate(zip(paths, pics))}
-    for i, cs in enumerate(captions):
-        for c, v in zip(cs[1:], ce[i * 5 + 1:i * 5 + 5]):
+    def mixed(name, texts, sought, sleep=False, probe_all=False):
+        """A store of the pictures, as media memories written by a tool, and the given (text,
+        embedding) pairs; each sought cue's picture recalled with no filter, by kind, and by source.
+        With sleep, the store splits into clusters first."""
+        path, s = store(name, dims, "int8")
+        index = {s.write(p.name, v.tolist(), trust=1, source_kind=2, media=json.dumps({"type": "image/jpeg", "uri": str(p)})): i for i, (p, v) in enumerate(zip(paths, pics))}
+        for c, v in texts:
             s.write(c, v.tolist())
-    s.flush()
+        s.flush()
+        if sleep:
+            s.sleep()
+        out = {"text_memories": len(texts), "clusters": s.stats()["clusters"]}
+        truths = [truth[j] for j in sought]
+        runs = {"no_filter": {}, "by_kind": {"kinds": ["image"]}, "by_source": {"sources": ["tool"]}}
+        if probe_all:
+            runs["by_kind_every_cluster"] = {"kinds": ["image"], "probe": 100_000}
+        for run, kw in runs.items():
+            probe = kw.pop("probe", None)
+            ranked = [[index.get(h["id"], -1) for h in s.search(cues[j], ce[j].tolist(), 10, probe, 1.0, **kw)] for j in sought]
+            out[run] = hits_at(ranked, truths)
+        s.close()
+        shutil.rmtree(path, ignore_errors=True)
+        return out
+
+    # each image's captions 2 to 5 are text memories, its first caption the cue
     first = list(range(0, len(cues), 5))
-    ranked = [[index.get(h[0], -1) for h in s.recall(cues[j], ce[j].tolist(), 10, None, 1.0)] for j in first]
-    report["mixed_int8"] = {**hits_at(ranked, [truth[j] for j in first]), "text_memories": 4 * len(paths),
-                            "cues_with_no_image_in_top10": sum(all(x == -1 for x in r) for r in ranked)}
-    s.close()
-    shutil.rmtree(path, ignore_errors=True)
+    report["own_captions"] = mixed("images-mixed", [(cues[j], ce[j]) for j in range(len(cues)) if j % 5], first)
     # texts about other things only: the first half's captions are text memories, the second half's
     # images are recalled by their first caption, so no text in the store is about the image sought
     half = len(paths) // 2
-    path, s = store("images-apart", dims, "int8")
-    index = {s.write(p.name, v.tolist()): i for i, (p, v) in enumerate(zip(paths, pics))}
-    for j in range(half * 5):
-        s.write(cues[j], ce[j].tolist())
-    s.flush()
     sought = list(range(half * 5, len(cues), 5))
-    ranked = [[index.get(h[0], -1) for h in s.recall(cues[j], ce[j].tolist(), 10, None, 1.0)] for j in sought]
-    report["unrelated_texts_int8"] = {**hits_at(ranked, [truth[j] for j in sought]), "text_memories": half * 5,
-                                      "cues_with_no_image_in_top10": sum(all(x == -1 for x in r) for r in ranked)}
-    alone = [list(np.argsort(-(pics @ ce[j]))[:10]) for j in sought]  # the same cues over the images alone
-    report["unrelated_texts_exact_images_only"] = hits_at(alone, [truth[j] for j in sought])
-    s.close()
-    shutil.rmtree(path, ignore_errors=True)
+    report["unrelated_texts"] = mixed("images-apart", [(cues[j], ce[j]) for j in range(half * 5)], sought)
+    report["unrelated_texts_exact_images_only"] = hits_at([list(np.argsort(-(pics @ ce[j]))[:10]) for j in sought], [truth[j] for j in sought])
+    # many texts, so the store splits and the clusters nearest a text cue hold only texts: the first
+    # half's captions eight times, each copy moved a little
+    rng = np.random.default_rng(1)
+    many = [(f"{r} {cues[j]}", (lambda v: v / np.linalg.norm(v))(ce[j] + rng.normal(0, 0.02, dims) * (r > 0))) for r in range(8) for j in range(half * 5)]
+    report["many_texts_after_sleep"] = mixed("images-many", many, sought, sleep=True, probe_all=True)
     return report
 
 

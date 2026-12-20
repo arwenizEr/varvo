@@ -21,7 +21,7 @@ fn store(name: &str, group_commit_ms: u64) -> (Store, PathBuf) {
 fn mem(i: usize) -> NewMemory {
     let mut e = vec![0.1f32; D as usize];
     e[i % D as usize] = 1.0;
-    NewMemory { text: format!("memory {i}"), embedding: e, class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None }
+    NewMemory { text: format!("memory {i}"), embedding: e, class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"test"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None, media: None }
 }
 
 #[test]

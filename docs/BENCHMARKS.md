@@ -1179,11 +1179,17 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 | Exact search over the image embeddings | 58.8% | 83.4% | 90.1% |
 | Varvo, int8 (the default) | 58.9% | 83.5% | 90.0% |
 | Varvo, float16 | 58.8% | 83.5% | 90.1% |
-| Varvo, int8, the images and each image's other four captions as text memories (first captions as cues) | 0% | 0% | 0% |
-| Varvo, int8, the images and 2,500 captions of the other 500 images (the second half's first captions as cues; exact search over the images alone gives 65.0%, 87.4%, 93.6%) | 0% | 0% | 0.2% |
+| Beside each image's other four captions as text memories (first captions as cues), no filter | 0% | 0% | 0% |
+| The same, by kind (`kinds=["image"]`, SPEC #188) | 67.1% | 89.1% | 93.8% |
+| Beside 2,500 captions of the other 500 images (the second half's first captions as cues), no filter | 0% | 0% | 0.2% |
+| The same, by kind (exact search over the images alone: 65.0%, 87.4%, 93.6%) | 65.0% | 87.6% | 93.6% |
+| Beside 20,000 such captions, after a sleep split the store into 42 clusters, by kind | 62.8% | 87.2% | 93.0% |
+| The same, reading every cluster | 62.8% | 87.2% | 93.0% |
+| The same, filtered by source instead (the pictures written by a tool) | 57.8% | 79.0% | 83.0% |
 
 - **A store of images recalls them as exact search does,** int8 included: the rotation and the clusters lose nothing on CLIP's image embeddings.
-- **Mixed with text memories, a text cue never reaches a picture,** even when no text in the store is about it: in 499 of 500 cues no image was among the 10 recalled. CLIP scores a caption against its own image at 0.31 on average, and against another caption of that image at 0.73: any text is nearer a text cue than the right picture. So today images go in a store of their own, recalled alongside the text store; a store that mixes them would need each kind ranked against its own, which the format doesn't yet know (ROADMAP, "Images and video as memories").
+- **Mixed with text memories, a text cue never reaches a picture without asking for it,** even when no text in the store is about it: in 499 of 500 cues no image was among the 10 recalled. CLIP scores a caption against its own image at 0.31 on average, and against another caption of that image at 0.73: any text is nearer a text cue than the right picture.
+- **Asked by kind, it does, as well as a store of pictures alone** (SPEC #188: a memory's `media` field and a `kinds` filter). A filter by source does as well while the store is one cluster, but once it splits, the clusters nearest a text cue hold texts: 83.0% recall@10 against 93.0%. Recall by kind also reads the nearest clusters holding that kind, and matches reading every cluster.
 
 ## Warm recall on a quiet machine (2026-11-27)
 

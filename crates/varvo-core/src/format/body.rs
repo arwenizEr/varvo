@@ -10,6 +10,7 @@ pub const TAG_KEEP: u16 = 0x0005;
 pub const TAG_CACHE_KEY: u16 = 0x0006;
 pub const TAG_KEYWORDS: u16 = 0x4001;
 pub const TAG_ATTRIBUTES: u16 = 0x4002;
+pub const TAG_MEDIA: u16 = 0x4003;
 /// Tags below this are critical: an unknown one makes the record unreadable.
 pub const FIRST_OPTIONAL_TAG: u16 = 0x4000;
 
@@ -24,6 +25,8 @@ pub struct Body {
     pub cache_key: Option<[u8; 32]>,
     pub keywords: Option<Vec<String>>,
     pub attributes: Option<String>,
+    /// JSON naming the file the memory stands for: `type` and `uri` (SPEC "Media").
+    pub media: Option<String>,
     /// Optional tags this version doesn't know, kept so they survive a rewrite.
     pub unknown_optional: Vec<(u16, Vec<u8>)>,
 }
@@ -84,6 +87,7 @@ impl Body {
         add(TAG_CACHE_KEY, self.cache_key.map(|k| k.to_vec()));
         add(TAG_KEYWORDS, self.keywords.as_deref().map(strings));
         add(TAG_ATTRIBUTES, self.attributes.as_ref().map(|s| s.as_bytes().to_vec()));
+        add(TAG_MEDIA, self.media.as_ref().map(|s| s.as_bytes().to_vec()));
         f.extend(self.unknown_optional.iter().cloned());
         f.sort_by_key(|(t, _)| *t);
         for (tag, v) in f {
@@ -122,6 +126,7 @@ impl Body {
                 TAG_CACHE_KEY => body.cache_key = Some(v.try_into().or_else(|_| invalid("cache_key length"))?),
                 TAG_KEYWORDS => body.keywords = Some(parse_strings(v)?),
                 TAG_ATTRIBUTES => body.attributes = Some(utf8(v)?),
+                TAG_MEDIA => body.media = Some(utf8(v)?),
                 t if t < FIRST_OPTIONAL_TAG => return Err(FormatError::UnknownCriticalTag(t)),
                 t => body.unknown_optional.push((t, v.to_vec())),
             }

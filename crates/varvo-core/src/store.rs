@@ -211,7 +211,24 @@ pub fn terms_of(v: &VersionRecord) -> BTreeSet<String> {
     if let Some(x) = v.body.text.as_deref().filter(|x| !x.trim().is_empty()) {
         t.insert(text_term(x));
     }
+    if let Some(k) = kind_of(&v.body) {
+        t.insert(kind_term(&k));
+    }
     t
+}
+
+/// A memory's kind (SPEC "Media"): the part of its media type before `/`, lowercased; `None` for
+/// a memory with no media field, which is of kind `text`.
+pub fn kind_of(body: &Body) -> Option<String> {
+    let m: serde_json::Value = serde_json::from_str(body.media.as_deref()?).ok()?;
+    let k = m.get("type")?.as_str()?.split('/').next()?.trim().to_lowercase();
+    (!k.is_empty()).then_some(k)
+}
+
+/// A kind's term: `kind:` and the kind. Derived from the media field, never stored; no cue
+/// produces it.
+pub fn kind_term(kind: &str) -> String {
+    format!("kind:{kind}")
 }
 
 /// A text, lowercased with its whitespace collapsed: what makes two texts the same.
@@ -596,6 +613,9 @@ impl Cluster {
                         }
                         if let Some(x) = v.body.text.as_deref().filter(|x| !x.trim().is_empty()) {
                             times.insert(text_term(x), 1); // the same: derived, not a word of the text
+                        }
+                        if let Some(k) = kind_of(&v.body) {
+                            times.insert(kind_term(&k), 1);
                         }
                         held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }

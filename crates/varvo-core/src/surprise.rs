@@ -318,6 +318,8 @@ impl Store {
                         links: if c.links.is_empty() { m.body.links.clone() } else { Some(c.links.clone()) },
                         // a keyed fact keeps its key, whoever rewrites it
                         cache_key: c.cache_key.or(m.body.cache_key),
+                        // the new version is the new information: its file, if it stands for one
+                        media: c.media.clone(),
                         // its entities (the new ones, if given) and the terms it was found by stay
                         keywords: crate::store::keywords_with(
                             &c.text,

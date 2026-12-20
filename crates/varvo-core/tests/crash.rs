@@ -135,7 +135,7 @@ impl varvo_core::Judge for AlwaysContradicts {
 fn rewrite_mem(text: String) -> varvo_core::NewMemory {
     let seed = new_id();
     let embedding = (0..DIMS as usize).map(|i| seed[8 + i] as f32 - 127.5).collect();
-    varvo_core::NewMemory { text, embedding, class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"crash"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None }
+    varvo_core::NewMemory { text, embedding, class: 0, source_kind: 0, trust: 3, importance: 0, provenance: r#"{"origin":"crash"}"#.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None, media: None }
 }
 
 /// Runs only as the child of `kill_9_during_rewrites_applies_each_fully_or_not_at_all`.

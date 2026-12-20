@@ -44,7 +44,8 @@ impl Store {
     /// The stored embedding of a memory holding exactly `text`, so the caller can skip calling
     /// its model: the same model's embedding of the same text, as the store keeps it.
     pub fn embedding_for(&self, text: &str) -> Result<Option<Vec<f32>>> {
-        let found = self.find_text(text)?.into_iter().next().map(|(_, v)| self.caller_embedding(&v.embedding));
+        // a media memory holds its file's embedding, not its text's (SPEC "Media")
+        let found = self.find_text(text)?.into_iter().find(|(_, v)| v.body.media.is_none()).map(|(_, v)| self.caller_embedding(&v.embedding));
         if found.is_some() {
             self.inner.meter.add("embeddings_reused", 1);
         }
@@ -61,7 +62,7 @@ impl Store {
             return Ok((id, Unique::Written(p)));
         }
         let want = scopes(&m.terms);
-        let same = self.find_text(&m.text)?.into_iter().find(|(_, v)| v.class == m.class && scopes(v.body.keywords.as_deref().unwrap_or(&[])) == want);
+        let same = self.find_text(&m.text)?.into_iter().find(|(_, v)| v.class == m.class && v.body.media == m.media && scopes(v.body.keywords.as_deref().unwrap_or(&[])) == want);
         let Some((id, old)) = same else {
             let (id, p) = self.write(m)?;
             return Ok((id, Unique::Written(p)));

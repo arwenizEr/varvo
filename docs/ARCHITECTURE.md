@@ -112,7 +112,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 If compaction or a split retired a segment or cluster after the copy, the reader copies the index again, or skips a cluster that no longer exists.
 
-A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. Returned memories go into focus.
+A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. A filter naming a file's kind (`image`) adds the `probe` nearest clusters holding that kind's `kind:` term, also from the locator's words: a text cue's nearest clusters hold texts (SPEC "Media"). Returned memories go into focus.
 
 Maps keyed by memory id use a cheap hash with a per-process key (ids are UUIDv7, so their last 8 bytes are random). SipHash, the default, was a fifth of recall's time.
 

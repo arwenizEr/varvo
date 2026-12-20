@@ -23,7 +23,7 @@ fn parse_hex(s: &str) -> Option<Id> {
 }
 
 fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str) -> NewMemory {
-    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None }
+    NewMemory { text, embedding, class: 0, source_kind, trust, importance: 0, provenance: provenance.into(), session_no: 0, keep: Vec::new(), cache_key: None, links: Vec::new(), entities: Vec::new(), sources: Vec::new(), terms: Vec::new(), ttl_seconds: None, media: None }
 }
 
 /// (id, text, score, similarity, trust, level) of one recalled memory.
@@ -254,13 +254,13 @@ impl PyStore {
     /// `memory_class`: "normal", "pinned" (never fades; trust 3 only), "cache" (expires; give
     /// `cache_key=(tool, args)` to find it with `cache_get`) or "episode". `session_no` groups
     /// memories for `replay`.
-    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None, unique=false))]
+    #[pyo3(signature = (text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", keep=Vec::new(), importance=0, session_no=0, memory_class="normal", cache_key=None, links=Vec::new(), entities=Vec::new(), scope=None, unique=false, media=None))]
     #[allow(clippy::too_many_arguments)] // mirrors NewMemory's fields
-    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>, unique: bool) -> PyResult<String> {
+    fn write(&mut self, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, keep: Vec<String>, importance: u8, session_no: u64, memory_class: &str, cache_key: Option<(String, String)>, links: Vec<String>, entities: Vec<String>, scope: Option<String>, unique: bool, media: Option<String>) -> PyResult<String> {
         let cache_key = cache_key.map(|(tool, args)| varvo_core::lookups::cache_key(&tool, &args));
         let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
         let terms = scope.iter().map(|s| varvo_core::scope_term(s)).collect();
-        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, ..memory(text, embedding, trust, source_kind, provenance) };
+        let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, media, ..memory(text, embedding, trust, source_kind, provenance) };
         // unique: a memory already holding exactly this text is used instead (SPEC "Exact text")
         let (id, p) = if unique {
             match self.store()?.write_unique(&m).map_err(err)? {
@@ -351,9 +351,9 @@ impl PyStore {
     /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
     /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
     /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
-    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None))]
+    #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None))]
     #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
-    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
+    fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>, kinds: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
         const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
         let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
         let filter = varvo_core::Filter {
@@ -364,6 +364,7 @@ impl PyStore {
             created_after,
             created_before,
             agents,
+            kinds,
         };
         let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
         let call = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> {
@@ -396,6 +397,7 @@ impl PyStore {
                 d.set_item("source", SOURCE.get(h.source_kind as usize).copied().unwrap_or("?"))?;
                 d.set_item("provenance", h.provenance)?;
                 d.set_item("created_at", h.created_at)?;
+                d.set_item("media", h.media)?;
                 Ok(d)
             })
             .collect()

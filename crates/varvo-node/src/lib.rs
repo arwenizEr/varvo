@@ -94,6 +94,9 @@ pub struct WriteOptions {
     /// "normal" (default), "pinned", "cache" or "episode".
     pub memory_class: Option<String>,
     pub entities: Option<Vec<String>>,
+    /// The file the memory stands for: JSON with `type` ("image/png") and `uri`; the embedding
+    /// is then the file's, from a model that puts text and files in one space.
+    pub media: Option<String>,
 }
 
 /// One recalled memory. A `level` above 0 is a shortened version; `recallDetail` gives a fuller one.
@@ -121,6 +124,8 @@ pub struct CitedHit {
     pub provenance: String,
     /// Microseconds since 1970.
     pub created_at: i64,
+    /// The file it stands for, if any: JSON with `type` and `uri`.
+    pub media: Option<String>,
 }
 
 /// Which memories `search` may return; every field is optional.
@@ -139,6 +144,8 @@ pub struct SearchOptions {
     pub created_before: Option<i64>,
     /// Only what these named agents wrote.
     pub agents: Option<Vec<String>>,
+    /// Only these kinds: "text", or a media type's first part ("image", "video").
+    pub kinds: Option<Vec<String>>,
 }
 
 /// A memory connected to another, `depth` steps away.
@@ -421,6 +428,7 @@ fn new_memory(text: String, embedding: &[f64], o: Option<&WriteOptions>) -> Resu
         m.session_no = o.session_no.unwrap_or(0).max(0) as u64;
         m.class = o.memory_class.as_deref().map(|c| position(&CLASSES, c, "memoryClass")).transpose()?.unwrap_or(0);
         m.entities = o.entities.clone().unwrap_or_default();
+        m.media = o.media.clone();
     }
     Ok(m)
 }
@@ -563,7 +571,7 @@ impl Store {
     /// Recall with filters; each hit carries what a citation needs.
     #[napi]
     pub fn search(&self, text: String, embedding: Vec<f64>, options: Option<SearchOptions>) -> Result<Vec<CitedHit>> {
-        let o = options.unwrap_or(SearchOptions { k: None, probe: None, meaning_weight: None, min_trust: None, classes: None, sources: None, session: None, created_after: None, created_before: None, agents: None });
+        let o = options.unwrap_or(SearchOptions { k: None, probe: None, meaning_weight: None, min_trust: None, classes: None, sources: None, session: None, created_after: None, created_before: None, agents: None, kinds: None });
         let filter = varvo_core::Filter {
             min_trust: o.min_trust.unwrap_or(0),
             classes: o.classes.map(|c| c.iter().map(|n| position(&CLASSES, n, "class")).collect()).transpose()?,
@@ -572,12 +580,13 @@ impl Store {
             created_after: o.created_after,
             created_before: o.created_before,
             agents: o.agents,
+            kinds: o.kinds,
         };
         let opts = RecallOpts { k: o.k.unwrap_or(10) as usize, probe: o.probe.map(|p| p as usize), meaning_weight: o.meaning_weight };
         let hits = self.store()?.recall_with(&text, &floats(&embedding), opts, &filter, None).map_err(err)?;
         Ok(hits
             .into_iter()
-            .map(|h| CitedHit { id: hex(&h.memory_id), version_id: hex(&h.version_id), source: SOURCES.get(h.source_kind as usize).copied().unwrap_or("?").into(), provenance: h.provenance.clone().unwrap_or_default(), created_at: h.created_at, text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level })
+            .map(|h| CitedHit { id: hex(&h.memory_id), version_id: hex(&h.version_id), source: SOURCES.get(h.source_kind as usize).copied().unwrap_or("?").into(), provenance: h.provenance.clone().unwrap_or_default(), created_at: h.created_at, media: h.media.clone(), text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level })
             .collect())
     }
 
