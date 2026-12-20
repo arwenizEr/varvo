@@ -52,6 +52,7 @@ fn samples() -> Vec<Record> {
         cache_key: None,
         keywords: Some(vec!["tea".into(), "user".into()]),
         attributes: Some("{}".into()),
+        media: Some(r#"{"type":"image/png","uri":"photos/a.png"}"#.into()),
         unknown_optional: vec![(0x4100, vec![9, 9, 9])],
     };
     let cache = Body { text: Some("tool result".into()), cache_key: Some([0xAB; 32]), ..Default::default() };
@@ -72,6 +73,19 @@ fn samples() -> Vec<Record> {
 fn decode(b: &[u8]) -> Result<Record> {
     let len = frame(b, MAX).ok_or(FormatError::BadChecksum)?;
     parse(&b[..len], PTR)
+}
+
+#[test]
+fn media_field_bytes_match_the_spec() {
+    // SPEC "Body: tagged fields": u16 tag 0x4003, u32 length, the UTF-8 JSON
+    let json = r#"{"type":"image/png","uri":"a.png"}"#;
+    let mut b = Vec::new();
+    Body { media: Some(json.into()), ..Default::default() }.encode(&mut b);
+    let mut want = vec![0x03, 0x40];
+    want.extend_from_slice(&(json.len() as u32).to_le_bytes());
+    want.extend_from_slice(json.as_bytes());
+    assert_eq!(b, want);
+    assert_eq!(Body::decode(&b).unwrap().media.as_deref(), Some(json));
 }
 
 #[test]

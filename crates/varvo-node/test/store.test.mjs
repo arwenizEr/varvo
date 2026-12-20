@@ -257,3 +257,18 @@ test('one rotation seed: stores of the same embeddings recall alike', () => {
   assert.deepEqual(recalled(), recalled())
   assert.throws(() => Store.create(folder(), 'test-model', 4, { rotationSeed: -1 }), /rotationSeed is 0 or more/)
 })
+
+test('a memory standing for a file is recalled by its kind', () => {
+  const s = Store.create(folder(), 'test-model', 4, { rotationSeed: 1 })
+  s.writeMany(Array.from({ length: 20 }, (_, i) => `note ${i}`), Array.from({ length: 20 }, (_, i) => e(i)))
+  const media = '{"type":"image/png","uri":"photos/cat.png"}'
+  const id = s.write('a cat on a sofa', [0, 0, 0, 1], { media })
+  s.flush()
+  const hits = s.search('cat', e(1), { k: 3, kinds: ['image'] })
+  assert.equal(hits.length, 1)
+  assert.equal(hits[0].id, id)
+  assert.equal(hits[0].media, media)
+  assert.ok(s.search('cat', e(1), { k: 3, kinds: ['text'] }).every((h) => h.id !== id && h.media === undefined))
+  assert.throws(() => s.write('x', e(2), { media: '{"type":"png"}' }), /media is JSON/)
+  s.close()
+})

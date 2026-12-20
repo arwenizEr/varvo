@@ -124,3 +124,19 @@ for _ in range(2):
     _s.close()
 assert _hits[0] == _hits[1], _hits
 print("ok: rotation seed")
+# SPEC #188: a memory standing for a file, recalled by its kind
+_s = varvo.Store.create(_t.mkdtemp() + "/s", "m", 16, rotation_seed=1)
+_s.write_many([f"note {i}" for i in range(50)], _vecs[:50])
+_media = '{"type":"image/jpeg","uri":"photos/1.jpg"}'
+_id = _s.write("a photo of the beach", _vecs[60], media=_media)
+_s.flush()
+_h = _s.search("beach", _vecs[1], k=3, kinds=["image"])
+assert [x["id"] for x in _h] == [_id] and _h[0]["media"] == _media, _h
+assert all(x["media"] is None for x in _s.search("beach", _vecs[1], k=3, kinds=["text"]))
+try:
+    _s.write("x", _vecs[2], media='{"type":"jpeg"}')
+    raise AssertionError("bad media accepted")
+except RuntimeError as e:
+    assert "media is JSON" in str(e)
+_s.close()
+print("ok: media")

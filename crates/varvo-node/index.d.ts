@@ -181,6 +181,8 @@ export interface CitedHit {
   provenance: string
   /** Microseconds since 1970. */
   createdAt: number
+  /** The file it stands for, if any: JSON with `type` and `uri`. */
+  media?: string
 }
 
 /** What offloading or fetching back the archive did. */
@@ -304,6 +306,8 @@ export interface SearchOptions {
   createdBefore?: number
   /** Only what these named agents wrote. */
   agents?: Array<string>
+  /** Only these kinds: "text", or a media type's first part ("image", "video"). */
+  kinds?: Array<string>
 }
 
 /**
@@ -384,4 +388,9 @@ export interface WriteOptions {
   /** "normal" (default), "pinned", "cache" or "episode". */
   memoryClass?: string
   entities?: Array<string>
+  /**
+   * The file the memory stands for: JSON with `type` ("image/png") and `uri`; the embedding
+   * is then the file's, from a model that puts text and files in one space.
+   */
+  media?: string
 }

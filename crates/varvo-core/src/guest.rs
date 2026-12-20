@@ -219,6 +219,7 @@ impl Inner {
                             sources: v.body.sources.clone().unwrap_or_default(),
                             terms: Vec::new(),
                             ttl_seconds: None,
+                            media: v.body.media.clone(),
                         };
                         if v.embedding.spec() != self.ctx.embed || v.model_hash != self.manifest.model_hash() || self.check(&m).is_err() {
                             continue; // the owner checks trust exactly as for its own writes
