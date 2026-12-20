@@ -1,0 +1,55 @@
+{
+  "benchmark": "images",
+  "date": "2026-12-20",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "sentence-transformers/clip-ViT-B-32",
+    "images": 1000,
+    "cues": 5000,
+    "dims": 512,
+    "exact": {
+      "recall@1": 0.5884,
+      "recall@5": 0.8344,
+      "recall@10": 0.9008
+    },
+    "mean_cosine": {
+      "caption_to_its_image": 0.3126,
+      "caption_to_another_caption_of_its_image": 0.7327
+    },
+    "int8": {
+      "recall@1": 0.589,
+      "recall@5": 0.8348,
+      "recall@10": 0.9004
+    },
+    "float16": {
+      "recall@1": 0.5882,
+      "recall@5": 0.8346,
+      "recall@10": 0.9008
+    },
+    "mixed_int8": {
+      "recall@1": 0.0,
+      "recall@5": 0.0,
+      "recall@10": 0.0,
+      "text_memories": 4000,
+      "cues_with_no_image_in_top10": 1000
+    },
+    "unrelated_texts_int8": {
+      "recall@1": 0.0,
+      "recall@5": 0.0,
+      "recall@10": 0.002,
+      "text_memories": 2500,
+      "cues_with_no_image_in_top10": 499
+    },
+    "unrelated_texts_exact_images_only": {
+      "recall@1": 0.65,
+      "recall@5": 0.874,
+      "recall@10": 0.936
+    }
+  }
+}

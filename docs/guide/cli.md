@@ -302,6 +302,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `walk_cost 6k en,tr,zh` | Single-hop over keyed facts with and without the walk, per language: how many walked facts restate a recalled one, where the wrong answers came from, and the answers split by whether recall already held two facts with one English key |
 | `merge_misses 6k zh` | For the facts whose first English keys are equal, where the later one's resolution went in the translated store: the same first key, the earlier fact not among `resolve_key`'s candidates, among them but not picked, picked but not confirmed, or merged (from the model cache) |
 | `confirm_prompts 6k en,tr,zh` | `resolve_key`'s one-fact question before SPEC #187 ("no longer true") against its question now, asked about pairs that should merge and pairs that should not; counts the yes answers |
+| `images` | A text cue recalling a picture: Flickr30k's 1k test images embedded by CLIP ViT-B/32, recalled from their captions by exact search and by Varvo stores (int8, float16), then in stores that also hold text memories (downloads the set and the model once) |
 | `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
 | `mab_eventqa 20 10` | MemoryAgentBench EventQA: pick a novel's next event from six, its passages recalled from memory |
 | `mab_ttl 20` | MemoryAgentBench test-time learning: label new texts from the 20 recalled labelled examples (five classification sets) |

@@ -1170,6 +1170,21 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 - So every comparison above between two runs that built fresh stores carries this noise, as well as the change it measures. On the 200 LoCoMo questions, Varvo's answers scored 44% in two such runs, with categories up to 4 points apart. Small paired differences, such as 4 better and 1 worse, are within it.
 - Benchmarks now give every store the same seed (`rotation_seed=1` in `bench/retrieval.py`'s `fresh_store`). A rerun then sends the reader the same prompts, so the model cache answers them, and a paired comparison measures only the change. The numbers above were measured before this and are not rerun.
 
+## Images as memories (2026-12-20)
+
+`bench/run.py images`; `bench/results/images_2026-12-20.json`. Can a text cue recall a picture? Flickr30k's 1k test images (the standard retrieval split), each a memory whose text is its file name and whose embedding is CLIP ViT-B/32's (local, 512 numbers, text and images in one space); each of their 5,000 captions is a cue, recalled by meaning alone (`meaning_weight` 1).
+
+| Store | recall@1 | @5 | @10 |
+| --- | --- | --- | --- |
+| Exact search over the image embeddings | 58.8% | 83.4% | 90.1% |
+| Varvo, int8 (the default) | 58.9% | 83.5% | 90.0% |
+| Varvo, float16 | 58.8% | 83.5% | 90.1% |
+| Varvo, int8, the images and each image's other four captions as text memories (first captions as cues) | 0% | 0% | 0% |
+| Varvo, int8, the images and 2,500 captions of the other 500 images (the second half's first captions as cues; exact search over the images alone gives 65.0%, 87.4%, 93.6%) | 0% | 0% | 0.2% |
+
+- **A store of images recalls them as exact search does,** int8 included: the rotation and the clusters lose nothing on CLIP's image embeddings.
+- **Mixed with text memories, a text cue never reaches a picture,** even when no text in the store is about it: in 499 of 500 cues no image was among the 10 recalled. CLIP scores a caption against its own image at 0.31 on average, and against another caption of that image at 0.73: any text is nearer a text cue than the right picture. So today images go in a store of their own, recalled alongside the text store; a store that mixes them would need each kind ranked against its own, which the format doesn't yet know (ROADMAP, "Images and video as memories").
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
