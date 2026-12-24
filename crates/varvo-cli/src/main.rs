@@ -360,6 +360,7 @@ fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
             terms: strs("terms"),
             cache_key: get("cache_key").and_then(|v| v.as_str()).and_then(|h| (0..32).map(|i| u8::from_str_radix(h.get(2 * i..2 * i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()).and_then(|v| v.try_into().ok()),
             ttl_seconds: (class == CLASS_CACHE && expires_at > now).then(|| ((expires_at - now) / 1_000_000).max(1) as u64),
+            media: get("media").and_then(|v| v.as_str()).map(String::from),
             ..Default::default()
         };
         match s.write(&m) {
@@ -498,7 +499,7 @@ fn export(root: &Path) -> Res {
             "links": v.body.links.map(|l| l.iter().map(hex).collect::<Vec<_>>()),
             "sources": v.body.sources.map(|l| l.iter().map(|(m, ver)| (hex(m), hex(ver))).collect::<Vec<_>>()),
             "terms": terms, "cache_key": v.body.cache_key.map(|k| k.iter().map(|b| format!("{b:02x}")).collect::<String>()),
-            "expires_at": v.expires_at, "model": model, "embedding": s.caller_embedding(&v.embedding),
+            "expires_at": v.expires_at, "media": v.body.media, "model": model, "embedding": s.caller_embedding(&v.embedding),
         });
         if !out(format_args!("{line}")) {
             break;

@@ -23,6 +23,8 @@ MODELS = {
     "minishlab/potion-multilingual-128M": ("", ""),
     "minishlab/blink-8M": ("", ""),
     "minishlab/blink-multilingual-64M": ("", ""),
+    # text and images in one space (SPEC "Media"): what varvo-mcp needs to remember pictures
+    "jinaai/jina-clip-v1": ("", ""),
 }
 
 
@@ -59,7 +61,7 @@ def static_model(model):
 
 
 def embed(model, texts, prefix):
-    if model.startswith("minishlab/"):  # through FastEmbed, as varvo-mcp would run it
+    if model.startswith(("minishlab/", "jinaai/")):  # through FastEmbed, as varvo-mcp would run it
         if model not in _models:
             _models.clear()
             _models[model] = static_model(model)
@@ -67,7 +69,8 @@ def embed(model, texts, prefix):
         if hasattr(m, "encode"):  # model2vec, for a model FastEmbed doesn't list yet
             v = m.encode([prefix + t for t in texts]).astype(np.float32)
             return v / np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
-        return np.array(list(m.embed([prefix + t for t in texts], batch_size=256)), dtype=np.float32)
+        # a transformer (jina-clip) on long documents takes far more memory a batch than a lookup table
+        return np.array(list(m.embed([prefix + t for t in texts], batch_size=256 if model.startswith("minishlab/") else 8)), dtype=np.float32)
     from sentence_transformers import SentenceTransformer
     if model not in _models:
         _models.clear()  # one model in memory at a time

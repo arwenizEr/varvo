@@ -1,0 +1,156 @@
+{
+  "benchmark": "image_models",
+  "date": "2026-12-24",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "Qdrant/clip-ViT-B-32-text": {
+      "image_model": "Qdrant/clip-ViT-B-32-vision",
+      "dims": 512,
+      "recall@1": 0.5884,
+      "recall@5": 0.8344,
+      "recall@10": 0.9008,
+      "caption_to_its_image": 0.3126,
+      "caption_to_another_caption": 0.7327
+    },
+    "nomic-ai/nomic-embed-text-v1.5": {
+      "image_model": "nomic-ai/nomic-embed-vision-v1.5",
+      "dims": 768,
+      "recall@1": 0.5238,
+      "recall@5": 0.7768,
+      "recall@10": 0.8584,
+      "caption_to_its_image": 0.0817,
+      "caption_to_another_caption": 0.7284
+    },
+    "jinaai/jina-clip-v1": {
+      "image_model": "jinaai/jina-clip-v1",
+      "dims": 768,
+      "recall@1": 0.6742,
+      "recall@5": 0.8902,
+      "recall@10": 0.9326,
+      "caption_to_its_image": 0.2548,
+      "caption_to_another_caption": 0.6225
+    },
+    "scifact BAAI/bge-small-en-v1.5": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "BAAI/bge-small-en-v1.5",
+      "dims": 384,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.7127,
+          "recall@100": 0.9417
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.7135,
+          "recall@100": 0.945
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.7135,
+          "recall@100": 0.945
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.7112,
+          "recall@100": 0.965
+        }
+      },
+      "varvo_recall_ms_typical": 5.44
+    },
+    "scifact jinaai/jina-clip-v1": {
+      "dataset": "scifact",
+      "industry": "science",
+      "model": "jinaai/jina-clip-v1",
+      "dims": 768,
+      "documents": 5183,
+      "queries": 300,
+      "clusters": 11,
+      "load_seconds": 1.2,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.6734,
+          "recall@100": 0.93
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.6746,
+          "recall@100": 0.93
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.6746,
+          "recall@100": 0.93
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.6928,
+          "recall@100": 0.9633
+        }
+      },
+      "varvo_recall_ms_typical": 3.83
+    },
+    "nfcorpus BAAI/bge-small-en-v1.5": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "BAAI/bge-small-en-v1.5",
+      "dims": 384,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.7,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.3437,
+          "recall@100": 0.311
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3443,
+          "recall@100": 0.3094
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.3443,
+          "recall@100": 0.3094
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3538,
+          "recall@100": 0.3213
+        }
+      },
+      "varvo_recall_ms_typical": 2.17
+    },
+    "nfcorpus jinaai/jina-clip-v1": {
+      "dataset": "nfcorpus",
+      "industry": "medicine",
+      "model": "jinaai/jina-clip-v1",
+      "dims": 768,
+      "documents": 3633,
+      "queries": 323,
+      "clusters": 8,
+      "load_seconds": 0.8,
+      "systems": {
+        "exact vector search": {
+          "ndcg@10": 0.3357,
+          "recall@100": 0.3161
+        },
+        "Varvo, meaning only": {
+          "ndcg@10": 0.3358,
+          "recall@100": 0.3148
+        },
+        "Varvo, meaning only, 64 clusters read": {
+          "ndcg@10": 0.3358,
+          "recall@100": 0.3148
+        },
+        "Varvo (meaning + keywords)": {
+          "ndcg@10": 0.3508,
+          "recall@100": 0.3287
+        }
+      },
+      "varvo_recall_ms_typical": 2.48
+    }
+  }
+}

@@ -116,6 +116,39 @@ def images(model="sentence-transformers/clip-ViT-B-32"):
     return report
 
 
+
+PAIRS = {"Qdrant/clip-ViT-B-32-text": "Qdrant/clip-ViT-B-32-vision", "nomic-ai/nomic-embed-text-v1.5": "nomic-ai/nomic-embed-vision-v1.5",
+         "jinaai/jina-clip-v1": "jinaai/jina-clip-v1"}
+
+
+def image_models(*names):
+    """The text and image model pairs FastEmbed runs on the CPU, as varvo-mcp would: exact recall@k of
+    Flickr30k's 1k pictures from their captions, and the mean cosine of a caption to its picture and
+    to another caption of it; then the best pair's text model on BEIR sets against bge-small, the MCP
+    server's default, as a store of text it would also be."""
+    from fastembed import ImageEmbedding, TextEmbedding
+    from domains import measure
+
+    paths, captions = data()
+    cues = [c for cs in captions for c in cs]
+    truth = [i for i, cs in enumerate(captions) for _ in cs]
+    unit = lambda x: x / np.linalg.norm(x, axis=1, keepdims=True)
+    out = {}
+    for text_model, image_model in PAIRS.items():
+        pics = unit(np.array(list(ImageEmbedding(image_model).embed([str(p) for p in paths], batch_size=32))))
+        q = unit(np.array(list(TextEmbedding(text_model).query_embed(cues))))
+        out[text_model] = {"image_model": image_model, "dims": pics.shape[1], **hits_at([list(np.argsort(-(pics @ v))[:10]) for v in q], truth),
+                           "caption_to_its_image": round(float(np.mean([q[j] @ pics[t] for j, t in enumerate(truth)])), 4),
+                           "caption_to_another_caption": round(float(np.mean([q[j] @ q[j + 1] for j in range(0, len(cues), 5)])), 4)}
+        print(text_model, out[text_model], flush=True)
+    for n in names or ("scifact", "nfcorpus"):
+        for m in ("BAAI/bge-small-en-v1.5", "jinaai/jina-clip-v1"):
+            r = measure(n, m)
+            out[f"{n} {m}"] = r
+            print(n, m, r["systems"], flush=True)
+    return out
+
+
 if __name__ == "__main__":  # a self-check of the scoring, no model
     assert hits_at([[3, 1], [0, 2]], [1, 5], (1, 2)) == {"recall@1": 0.0, "recall@2": 0.5}
     print("ok")
