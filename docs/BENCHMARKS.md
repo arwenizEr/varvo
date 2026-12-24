@@ -927,6 +927,17 @@ All 500 questions of LongMemEval-M, about 500 sessions per question. The 2.7 GB 
 
 By question type, top 5 (Varvo): single-session-assistant 100%, knowledge-update 81.4%, single-session-user 77.1%, temporal-reasoning 63.2%, multi-session 61.4%, single-session-preference 56.7%. The same measure on LongMemEval-S, with about a tenth of the sessions, is 88.0% at 5 and 94.6% at 10.
 
+## LongMemEval-S retrieval by session (2026-12-24)
+
+`python3 bench/run.py lme_sessions`, `bench/results/lme_sessions_2026-12-24.json`. The figures above count rounds: Varvo stores one memory per round, and five rounds often come from two or three sessions. LongMemEval's own retrieval protocol, and most memory systems' published numbers, count sessions instead: the ranked rounds are read in order and each new session counted once, until there are k. All 500 questions, bge-small-en-v1.5, default settings, nothing tuned on this data; the 470 answerable questions (the 30 abstention questions have no answer session to find).
+
+| 470 answerable questions | recall_any@5 | recall_all@5 | found@5 | recall_any@10 | recall_all@10 | found@10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Varvo | **97.2%** | **88.9%** | **94.1%** | **98.7%** | **95.5%** | **97.4%** |
+| Exact search, same embeddings | 96.6% | 86.6% | 92.5% | 97.4% | 94.5% | 96.3% |
+
+recall_any: an answer session among the first k sessions; recall_all: every one of them; found: the share of answer sessions among them. Published numbers at this unit, as their repositories report them (not rerun here): uteke (EmbeddingGemma, fusion weights tuned on 50 of these questions, each session stored as one memory) 98.3% recall_any@5, 87.6% recall_all@5 and 94.2% found@5; Ori-Mnemos (all-MiniLM-L6-v2) 96.6% and 83.0%; plain MiniLM search 96.6% recall_any@5 in three others. So by session Varvo's default recall is level with the best of them, untuned.
+
 ## Scale: 221k to 3M memories (2026-11-25, 3M on 2026-11-26)
 
 How recall quality and time change as a store grows (`bench/run.py scale`, `bench/results/scale_2026-11-24.json`). The 221k real bge-small sentence embeddings are grown to 1M by blending each real vector with one of its 50 nearest real neighbours plus slight noise, so new points stay on the shape of real embedding space. Each store is loaded in batches of 50,000 with a sleep after each, as a growing store would be; the same 500 real queries are scored against an exact brute-force top 10, meaning only (`meaning_weight` 1, strength off), warm page cache. The machine was also embedding LongMemEval-M during the run, so times are on the high side.

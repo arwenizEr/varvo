@@ -115,6 +115,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - `varvo log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
+- `bench/run.py lme_sessions`: LongMemEval-S retrieval counted by session, as its own protocol and other memory systems report it: 97.2% recall_any@5, 88.9% recall_all@5 on the 470 answerable questions, untuned.
 - Conformance kit: a whole store left mid-transaction with an undrained guest inbox, and the state open must reach; `journal.vv` (every entry kind but ARCHIVE, an uncommitted transaction, a torn entry), `archive.vv` (two Zstandard blocks; `check.py` skips it without a zstd module), `cache.vv` (index, vectors and terms sections), `locator.vv` (as written now and from an older store) and `words.vv`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
 - A fuzzer for every parser (#94); conformance kit part 2 (#98); a test that the docs' examples run (#109).
 - `bench/run.py all` reruns every benchmark (#103); `bench/run.py ram` measures RAM on open and during sleep (#106, #108).
