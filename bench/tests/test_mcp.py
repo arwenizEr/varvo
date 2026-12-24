@@ -207,6 +207,30 @@ def pictures():
     print("ok: pictures")
 
 
+def secrets():
+    """Credentials are masked before anything is written, unless the memory is made with mask=False."""
+    from varvo.mcp_server import mask_secrets
+
+    key = "sk-ant-api03-" + "Ab3x" * 10
+    said = f'export ANTHROPIC_API_KEY="{key}" and db_password: hunter2024x, see https://bob:s3cretpw9@db.example/x'
+    masked = mask_secrets(said)
+    assert key not in masked and "hunter2024x" not in masked and "s3cretpw9" not in masked and "db.example" in masked, masked
+    for kept in ("tokenizer = BertTokenizer.from_pretrained('bert-base')", "password: <your_password>", "token = make_token(user)",
+                 "The vault code is zx4471", "postgresql://user:password@localhost/db", "api_key = YOUR_API_KEY"):
+        assert mask_secrets(kept) == kept, kept
+    path = tempfile.mkdtemp() + "/s"
+    memory = Memory(path, embed, embed, model="stand-in")
+    i = memory.remember(said)
+    ids = memory.remember_document("notes\n\n" + said, source="tool")
+    assert all(key not in memory.detail(x)["text"] for x in [i] + ids)
+    memory.close()
+    plain = Memory(tempfile.mkdtemp() + "/s", embed, embed, model="stand-in", mask=False)
+    assert key in plain.detail(plain.remember(said))["text"]
+    plain.close()
+    print("ok: secrets")
+
+
 if __name__ == "__main__":
     main()
     pictures()
+    secrets()
