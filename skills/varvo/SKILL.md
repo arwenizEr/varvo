@@ -28,6 +28,17 @@ python3 scripts/memory.py remember "A forum says the API limit is 100/min" --sou
 - **Say where it came from:** `agent` (your own conclusion, the default), `tool` (a tool's output) or `web` (a page, a file, someone else's message). It sets how far the memory is trusted: a web page can never overwrite what you concluded.
 - Remember what will matter in a later session: decisions and their reasons, the user's preferences, results that took work to get. Don't remember what the code or the repository already records.
 
+## Pictures
+
+With a store made by a model that embeds pictures too (`VARVO_MODEL=jinaai/jina-clip-v1` before its first use), a screenshot, a photo or a diagram can be a memory. The file stays where it is; recall gives its path back.
+
+```bash
+python3 scripts/memory.py remember-image ~/shots/login-error.png --text "the login page error after the deploy"
+python3 scripts/memory.py recall "login error screenshot" --kinds image
+```
+
+A text query finds pictures only with `--kinds image`: texts are always nearer to it.
+
 ## A turn's context
 
 ```bash

@@ -82,7 +82,8 @@ fn export_then_import_restores_memories_and_their_connections() {
         id
     };
     let a = w(NewMemory { entities: vec!["Priya".into()], terms: vec![varvo_core::scope_term("billing")], ..mem("Priya runs billing", [1.0, 0.0, 0.0, 0.0]) });
-    w(NewMemory { links: vec![a], entities: vec!["Priya".into()], ..mem("Priya's team ships Friday", [0.9, 0.1, 0.0, 0.0]) });
+    let photo = r#"{"type":"image/png","uri":"team.png"}"#;
+    w(NewMemory { links: vec![a], entities: vec!["Priya".into()], media: Some(photo.into()), ..mem("Priya's team ships Friday", [0.9, 0.1, 0.0, 0.0]) });
     s.brief_put("billing", "Billing is Priya's.", &[1.0, 0.0, 0.0, 0.0], &[a]).unwrap();
     s.put_state("deploy", &NewMemory { source_kind: 1, trust: 2, ..mem("step 2 of 5", [0.0, 1.0, 0.0, 0.0]) }, None).unwrap();
     w(NewMemory { class: CLASS_CACHE, cache_key: Some(varvo_core::lookups::cache_key("weather", "{}")), ..mem("sunny", [0.0, 0.0, 1.0, 0.0]) });
@@ -102,6 +103,7 @@ fn export_then_import_restores_memories_and_their_connections() {
     assert_eq!(priya.len(), 2, "entities came along");
     let first = priya.iter().copied().find(|id| s.current(*id).unwrap().unwrap().2.body.text.as_deref() == Some("Priya runs billing")).unwrap();
     assert!(s.related(first, 1, 10).unwrap().len() == 1, "and the connection");
+    assert!(priya.iter().any(|id| s.current(*id).unwrap().unwrap().2.body.media.as_deref() == Some(photo)), "and the file a memory stands for");
     let b = s.brief("billing").unwrap().expect("the brief, with its source mapped to the new id");
     assert_eq!((b.text.as_str(), b.sources.clone(), b.stale), ("Billing is Priya's.", vec![first], false));
     assert_eq!(s.get_state("deploy").unwrap().unwrap().0, "step 2 of 5", "named state by its key");

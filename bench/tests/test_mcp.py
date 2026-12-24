@@ -172,5 +172,41 @@ def main():
     print("ok")
 
 
+def pictures():
+    """remember_image and recall by kind, with a stand-in image embedder: a picture points where words
+    about it do, far off in dims of its own, as a model that puts text and pictures in one space does."""
+    import os
+
+    folder = tempfile.mkdtemp()
+    shown = {"beach.png": "sunset over the beach", "invoice.jpg": "scanned invoice total due"}
+    for f in shown:
+        open(os.path.join(folder, f), "wb").close()
+    image = lambda path: [0.3 * x for x in embed(shown[os.path.basename(path)])] + [1.0] * 8
+    pad = lambda t: embed(t) + [0.0] * 8
+    memory = Memory(tempfile.mkdtemp() + "/s", pad, pad, model="stand-in", image=image)
+    mcp = server(memory)
+    assert "remember_image" in {t.name for t in asyncio.run(mcp.list_tools())}
+    assert "remember_image" not in {t.name for t in asyncio.run(server(memory, read_only=True).list_tools())}
+    beach = call(mcp, "remember_image", {"path": os.path.join(folder, "beach.png"), "text": "the view from the hotel"})
+    call(mcp, "remember_image", {"path": os.path.join(folder, "invoice.jpg")})
+    call(mcp, "remember", {"text": "We watched the sunset at the beach"})
+    assert "media" not in call(mcp, "recall", {"query": "sunset beach", "k": 1})[0], "the text first without the kind"
+    got = call(mcp, "recall", {"query": "sunset beach", "k": 1, "kinds": ["image"]})
+    assert [h["id"] for h in got] == [beach] and got[0]["media"] == {"type": "image/png", "uri": os.path.join(folder, "beach.png")}, got
+    assert call(mcp, "recall", {"query": "invoice total", "k": 1, "kinds": ["image"]})[0]["text"] == "invoice.jpg", "the file name when no text"
+    for bad in ({"path": os.path.join(folder, "nothing.png")}, {"path": __file__}, {"path": os.path.join(folder, "beach.png"), "source": "web", "importance": 1}):
+        try:
+            asyncio.run(mcp.call_tool("remember_image", bad))
+            raise AssertionError(f"accepted {bad}")
+        except Exception as e:
+            assert "no file" in str(e) or "not a picture" in str(e) or "important" in str(e), e
+    plain = Memory(tempfile.mkdtemp() + "/s", embed, embed, model="stand-in")
+    assert "remember_image" not in {t.name for t in asyncio.run(server(plain).list_tools())}, "no image model, no tool"
+    memory.close()
+    plain.close()
+    print("ok: pictures")
+
+
 if __name__ == "__main__":
     main()
+    pictures()

@@ -1191,6 +1191,16 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 - **Mixed with text memories, a text cue never reaches a picture without asking for it,** even when no text in the store is about it: in 499 of 500 cues no image was among the 10 recalled. CLIP scores a caption against its own image at 0.31 on average, and against another caption of that image at 0.73: any text is nearer a text cue than the right picture.
 - **Asked by kind, it does, as well as a store of pictures alone** (SPEC #188: a memory's `media` field and a `kinds` filter). A filter by source does as well while the store is one cluster, but once it splits, the clusters nearest a text cue hold texts: 83.0% recall@10 against 93.0%. Recall by kind also reads the nearest clusters holding that kind, and matches reading every cluster.
 
+**Which model for the MCP server** (2026-12-24, `python3 bench/run.py image_models`). `varvo-mcp` embeds with fastembed on the CPU, so a store that remembers pictures needs a fastembed text model whose image model shares its space. The three pairs on the same 5,000 captions, exact search over the 1,000 pictures:
+
+| Text model, image model | Dims | Recall@1 | @5 | @10 | Cosine, caption to its picture / to another caption |
+| --- | --- | --- | --- | --- | --- |
+| `jinaai/jina-clip-v1` (one model) | 768 | 67.4% | 89.0% | 93.3% | 0.25 / 0.62 |
+| `Qdrant/clip-ViT-B-32-text`, `-vision` | 512 | 58.8% | 83.4% | 90.1% | 0.31 / 0.73 |
+| `nomic-ai/nomic-embed-text-v1.5`, `nomic-embed-vision-v1.5` | 768 | 52.4% | 77.7% | 85.8% | 0.08 / 0.73 |
+
+The same store holds the agent's texts, so its text model's text recall counts too. jina-clip-v1 against bge-small, the server's default, through Varvo (meaning and keywords), nDCG@10: SciFact 0.693 against 0.711, NFCorpus 0.351 against 0.354. So `varvo-mcp --model jinaai/jina-clip-v1` gets pictures for a little text recall; with the default, the server has no `remember_image`. Through `varvo.Memory` with jina-clip-v1, 20 pictures took 3.1 s to remember on the M1's CPU, and 18 of 20 came first for a caption asked with `kinds=["image"]`, none without.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
