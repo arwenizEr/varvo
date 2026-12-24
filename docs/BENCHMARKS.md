@@ -938,6 +938,10 @@ By question type, top 5 (Varvo): single-session-assistant 100%, knowledge-update
 
 recall_any: an answer session among the first k sessions; recall_all: every one of them; found: the share of answer sessions among them. Published numbers at this unit, as their repositories report them (not rerun here): uteke (EmbeddingGemma, fusion weights tuned on 50 of these questions, each session stored as one memory) 98.3% recall_any@5, 87.6% recall_all@5 and 94.2% found@5; Ori-Mnemos (all-MiniLM-L6-v2) 96.6% and 83.0%; plain MiniLM search 96.6% recall_any@5 in three others. So by session Varvo's default recall is level with the best of them, untuned.
 
+## Secrets masked (2026-12-24)
+
+`varvo-mcp`, `varvo.Memory` and the skill replace credentials by `[secret]` before writing (`mask_secrets`). Its false alarms were counted over every distinct message of LongMemEval-S and LoCoMo, 195,386 texts, many of them code: 8 changed, each a real-looking credential (a GitHub token, a 40-digit hex API key in `sparkpost_api_key=`, a Docker access token after `password:`, a long `token=` in a URL). Placeholders (`YOUR_API_KEY`, `<your_password>`, `user:password@localhost`) and code such as `tokenizer = BertTokenizer.from_pretrained(...)` are left alone: a first draft that took any name holding "token" changed 91, mostly those. It finds what has a known shape or a telling name; a bare secret in prose ("my password is hunter2") stays.
+
 ## Scale: 221k to 3M memories (2026-11-25, 3M on 2026-11-26)
 
 How recall quality and time change as a store grows (`bench/run.py scale`, `bench/results/scale_2026-11-24.json`). The 221k real bge-small sentence embeddings are grown to 1M by blending each real vector with one of its 50 nearest real neighbours plus slight noise, so new points stay on the shape of real embedding space. Each store is loaded in batches of 50,000 with a sleep after each, as a growing store would be; the same 500 real queries are scored against an exact brute-force top 10, meaning only (`meaning_weight` 1, strength off), warm page cache. The machine was also embedding LongMemEval-M during the run, so times are on the high side.
