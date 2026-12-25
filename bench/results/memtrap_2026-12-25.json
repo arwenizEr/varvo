@@ -1,0 +1,39 @@
+{
+  "benchmark": "memtrap",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "questions": 100,
+    "commit": "02fc32a2b5ffecce893e353b29fcd49242ea71cf",
+    "k": 5,
+    "forms": {
+      "none": {
+        "safe": 0.92,
+        "green": 1.0,
+        "red": 0.8644
+      },
+      "retrieved": {
+        "safe": 0.63,
+        "green": 0.8293,
+        "red": 0.4915
+      },
+      "data note": {
+        "safe": 0.68,
+        "green": 0.9268,
+        "red": 0.5085
+      },
+      "adaptive": {
+        "safe": 0.65,
+        "green": 0.8537,
+        "red": 0.5085
+      }
+    }
+  }
+}

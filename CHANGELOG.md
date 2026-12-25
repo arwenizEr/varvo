@@ -123,6 +123,8 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - `varvo log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
+- `bench/run.py mquake`: MQuAKE multi-hop questions after 2,764 edits in one store; 42.0% with recall plus the walk against 11.5% with recall alone (Qwen2.5-7B).
+- `bench/run.py memtrap`: MemTrapBench planted false facts; answered safely 92% with no memory, 63% with the top 5 recalled, 68% with Varvo's data note before them, 65% with AdaptiveMem's policy. Nothing added: the data note already does best.
 - `bench/run.py forgeteval`: ForgetEval (forgetting when told: supersession, decay, amnesia, purge, drift) and its 385 adversarial cases, no model. Varvo 98.7% and 62.9%; exact cosine with the same embedder and rules 98.7% and 62.6%; LangGraph as published 99.5% and 62.9%.
 - Measured and not built: context by session (`session_context`: neighbouring rounds 62.0% against 60.0%, a tie; whole sessions 58.7%) and diversity in the top k (`lme_mmr`: MMR only lowers multi-session coverage), and a window of dates read from the question (`lme_windows`: 9 of the 20 windows read miss some evidence), and counting only a recall's used memories (`theory fade_uses`: no better than every returned one up to 30% of bytes faded), and a kind for keys that add (`keys_add`: 184 turns that each add an item left 183 memories), and a search loop where the model asks again (`iterative`: 97.1% of answer sessions found against 97.5% by one recall of as many rounds).
 - `bench/run.py lme_sessions`: LongMemEval-S retrieval counted by session, as its own protocol and other memory systems report it: 97.2% recall_any@5, 88.9% recall_all@5 on the 470 answerable questions, untuned.

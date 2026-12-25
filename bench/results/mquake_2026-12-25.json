@@ -1,0 +1,35 @@
+{
+  "benchmark": "mquake",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "commit": "fb43dadc2d8cd19d08ce81c63d957b59deb3f3cd",
+    "edits": 2764,
+    "questions": 200,
+    "forms": {
+      "recall": {
+        "accuracy": 0.115,
+        "2 hops": 0.1975,
+        "3 hops": 0.0597,
+        "4 hops": 0.0577,
+        "every_edit_given": 0.23,
+        "facts_given_mean": 5.0
+      },
+      "recall+walk": {
+        "accuracy": 0.42,
+        "2 hops": 0.6049,
+        "3 hops": 0.403,
+        "4 hops": 0.1538,
+        "every_edit_given": 0.595,
+        "facts_given_mean": 6.7
+      }
+    }
+  }
+}
