@@ -549,6 +549,8 @@ Implement it to shorten and merge with your own model:
 
 The store checks the output: an empty result, or one that isn't shorter, falls back to `Truncate`. `keep` strings are always put back.
 
+When fading, the `keep` a gister gets is the memory's keep strings followed by the text's **marked strings**, `varvo_core::marked_strings(text)` (Python `varvo.marked_strings`): the pieces holding a digit (dates, amounts, times, codes), a path, or a code name (`max_retries`, `retryDelay`), at most 16. Ask your model to keep them; only the keep strings are put back if it doesn't. With them a 7B model's trims answered 65.8% of LongMemEval questions against 55.0% without (BENCHMARKS, "What a fade keeps").
+
 Three gisters are built in:
 - **`Keep`**: writes no summaries, so nothing fades or merges; every memory keeps its full text. Use it when you have no model to summarize with. The Python binding and the MCP server use it unless you pass a `gist` function.
 - **`Truncate`**: keeps the opening words. It cuts facts it can't see (a time, a name, a number later in the text), so choose it only on purpose, for tests or text you never need in full.
@@ -704,6 +706,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.set_cold_archive(cold)` | Where old archive files are offloaded and fetched from: a folder path, or an object with `put(name, data) -> location`, `get(location) -> bytes` and `remove(location)` |
 | `store.offload_archive()`, `store.fetch_archive()` | Moves every archive file but the newest to the cold archive, leaving a stub, or brings them all back; returns `{"files", "bytes"}` |
 | `varvo.set_default_cold_archive(cold)` | The cold archive every store opened from then on starts with (a folder, an object, or `None`): open needs it to rebuild a missing `locator.vv` of a store with offloaded files |
+| `varvo.marked_strings(text)` | The text's marked strings, as sleep hands them to a gister beside the keep strings (see the `Gister` trait) |
 | `varvo.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |

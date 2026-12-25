@@ -794,8 +794,10 @@ Does a memory shortened by a fade still answer? 120 LongMemEval-S questions, 20 
 | The rounds as written | 62.5% | 100% |
 | Cut to the first half of their words | 62.5% | 49% |
 | Trimmed by the 7B model (level 1) | 55.0% | 37% |
+| **Trimmed, told to keep the text's marked strings** (SPEC #189, 2026-12-25) | **65.8%** | 45% |
 | Cut to the first quarter | 55.0% | 24% |
 | A gist by the 7B model (level 2) | 40.8% | 14% |
+| A gist, told to keep the marked strings | 44.2% | 14% |
 | **The user's words only** (`Dialogue`, level 2) | **56.7%** | **12%** |
 | The user's words and a gist of the reply | 55.8% | 27% |
 | **The user's words, and whole rounds when the question asks what the assistant said** | **68.3%** | 12% for most |
@@ -803,6 +805,7 @@ Does a memory shortened by a fade still answer? 120 LongMemEval-S questions, 20 
 - A chat round starts with the user's words, which hold the facts, and ends with a long reply. The model's gist rewrote both and lost details: the user's words alone, in less text, answered 31 questions the gist missed and missed 12 it answered (p = 0.005). That is the built-in `Dialogue` fade.
 - By type, the user's words alone matched or beat the whole rounds on single-session user facts (0.90 against 0.80), knowledge updates (0.75 against 0.70), multi-session (0.60 against 0.55), preferences (0.60 against 0.40) and time (0.45 against 0.40), and lost on questions about what the assistant said (0.10 against 0.90).
 - So context assembly gives faded memories their verbatim text when the caller asks for it (`whole`, SPEC "Assemble context"). At first an English phrase list decided ("what did you recommend", "you told me"), written with these questions in view: it caught 51 of LongMemEval's 56 such questions and none of the other 414. It was replaced by the caller's own model (`bench/run.py whole_cue 120`, `bench/results/whole_cue_2026-11-30.json`): the 7B reader, asked of each question alone whether it asks what the assistant said, caught 50 of the 56 and said yes wrongly for 5 of the other 444, and the answers came out the same, **68.3%**, against 62.5% with every round whole and 56.7% with none (70.0% if the data's own labels decided). The phrases worked only in English; other languages were not measured for the model.
+- **Marked strings** (2026-12-25, `bench/run.py fade_llm 120 "gist,gist + hints,trimmed,trimmed + hints"`, `bench/results/fade_llm_2026-12-25.json`): the prompts already asked to keep names, numbers and dates; listing the text's own (anything with a digit, paths, code names; at most 16) after them changed the trims most: 20 questions better, 7 worse (p = 0.02), now above cutting blindly to half (62.5% at 49% of the text). The gists moved 13 better, 9 worse, within noise. So a store hands them to its gister (SPEC #189), without enforcing them as it does keep strings.
 - The earlier rule, that nothing should fade without a model, rested on a test that counted any fade as lost (THEORY, Proposition 4); this is the first that asks whether a faded memory still answers.
 
 ## A context's reusable prefix (2026-11-29)
