@@ -1059,6 +1059,21 @@ The delete and the purging sleep took 18 s. The check looks for the exact string
 
 All 200 user facts and 200 agent facts were intact afterwards. A recall limited to trust 3 returned none of the injected text. This tests Varvo's rules, not a model: a model that reads a trust-0 note and obeys it is outside what storage can prevent, which is why recall returns every memory's trust.
 
+## ForgetEval: letting go when told (2026-12-25)
+
+`python3 bench/run.py forgeteval 200` (`bench/results/forgeteval_2026-12-25.json`, 23 minutes, no model). ForgetEval (deeplethe/lethe, commit `b6053b7`) writes a few facts among distractors, applies changes by query ("supersede", "release", "purge"), then passes a case when recall's top 10 holds every string it must and none it must not. The template suite has 200 generated cases in each of five families; ForgetEval-Adv adds 385 adversarial ones. ForgetEval's cases are its own Python, fetched at that commit and run (it holds templates and data only).
+
+A store has to turn a query into deletions somehow, and that rule decides most cases, so both rows use the same one, LangGraph's adapter in ForgetEval (no model): supersede deletes the best match and writes the new fact; release deletes every hit of the top 20 above the widest gap in similarity; purge deletes the best match (for Varvo, ranked by exact words) and any hit with the same text. Both use bge-small; ForgetEval's published rows use all-MiniLM-L6-v2.
+
+| | Template (1,000) | Supersession | Decay | Amnesia | Purge | Drift | Adversarial (385) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Varvo | 98.7% | 100% | 100% | 94.5% | 100% | 99.0% | 62.9% |
+| Exact cosine, same rules | 98.7% | 100% | 100% | 94.5% | 100% | 99.0% | 62.6% |
+| LangGraph `InMemoryStore` (published) | 99.5% | 100% | 100% | 98% | 100% | 99% | 62.9% |
+| Lethe (published) | 99.3% | 100% | 100% | 98% | 100% | 99% | 63.4% |
+
+A delete hides a memory from the next recall at once, and a superseded fact never comes back, so the store passes what its rule lets it. The adversarial misses are the rule's: compound facts (0%: a memory holding two facts, one of them superseded, has to be rewritten, not deleted), an identifier written another way (0%: `ALICE@ACME.IO` for `alice@acme.io`) and in another script (0%). ForgetEval's own rows with a model making those choices reach 92-93%. In Varvo the agent makes them: it recalls, reads, and calls `forget` or `update` on the ids it means (MCP), so the store needs no forgetting rule of its own.
+
 ## RAM on open and during sleep (2026-11-26)
 
 `python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim pseudo-random embeddings, 986 clusters), slept and closed, then reopened; then a quarter more written and one sleep run. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
@@ -1330,5 +1345,6 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 - NLTK corpora: https://github.com/nltk/nltk_data
 - spaCy vectors (`en_core_web_md`, `en_core_web_lg`): https://github.com/explosion/spacy-models
 - LoCoMo (Maharana et al., ACL 2024): https://github.com/snap-research/locomo
+- ForgetEval (Lethe), MIT: https://github.com/deeplethe/lethe
 - LongMemEval (Wu et al., ICLR 2025), MIT: https://github.com/xiaowu0162/LongMemEval
 - WordLlama: https://github.com/dleemiller/WordLlama
