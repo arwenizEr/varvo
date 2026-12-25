@@ -63,7 +63,7 @@ def start_text(m, project, budget):
     if b:
         parts.append(f"Brief of {project}{' (stale: write a new one)' if b['stale'] else ''}:\n{b['text']}")
     if c["fresh"]:
-        parts.append("Related:\n" + "\n".join(f"- {f['text']}" for f in c["fresh"]))
+        parts.append("Related:\n" + "\n".join(f"- {f['text']}" + (" (stale: a file it is about changed)" if f.get("stale") else "") for f in c["fresh"]))
     return "\n\n".join(parts)
 
 

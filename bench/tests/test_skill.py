@@ -57,6 +57,8 @@ hit = lambda: next(h for h in run("recall", "which region do deploys go to", "--
 assert "stale" not in hit()
 cfg.write_text("region = 'us-east-1'")
 assert "stale" in hit()
+ctx = run("context", "which region do deploys go to")
+assert any(f.get("stale") for f in ctx["fresh"] if "eu-west-2" in f["text"]), ctx
 text = (SCRIPT.parent.parent / "SKILL.md").read_text()
 assert text.startswith("---\nname: varvo\ndescription: "), "skill frontmatter"
 print("ok")

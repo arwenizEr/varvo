@@ -795,7 +795,7 @@ pub unsafe extern "C" fn varvo_context_whole_json(store: *mut VarvoStore, text_:
     match r {
         Ok(c) => {
             let forms: Vec<&str> = c.forms.iter().map(|f| match f { varvo_core::Form::Full => "full", varvo_core::Form::Short => "short", varvo_core::Form::Cut => "cut" }).collect();
-            let fresh: Vec<serde_json::Value> = c.fresh.iter().map(|h| serde_json::json!({"id": hex(&h.memory_id), "text": h.text, "trust": h.trust, "level": h.level, "score": h.score})).collect();
+            let fresh: Vec<serde_json::Value> = c.fresh.iter().map(|h| serde_json::json!({"id": hex(&h.memory_id), "text": h.text, "trust": h.trust, "level": h.level, "score": h.score, "stale": h.stale})).collect();
             ok();
             owned_string(serde_json::json!({"stable": c.stable, "stable_hash": c.stable_hash, "fresh": fresh, "forms": forms}).to_string())
         }
