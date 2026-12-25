@@ -209,6 +209,33 @@ def lme_mmr(lams="1.0,0.9,0.8,0.7,0.5", depth="30"):
     return out
 
 
+def lme_windows(slack="7"):
+    """Would a window of dates help recall? LongMemEval-S questions naming a time ("last month", "three
+    weeks ago", "last Thursday"): the time read by dateparser (many languages, no rules of ours),
+    relative to the question's date, and whether every evidence session falls between it, less
+    `slack` days, and the question. Session dates only: no model, no recall."""
+    import datetime as dt
+    import re
+
+    from dateparser.search import search_dates
+
+    day = lambda s: dt.datetime.strptime(s.split(" (")[0], "%Y/%m/%d")
+    qs = [x for x in answer.dataset() if re.search(r"\bago\b|last (week|month|year|weekend|saturday|sunday|monday|tuesday|wednesday|thursday|friday)|yesterday", x["question"], re.I)]
+    parsed = inside = 0
+    gaps = []
+    for x in qs:
+        asked = day(x["question_date"])
+        # dateparser also reads plain words ("did", "now") as dates: keep only relative times
+        found = [d for s, d in search_dates(x["question"], settings={"RELATIVE_BASE": asked, "PREFER_DATES_FROM": "past"}) or [] if re.search(r"ago|last|yesterday", s, re.I)]
+        if not found:
+            continue
+        parsed += 1
+        gold = [day(d) for s, d in zip(x["haystack_session_ids"], x["haystack_dates"]) if s in x["answer_session_ids"]]
+        inside += all(found[0] - dt.timedelta(days=int(slack)) <= g <= asked for g in gold)
+        gaps += [(g - found[0]).days for g in gold]
+    return {"questions_naming_a_time": len(qs), "read_as_a_date": parsed, "all_evidence_in_window": inside, "slack_days": int(slack), "evidence_day_minus_read_day": sorted(gaps)}
+
+
 if __name__ == "__main__":  # a self-check of the counting, no data
     s = scores([(["a", "a", "b", "c"], ["b", "c"]), (["x", "y"], ["z"])], ks=(2,))
     assert s == {"recall_any@2": 0.5, "recall_all@2": 0.0, "found@2": 0.25, "rounds_any@2": 0.0}, s
