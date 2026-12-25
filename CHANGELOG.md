@@ -122,7 +122,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - `varvo log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
-- Measured and not built: context by session (`session_context`: neighbouring rounds 62.0% against 60.0%, a tie; whole sessions 58.7%) and diversity in the top k (`lme_mmr`: MMR only lowers multi-session coverage), and a window of dates read from the question (`lme_windows`: 9 of the 20 windows read miss some evidence).
+- Measured and not built: context by session (`session_context`: neighbouring rounds 62.0% against 60.0%, a tie; whole sessions 58.7%) and diversity in the top k (`lme_mmr`: MMR only lowers multi-session coverage), and a window of dates read from the question (`lme_windows`: 9 of the 20 windows read miss some evidence), and counting only a recall's used memories (`theory fade_uses`: no better than every returned one up to 30% of bytes faded).
 - `bench/run.py lme_sessions`: LongMemEval-S retrieval counted by session, as its own protocol and other memory systems report it: 97.2% recall_any@5, 88.9% recall_all@5 on the 470 answerable questions, untuned.
 - Conformance kit: a whole store left mid-transaction with an undrained guest inbox, and the state open must reach; `journal.vv` (every entry kind but ARCHIVE, an uncommitted transaction, a torn entry), `archive.vv` (two Zstandard blocks; `check.py` skips it without a zstd module), `cache.vv` (index, vectors and terms sections), `locator.vv` (as written now and from an older store) and `words.vv`, its hashed slot layout read by the spec-only Python reader, each word found again from its slot.
 - A fuzzer for every parser (#94); conformance kit part 2 (#98); a test that the docs' examples run (#109).

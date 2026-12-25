@@ -131,6 +131,17 @@ Sleep fades a memory when its strength (ACT-R activation) falls below a threshol
 
 **A better guess of pᵢ (measured, not adopted).** Since the turns questions need are longer, length predicts use: ordering by activation + β ln(length), β = 1.5 fitted on one seed, keeps 2.6 to 2.9 points more questions' evidence verbatim at 10% of bytes saved on the two other seeds, and up to 4 points at 20%; at 30% and more it changes nothing. Varvo fades by a threshold, not to a byte budget, and a shorter memory saves fewer bytes per fade, so this small gain on a simulated protocol is not worth a new setting. The gap to the oracle remains the price of guessing the future from the past.
 
+**Count a use, or every return? (measured, not adopted)** (`bench/run.py theory fade_uses 0,1,2 10`, and `5`; `bench/results/theory_fade_uses_2026-12-25.json`). Recall counts an access for every memory it returns. Some memory systems count only what the agent used (cited). The same set-up, three seeds, the history questions' accesses counted from their retrieved top k (exact cosine) as returned, as only the evidence among those, or as all their evidence (a bound no recall reaches):
+
+| Bytes saved | Returned (today), k = 10 | Used among returned, k = 10 | Returned, k = 5 | Used among returned, k = 5 | All evidence (bound) | No history |
+| --- | --- | --- | --- | --- | --- | --- |
+| 10% | 83.9% | 83.7% | 83.0% | 82.8% | 89.1% | 81.4% |
+| 20% | 73.8% | 72.8% | 71.2% | 71.6% | 81.2% | 66.7% |
+| 30% | 61.8% | 61.8% | 61.5% | 59.9% | 74.6% | 55.1% |
+| 50% | 35.9% | 42.5% | 38.0% | 40.0% | 57.4% | 30.7% |
+
+Counting only uses is no better up to 30% of bytes saved, and better only when half the bytes go. A returned memory that was not the evidence is still near the question, and the next question about the same thing often needs it. The gap to the bound is recall missing evidence, not counting too much. Not adopted: recall keeps counting what it returns. A use signal would also need an agent that reports it, which most don't.
+
 ## Quantum experiments (measured, classically)
 
 Three ideas from quantum computing and quantum information retrieval, each tested on Varvo's data as a quantum researcher tests an algorithm without the hardware: by simulating it exactly, or by running its classical counterpart (`bench/run.py quantum born|qubo|grover`, `bench/results/quantum_*_2026-11-28.json`).

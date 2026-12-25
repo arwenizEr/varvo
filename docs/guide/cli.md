@@ -270,6 +270,7 @@ Recall@10 against exact search, and recall time, at each store size and 1, 12, 2
 bench/.venv/bin/python bench/run.py theory estimators   # compressed codes, exact rerank, the stopping rule
 bench/.venv/bin/python bench/run.py theory probes       # clusters read for a target recall as clusters grow
 bench/.venv/bin/python bench/run.py theory cache        # LRU, CLOCK and 2Q over traces of recall's reads
+bench/.venv/bin/python bench/run.py theory fade_uses 0,1,2 10   # count every returned memory as a use, or only the used ones
 ```
 
 Each runs in minutes on the 221k cached embeddings, without the store. Each writes `bench/results/theory_<date>.json`: rename it per experiment, as the results folder does.
