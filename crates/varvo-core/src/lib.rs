@@ -48,7 +48,7 @@ pub use manifest::{BriefParams, CostParams, Manifest, ToolCache};
 pub use lookups::cache_key;
 pub use meter::{MeterFile, Tokenizer, Usage};
 pub use lookups::{Context, Form};
-pub use toolcache::{ToolCall, ToolResult};
+pub use toolcache::{file_anchors, ToolCall, ToolResult};
 pub use brief::{scope_term, Brief};
 pub use snapshot::SnapshotReport;
 pub use unique::Unique;

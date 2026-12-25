@@ -398,6 +398,7 @@ impl PyStore {
                 d.set_item("provenance", h.provenance)?;
                 d.set_item("created_at", h.created_at)?;
                 d.set_item("media", h.media)?;
+                d.set_item("stale", h.stale)?;
                 Ok(d)
             })
             .collect()
@@ -742,6 +743,13 @@ fn set_default_cold_archive(py: Python<'_>, cold: Option<Py<PyAny>>) {
     varvo_core::cold::set_default(cold.map(|c| cold_archive(py, c)));
 }
 
+/// Files as a memory's anchors (SPEC "Anchors"): a JSON list of each path, its size and modification
+/// time, for `"anchors"` in a provenance; recall marks a hit stale once one changes.
+#[pyfunction]
+fn file_anchors(paths: Vec<PathBuf>) -> String {
+    varvo_core::file_anchors(&paths.iter().map(|p| p.as_path()).collect::<Vec<_>>()).to_string()
+}
+
 /// A text's marked strings, as sleep hands them to a gister beside the keep strings (SPEC #189).
 #[pyfunction]
 fn marked_strings(text: &str) -> Vec<String> {
@@ -753,5 +761,6 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStore>()?;
     m.add_function(wrap_pyfunction!(set_default_cold_archive, m)?)?;
     m.add_function(wrap_pyfunction!(marked_strings, m)?)?;
+    m.add_function(wrap_pyfunction!(file_anchors, m)?)?;
     m.add_function(wrap_pyfunction!(files_holding, m)?)
 }

@@ -11,7 +11,7 @@ import os
 import threading
 from typing import Callable, List, Optional
 
-from . import Store
+from . import Store, file_anchors
 
 MODEL = "BAAI/bge-small-en-v1.5"
 # text models whose fastembed image model puts pictures in the same space: with one, the memory can
@@ -130,7 +130,7 @@ class Memory:
     def prov(self, fields: dict) -> str:
         return json.dumps({**fields, "agent": self.agent} if self.agent else fields)
 
-    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None) -> str:
+    def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None, files: Optional[List[str]] = None) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
         if source not in SOURCES:
@@ -139,6 +139,8 @@ class Memory:
         if (importance or pinned) and trust < 2:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = self.prov({"origin": origin or "mcp", "source": source})
+        if files:  # the files it is about: recall marks it stale once one changes (SPEC "Anchors")
+            provenance = json.dumps({**json.loads(provenance), "anchors": json.loads(file_anchors([os.path.abspath(os.path.expanduser(f)) for f in files]))})
         text = self.mask(text)
         with self.lock:
             # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
@@ -234,7 +236,8 @@ class Memory:
             hits = self.store.search(query, self.query(query), k=k, min_trust=min_trust, sources=sources, agents=agents, kinds=kinds, rerank=self.rerank, rerank_depth=max(20, 4 * k))
             # each hit says where it came from, so an answer can cite it; a picture also says where it is
             out = [{"id": h["id"], "text": h["text"], "score": round(h["score"], 4), "trust": h["trust"], "level": h["level"],
-                    "source": h["source"], "provenance": h["provenance"], "created_at": h["created_at"], **({"media": json.loads(h["media"])} if h["media"] else {})} for h in hits]
+                    "source": h["source"], "provenance": h["provenance"], "created_at": h["created_at"], **({"media": json.loads(h["media"])} if h["media"] else {}),
+                    **({"stale": "a file it is about changed since: check it before relying on this"} if h["stale"] else {})} for h in hits]
             if walk and (not kinds or "text" in kinds):  # after the hits: the keyed facts the question leads to (SPEC "Keyed facts", the walk)
                 have = {h["id"] for h in out}
                 out += [{"id": i, "text": t, "key": k_, "via": "walk"} for k_, t, i in self.store.facts_named_in([query], 3) if i not in have]
@@ -339,7 +342,7 @@ def server(memory: Memory, read_only: bool = False):
     mcp = FastMCP("varvo", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
 
     @mcp.tool()
-    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None) -> str:
+    def remember(text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None, files: Optional[List[str]] = None) -> str:
         """Store something worth knowing later: a fact, a preference, a decision, a result.
         source: where it came from, "agent" (your own conclusion, the default), "tool" (a tool's
         output) or "web" (a web page, a file or a message from someone else); be honest, it sets
@@ -352,8 +355,9 @@ def server(memory: Memory, read_only: bool = False):
         brief. key: for a fact that can change, what it is about without its value, as
         "subject | property" ("Maya | city", "release | date"); a later remember with the same key
         replaces it, keeping the old one in its history, so recall finds only the newest. Use the
-        same key each time. Returns the memory's id."""
-        return memory.remember(text, importance, keep, source, origin, pinned, entities, scope, key)
+        same key each time. files: paths of the files it is about (what a function does, why a
+        setting is so); once one changes, recall marks the memory stale. Returns the memory's id."""
+        return memory.remember(text, importance, keep, source, origin, pinned, entities, scope, key, files)
 
     @mcp.tool()
     def facts(subject: str) -> List[dict]:

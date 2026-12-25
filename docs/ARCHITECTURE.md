@@ -222,6 +222,8 @@ Input: memory M and new information C.
 
 `toolcache.rs`, over the same `cache` memories and cache keys as `cache_get`. The key is a SHA-256 of the tool, its listed version, the normalized arguments and the environment. Validators (path, size, mtime) live in the provenance JSON and are `stat`ed on every hit. Tags are `tag:` keyword terms, found through `with_term` like entities and sessions. A put first notes the call's previous result, then deletes it once the new one is durable.
 
+Anchors (SPEC "Anchors") reuse the same list: `file_anchors` writes it, `files_changed` checks it. Recall checks a hit's anchors only when its provenance names some (a substring test before any JSON parse), so a store without anchors pays nothing, and one with them pays a `stat` per anchored hit returned, never per memory scanned.
+
 ### 12c. The meter
 
 `meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.

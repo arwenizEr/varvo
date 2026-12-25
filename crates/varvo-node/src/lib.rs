@@ -126,6 +126,8 @@ pub struct CitedHit {
     pub created_at: i64,
     /// The file it stands for, if any: JSON with `type` and `uri`.
     pub media: Option<String>,
+    /// A file named in its provenance's `anchors` changed since it was written: check before relying on it.
+    pub stale: bool,
 }
 
 /// Which memories `search` may return; every field is optional.
@@ -227,6 +229,13 @@ fn cold_report(r: varvo_core::ColdReport) -> ColdReport {
 #[napi]
 pub fn set_default_cold_archive(folder: Option<String>) {
     varvo_core::cold::set_default(folder.map(|f| std::sync::Arc::new(varvo_core::ColdFolder(f.into())) as _));
+}
+
+/// Files as a memory's anchors: a JSON list of each path, its size and modification time, for
+/// `"anchors"` in a provenance; `search` marks a hit stale once one changes.
+#[napi]
+pub fn file_anchors(paths: Vec<String>) -> String {
+    varvo_core::file_anchors(&paths.iter().map(std::path::Path::new).collect::<Vec<_>>()).to_string()
 }
 
 /// What a snapshot did.
@@ -586,7 +595,7 @@ impl Store {
         let hits = self.store()?.recall_with(&text, &floats(&embedding), opts, &filter, None).map_err(err)?;
         Ok(hits
             .into_iter()
-            .map(|h| CitedHit { id: hex(&h.memory_id), version_id: hex(&h.version_id), source: SOURCES.get(h.source_kind as usize).copied().unwrap_or("?").into(), provenance: h.provenance.clone().unwrap_or_default(), created_at: h.created_at, media: h.media.clone(), text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level })
+            .map(|h| CitedHit { id: hex(&h.memory_id), version_id: hex(&h.version_id), source: SOURCES.get(h.source_kind as usize).copied().unwrap_or("?").into(), provenance: h.provenance.clone().unwrap_or_default(), created_at: h.created_at, media: h.media.clone(), stale: h.stale, text: h.text, score: h.score, similarity: h.similarity as f64, trust: h.trust, level: h.level })
             .collect())
     }
 

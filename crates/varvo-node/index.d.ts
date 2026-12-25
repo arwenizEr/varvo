@@ -183,6 +183,8 @@ export interface CitedHit {
   createdAt: number
   /** The file it stands for, if any: JSON with `type` and `uri`. */
   media?: string
+  /** A file named in its provenance's `anchors` changed since it was written: check before relying on it. */
+  stale: boolean
 }
 
 /** What offloading or fetching back the archive did. */
@@ -226,6 +228,12 @@ export interface EncryptReport {
   /** Damaged stretches of the plain store's segments, left out (the plain store keeps them). */
   damagedSkipped: number
 }
+
+/**
+ * Files as a memory's anchors: a JSON list of each path, its size and modification time, for
+ * `"anchors"` in a provenance; `search` marks a hit stale once one changes.
+ */
+export declare function fileAnchors(paths: Array<string>): string
 
 /** One recalled memory. A `level` above 0 is a shortened version; `recallDetail` gives a fuller one. */
 export interface Hit {

@@ -44,6 +44,23 @@ fn stat(path: &Path) -> Option<(u64, i64)> {
     Some((m.len(), t))
 }
 
+/// Files as anchors or validators (SPEC "Anchors", "Tool cache"): each path with its size and
+/// modification time in µs, `"size": null` for a file that is not there.
+pub fn file_anchors(paths: &[&Path]) -> serde_json::Value {
+    paths
+        .iter()
+        .map(|p| match stat(p) {
+            Some((size, mtime)) => serde_json::json!({"path": p.to_string_lossy(), "size": size, "mtime": mtime}),
+            None => serde_json::json!({"path": p.to_string_lossy(), "size": null}),
+        })
+        .collect()
+}
+
+/// Whether any file in a list made by `file_anchors` changed, appeared or went.
+pub fn files_changed(list: &serde_json::Value) -> bool {
+    list.as_array().into_iter().flatten().any(|f| f["path"].as_str().map(Path::new).and_then(stat) != f["size"].as_u64().zip(f["mtime"].as_i64()))
+}
+
 impl Store {
     fn tool_key(&self, call: &ToolCall) -> Result<([u8; 32], &crate::manifest::ToolCache)> {
         let t = self.manifest().cache.tools.get(call.tool).ok_or(Error::BadInput("this tool is not in cache.tools"))?;
@@ -56,13 +73,7 @@ impl Store {
     /// it; the result's or the call's will do. Replaces an older result for the same call.
     pub fn tool_put(&self, call: &ToolCall, result: Option<&str>, embedding: &[f32], depends_on: &[&Path], tags: &[&str]) -> Result<Id> {
         let (key, t) = self.tool_key(call)?;
-        let validators: Vec<serde_json::Value> = depends_on
-            .iter()
-            .map(|p| match stat(p) {
-                Some((size, mtime)) => serde_json::json!({"path": p.to_string_lossy(), "size": size, "mtime": mtime}),
-                None => serde_json::json!({"path": p.to_string_lossy(), "size": null}),
-            })
-            .collect();
+        let validators = file_anchors(depends_on);
         let mut prov = serde_json::json!({"tool": call.tool, "validators": validators, "tags": tags});
         if result.is_none() {
             prov["empty"] = serde_json::json!(true);
@@ -110,12 +121,8 @@ impl Store {
             return Ok(None);
         }
         let prov: serde_json::Value = serde_json::from_str(v.body.provenance.as_deref().unwrap_or("{}")).unwrap_or_default();
-        for f in prov["validators"].as_array().into_iter().flatten() {
-            let now = f["path"].as_str().map(Path::new).and_then(stat);
-            let then = f["size"].as_u64().zip(f["mtime"].as_i64());
-            if now != then {
-                return Ok(None); // the file changed, appeared or went
-            }
+        if files_changed(&prov["validators"]) {
+            return Ok(None); // a file changed, appeared or went
         }
         let empty = prov["empty"].as_bool().unwrap_or(false);
         Ok(Some(ToolResult { text: (!empty).then(|| v.body.text.unwrap_or_default()), memory_id: id }))

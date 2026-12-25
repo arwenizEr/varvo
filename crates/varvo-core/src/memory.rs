@@ -66,6 +66,16 @@ pub struct Hit {
     pub created_at: i64,
     /// The file it stands for, if any (SPEC "Media"): JSON with `type` and `uri`.
     pub media: Option<String>,
+    /// A file named in its anchors changed since it was written (SPEC "Anchors"): check before relying on it.
+    pub stale: bool,
+}
+
+/// Whether a provenance's anchors name a file that changed, appeared or went.
+fn anchors_changed(provenance: Option<&str>) -> bool {
+    match provenance.filter(|p| p.contains("\"anchors\"")) {
+        Some(p) => serde_json::from_str::<serde_json::Value>(p).is_ok_and(|v| crate::toolcache::files_changed(&v["anchors"])),
+        None => false,
+    }
 }
 
 /// What recall may return (SPEC "Recall", step 6); `Filter::default()` lets everything through.
@@ -944,7 +954,7 @@ impl Store {
                 Some((x, n)) => dot(q, &x) / (qn * n),
                 None => similarity,
             };
-            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, provenance: v.body.provenance, created_at: v.created_at, media: v.body.media });
+            hits.push(Hit { memory_id: id, text: v.body.text.unwrap_or_default(), trust: v.trust, similarity, score, level: v.level, version_id: v.version_id, source_kind: v.source_kind, stale: anchors_changed(v.body.provenance.as_deref()), provenance: v.body.provenance, created_at: v.created_at, media: v.body.media });
         }
         if let Some((f, _)) = rerank {
             let scores = f(text, &hits);
