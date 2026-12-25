@@ -296,6 +296,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 188 | A memory could not stand for a file, and a text cue recalled no picture from a store that also holds texts: with CLIP ViT-B/32 on Flickr30k's 1k test images, a store of the images alone recalls them as exact search does (90.0% recall@10), but beside 2,500 captions of other images a text cue found its picture in 0.2% of cues, since such a model puts a caption at 0.31 from its image and 0.73 from another caption; and filtering the source kind of the pictures still read only the clusters nearest the cue: 83% recall@10 at 21,000 memories and 42 clusters, against 93% reading them all | An optional `media` field (type and where the file is), a `kind:` term, and a filter by kind that also reads the nearest clusters holding that kind: 93% there, as reading every cluster |
 | 189 | A model trimming a memory dropped the numbers, dates, codes and names it was asked to keep only in general words: at level 1 it answered 55.0% against 62.5% for cutting blindly to half (BENCHMARKS) | The helper is handed the text's marked strings (a digit, a path, a code name) beside the keep strings; not enforced. Trimming answered 65.8% |
 | 190 | A replaced keyed fact kept its old value in the archive, but no lookup returned it: an agent asked what changed, or what a fact was before, had only the new value | Replaced version: the archived version a source's rewrite replaced |
+| 191 | A memory about a file stayed as sure as ever after the file changed: only the tool cache checked files, and it drops what changed, which would lose a note | Anchors: files named in a memory's provenance, checked by `stat` on each hit recall returns, which is marked stale |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -721,6 +722,10 @@ A tool's result kept so the same call isn't made twice, and dropped as soon as w
 - **Validators:** files the result depends on, each as path, size and modification time (µs). A lookup checks each with `stat`. A file that changed or is gone makes the result a miss, without any action from the caller.
 - **Tags:** names for what the result depends on that `stat` can't see, a database table for example. Each is the keyword term `tag:` and the name in lowercase, beside the text's own words. Invalidating a tag deletes every live result holding it (Delete).
 - **Lookup:** the key's memory, if it is a live, unexpired `cache` memory with that key, and every validator still matches. Closeness never counts: only the same call, version and environment find a result.
+
+### Anchors
+
+A memory about files (what a function does, why a config is set so) may stop being true when they change. Its provenance may name them: `"anchors"`, a list in the shape of the tool cache's validators, each a path, its size and its modification time in µs (`"size": null` for a file that was not there). Recall stats each anchor of a hit it returns (never of a memory it does not return) and marks the hit **stale** if one changed, appeared or went. Nothing is deleted, rewritten or ranked lower: the caller decides whether to check the file, update the memory or ignore the mark. A version written from another one carries its provenance, and so its anchors, over.
 
 ### Brief
 
