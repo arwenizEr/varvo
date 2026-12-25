@@ -107,6 +107,76 @@ def key_agreement(size="6k", lang="zh"):
     return dict(out)
 
 
+def shingles(name):
+    """Graphiti's fuzzy-name shingles: character 3-grams of the lowercased name without spaces."""
+    t = "".join(name.lower().split())
+    return {t[i : i + 3] for i in range(len(t) - 2)} or {t}
+
+
+def guarded(name):
+    """Graphiti's guard: names under 6 characters or of low character entropy match only exactly."""
+    import collections
+    import math
+
+    t = "".join(name.lower().split())
+    c = collections.Counter(t)
+    return len(t) >= 6 and -sum(v / len(t) * math.log2(v / len(t)) for v in c.values()) >= 1.5
+
+
+def alias_fuzzy(size="6k", langs="zh,tr"):
+    """A fuzzy alias tier (Graphiti: Jaccard of character 3-grams, with its length and entropy guard)
+    over the keys of key_agreement: of the pairs whose English keys are equal but whose translated
+    keys name the subject differently, how many it would join; and how many pairs of subjects it
+    would join whose facts share no English subject (wrong joins). Keys come from the model cache."""
+    import collections
+    import itertools
+
+    from varvo.facts import KEY_PROMPT, key_from_reply
+
+    def subject(k):
+        return k.split("|", 1)[0].strip().lower() if k else ""
+
+    en = dict(mab.facts(rows(size, "en")[f"sh_{size}-en"]["context"]))
+    en_subj = {n: subject(key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, mab.KEY_LLM)[0])) for n, f in en.items()}
+    out = {}
+    for lang in langs.split(","):
+        fs = dict(mab.facts(rows(size, lang)[f"sh_{size}-{lang}"]["context"]))
+        subj = {n: subject(key_from_reply(answer.ask(KEY_PROMPT.format(fact=f), 64, mab.KEY_LLM)[0])) for n, f in fs.items()}
+        origin = collections.defaultdict(set)  # a translated subject -> the English subjects of its facts
+        for n, s in subj.items():
+            if s and en_subj.get(n):
+                origin[s].add(en_subj[n])
+        sh = {s: shingles(s) for s in origin}
+        index = collections.defaultdict(set)
+        for s, g in sh.items():
+            for x in g:
+                index[x].add(s)
+        near = collections.Counter()  # (a, b) -> shared shingles, for pairs sharing any
+        for g in index.values():
+            if len(g) < 200:  # a shingle in hundreds of names joins nothing at these thresholds
+                for a, b in itertools.combinations(sorted(g), 2):
+                    near[a, b] += 1
+        wanted = set()  # pairs of differing subjects the English keys say are one
+        groups = collections.defaultdict(set)
+        for n, s in subj.items():
+            if s and en_subj.get(n):
+                groups[en_subj[n]].add(s)
+        for g in groups.values():
+            wanted |= set(itertools.combinations(sorted(g), 2))
+        res = {"subjects": len(origin), "pairs_one_subject_in_english": len(wanted)}
+        for thr in (0.9, 0.7, 0.5, 0.3):
+            right = wrong = 0
+            for (a, b), k in near.items():
+                if guarded(a) and guarded(b) and k / len(sh[a] | sh[b]) >= thr:
+                    if (a, b) in wanted:
+                        right += 1
+                    elif not origin[a] & origin[b]:
+                        wrong += 1
+            res[f"jaccard>={thr}"] = {"right": right, "wrong": wrong}
+        out[lang] = res
+    return out
+
+
 def walk_cost(size="6k", langs="en,tr,zh"):
     """Why the walk costs single-hop answers more in other languages: single-hop questions answered
     over keyed facts alone (varvo_key) and with the walk (varvo_key_qlib). For each answer the walk
