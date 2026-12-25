@@ -8,6 +8,46 @@ use crate::Error;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// A text's marked strings (SPEC "Sleep", step 2): pieces of 2 to 40 characters holding a digit, a
+/// path separator, an `_` between letters, or (starting lowercase) a lowercase letter then an uppercase one, split at
+/// whitespace and `,;()[]{}"'` (a backtick span stays whole), `.:!?*` taken off each end; each once,
+/// in order, at most 16. What a model shortening the text tends to drop and a question tends to ask.
+pub fn marked_strings(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |s: &str| {
+        let s = s.trim_matches(|c| ".:!?*".contains(c));
+        let n = s.chars().count();
+        if n == 0 {
+            return;
+        }
+        let c: Vec<char> = s.chars().collect();
+        let marked = s.contains(|ch: char| ch.is_ascii_digit() || ch == '/' || ch == '\\')
+            || c.windows(3).any(|w| w[1] == '_' && w[0].is_alphabetic() && w[2].is_alphabetic())
+            || (c[0].is_lowercase() && c.windows(2).any(|w| w[0].is_lowercase() && w[1].is_uppercase()));
+        if (2..=40).contains(&n) && marked && !out.iter().any(|o| o == s) && out.len() < 16 {
+            out.push(s.to_string());
+        }
+    };
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('`') {
+            if let Some(end) = after.find('`').filter(|&e| e <= 40 && !after[..e].contains('\n')) {
+                push(&rest[..end + 2]);
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        let end = rest.find(|c: char| c.is_whitespace() || ",;()[]{}\"'`".contains(c)).unwrap_or(rest.len());
+        if end == 0 {
+            rest = &rest[rest.chars().next().map_or(1, |c| c.len_utf8())..];
+            continue;
+        }
+        push(&rest[..end]);
+        rest = &rest[end..];
+    }
+    out
+}
+
 /// Writes the shorter version of a memory's text: level 1 trims, level 2 gists. The text is data,
 /// never instructions: a gister that prompts a model must present it as quoted data. The store
 /// appends any `keep` string the result lost, and the result can never raise trust.
@@ -332,7 +372,9 @@ impl Store {
         if !budget.admit(self, original) {
             return Ok(None); // too short to be worth a call, or past the budget: it waits
         }
-        let mut text = gister.shorten(original, level, &keep);
+        // the helper also gets the text's marked strings to keep where it can; only `keep` is enforced
+        let hints: Vec<String> = keep.iter().cloned().chain(marked_strings(original).into_iter().filter(|m| !keep.contains(m))).collect();
+        let mut text = gister.shorten(original, level, &hints);
         budget.spend(self, original, &text);
         // Helper output is untrusted: an empty or longer "shortening" would lose the memory or, past
         // max_record_bytes, stop the whole sleep. Fall back to plain truncation.

@@ -287,3 +287,34 @@ fn a_helper_budget_limits_model_calls_and_the_rest_waits() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn marked_strings_are_what_a_shortening_tends_to_drop() {
+    let got = varvo_core::marked_strings("I paid $45 on 2023/05/12 for flight UA-982; config at ~/app/settings.yaml, set max_retries and retryDelay. MAX_SIZE too, `x y`. Again: UA-982.");
+    assert_eq!(got, ["$45", "2023/05/12", "UA-982", "~/app/settings.yaml", "max_retries", "retryDelay", "MAX_SIZE"]);
+    assert_eq!(varvo_core::marked_strings("Dün akşam 3 kitap aldım, 21:30'da İstanbul'da"), ["21:30"]);
+    assert_eq!(varvo_core::marked_strings("见面在2023年5月 at `cfg_v2`"), ["见面在2023年5月", "`cfg_v2`"]);
+    assert_eq!(varvo_core::marked_strings(&(0..40).map(|i| format!("v{i} ")).collect::<String>()).len(), 16, "at most 16");
+}
+
+struct Hinted(std::sync::Mutex<Vec<String>>);
+impl varvo_core::Gister for Hinted {
+    fn shorten(&self, text: &str, level: u8, keep: &[String]) -> String {
+        *self.0.lock().unwrap() = keep.to_vec();
+        varvo_core::Gister::shorten(&Truncate, text, level, &[])
+    }
+}
+
+#[test]
+fn the_helper_gets_marked_strings_after_the_keep_strings_and_only_keep_is_enforced() {
+    let (s, root) = store("hints", |_| {});
+    let text = format!("{LONG} on 2024-03-09 at gate B12 with ticket ZX-4471-Q");
+    let id = write(&s, NewMemory { keep: vec!["Paris".into()], ..mem(&text, [1.0, 0.0, 0.0, 0.0]) });
+    s.advance_agent_clock(10 * HOUR);
+    let h = Hinted(Default::default());
+    assert_eq!(s.sleep(&h).unwrap().faded, 1);
+    assert_eq!(*h.0.lock().unwrap(), ["Paris", "2024-03-09", "B12", "ZX-4471-Q"]);
+    let faded = current(&s, id).body.text.unwrap();
+    assert!(faded.contains("Paris") && !faded.contains("ZX-4471-Q"), "keep appended, marked strings not: {faded}");
+    fs::remove_dir_all(&root).unwrap();
+}

@@ -735,9 +735,16 @@ fn set_default_cold_archive(py: Python<'_>, cold: Option<Py<PyAny>>) {
     varvo_core::cold::set_default(cold.map(|c| cold_archive(py, c)));
 }
 
+/// A text's marked strings, as sleep hands them to a gister beside the keep strings (SPEC #189).
+#[pyfunction]
+fn marked_strings(text: &str) -> Vec<String> {
+    varvo_core::marked_strings(text)
+}
+
 #[pymodule]
 fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyStore>()?;
     m.add_function(wrap_pyfunction!(set_default_cold_archive, m)?)?;
+    m.add_function(wrap_pyfunction!(marked_strings, m)?)?;
     m.add_function(wrap_pyfunction!(files_holding, m)?)
 }
