@@ -1,0 +1,125 @@
+{
+  "benchmark": "lme_mmr",
+  "date": "2026-12-24",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 470,
+    "depth": 30,
+    "lambda 1.0": {
+      "all": {
+        "recall_any@5": 0.9723,
+        "recall_all@5": 0.8894,
+        "found@5": 0.941,
+        "rounds_any@5": 0.9596,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9553,
+        "found@10": 0.9741,
+        "rounds_any@10": 0.9766
+      },
+      "multi-session": {
+        "recall_any@5": 0.9835,
+        "recall_all@5": 0.7934,
+        "found@5": 0.9116,
+        "rounds_any@5": 0.9669,
+        "recall_any@10": 1.0,
+        "recall_all@10": 0.9421,
+        "found@10": 0.9759,
+        "rounds_any@10": 0.9917
+      }
+    },
+    "lambda 0.9": {
+      "all": {
+        "recall_any@5": 0.9723,
+        "recall_all@5": 0.8894,
+        "found@5": 0.9407,
+        "rounds_any@5": 0.9596,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9553,
+        "found@10": 0.9741,
+        "rounds_any@10": 0.9766
+      },
+      "multi-session": {
+        "recall_any@5": 0.9835,
+        "recall_all@5": 0.7934,
+        "found@5": 0.9116,
+        "rounds_any@5": 0.9669,
+        "recall_any@10": 1.0,
+        "recall_all@10": 0.9421,
+        "found@10": 0.9759,
+        "rounds_any@10": 0.9917
+      }
+    },
+    "lambda 0.8": {
+      "all": {
+        "recall_any@5": 0.9723,
+        "recall_all@5": 0.8894,
+        "found@5": 0.9407,
+        "rounds_any@5": 0.9596,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9553,
+        "found@10": 0.9741,
+        "rounds_any@10": 0.9787
+      },
+      "multi-session": {
+        "recall_any@5": 0.9835,
+        "recall_all@5": 0.7934,
+        "found@5": 0.9116,
+        "rounds_any@5": 0.9669,
+        "recall_any@10": 1.0,
+        "recall_all@10": 0.9421,
+        "found@10": 0.9759,
+        "rounds_any@10": 0.9917
+      }
+    },
+    "lambda 0.7": {
+      "all": {
+        "recall_any@5": 0.9723,
+        "recall_all@5": 0.8872,
+        "found@5": 0.939,
+        "rounds_any@5": 0.9638,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9553,
+        "found@10": 0.9741,
+        "rounds_any@10": 0.9809
+      },
+      "multi-session": {
+        "recall_any@5": 0.9835,
+        "recall_all@5": 0.7934,
+        "found@5": 0.9088,
+        "rounds_any@5": 0.9669,
+        "recall_any@10": 1.0,
+        "recall_all@10": 0.9421,
+        "found@10": 0.9759,
+        "rounds_any@10": 1.0
+      }
+    },
+    "lambda 0.5": {
+      "all": {
+        "recall_any@5": 0.9745,
+        "recall_all@5": 0.8702,
+        "found@5": 0.9325,
+        "rounds_any@5": 0.966,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9532,
+        "found@10": 0.9734,
+        "rounds_any@10": 0.9809
+      },
+      "multi-session": {
+        "recall_any@5": 0.9917,
+        "recall_all@5": 0.7438,
+        "found@5": 0.892,
+        "rounds_any@5": 0.9752,
+        "recall_any@10": 1.0,
+        "recall_all@10": 0.9339,
+        "found@10": 0.9731,
+        "rounds_any@10": 1.0
+      }
+    }
+  }
+}

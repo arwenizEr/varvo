@@ -938,6 +938,20 @@ By question type, top 5 (Varvo): single-session-assistant 100%, knowledge-update
 
 recall_any: an answer session among the first k sessions; recall_all: every one of them; found: the share of answer sessions among them. Published numbers at this unit, as their repositories report them (not rerun here): uteke (EmbeddingGemma, fusion weights tuned on 50 of these questions, each session stored as one memory) 98.3% recall_any@5, 87.6% recall_all@5 and 94.2% found@5; Ori-Mnemos (all-MiniLM-L6-v2) 96.6% and 83.0%; plain MiniLM search 96.6% recall_any@5 in three others. So by session Varvo's default recall is level with the best of them, untuned.
 
+**Context by session does not help this reader** (2026-12-25, `python3 bench/run.py session_context 120 20`, `bench/results/session_context_2026-12-24.json`). Some systems hand the reader whole sessions in date order (Wax: the top 5 sessions, 89.4% with Claude Haiku), or each hit with the turns around it (MemMachine). The same 150 questions as the gate runs (30 abstention, 120 answerable over the types), the same 32,000-character budget, the local 7B reading and judging:
+
+| Context | Accuracy | Answer sessions in it | Against rounds in rank order |
+| --- | --- | --- | --- |
+| Varvo's 20 rounds in rank order (as in the LongMemEval run) | 60.0% | | |
+| Each recalled round with the rounds before and after it, grouped by session in date order | 62.0% | 93.6% | 20 better, 17 worse |
+| The recalled rounds' whole sessions, best first, in date order | 58.7% | 81.6% | 15 better, 17 worse |
+
+- Neighbouring rounds are a tie (p ≈ 0.7). By type (20 questions each, so a type moves 5 points a question): preference 20% to 45% and user 65% to 75%, but temporal reasoning 50% to 25%.
+- Whole sessions fit fewer sessions in the budget, and multi-session questions fall from 35% to 20%.
+- So the gap to Wax's 89.4% is the reader and its budget, not the order: our 72.4% with Haiku read 20 rounds in rank order. Not built.
+
+**Diversity in the top k does not help** (`python3 bench/run.py lme_mmr`, `bench/results/lme_mmr_2026-12-24.json`). Reordering Varvo's top 30 rounds by maximal marginal relevance (as MemOS ranks; λ weighs relevance against likeness to what is already picked) only pushes the evidence of multi-session questions down: recall_all@5 89.0% at λ 1 (Varvo's order), 89.0% at 0.8, 88.7% at 0.7, 87.0% at 0.5; multi-session questions 79.3% down to 74.4% at 0.5. The rounds of one answer session are alike, and those are what a multi-session question needs. Not built.
+
 ## Secrets masked (2026-12-24)
 
 `varvo-mcp`, `varvo.Memory` and the skill replace credentials by `[secret]` before writing (`mask_secrets`). Its false alarms were counted over every distinct message of LongMemEval-S and LoCoMo, 195,386 texts, many of them code: 8 changed, each a real-looking credential (a GitHub token, a 40-digit hex API key in `sparkpost_api_key=`, a Docker access token after `password:`, a long `token=` in a URL). Placeholders (`YOUR_API_KEY`, `<your_password>`, `user:password@localhost`) and code such as `tokenizer = BertTokenizer.from_pretrained(...)` are left alone: a first draft that took any name holding "token" changed 91, mostly those. It finds what has a known shape or a telling name; a bare secret in prose ("my password is hunter2") stays.
