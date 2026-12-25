@@ -365,6 +365,64 @@ def fade(seed="0"):
     return rows
 
 
+def fade_uses(seeds="0,1,2", k="10"):
+    """Should a recall count as a use of everything it returns, or only of what was used? Proposition
+    4's LoCoMo set-up, weakest first, with the history questions' accesses counted three ways:
+    each turn retrieved in their top `k` (what Varvo does today: every returned memory counts),
+    only the evidence among those (what an agent citing its sources would report), and the
+    evidence whether retrieved or not (the bound). Retrieval is exact cosine over the bench's
+    embeddings, close to Varvo's recall. Scored as before: future questions whose evidence all
+    stays verbatim, at each share of bytes saved."""
+    import json
+    from retrieval import DATA, QUERY_PREFIX, embed
+
+    convs = json.load(open(DATA / "locomo10.json"))
+    shares = (0.1, 0.2, 0.3, 0.5)
+    ways = ("returned", "used among returned", "evidence (bound)", "no history")
+    tally = {sh: {w: [0, 0] for w in ways} for sh in shares}
+    data = []
+    for c in convs:
+        turns = [t for k_, v in c["conversation"].items() if k_.startswith("session_") and isinstance(v, list) for t in v]
+        idx = {t["dia_id"]: i for i, t in enumerate(turns)}
+        qa = [q for q in c["qa"] if q.get("evidence") and all(e in idx for e in q["evidence"])]
+        top = np.argsort(-(embed([q["question"] for q in qa], QUERY_PREFIX) @ embed([t["text"] for t in turns]).T), axis=1)[:, : int(k)]
+        data.append((turns, idx, qa, top))
+    for seed in map(int, seeds.split(",")):
+        rng = np.random.default_rng(seed)
+        for turns, idx, qa, top in data:
+            length = np.array([len(t["text"]) for t in turns], float)
+            hist = rng.random(len(qa)) < 0.5
+            uses = {w: np.zeros(len(turns)) for w in ways}
+            for qi, q in enumerate(qa):
+                if not hist[qi]:
+                    continue
+                ev = {idx[e] for e in q["evidence"]}
+                for i in top[qi]:
+                    uses["returned"][i] += 1
+                    uses["used among returned"][i] += i in ev
+                for i in ev:
+                    uses["evidence (bound)"][i] += 1
+            future = [q for q, h in zip(qa, hist) if not h]
+            now = len(turns) + 1
+            for w in ways:
+                act = np.log((now - np.arange(len(turns))) ** -0.5 + uses[w])
+                order = np.argsort(act, kind="stable")
+                for sh in shares:
+                    faded, got, need = np.zeros(len(turns), bool), 0.0, sh * length.sum()
+                    for i in order:
+                        if got >= need:
+                            break
+                        faded[i] = True
+                        got += 0.75 * length[i]
+                    tally[sh][w][0] += sum(1 for q in future if not any(faded[idx[e]] for e in q["evidence"]))
+                    tally[sh][w][1] += len(future)
+    out = {"k": int(k), "seeds": seeds, "budgets": {}}
+    for sh in shares:
+        out["budgets"][f"{sh:.0%} of bytes saved"] = {w: round(v[0] / v[1], 4) for w, v in tally[sh].items()}
+        print(sh, out["budgets"][f"{sh:.0%} of bytes saved"], flush=True)
+    return out
+
+
 def theory(which="estimators", *args):
-    """bench/run.py theory estimators | probes [cluster_size] | cache [probe] | two_level | fade [seed]"""
-    return {"estimators": estimators, "probes": probes, "cache": cache, "two_level": two_level, "fade": fade}[which](*args)
+    """bench/run.py theory estimators | probes [cluster_size] | cache [probe] | two_level | fade [seed] | fade_uses [seeds] [k]"""
+    return {"estimators": estimators, "probes": probes, "cache": cache, "two_level": two_level, "fade": fade, "fade_uses": fade_uses}[which](*args)
