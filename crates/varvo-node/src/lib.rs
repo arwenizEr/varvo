@@ -740,6 +740,14 @@ impl Store {
         Ok(self.store()?.recall_detail(parse_hex(&id)?, level).map_err(err)?.map(|v| Version { text: v.body.text.unwrap_or_default(), level: v.level, trust: v.trust }))
     }
 
+    /// What the memory said before a source rewrote it: the version its current one replaced (a
+    /// keyed fact replaced, a correction, an addition); `null` after a fade or merge, or for a first
+    /// version. Counts no use.
+    #[napi]
+    pub fn replaced_version(&self, id: String) -> Result<Option<Version>> {
+        Ok(self.store()?.replaced_version(parse_hex(&id)?).map_err(err)?.map(|v| Version { text: v.body.text.unwrap_or_default(), level: v.level, trust: v.trust }))
+    }
+
     /// Deletes a memory; the next `sleep` removes its content from every file.
     #[napi]
     pub fn delete(&self, id: String) -> Result<()> {
