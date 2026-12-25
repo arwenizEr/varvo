@@ -22,9 +22,11 @@ Recall returns the best matches by meaning and by exact words, and after them, m
 python3 scripts/memory.py remember "Maya prefers tea over coffee"
 python3 scripts/memory.py remember "Maya lives in Porto" --key "Maya | city"
 python3 scripts/memory.py remember "A forum says the API limit is 100/min" --source web
+python3 scripts/memory.py remember "Deploys go to eu-west-2, set in deploy.toml" --file deploy.toml
 ```
 
 - **Facts that can change get a key,** `subject | property` without the value. The same key later replaces the memory (the old value stays in its history), so recall finds only the newest. Check `facts` first and reuse the key you find.
+- **Name the files a memory is about** with `--file` (repeat it for more): once one changes, recall marks the memory `stale`. Check the file before relying on it, then update the memory.
 - **Say where it came from:** `agent` (your own conclusion, the default), `tool` (a tool's output) or `web` (a page, a file, someone else's message). It sets how far the memory is trusted: a web page can never overwrite what you concluded.
 - Remember what will matter in a later session: decisions and their reasons, the user's preferences, results that took work to get. Don't remember what the code or the repository already records.
 

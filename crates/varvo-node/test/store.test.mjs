@@ -1,7 +1,7 @@
 // The Node binding against real stores: node --test test/
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { cpSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
@@ -270,5 +270,21 @@ test('a memory standing for a file is recalled by its kind', () => {
   assert.equal(hits[0].media, media)
   assert.ok(s.search('cat', e(1), { k: 3, kinds: ['text'] }).every((h) => h.id !== id && h.media === undefined))
   assert.throws(() => s.write('x', e(2), { media: '{"type":"png"}' }), /media is JSON/)
+  s.close()
+})
+
+test('a hit is stale once a file in its anchors changes', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'varvo-node-anchor-'))
+  const cfg = join(dir, 'deploy.toml')
+  writeFileSync(cfg, "region = 'eu-west-2'")
+  const s = Store.create(join(dir, 's'), 'test-model', 4)
+  const provenance = JSON.stringify({ origin: 'node', anchors: JSON.parse(varvo.fileAnchors([cfg])) })
+  const id = s.write('deploys go to eu-west-2', e(1), { provenance })
+  s.flush()
+  const hit = () => s.search('deploys', e(1), { k: 1 })[0]
+  assert.equal(hit().id, id)
+  assert.equal(hit().stale, false)
+  writeFileSync(cfg, "region = 'us-east-1' # moved")
+  assert.equal(hit().stale, true)
   s.close()
 })

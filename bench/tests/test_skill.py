@@ -49,6 +49,14 @@ assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=st
 # sessionstart prints text a harness puts before the first turn
 start = subprocess.run([sys.executable, str(SCRIPT), "sessionstart"], input=json.dumps({"session_id": "s2", "cwd": "/work/varvo-stage", "hook_event_name": "SessionStart"}), env=env, capture_output=True, text=True, check=True).stdout
 assert start.startswith("Long-term memory (varvo).") and "varvo-stage-7" in start, start
+# --file anchors a memory: recall marks it stale once the file changes
+cfg = pathlib.Path(tempfile.mkdtemp()) / "deploy.toml"
+cfg.write_text("region = 'eu-west-2'")
+run("remember", "Deploys go to eu-west-2, set in deploy.toml", "--file", str(cfg))
+hit = lambda: next(h for h in run("recall", "which region do deploys go to", "--k", "3") if "eu-west-2" in h["text"])
+assert "stale" not in hit()
+cfg.write_text("region = 'us-east-1'")
+assert "stale" in hit()
 text = (SCRIPT.parent.parent / "SKILL.md").read_text()
 assert text.startswith("---\nname: varvo\ndescription: "), "skill frontmatter"
 print("ok")

@@ -205,7 +205,7 @@ for h in &hits {
 }
 ```
 
-A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`, and `media`, the file it stands for, if any (see below). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`, and `media`, the file it stands for, if any (see below), and `stale`: a file named in its provenance's anchors changed since (see "Memories about files"). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
 
 **Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
 
@@ -367,6 +367,18 @@ An older version of a memory from the archive: the newest one at `level` (`Some(
 if let Some(original) = store.recall_detail(id, None)? {
     println!("{}", original.body.text.unwrap_or_default());
 }
+```
+
+### Memories about files: `varvo_core::file_anchors(paths)`
+
+A memory about files (what a function does, why a setting is so) may stop being true when they change. Name them in its provenance as `"anchors"`, a list `file_anchors` makes (each path, its size and its modification time). Every hit recall returns is checked with `stat`; once one of its files changed, appeared or went, the hit's `stale` is `true`. Nothing is deleted or ranked lower: check the file, update the memory, or ignore the mark.
+
+```rust
+let anchors = varvo_core::file_anchors(&[Path::new("deploy.toml")]);
+let prov = serde_json::json!({"origin": "agent", "anchors": anchors}).to_string();
+store.write(&NewMemory { text: "Deploys go to eu-west-2 (deploy.toml)".into(), provenance: prov, ..memory })?;
+// later, after deploy.toml was edited:
+assert!(store.recall("deploy region", &cue, opts)?[0].stale);
 ```
 
 ### `store.replaced_version(id) -> Result<Option<VersionRecord>>`
@@ -716,11 +728,12 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.offload_archive()`, `store.fetch_archive()` | Moves every archive file but the newest to the cold archive, leaving a stub, or brings them all back; returns `{"files", "bytes"}` |
 | `varvo.set_default_cold_archive(cold)` | The cold archive every store opened from then on starts with (a folder, an object, or `None`): open needs it to rebuild a missing `locator.vv` of a store with offloaded files |
 | `varvo.marked_strings(text)` | The text's marked strings, as sleep hands them to a gister beside the keep strings (see the `Gister` trait) |
+| `varvo.file_anchors(paths)` | The files as a memory's anchors, a JSON list for `"anchors"` in a provenance: `json.dumps({"origin": "agent", "anchors": json.loads(varvo.file_anchors(["deploy.toml"]))})`; recall marks the memory's hits `stale` once one changes |
 | `varvo.files_holding(root, needle)` | Files in the store folder holding `needle`, raw or in a compressed archive block: check that a deleted memory is gone |
 | `store.advance_agent_clock(seconds)` | Moves the agent clock forward, as if the agent had worked that long: for demos and tests of fading |
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
-| `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`, `media` (the file it stands for, or `None`). `kinds`: `["image"]` for pictures, `["text"]` for texts (see "Memories that stand for a file"). `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
+| `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`, `media` (the file it stands for, or `None`), `stale` (a file in its anchors changed since). `kinds`: `["image"]` for pictures, `["text"]` for texts (see "Memories that stand for a file"). `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
 | `store.related(id, depth=2, limit=50)`, `store.with_entity(name)` | Connected memories: `(id, depth)` pairs through links and shared entities; every memory about an entity. Set `links=[ids]` and `entities=[names]` on `write` |
 | `store.answer_get_like(question, embedding, model, recalled)` | The answer cache for a question put another way: an answer made from exactly the memories `recalled`, unchanged, for a question close in meaning |
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |

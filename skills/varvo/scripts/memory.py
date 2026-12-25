@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """A long-term memory for an agent, from the command line: `varvo.Memory` over one store.
 
-    memory.py remember "Maya prefers tea" [--key "Maya | drink"] [--source agent|tool|web]
+    memory.py remember "Maya prefers tea" [--key "Maya | drink"] [--source agent|tool|web] [--file PATH ...]
     memory.py recall "what does Maya drink" [--k 5] [--kinds image]
     memory.py remember-image shot.png [--text "the login error"]   # with an image model, see below
     memory.py facts "Maya"
@@ -73,6 +73,7 @@ def main():
     r = sub.add_parser("remember")
     r.add_argument("text")
     r.add_argument("--key", help="for a fact that can change: 'subject | property', e.g. 'Maya | city'")
+    r.add_argument("--file", action="append", help="a file the memory is about: recall marks it stale once the file changes")
     r.add_argument("--source", default="agent", choices=["agent", "tool", "web"])
     q = sub.add_parser("recall")
     q.add_argument("query")
@@ -102,7 +103,7 @@ def main():
     m = varvo.Memory.open(env("STORE", os.path.expanduser("~/.varvo/memory")), model=env("MODEL", MODEL))
     try:
         if a.cmd == "remember":
-            out = {"id": m.remember(a.text, source=a.source, key=a.key)}
+            out = {"id": m.remember(a.text, source=a.source, key=a.key, files=a.file)}
         elif a.cmd == "recall":
             out = m.recall(a.query, k=a.k, kinds=a.kinds)
         elif a.cmd == "remember-image":
