@@ -227,6 +227,7 @@ test('keyed facts replace by key, and the walk follows them', () => {
   assert.equal(s.writeKeyed('Maya | city', 'Maya lives in Lisbon', [1, 0, 0, 0]).what, 'written')
   const r = s.writeKeyed('maya | home city', 'Maya moved to Porto', [1, 0.1, 0, 0])
   assert.equal(r.what, 'replaced', 'a key written a little differently finds the same fact')
+  assert.equal(s.replacedVersion(r.id).text, 'Maya lives in Lisbon', 'what it said before')
   s.writeKeyed('Porto | country', 'Porto is in Portugal', [0, 1, 0, 0])
   assert.deepEqual(s.factsAbout('maya').map((f) => f.text), ['Maya moved to Porto'])
   assert.ok(s.factsNamedIn(['Maya moved to Porto']).some((f) => f.text === 'Porto is in Portugal'))

@@ -67,6 +67,7 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `store.embeddingFor(text)` | The stored embedding of a memory holding exactly `text`, or `null`: reuse it instead of calling your model |
 | `store.current(id)` | `{ text, level, trust }` of the memory's current version, or `null` |
 | `store.recallDetail(id, level?)` | A fuller version of a faded memory (`level` 0, the default, is verbatim) |
+| `store.replacedVersion(id)` | What the memory said before a source rewrote it: `{ text, level, trust }` of the version its current one replaced (a keyed fact replaced, a correction, an addition), or `null` after a fade or merge or for a first version. Counts no use |
 | `store.delete(id)` | Hides the memory at once; the next `sleep` removes it from every file |
 | `store.rewriteOnSurprise(id, text, embedding, judge, options?)` | New information about a memory. `judge(memory, new)` answers `"consistent"`, `"contradicts"` or `"adds"` (anything else, or an error, counts as `"adds"`: nothing is overwritten). Returns `"accessed"`, `"noted"`, `"rewritten"` or `"conflict_noted"` (a less trusted source contradicted it: kept as a note). `options` as for `write` |
 | `store.sleepWith(gist)` | `sleep` with a synchronous `gist`, on the calling thread: it blocks the event loop meanwhile. Use `sleep(gist)` unless you need the report at once |

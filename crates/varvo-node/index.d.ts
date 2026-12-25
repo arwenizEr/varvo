@@ -109,6 +109,12 @@ export declare class Store {
   current(id: string): Version | null
   /** A fuller version of a faded memory: `level` 0 is the verbatim one (the default). */
   recallDetail(id: string, level?: number | undefined | null): Version | null
+  /**
+   * What the memory said before a source rewrote it: the version its current one replaced (a
+   * keyed fact replaced, a correction, an addition); `null` after a fade or merge, or for a first
+   * version. Counts no use.
+   */
+  replacedVersion(id: string): Version | null
   /** Deletes a memory; the next `sleep` removes its content from every file. */
   delete(id: string): void
   /**
