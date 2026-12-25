@@ -307,6 +307,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `lme_sessions [n] [depth]` | LongMemEval-S retrieval counted by session, as the benchmark's own protocol and other memory systems report it: recall_any, recall_all and found at 5 and 10 sessions, for Varvo and exact search, from the first `depth` (100) recalled rounds. No model answers |
 | `session_context [n] [k]` | Contexts by session scored on answers: LongMemEval-S's 30 abstention and `n` answerable questions, Varvo's `k` rounds in rank order against each recalled round with its neighbours and against whole sessions, each grouped by session in date order within the same budget; the local reader answers and LongMemEval's judge scores |
 | `lme_mmr [lambdas] [depth]` | Diversity in the top k: Varvo's top `depth` rounds reordered by maximal marginal relevance at each λ, counted by session as in `lme_sessions`, for all answerable and for multi-session questions |
+| `lme_windows [slack]` | LongMemEval-S questions naming a time: how many dateparser reads as a date relative to the question, and whether every evidence session falls in that window, less `slack` days (7). Needs `pip install dateparser`; no model |
 | `mab_ar qa1,qa2 10` | MemoryAgentBench, accurate retrieval: RULER-QA over 1,204 and 3,307 documents |
 | `mab_eventqa 20 10` | MemoryAgentBench EventQA: pick a novel's next event from six, its passages recalled from memory |
 | `mab_ttl 20` | MemoryAgentBench test-time learning: label new texts from the 20 recalled labelled examples (five classification sets) |
