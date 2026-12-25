@@ -1,0 +1,70 @@
+{
+  "benchmark": "iterative",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "questions": 120,
+    "answer_sessions_found": {
+      "one recall, k=10": {
+        "all": 0.9622,
+        "knowledge-update": 1.0,
+        "multi-session": 0.925,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.95,
+        "single-session-user": 1.0,
+        "temporal-reasoning": 0.8983
+      },
+      "one recall, k=30": {
+        "all": 0.9833,
+        "knowledge-update": 1.0,
+        "multi-session": 0.9833,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.95,
+        "single-session-user": 1.0,
+        "temporal-reasoning": 0.9667
+      },
+      "loop": {
+        "all": 0.9622,
+        "knowledge-update": 1.0,
+        "multi-session": 0.925,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.95,
+        "single-session-user": 1.0,
+        "temporal-reasoning": 0.8983
+      },
+      "loop, always 3 searches": {
+        "all": 0.9708,
+        "knowledge-update": 1.0,
+        "multi-session": 0.9417,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.95,
+        "single-session-user": 1.0,
+        "temporal-reasoning": 0.9333
+      },
+      "one recall, as many as that loop read": {
+        "all": 0.975,
+        "knowledge-update": 1.0,
+        "multi-session": 0.9667,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.95,
+        "single-session-user": 1.0,
+        "temporal-reasoning": 0.9333
+      }
+    },
+    "loop_searches_mean": 1.0,
+    "rounds_read_mean": {
+      "one recall, k=10": 10.0,
+      "one recall, k=30": 30.0,
+      "loop": 10.0,
+      "loop, always 3 searches": 14.0,
+      "one recall, as many as that loop read": 14.0
+    }
+  }
+}

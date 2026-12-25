@@ -758,6 +758,17 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 - **One call for a new key's candidates** (SPEC #183, `bench/results/mab_lang_2026-12-03.json`, English 6k): listing the candidates and letting the model name one merged wrongly (single-hop 95% to 76%: a list draws a pick even when none fits). Confirming the pick alone with the pairwise question kept the answers (single-hop 95% and 94% with the walk, multi-hop 28% and 69%; paired against asking each in turn, 9 better and 10 worse over the four runs) and asked 105 questions for the first 100 facts, against 450.
 - **Asking for both key parts in the fact's language** (the property was often English for a Turkish fact) halved Turkish keying time and gave single-hop 80% and 73% with the walk, but multi-hop did not move (13% and 14%) and English multi-hop with the walk fell from 68% to 63% (2 better, 7 worse, p = 0.18): not adopted.
 - **Keys don't merge facts that add** (2026-12-25, `VARVO_KEY_LLM=mlx:mlx-community/Qwen3.5-9B-4bit bench/run.py keys_add`, `bench/results/keys_add_2026-12-25.json`, 34 minutes): LongMemEval-S's evidence user turns written in date order through `varvo.Memory` with a keyer, a fresh store per question. For the 59 "how many" multi-session questions, where each turn adds an item (a plant bought, a trip taken), 184 turns left 183 memories: one question lost an item to a merge, and the one-change shortcut made none. So keys need no "adds or replaces" kind: the model's yes or no on each held key already keeps additions apart. The other side shows what keying chat turns can't do: of the 70 knowledge-update questions, 142 turns left 140 memories, so a later turn rarely replaced the earlier one. A chat turn is long and about many things, and its key names one of them; keys are for short facts an agent writes, and recall still finds both turns, ranked by date.
+- **Searching again finds no more than one larger recall** (2026-12-25, `bench/run.py iterative 120`, `bench/results/iterative_2026-12-25.json`, 14 and 22 minutes): the loop some agent memories run, where the model reads what a recall found and either says it has enough or writes a query for what is missing, at most 3 searches of k=10. On 120 LongMemEval-S questions, each history in a fresh store, the share of answer sessions found:
+
+  | Search | Rounds read | Answer sessions found | Multi-session | Temporal |
+  | --- | --- | --- | --- | --- |
+  | One recall, k=10 | 10 | 96.2% | 92.5% | 89.8% |
+  | The loop (Qwen2.5-7B decides) | 10 | 96.2% | 92.5% | 89.8% |
+  | The loop, made to search 3 times | 14 | 97.1% | 94.2% | 93.3% |
+  | One recall of as many rounds as that loop read | 14 | 97.5% | 96.7% | 93.3% |
+  | One recall, k=30 | 30 | 98.3% | 98.3% | 96.7% |
+
+  The 7B model said it had enough after the first search for all 120 questions. Made to search again, its queries mostly find what the first found (14 rounds from 30 returned), and the new ones are no better than the next ones by the question itself. So Varvo adds no search loop: ask one recall for more, which costs no model call.
 
 ## Tokens and time (2026-12-01)
 
