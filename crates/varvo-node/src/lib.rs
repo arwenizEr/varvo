@@ -192,6 +192,8 @@ pub struct Context {
     pub stable_hash: u32,
     pub fresh: Vec<Hit>,
     pub forms: Vec<String>,
+    /// Per fresh memory: a file it is about changed since it was written.
+    pub stale: Vec<bool>,
 }
 
 /// What a keyed write did: the memory's id, and "written", "seen", "replaced" or "noted".
@@ -661,7 +663,7 @@ impl Store {
             varvo_core::Form::Short => "short".to_string(),
             varvo_core::Form::Cut => "cut".to_string(),
         });
-        Ok(Context { stable: c.stable, stable_hash: c.stable_hash, forms: forms.collect(), fresh: c.fresh.into_iter().map(hit).collect() })
+        Ok(Context { stable: c.stable, stable_hash: c.stable_hash, forms: forms.collect(), stale: c.fresh.iter().map(|h| h.stale).collect(), fresh: c.fresh.into_iter().map(hit).collect() })
     }
 
     /// One session's memories in the order they were written.

@@ -47,7 +47,7 @@ A text query finds pictures only with `--kinds image`: texts are always nearer t
 python3 scripts/memory.py context "what should I know about Maya" --budget 4000
 ```
 
-Returns the pinned memories first (put them at the start of the prompt: they stay the same, so a model's prompt cache reuses them), then what fits of recall's results.
+Returns the pinned memories first (put them at the start of the prompt: they stay the same, so a model's prompt cache reuses them), then what fits of recall's results. One marked `stale` is about a file that changed since: check the file before relying on it.
 
 ## Long outputs and compaction
 

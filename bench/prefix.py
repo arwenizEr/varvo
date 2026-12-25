@@ -17,7 +17,7 @@ from retrieval import DATA, MODEL, QUERY_PREFIX, embed
 
 
 def prompt(c):
-    stable, _, fresh, _ = c
+    stable, _, fresh, _, _ = c
     return stable + "".join(h[1] + "\n" for h in fresh)
 
 

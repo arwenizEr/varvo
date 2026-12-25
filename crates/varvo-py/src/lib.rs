@@ -505,7 +505,7 @@ impl PyStore {
     /// `whole=True` gives faded memories their verbatim text: for a question about what the
     /// assistant said, which a conversation faded to the user's words no longer holds.
     #[pyo3(signature = (text, embedding, budget=4000, count=None, whole=false))]
-    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>, whole: bool) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>)> {
+    fn assemble_context(&mut self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>, whole: bool) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>, Vec<bool>)> {
         // a count that fails is taken as the text's length in characters
         let size = |t: &str| match &count {
             Some(f) => f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len()),
@@ -517,7 +517,8 @@ impl PyStore {
             varvo_core::Form::Short => "short",
             varvo_core::Form::Cut => "cut",
         });
-        Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect(), forms.collect()))
+        let stale = c.fresh.iter().map(|h| h.stale).collect();
+        Ok((c.stable, c.stable_hash, c.fresh.into_iter().map(|h| (hex(&h.memory_id), h.text, h.score, h.similarity, h.trust, h.level)).collect(), forms.collect(), stale))
     }
 
     /// A cached tool result by its exact call, as `(id, text, trust)`, until it expires.

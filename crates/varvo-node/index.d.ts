@@ -208,6 +208,8 @@ export interface Context {
   stableHash: number
   fresh: Array<Hit>
   forms: Array<string>
+  /** Per fresh memory: a file it is about changed since it was written. */
+  stale: Array<boolean>
 }
 
 /** Options of a new store. */

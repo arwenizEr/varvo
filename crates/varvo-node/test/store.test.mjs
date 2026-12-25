@@ -287,5 +287,6 @@ test('a hit is stale once a file in its anchors changes', () => {
   assert.equal(hit().stale, false)
   writeFileSync(cfg, "region = 'us-east-1' # moved")
   assert.equal(hit().stale, true)
+  assert.deepEqual(s.assembleContext('deploys', e(1), 500).stale, [true], 'context marks it too')
   s.close()
 })
