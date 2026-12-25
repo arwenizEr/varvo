@@ -201,7 +201,8 @@ class Memory:
         kind, trust = SOURCES[source]
         parts = [f"{title}\n{p}" if title else p for p in chunks(self.mask(text), max(200, size))]
         with self.lock:
-            ids = [self.store.write(p, self.doc(p), trust=trust, source_kind=kind, keep=[],
+            # the same part again is the same memory (SPEC "Exact text"): a document kept twice is kept once
+            ids = [self.store.write(p, self.store.embedding_for(p) or self.doc(p), trust=trust, source_kind=kind, keep=[], unique=True,
                                     provenance=self.prov({"origin": origin or "mcp", "source": source, "part": i + 1, "of": len(parts)}))
                    for i, p in enumerate(parts)]
             self.store.flush()
@@ -483,13 +484,20 @@ def server(memory: Memory, read_only: bool = False):
     return mcp
 
 
+def model_cache() -> str:
+    """Where fastembed keeps downloaded models: $FASTEMBED_CACHE_PATH, else ~/.cache/varvo/fastembed.
+    fastembed's own default is the system's temporary folder, which macOS empties after a few days
+    unused, so an offline server could no longer load its model."""
+    return os.environ.get("FASTEMBED_CACHE_PATH") or os.path.expanduser("~/.cache/varvo/fastembed")
+
+
 def fastembed_model(name: str):
     """(doc, query) embedders from fastembed: ONNX on the CPU, downloaded once."""
     from fastembed import TextEmbedding
 
     import functools
 
-    m = TextEmbedding(model_name=name)
+    m = TextEmbedding(model_name=name, cache_dir=model_cache())
     # agents repeat their cues and re-send texts: the last 1,024 of each are embedded once
     doc = functools.lru_cache(maxsize=1024)(lambda t: tuple(next(iter(m.passage_embed([t]))).tolist()))
     query = functools.lru_cache(maxsize=1024)(lambda t: tuple(next(iter(m.query_embed(t))).tolist()))
@@ -504,7 +512,7 @@ def fastembed_image(name: str):
     def model():
         from fastembed import ImageEmbedding
 
-        return ImageEmbedding(model_name=name)
+        return ImageEmbedding(model_name=name, cache_dir=model_cache())
 
     return lambda path: next(iter(model().embed([path]))).tolist()
 
@@ -513,7 +521,7 @@ def fastembed_reranker(name: str):
     """rerank(query, texts) -> scores from a fastembed cross-encoder (ONNX on the CPU)."""
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-    enc = TextCrossEncoder(model_name=name)
+    enc = TextCrossEncoder(model_name=name, cache_dir=model_cache())
     return lambda q, texts: [float(s) for s in enc.rerank(q, texts)]
 
 

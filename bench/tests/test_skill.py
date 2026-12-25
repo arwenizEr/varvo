@@ -39,6 +39,16 @@ out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], inp
 assert out["kept"] == 2, out
 hits = run("recall", "which bucket do uploads go to", "--k", "5")
 assert any("varvo-stage-7" in h["text"] for h in hits) and not any("secret tool output" in h["text"] for h in hits)
+# precompact again, and a Stop hook after more messages: each message is stored once
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], input=hook, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 0
+with t.open("a") as f:
+    f.write(json.dumps({"type": "user", "message": {"role": "user", "content": "Deploys need the approval of the on-call lead"}}) + "\n")
+stop = hook.replace("PreCompact", "Stop")
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=stop, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 1
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=stop, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 0
+# sessionstart prints text a harness puts before the first turn
+start = subprocess.run([sys.executable, str(SCRIPT), "sessionstart"], input=json.dumps({"session_id": "s2", "cwd": "/work/varvo-stage", "hook_event_name": "SessionStart"}), env=env, capture_output=True, text=True, check=True).stdout
+assert start.startswith("Long-term memory (varvo).") and "varvo-stage-7" in start, start
 text = (SCRIPT.parent.parent / "SKILL.md").read_text()
 assert text.startswith("---\nname: varvo\ndescription: "), "skill frontmatter"
 print("ok")
