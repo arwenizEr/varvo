@@ -81,4 +81,4 @@ s = varvo_open_with_key("/tmp/varvo-sealed", "my phrase", NULL);
 
 ## Not in the C ABI
 
-Versions beyond the current text (`recall_detail`), encrypted-store creation details beyond a passphrase or key, and the low-level calls. Use the Python or Node package for those. Ask for what you need, or call the Python package, which has all of it.
+Versions beyond the current text (`recall_detail`, `replaced_version`), encrypted-store creation details beyond a passphrase or key, and the low-level calls. Use the Python or Node package for those. Ask for what you need, or call the Python package, which has all of it.

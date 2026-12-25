@@ -36,12 +36,14 @@ fn a_keyed_fact_is_replaced_by_its_key_and_keeps_its_history() {
     assert_eq!((again, r), (id, Keyed::Replaced));
     assert_eq!(s.current(id).unwrap().unwrap().2.body.text.as_deref(), Some("Maya lives in Porto"));
     assert_eq!(s.recall_detail(id, None).unwrap().unwrap().body.text.as_deref(), Some("Maya lives in Lisbon"), "the old one archived");
+    assert_eq!(s.replaced_version(id).unwrap().unwrap().body.text.as_deref(), Some("Maya lives in Lisbon"), "what it said before");
     // a web page may not replace what the user said: a note, unchanged
     assert_eq!(s.write_keyed("Maya | city", &fact("Maya lives in Madrid", e, 0)).unwrap(), (id, Keyed::Noted));
     assert_eq!(s.current(id).unwrap().unwrap().2.body.text.as_deref(), Some("Maya lives in Porto"));
     // another key is another memory
     let (other, w) = s.write_keyed("Maya | employer", &fact("Maya works at a bakery", [0.0, 1.0, 0.0, 0.0], 3)).unwrap();
     assert!(w == Keyed::Written && other != id);
+    assert!(s.replaced_version(other).unwrap().is_none(), "a first version replaced nothing");
     // a judged rewrite keeps the key
     s.rewrite_on_surprise(id, &fact("Maya moved to Faro", [0.0, 0.0, 1.0, 0.0], 3), &Contradicts).unwrap();
     assert_eq!(s.write_keyed("Maya | city", &fact("Maya lives in Braga", e, 3)).unwrap(), (id, Keyed::Replaced));
@@ -51,6 +53,7 @@ fn a_keyed_fact_is_replaced_by_its_key_and_keeps_its_history() {
     fs::remove_file(root.join("locator.vv")).unwrap();
     let s = Store::open(&root).unwrap();
     assert_eq!(s.write_keyed("Maya | city", &fact("Maya lives in Coimbra", e, 3)).unwrap(), (id, Keyed::Replaced));
+    assert_eq!(s.replaced_version(id).unwrap().unwrap().body.text.as_deref(), Some("Maya lives in Braga"), "found from the rebuilt locator");
     // deleted, the key is free again
     s.delete(id).unwrap();
     s.sleep(&Truncate).unwrap();

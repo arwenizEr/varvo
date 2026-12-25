@@ -369,6 +369,15 @@ if let Some(original) = store.recall_detail(id, None)? {
 }
 ```
 
+### `store.replaced_version(id) -> Result<Option<VersionRecord>>`
+
+What a memory said before a source rewrote it: a keyed fact replaced, a correction or an addition. `None` for a first version, a fade or a merge. It counts no use.
+
+```rust
+// Maya | city was Lisbon, then Porto
+let before = store.replaced_version(id)?.and_then(|v| v.body.text); // Some("Maya lives in Lisbon")
+```
+
 ### The tool cache: `store.tool_get(&call)`, `store.tool_put(...)`, `store.tool_invalidate(tag)`, `store.tool_cached(...)`
 
 Reuses a tool's result for the same call, and drops it as soon as what it depends on changes.
@@ -717,6 +726,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |
 | `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
+| `store.replaced_version(id)` | What the memory said before a source rewrote it (a keyed fact replaced, a correction, an addition), as `(text, level, trust)`; `None` for a first version, a fade or a merge |
 | `store.sleep(gist=None, user="user")` | One housekeeping pass. `gist="dialogue"` fades with the built-in `Dialogue` (no model: conversation memories keep the user's words; `user` names the user's role). `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
 | `store.flush()` | Waits for every write; raises if one failed |

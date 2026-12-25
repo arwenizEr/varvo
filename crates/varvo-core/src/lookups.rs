@@ -102,6 +102,22 @@ impl Store {
         Ok(found)
     }
 
+    /// What the memory said before a source rewrote it (SPEC "Replaced version"): the archived
+    /// version its current one replaced, when that current one is a keyed fact replaced, a
+    /// correction or an addition; nothing for a fade, a merge or a first version. Counts no use.
+    pub fn replaced_version(&self, id: Id) -> Result<Option<VersionRecord>> {
+        let Some((_, _, cur)) = self.current(id)? else { return Ok(None) };
+        if cur.source_kind == 4 {
+            return Ok(None);
+        }
+        let archived = self.inner.locator.read().unwrap().memory(&id).map(|m| m.archived).unwrap_or_default();
+        let Some(a) = archived.iter().find(|a| a.version_id == cur.prev_version_id) else { return Ok(None) };
+        Ok(self.read_archive(a.archive_no, a.offset)?.into_iter().find_map(|r| match r {
+            Record::Version(v) if v.version_id == a.version_id => Some(v),
+            _ => None,
+        }))
+    }
+
     /// `recall_detail` without counting a use.
     pub(crate) fn archived_version(&self, id: Id, level: Option<u8>) -> Result<Option<VersionRecord>> {
         if self.current(id)?.is_none() {
