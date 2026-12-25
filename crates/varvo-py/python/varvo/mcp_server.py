@@ -265,9 +265,14 @@ class Memory:
             return self.store.sleep(gist=self.gist)
 
     def facts(self, subject: str) -> List[dict]:
-        """The facts remembered with a key about `subject`: key, text and id, newest value only."""
+        """The facts remembered with a key about `subject`: key, text and id, newest value only, and
+        `before`, the value it replaced, when it replaced one."""
         with self.lock:
-            return [{"key": k, "text": t, "id": i} for k, t, i in self.store.facts_about(subject)]
+            out = []
+            for k, t, i in self.store.facts_about(subject):
+                old = self.store.replaced_version(i)
+                out.append({"key": k, "text": t, "id": i, **({"before": old[0]} if old else {})})
+            return out
 
     def state_get(self, name: str) -> Optional[dict]:
         with self.lock:
@@ -352,8 +357,9 @@ def server(memory: Memory, read_only: bool = False):
 
     @mcp.tool()
     def facts(subject: str) -> List[dict]:
-        """The facts remembered with a key about this subject: key and text, newest value only. Check
-        here before remembering a fact that can change, and reuse its key exactly."""
+        """The facts remembered with a key about this subject: key and text, newest value only, and
+        `before`, the value it replaced, for questions about what changed. Check here before
+        remembering a fact that can change, and reuse its key exactly."""
         return memory.facts(subject)
 
     @mcp.tool()

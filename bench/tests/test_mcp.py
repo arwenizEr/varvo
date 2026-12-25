@@ -45,6 +45,7 @@ def main():
     found = [h["text"] for h in call(mcp, "recall", {"query": "where does Maya live", "k": 5})]
     assert "Maya moved to Porto" in found and "Maya lives in Lisbon" not in found, found
     assert [f["text"] for f in call(mcp, "facts", {"subject": "maya"})] == ["Maya moved to Porto"]
+    assert "before" in call(mcp, "facts", {"subject": "maya"})[0]
     call(mcp, "remember", {"text": "Porto is in Portugal", "key": "Porto | country"})
     walked = [h["text"] for h in call(mcp, "recall", {"query": "Maya moved where", "k": 1, "walk": True}) if h.get("via") == "walk"]
     assert "Porto is in Portugal" in walked, walked

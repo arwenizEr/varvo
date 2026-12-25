@@ -23,7 +23,7 @@ def model(prompt):
 m = varvo.Memory.open(tempfile.mkdtemp() + "/s", keyer=model)
 first = m.remember("Maya lives in Lisbon")
 assert m.remember("Maya moved to Porto") == first, "the same fact, keyed by the model: replaced"
-assert [f["text"] for f in m.facts("maya")] == ["Maya moved to Porto"]
+assert [(f["text"], f["before"]) for f in m.facts("maya")] == [("Maya moved to Porto", "Maya lives in Lisbon")], "the replaced value shown"
 assert m.remember("A note that should explode the keyer") != first, "a failed model call: an ordinary memory"
 other = m.remember("The deploy runs on Fridays")
 assert other != first and m.facts("the deploy") == [], "no key in the reply: an ordinary memory"

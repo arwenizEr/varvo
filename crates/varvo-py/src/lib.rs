@@ -574,6 +574,13 @@ impl PyStore {
         Ok(self.store()?.recall_detail(id, level).map_err(err)?.map(|v| (v.body.text.unwrap_or_default(), v.level, v.trust)))
     }
 
+    /// What the memory said before a source rewrote it (a keyed fact replaced, a correction or an
+    /// addition): `(text, level, trust)`, or None for a first version, a fade or a merge.
+    fn replaced_version(&mut self, memory_id: &str) -> PyResult<Option<(String, u8, u8)>> {
+        let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
+        Ok(self.store()?.replaced_version(id).map_err(err)?.map(|v| (v.body.text.unwrap_or_default(), v.level, v.trust)))
+    }
+
     /// Moves the agent clock forward, as if the agent had worked that long (for demos and tests).
     fn advance_agent_clock(&mut self, seconds: f64) -> PyResult<()> {
         self.store()?.advance_agent_clock((seconds * 1e6) as i64);
