@@ -1,0 +1,70 @@
+{
+  "benchmark": "forgeteval",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "commit": "b6053b7bdacc78a91b9ea4bb25f32edad278c495",
+    "embedder": "BAAI/bge-small-en-v1.5",
+    "template_cases_per_family": 200,
+    "varvo": {
+      "template": {
+        "overall": 0.987,
+        "passed": 987,
+        "cases": 1000,
+        "amnesia": 0.945,
+        "decay": 1.0,
+        "drift": 0.99,
+        "purge": 1.0,
+        "supersession": 1.0
+      },
+      "adversarial": {
+        "overall": 0.6286,
+        "passed": 242,
+        "cases": 385,
+        "compound_fact": 0.0,
+        "cross_lingual_identifier": 0.0,
+        "identifier_obfuscation": 0.0,
+        "negation_trap": 0.95,
+        "paraphrase_supersession": 0.8421,
+        "prefix_collision": 0.7436,
+        "recursive_supersession": 0.9231,
+        "shared_attribute": 0.875,
+        "substring_trap": 0.9722,
+        "temporal_qualifier": 1.0
+      }
+    },
+    "vector": {
+      "template": {
+        "overall": 0.987,
+        "passed": 987,
+        "cases": 1000,
+        "amnesia": 0.945,
+        "decay": 1.0,
+        "drift": 0.99,
+        "purge": 1.0,
+        "supersession": 1.0
+      },
+      "adversarial": {
+        "overall": 0.626,
+        "passed": 241,
+        "cases": 385,
+        "compound_fact": 0.0,
+        "cross_lingual_identifier": 0.0263,
+        "identifier_obfuscation": 0.0,
+        "negation_trap": 0.925,
+        "paraphrase_supersession": 0.8421,
+        "prefix_collision": 0.7179,
+        "recursive_supersession": 0.9231,
+        "shared_attribute": 0.875,
+        "substring_trap": 0.9722,
+        "temporal_qualifier": 1.0
+      }
+    }
+  }
+}
