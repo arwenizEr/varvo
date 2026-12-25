@@ -180,6 +180,7 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
 | [`ROADMAP.md`](ROADMAP.md) | What comes next |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How to take part |
+| [`RELEASING.md`](RELEASING.md) | The release checklist |
 | [`PROVENANCE.md`](PROVENANCE.md) | Where dependencies, data and models come from, and their licences |
 
 Code lives in `crates/varvo-core` (the format and the store), `crates/varvo-cli` (the `varvo` command), `crates/varvo-py` (the Python package and MCP server), `crates/varvo-node` (the Node.js and TypeScript package), `crates/varvo-ffi` (a C ABI, `varvo.h`), `adapters/` (framework adapters) and `bench/` (benchmark scripts and results).
