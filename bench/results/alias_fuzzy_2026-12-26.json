@@ -1,0 +1,53 @@
+{
+  "benchmark": "alias_fuzzy",
+  "date": "2026-12-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "zh": {
+      "subjects": 334,
+      "pairs_one_subject_in_english": 74,
+      "jaccard>=0.9": {
+        "right": 0,
+        "wrong": 0
+      },
+      "jaccard>=0.7": {
+        "right": 2,
+        "wrong": 0
+      },
+      "jaccard>=0.5": {
+        "right": 6,
+        "wrong": 2
+      },
+      "jaccard>=0.3": {
+        "right": 9,
+        "wrong": 6
+      }
+    },
+    "tr": {
+      "subjects": 307,
+      "pairs_one_subject_in_english": 43,
+      "jaccard>=0.9": {
+        "right": 0,
+        "wrong": 0
+      },
+      "jaccard>=0.7": {
+        "right": 2,
+        "wrong": 0
+      },
+      "jaccard>=0.5": {
+        "right": 6,
+        "wrong": 5
+      },
+      "jaccard>=0.3": {
+        "right": 9,
+        "wrong": 38
+      }
+    }
+  }
+}
