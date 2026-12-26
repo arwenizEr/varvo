@@ -185,7 +185,8 @@ impl Store {
     /// the version it cited, and (given `recalled`, what the caller's recall returns now) those
     /// are exactly its sources. Otherwise `None`: the answer would rest on something that changed.
     pub fn answer_get(&self, question: &str, model: &str, recalled: Option<&[Id]>) -> Result<Option<String>> {
-        let got = self.answer_lookup(question, model, recalled)?;
+        let recalled = recalled.map(|r| self.without_answers(r)).transpose()?;
+        let got = self.answer_lookup(question, model, recalled.as_deref())?;
         self.inner.meter.add(if got.is_some() { "answer_cache_hits" } else { "answer_cache_misses" }, 1);
         Ok(got)
     }
@@ -195,6 +196,7 @@ impl Store {
     /// caller's recall returns for this question now), still unchanged, if one's embedding is close
     /// enough to `embedding`, the question's.
     pub fn answer_get_like(&self, question: &str, embedding: &[f32], model: &str, recalled: &[Id]) -> Result<Option<String>> {
+        let recalled = &self.without_answers(recalled)?;
         if let Some(a) = self.answer_lookup(question, model, Some(recalled))? {
             self.inner.meter.add("answer_cache_hits", 1);
             return Ok(Some(a));
@@ -224,6 +226,18 @@ impl Store {
         }
         self.inner.meter.add(if best.is_some() { "answer_cache_hits_similar" } else { "answer_cache_misses" }, 1);
         Ok(best.map(|b| b.1))
+    }
+
+    /// `recalled` without the cached answers in it (SPEC "Answer cache"): recall finds an answer by
+    /// its question's embedding, so the answer itself would otherwise always be one memory more.
+    fn without_answers(&self, recalled: &[Id]) -> Result<Vec<Id>> {
+        let mut out = Vec::with_capacity(recalled.len());
+        for id in recalled {
+            if !self.current(*id)?.is_some_and(|(_, _, v)| v.class == CLASS_CACHE && v.source_kind == 4) {
+                out.push(*id);
+            }
+        }
+        Ok(out)
     }
 
     /// Whether every source an answer cites is live at its version, and they are exactly `recalled`.
