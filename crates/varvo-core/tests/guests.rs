@@ -129,10 +129,37 @@ fn a_guest_sees_its_own_writes_at_once_and_others_after_the_drain() {
     assert_eq!(a.recall("zebra password", &emb(3), opts).unwrap()[0].memory_id, id, "its own write, before any drain");
     wait_until("the other guest to see it", || b.recall("zebra password", &emb(3), opts).unwrap().first().is_some_and(|h| h.memory_id == id));
     wait_until("the owner to see it", || owner.current(id).unwrap().is_some());
+    drop(owner);
+    a.close().unwrap();
+    drop(b);
+    // lookups by id and by entity see a guest's own writes and deletes before the owner drains them
+    let mut m = Manifest::load(&root).unwrap();
+    m.durability.group_commit_ms = 60_000;
+    m.save(&root).unwrap();
+    let owner = Store::open(&root).unwrap();
+    let a = Store::join(&root).unwrap();
+    let (id2, p) = a.write(&NewMemory { entities: vec!["zebra".into()], ..mem("the zebra lives in Kenya", 5) }).unwrap();
+    p.wait().unwrap();
+    assert!(a.current(id2).unwrap().is_some() && a.with_entity("zebra").unwrap() == vec![id2], "its own write, by id and by entity");
+    assert!(owner.current(id2).unwrap().is_none(), "not drained yet");
+    a.delete(id).unwrap();
+    a.delete(id2).unwrap();
+    assert!(a.current(id).unwrap().is_none() && a.current(id2).unwrap().is_none() && a.with_entity("zebra").unwrap().is_empty(), "its own deletes at once");
+    assert!(a.recall("zebra", &emb(5), RecallOpts { k: 5, probe: None, meaning_weight: None }).unwrap().iter().all(|h| h.memory_id != id && h.memory_id != id2), "and recall");
+    drop((a, owner));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_guest_cannot_sleep_or_open() {
+    let root = scratch("guest-limits");
+    create(&root);
+    let owner = Store::open(&root).unwrap();
+    let a = Store::join(&root).unwrap();
     assert!(matches!(a.sleep(&Truncate), Err(Error::Guest)));
     assert!(matches!(a.create_cluster(), Err(Error::Guest)));
     assert!(matches!(Store::open(&root), Err(Error::Locked)), "open is for the owner only");
-    drop((a, b, owner));
+    drop((a, owner));
     fs::remove_dir_all(&root).unwrap();
 }
 

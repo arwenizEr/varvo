@@ -49,6 +49,8 @@ pub(crate) struct Guest {
     inbox: Mutex<(File, u64)>,
     /// Versions queued here, with where each ends in the inbox, until the owner's mark passes them.
     pub(crate) mine: Mutex<Vec<(u64, VersionRecord)>>,
+    /// Memories deleted here, likewise, so this guest's lookups by id stop finding them at once.
+    pub(crate) gone: Mutex<Vec<(u64, Id)>>,
     refreshed: Mutex<Instant>,
     /// An encrypted store's keys: the guest seals what it queues.
     keys: Option<std::sync::Arc<crate::crypto::Keys>>,
@@ -68,7 +70,7 @@ impl Guest {
         durable_sync(&f)?;
         fs::rename(&new, dir.join(format!("{}.vv", hex16(&id))))?;
         sync_dir(&dir)?;
-        Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
+        Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
     }
 
     /// Removes the inbox of a guest that gave up before writing anything.
@@ -107,8 +109,10 @@ impl Guest {
         if durable {
             durable_sync(&g.0)?;
         }
-        if let Record::Version(v) = rec {
-            self.mine.lock().unwrap().push((g.1, v));
+        match rec {
+            Record::Version(v) => self.mine.lock().unwrap().push((g.1, v)),
+            Record::Small(SmallRecord { body: SmallBody::Tombstone { pointer_only: false }, memory_id, .. }) => self.gone.lock().unwrap().push((g.1, memory_id)),
+            _ => {}
         }
         Ok((0, at))
     }
@@ -289,6 +293,7 @@ impl Inner {
             *self.locator.write().unwrap() = locator;
         }
         g.mine.lock().unwrap().retain(|(end, _)| *end > mark);
+        g.gone.lock().unwrap().retain(|(end, _)| *end > mark);
         Ok(())
     }
 

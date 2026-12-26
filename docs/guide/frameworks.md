@@ -102,8 +102,6 @@ memory = ChatMemoryBuffer.from_defaults(chat_store=chat_store, chat_store_key="a
 | `set_messages`, `get_messages`, `add_message`, `delete_messages`, `delete_message`, `delete_last_message`, `get_keys` | LlamaIndex's interface, by key |
 | `client`, `close()` | The `varvo.Store`; closing it |
 
-**Opened as a guest** (another program owns the store), search finds a document at once, but looking one up by id (`get_by_ids`, `get_nodes`, `delete`, replacing it, a chat's messages) sees it only once the owner has applied it, about 100 ms later (API, "Store::join").
-
 ## Testing an adapter
 
 ```bash

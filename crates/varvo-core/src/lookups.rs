@@ -324,6 +324,11 @@ impl Store {
             let (lists, _) = g.cue_terms(std::slice::from_ref(&term), &all, cache.as_ref(), ctx)?;
             out.extend(lists.into_iter().flatten().filter(|id| all.get(id).is_some_and(|e| !e.deleted && !e.pointer)));
         }
+        // a guest's own queued writes and deletes count at once, as they do in recall
+        if let Some((c, latest, gone)) = self.queued()? {
+            out.retain(|id| !gone.contains(id) && latest.get(id).is_none_or(|_| c.index.terms.get(&term).is_some_and(|ids| ids.contains(id))));
+            out.extend(c.index.terms.get(&term).into_iter().flatten().copied());
+        }
         out.sort_unstable();
         out.dedup();
         Ok(out)

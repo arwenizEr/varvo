@@ -35,7 +35,7 @@ let store = Store::open(Path::new("/tmp/my-store"))?;
 
 Opens a store that other programs may have open too. The first program becomes the owner, exactly as with `open`. Every later one is a **guest**:
 
-- it reads the store's files directly, and recall also searches its own queued writes, so it sees them at once;
+- it reads the store's files directly, and sees its own queued writes and deletes at once, in recall and in lookups by id or entity (`current`, `get`, `with_entity`);
 - its writes go to its own inbox file and are durable when their `Pending` resolves;
 - the owner applies them within about one group commit (100 ms), and other programs see them after that;
 - it cannot `sleep` or `create_cluster` (`Error::Guest`).

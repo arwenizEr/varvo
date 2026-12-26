@@ -43,3 +43,18 @@ def test_scores_are_similarities_and_filters_apply():
     assert [d.page_content for d in vs.similarity_search("apple", k=3, filter={"k": "b"})] == ["apple tart"]
     assert vs.as_retriever(search_type="similarity_score_threshold", search_kwargs={"score_threshold": 0.5}).invoke("apple pie")[0].page_content == "apple pie"
     vs.close()
+
+
+def test_a_guest_finds_replaces_and_deletes_its_own_documents_at_once():
+    path, emb = tempfile.mkdtemp() + "/s", DeterministicFakeEmbedding(size=8)
+    owner = VarvoVectorStore.open(path, emb)
+    guest = VarvoVectorStore.open(path, emb)
+    assert not guest.store.is_owner()
+    guest.add_texts(["one"], ids=["x"])
+    assert [d.page_content for d in guest.get_by_ids(["x"])] == ["one"]
+    guest.add_texts(["two"], ids=["x"])
+    assert [d.page_content for d in guest.get_by_ids(["x"])] == ["two"]
+    guest.delete(["x"])
+    assert guest.get_by_ids(["x"]) == []
+    guest.close()
+    owner.close()
