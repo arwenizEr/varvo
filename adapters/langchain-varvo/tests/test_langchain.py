@@ -17,3 +17,29 @@ def test_documents_survive_a_reopen_in_an_encrypted_store():
     hits = vs.store.search("tea", emb.embed_query("the user likes green tea"), k=1)
     assert hits[0]["trust"] == 3 and hits[0]["source"] == "user"
     vs.close()
+
+
+def test_replacing_keeps_trust_and_the_old_document_until_the_new_is_written():
+    import pytest
+    path, emb = tempfile.mkdtemp() + "/s", DeterministicFakeEmbedding(size=8)
+    vs = VarvoVectorStore.open(path, emb, trust=3, source="user")
+    vs.add_texts(["user fact"], ids=["f"])
+    vs.close()
+    web = VarvoVectorStore.open(path, emb, trust=0, source="web")
+    with pytest.raises(ValueError, match="Trust"):
+        web.add_texts(["web says otherwise"], ids=["f"])
+    assert [d.page_content for d in web.get_by_ids(["f"])] == ["user fact"]
+    with pytest.raises(ValueError):
+        web.add_texts(["a", "b"], ids=["x", "x"])
+    web.close()
+
+
+def test_scores_are_similarities_and_filters_apply():
+    path, emb = tempfile.mkdtemp() + "/s", DeterministicFakeEmbedding(size=8)
+    vs = VarvoVectorStore.open(path, emb)
+    vs.add_texts(["apple pie", "apple tart", "pear"], [{"k": "a"}, {"k": "b"}, {}])
+    (doc, score), = vs.similarity_search_with_score("apple pie", k=1)
+    assert doc.page_content == "apple pie" and score > 0.99
+    assert [d.page_content for d in vs.similarity_search("apple", k=3, filter={"k": "b"})] == ["apple tart"]
+    assert vs.as_retriever(search_type="similarity_score_threshold", search_kwargs={"score_threshold": 0.5}).invoke("apple pie")[0].page_content == "apple pie"
+    vs.close()

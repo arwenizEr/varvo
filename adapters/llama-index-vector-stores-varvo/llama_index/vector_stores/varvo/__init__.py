@@ -86,14 +86,23 @@ class VarvoVectorStore(BasePydanticVectorStore):
         return self._store.with_entity(term)
 
     def add(self, nodes: Sequence[BaseNode], **kwargs: Any) -> List[str]:
+        if len({n.node_id for n in nodes}) < len(nodes):
+            raise ValueError("a node id appears twice in one call")
+        old = {n.node_id: self._varvo_ids(_node_term(n.node_id)) for n in nodes}
+        for node_id, varvo_ids in old.items():  # checked before anything is written
+            for v in varvo_ids:
+                m = self._store.get(v)
+                if m is not None and m["trust"] > self.trust:
+                    raise ValueError(f"Trust: node {node_id!r} is kept at trust {m['trust']}; this store writes at {self.trust}, so it may not replace it")
         for node in nodes:
             embedding = node.get_embedding()  # LlamaIndex embeds nodes before it adds them
-            for old in self._varvo_ids(_node_term(node.node_id)):  # the same node again replaces it
-                self._store.delete(old)
             terms = [_node_term(node.node_id)] + ([_doc_term(node.ref_doc_id)] if node.ref_doc_id else [])
             provenance = json.dumps({"origin": "llama-index", "node": node_to_metadata_dict(node, remove_text=True, flat_metadata=False)})
             self._store.write(node.get_content(metadata_mode=MetadataMode.NONE), embedding, trust=self.trust, source_kind=SOURCES.index(self.source), provenance=provenance, entities=terms)
         self._store.flush()
+        for varvo_ids in old.values():  # the same node again replaces it, once the new one is written
+            for v in varvo_ids:
+                self._store.delete(v)
         return [n.node_id for n in nodes]
 
     @staticmethod
@@ -127,6 +136,8 @@ class VarvoVectorStore(BasePydanticVectorStore):
         k = query.similarity_top_k
         narrowed = bool(query.filters and query.filters.filters) or query.doc_ids or query.node_ids
         # filters are applied to a wider set of candidates, so k can still be met
+        if not query.query_embedding:
+            raise ValueError("Varvo's LlamaIndex store needs the query's embedding (query_embedding); the query string only adds exact words")
         hits = self._store.search(query.query_str or "", query.query_embedding or [], k=k * 8 if narrowed else k, meaning_weight=None if query.query_str else 1.0)
         nodes, scores, ids = [], [], []
         for h in hits:
@@ -138,7 +149,7 @@ class VarvoVectorStore(BasePydanticVectorStore):
             if not _keeps(node, query.filters):
                 continue
             nodes.append(node)
-            scores.append(h["score"])
+            scores.append(h["similarity"])  # cosine, so similarity cutoffs work
             ids.append(node.node_id)
             if len(nodes) == k:
                 break
