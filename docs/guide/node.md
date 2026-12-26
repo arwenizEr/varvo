@@ -84,4 +84,4 @@ Every call but `sleep` runs on the calling thread. Recall takes milliseconds; `w
 | `store.stats()` | `{ memories, clusters, owner, damaged, agentHours }` |
 | `store.advanceAgentClock(seconds)` | Moves the agent clock forward, for demos and tests |
 
-Errors are thrown as `Error`s whose message names the core error, for example `KeyNeeded`, `WrongKey`, `Locked` or `BadInput(...)`: see [Errors](api.md#errors-error).
+Errors are thrown as `Error`s whose message starts with the core error's name, then says what happened, for example `KeyNeeded: the store is encrypted; open it with its key`: see [Errors](api.md#errors-error).

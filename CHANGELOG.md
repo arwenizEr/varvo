@@ -93,6 +93,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- Error messages say what happened, after the error's name (`Io: No such file or directory (os error 2)`, `Locked: another program holds the store's lock ...`) instead of Rust's debug form (`Io(Os { code: 2, ... })`), in Rust's `Display`, Python, Node, C and `varvo`. A check for the name in the message still works.
 - **A context marks memories about changed files** (SPEC #191, Anchors): Python's `assemble_context` returns a fifth item, `stale`, one flag per fresh memory (**changed**: unpack five); Node's context has `stale`, C's JSON gives each fresh memory `stale`, MCP `context` and the skill's `context` and `sessionstart` add the note `recall` gives.
 - **The first sleep after an open holds a bounded plan:** pointer repair works one cluster at a time, so at 500k memories its peak is 27 MB instead of 77, in the same time (#139).
 - **A C ABI** (`crates/varvo-ffi`, `varvo.h`): create, open, join, write, flush, recall, delete, sleep, close and a per-thread last error, for C and anything with a C interface. Its test compiles and runs a C program on macOS and Linux.

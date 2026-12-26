@@ -682,6 +682,8 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 
 ## Errors (`Error`)
 
+`Error` implements `Display`: its name, a colon, and what happened (`Locked: another program holds the store's lock ...`). The bindings and `varvo` show that text.
+
 | Error | When | What to do |
 | --- | --- | --- |
 | `Io(e)` | A file operation failed | Check the disk and permissions |

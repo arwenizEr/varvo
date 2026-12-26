@@ -110,7 +110,7 @@ fn status(r: Result<(), String>) -> i32 {
 pub unsafe extern "C" fn varvo_create(path: *const c_char, model_id: *const c_char, dims: u16) -> *mut VarvoStore {
     boxed((|| {
         let (p, m) = unsafe { (text(path, "path")?, text(model_id, "model_id")?) };
-        Store::create(Path::new(p), &Manifest::new(m, dims, new_id(), varvo_core::store::now_micros())).map_err(|e| format!("{e:?}"))
+        Store::create(Path::new(p), &Manifest::new(m, dims, new_id(), varvo_core::store::now_micros())).map_err(|e| e.to_string())
     })())
 }
 
@@ -118,14 +118,14 @@ pub unsafe extern "C" fn varvo_create(path: *const c_char, model_id: *const c_ch
 /// `path` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn varvo_open(path: *const c_char) -> *mut VarvoStore {
-    boxed(unsafe { text(path, "path") }.and_then(|p| Store::open(Path::new(p)).map_err(|e| format!("{e:?}"))))
+    boxed(unsafe { text(path, "path") }.and_then(|p| Store::open(Path::new(p)).map_err(|e| e.to_string())))
 }
 
 /// # Safety
 /// `path` is a NUL-terminated string.
 #[no_mangle]
 pub unsafe extern "C" fn varvo_join(path: *const c_char) -> *mut VarvoStore {
-    boxed(unsafe { text(path, "path") }.and_then(|p| Store::join(Path::new(p)).map_err(|e| format!("{e:?}"))))
+    boxed(unsafe { text(path, "path") }.and_then(|p| Store::join(Path::new(p)).map_err(|e| e.to_string())))
 }
 
 /// # Safety
@@ -134,7 +134,7 @@ pub unsafe extern "C" fn varvo_join(path: *const c_char) -> *mut VarvoStore {
 pub unsafe extern "C" fn varvo_create_encrypted(path: *const c_char, model_id: *const c_char, dims: u16, passphrase: *const c_char, key: *const u8, key_id: *const c_char) -> *mut VarvoStore {
     boxed((|| {
         let (p, m, k) = unsafe { (text(path, "path")?, text(model_id, "model_id")?, c_key(passphrase, key, key_id)?) };
-        Store::create_encrypted(Path::new(p), &Manifest::new(m, dims, new_id(), varvo_core::store::now_micros()), k.key()).map_err(|e| format!("{e:?}"))
+        Store::create_encrypted(Path::new(p), &Manifest::new(m, dims, new_id(), varvo_core::store::now_micros()), k.key()).map_err(|e| e.to_string())
     })())
 }
 
@@ -144,7 +144,7 @@ pub unsafe extern "C" fn varvo_create_encrypted(path: *const c_char, model_id: *
 pub unsafe extern "C" fn varvo_open_with_key(path: *const c_char, passphrase: *const c_char, key: *const u8) -> *mut VarvoStore {
     boxed((|| {
         let (p, k) = unsafe { (text(path, "path")?, c_key(passphrase, key, ptr::null())?) };
-        Store::open_with_key(Path::new(p), k.key()).map_err(|e| format!("{e:?}"))
+        Store::open_with_key(Path::new(p), k.key()).map_err(|e| e.to_string())
     })())
 }
 
@@ -154,7 +154,7 @@ pub unsafe extern "C" fn varvo_open_with_key(path: *const c_char, passphrase: *c
 pub unsafe extern "C" fn varvo_join_with_key(path: *const c_char, passphrase: *const c_char, key: *const u8) -> *mut VarvoStore {
     boxed((|| {
         let (p, k) = unsafe { (text(path, "path")?, c_key(passphrase, key, ptr::null())?) };
-        Store::join_with_key(Path::new(p), k.key()).map_err(|e| format!("{e:?}"))
+        Store::join_with_key(Path::new(p), k.key()).map_err(|e| e.to_string())
     })())
 }
 
@@ -164,7 +164,7 @@ pub unsafe extern "C" fn varvo_join_with_key(path: *const c_char, passphrase: *c
 pub unsafe extern "C" fn varvo_change_key(path: *const c_char, passphrase: *const c_char, key: *const u8, new_passphrase: *const c_char, new_key: *const u8, new_key_id: *const c_char) -> i32 {
     status((|| {
         let (p, old, new) = unsafe { (text(path, "path")?, c_key(passphrase, key, ptr::null())?, c_key(new_passphrase, new_key, new_key_id)?) };
-        Store::change_key(Path::new(p), old.key(), new.key()).map_err(|e| format!("{e:?}"))
+        Store::change_key(Path::new(p), old.key(), new.key()).map_err(|e| e.to_string())
     })())
 }
 
@@ -174,7 +174,7 @@ pub unsafe extern "C" fn varvo_change_key(path: *const c_char, passphrase: *cons
 pub unsafe extern "C" fn varvo_encrypt_into(path: *const c_char, to: *const c_char, passphrase: *const c_char, key: *const u8, key_id: *const c_char) -> i32 {
     status((|| {
         let (p, t, k) = unsafe { (text(path, "path")?, text(to, "to")?, c_key(passphrase, key, key_id)?) };
-        Store::encrypt_into(Path::new(p), Path::new(t), k.key()).map(|_| ()).map_err(|e| format!("{e:?}"))
+        Store::encrypt_into(Path::new(p), Path::new(t), k.key()).map(|_| ()).map_err(|e| e.to_string())
     })())
 }
 
@@ -186,7 +186,7 @@ pub unsafe extern "C" fn varvo_migrate(path: *const c_char, to: *const c_char, p
     status((|| {
         let (p, t) = unsafe { (text(path, "path")?, text(to, "to")?) };
         let k = if passphrase.is_null() && key.is_null() { None } else { Some(unsafe { c_key(passphrase, key, std::ptr::null()) }?) };
-        Store::migrate(Path::new(p), Path::new(t), k.as_ref().map(|k| k.key())).map(|_| ()).map_err(|e| format!("{e:?}"))
+        Store::migrate(Path::new(p), Path::new(t), k.as_ref().map(|k| k.key())).map(|_| ()).map_err(|e| e.to_string())
     })())
 }
 
@@ -204,7 +204,7 @@ pub unsafe extern "C" fn varvo_current_text(store: *mut VarvoStore, id: *const u
             CString::new(v.body.text.unwrap_or_default().replace('\0', " ")).map(CString::into_raw).unwrap_or(ptr::null_mut())
         }
         Ok(None) => fail("no such memory", ptr::null_mut()),
-        Err(e) => fail(format!("{e:?}"), ptr::null_mut()),
+        Err(e) => fail(e.to_string(), ptr::null_mut()),
     }
 }
 
@@ -230,7 +230,7 @@ pub unsafe extern "C" fn varvo_close(store: *mut VarvoStore) -> i32 {
             ok();
             0
         }
-        Err(e) => fail(format!("{e:?}"), -1),
+        Err(e) => fail(e.to_string(), -1),
     }
 }
 
@@ -250,7 +250,7 @@ pub unsafe extern "C" fn varvo_write(store: *mut VarvoStore, text_: *const c_cha
             provenance: unsafe { text(provenance, "provenance") }?.into(),
             ..Default::default()
         };
-        let (id, _pending) = s.0.write(&m).map_err(|e| format!("{e:?}"))?;
+        let (id, _pending) = s.0.write(&m).map_err(|e| e.to_string())?;
         Ok::<_, String>(id)
     })();
     match r {
@@ -275,7 +275,7 @@ pub unsafe extern "C" fn varvo_flush(store: *mut VarvoStore) -> i32 {
             ok();
             0
         }
-        Err(e) => fail(format!("{e:?}"), -1),
+        Err(e) => fail(e.to_string(), -1),
     }
 }
 
@@ -286,7 +286,7 @@ pub unsafe extern "C" fn varvo_recall(store: *mut VarvoStore, text_: *const c_ch
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
     let r = (|| {
         let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
-        s.0.recall(t, e, RecallOpts { k, probe: None, meaning_weight: None }).map_err(|e| format!("{e:?}"))
+        s.0.recall(t, e, RecallOpts { k, probe: None, meaning_weight: None }).map_err(|e| e.to_string())
     })();
     let hits = match r {
         Ok(h) => h,
@@ -331,7 +331,7 @@ pub unsafe extern "C" fn varvo_delete(store: *mut VarvoStore, id: *const u8) -> 
             ok();
             0
         }
-        Err(e) => fail(format!("{e:?}"), -1),
+        Err(e) => fail(e.to_string(), -1),
     }
 }
 
@@ -340,7 +340,7 @@ pub unsafe extern "C" fn varvo_delete(store: *mut VarvoStore, id: *const u8) -> 
 #[no_mangle]
 pub unsafe extern "C" fn varvo_sleep_dialogue(store: *mut VarvoStore) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(s.0.sleep(&varvo_core::Dialogue::default()).map(|_| ()).map_err(|e| format!("{e:?}")))
+    status(s.0.sleep(&varvo_core::Dialogue::default()).map(|_| ()).map_err(|e| e.to_string()))
 }
 
 /// # Safety
@@ -350,7 +350,7 @@ pub unsafe extern "C" fn varvo_sleep_dialogue_as(store: *mut VarvoStore, user: *
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
     status((|| {
         let user = unsafe { text(user, "user") }?.to_owned();
-        s.0.sleep(&varvo_core::Dialogue { user }).map(|_| ()).map_err(|e| format!("{e:?}"))
+        s.0.sleep(&varvo_core::Dialogue { user }).map(|_| ()).map_err(|e| e.to_string())
     })())
 }
 
@@ -364,7 +364,7 @@ pub unsafe extern "C" fn varvo_sleep(store: *mut VarvoStore) -> i32 {
             ok();
             0
         }
-        Err(e) => fail(format!("{e:?}"), -1),
+        Err(e) => fail(e.to_string(), -1),
     }
 }
 
@@ -388,7 +388,7 @@ unsafe fn id16(p: *const u8) -> Option<[u8; 16]> {
 #[no_mangle]
 pub unsafe extern "C" fn varvo_snapshot(store: *mut VarvoStore, dir: *const c_char) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(unsafe { text(dir, "dir") }.and_then(|d| s.0.snapshot(Path::new(d)).map(|_| ()).map_err(|e| format!("{e:?}"))))
+    status(unsafe { text(dir, "dir") }.and_then(|d| s.0.snapshot(Path::new(d)).map(|_| ()).map_err(|e| e.to_string())))
 }
 
 fn facts_json(facts: Vec<(String, varvo_core::format::VersionRecord)>) -> String {
@@ -404,7 +404,7 @@ pub unsafe extern "C" fn varvo_write_keyed(store: *mut VarvoStore, key: *const c
     let r = (|| {
         let (k, t, e) = unsafe { (text(key, "key")?, text(text_, "text")?, floats(embedding, dims)?) };
         let m = NewMemory { text: t.into(), embedding: e.to_vec(), trust, provenance: r#"{"origin":"c"}"#.into(), ..Default::default() };
-        s.0.write_keyed(k, &m).map_err(|e| format!("{e:?}"))
+        s.0.write_keyed(k, &m).map_err(|e| e.to_string())
     })();
     match r {
         Ok((id, what)) => {
@@ -431,7 +431,7 @@ pub unsafe extern "C" fn varvo_write_keyed(store: *mut VarvoStore, key: *const c
 #[no_mangle]
 pub unsafe extern "C" fn varvo_facts_about_json(store: *mut VarvoStore, subject: *const c_char) -> *mut c_char {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", std::ptr::null_mut()) };
-    match unsafe { text(subject, "subject") }.and_then(|x| s.0.facts_about(x).map_err(|e| format!("{e:?}"))) {
+    match unsafe { text(subject, "subject") }.and_then(|x| s.0.facts_about(x).map_err(|e| e.to_string())) {
         Ok(f) => owned_string(facts_json(f)),
         Err(e) => fail(e, std::ptr::null_mut()),
     }
@@ -444,7 +444,7 @@ pub unsafe extern "C" fn varvo_facts_named_in_json(store: *mut VarvoStore, texts
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", std::ptr::null_mut()) };
     let r = (|| {
         let list: Vec<String> = (0..n).map(|i| unsafe { text(*texts.add(i), "text") }.map(str::to_owned)).collect::<Result<_, _>>()?;
-        s.0.facts_named_in(&list, hops as usize).map_err(|e| format!("{e:?}"))
+        s.0.facts_named_in(&list, hops as usize).map_err(|e| e.to_string())
     })();
     match r {
         Ok(f) => owned_string(facts_json(f)),
@@ -457,7 +457,7 @@ pub unsafe extern "C" fn varvo_facts_named_in_json(store: *mut VarvoStore, texts
 #[no_mangle]
 pub unsafe extern "C" fn varvo_set_cold_folder(store: *mut VarvoStore, folder: *const c_char) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(unsafe { text(folder, "folder") }.and_then(|f| s.0.set_cold_archive(std::sync::Arc::new(varvo_core::ColdFolder(f.into()))).map_err(|e| format!("{e:?}"))))
+    status(unsafe { text(folder, "folder") }.and_then(|f| s.0.set_cold_archive(std::sync::Arc::new(varvo_core::ColdFolder(f.into()))).map_err(|e| e.to_string())))
 }
 
 /// A cold archive of the program's own (`varvo.h`, `VarvoCold`).
@@ -525,7 +525,7 @@ fn c_cold(cold: *const VarvoCold) -> Result<std::sync::Arc<dyn varvo_core::ColdA
 #[no_mangle]
 pub unsafe extern "C" fn varvo_set_cold_archive(store: *mut VarvoStore, cold: *const VarvoCold) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(c_cold(cold).and_then(|c| s.0.set_cold_archive(c).map_err(|e| format!("{e:?}"))))
+    status(c_cold(cold).and_then(|c| s.0.set_cold_archive(c).map_err(|e| e.to_string())))
 }
 
 /// # Safety
@@ -555,7 +555,7 @@ pub unsafe extern "C" fn varvo_set_default_cold_folder(folder: *const c_char) ->
 #[no_mangle]
 pub unsafe extern "C" fn varvo_offload_archive(store: *mut VarvoStore, files: *mut u64) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(s.0.offload_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| format!("{e:?}")))
+    status(s.0.offload_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| e.to_string()))
 }
 
 /// # Safety
@@ -563,7 +563,7 @@ pub unsafe extern "C" fn varvo_offload_archive(store: *mut VarvoStore, files: *m
 #[no_mangle]
 pub unsafe extern "C" fn varvo_fetch_archive(store: *mut VarvoStore, files: *mut u64) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    status(s.0.fetch_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| format!("{e:?}")))
+    status(s.0.fetch_archive().map(|r| unsafe { files.as_mut().map(|f| *f = r.files as u64); }).map_err(|e| e.to_string()))
 }
 
 /// # Safety
@@ -572,7 +572,7 @@ pub unsafe extern "C" fn varvo_fetch_archive(store: *mut VarvoStore, files: *mut
 pub unsafe extern "C" fn varvo_set_setting(path: *const c_char, key: *const c_char, value: *const c_char) -> i32 {
     status((|| {
         let (p, k, v) = unsafe { (text(path, "path")?, text(key, "key")?, text(value, "value")?) };
-        Store::set_setting(Path::new(p), k, v).map_err(|e| format!("{e:?}"))
+        Store::set_setting(Path::new(p), k, v).map_err(|e| e.to_string())
     })())
 }
 
@@ -586,7 +586,7 @@ pub unsafe extern "C" fn varvo_stats_json(store: *mut VarvoStore) -> *mut c_char
             ok();
             owned_string(serde_json::json!({"memories": m.len(), "clusters": s.0.cluster_count(), "owner": s.0.is_owner(), "damaged": s.0.damaged().len(), "agent_hours": s.0.agent_time() as f64 / 3.6e9}).to_string())
         }
-        Err(e) => fail(format!("{e:?}"), ptr::null_mut()),
+        Err(e) => fail(e.to_string(), ptr::null_mut()),
     }
 }
 
@@ -614,7 +614,7 @@ pub unsafe extern "C" fn varvo_replay(store: *mut VarvoStore, session_no: u64) -
             ok();
             Box::into_raw(Box::new(VarvoHits { hits: p, len }))
         }
-        Err(e) => fail(format!("{e:?}"), ptr::null_mut()),
+        Err(e) => fail(e.to_string(), ptr::null_mut()),
     }
 }
 
@@ -623,7 +623,7 @@ pub unsafe extern "C" fn varvo_replay(store: *mut VarvoStore, session_no: u64) -
 #[no_mangle]
 pub unsafe extern "C" fn varvo_get_state(store: *mut VarvoStore, name: *const c_char, out_version: *mut u8) -> *mut c_char {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
-    let r = unsafe { text(name, "name") }.and_then(|n| s.0.get_state(n).map_err(|e| format!("{e:?}")));
+    let r = unsafe { text(name, "name") }.and_then(|n| s.0.get_state(n).map_err(|e| e.to_string()));
     match r {
         Ok(Some((value, version))) => {
             if !out_version.is_null() {
@@ -649,7 +649,7 @@ pub unsafe extern "C" fn varvo_put_state(store: *mut VarvoStore, name: *const c_
     let r = (|| {
         let (n, v, e) = unsafe { (text(name, "name")?, text(value, "value")?, floats(embedding, dims)?) };
         let m = NewMemory { text: v.into(), embedding: e.to_vec(), trust: 2, source_kind: 1, provenance: r#"{"origin":"c"}"#.into(), ..Default::default() };
-        s.0.put_state(n, &m, unsafe { id16(expected) }).map_err(|e| format!("{e:?}"))
+        s.0.put_state(n, &m, unsafe { id16(expected) }).map_err(|e| e.to_string())
     })();
     match r {
         Ok(version) => {
@@ -690,7 +690,7 @@ pub unsafe extern "C" fn varvo_rewrite_on_surprise(store: *mut VarvoStore, id: *
         let id = unsafe { id16(id) }.ok_or("id is NULL")?;
         let (t, e, p) = unsafe { (text(text_, "text")?, floats(embedding, dims)?, text(provenance, "provenance")?) };
         let m = NewMemory { text: t.into(), embedding: e.to_vec(), trust, source_kind, provenance: p.into(), ..Default::default() };
-        s.0.rewrite_on_surprise(id, &m, &CJudge(judge, user)).map_err(|e| format!("{e:?}"))
+        s.0.rewrite_on_surprise(id, &m, &CJudge(judge, user)).map_err(|e| e.to_string())
     })();
     match r {
         Ok(a) => {
@@ -736,7 +736,7 @@ impl varvo_core::Gister for CGister {
 pub unsafe extern "C" fn varvo_sleep_with(store: *mut VarvoStore, gist: Option<VarvoGist>, user: *mut std::ffi::c_void) -> i32 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
     let Some(gist) = gist else { return fail("gist is NULL", -1) };
-    status(s.0.sleep(&CGister(gist, user)).map(|_| ()).map_err(|e| format!("{e:?}")))
+    status(s.0.sleep(&CGister(gist, user)).map(|_| ()).map_err(|e| e.to_string()))
 }
 
 /// # Safety
@@ -768,7 +768,7 @@ pub unsafe extern "C" fn varvo_recall_filtered(store: *mut VarvoStore, text_: *c
     let filter = varvo_core::Filter { min_trust, classes: mask(classes, 4), sources: mask(sources, 6), session: (session_no != 0).then_some(session_no), ..Default::default() };
     let r = (|| {
         let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
-        s.0.recall_with(t, e, RecallOpts { k, probe: None, meaning_weight: None }, &filter, None).map_err(|e| format!("{e:?}"))
+        s.0.recall_with(t, e, RecallOpts { k, probe: None, meaning_weight: None }, &filter, None).map_err(|e| e.to_string())
     })();
     match r {
         Ok(h) => hits_out(h),
@@ -790,7 +790,7 @@ pub unsafe extern "C" fn varvo_context_whole_json(store: *mut VarvoStore, text_:
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
     let r = (|| {
         let (t, e) = unsafe { (text(text_, "text")?, floats(embedding, dims)?) };
-        s.0.assemble_context_full(t, e, budget, &|t: &str| t.len(), whole != 0).map_err(|e| format!("{e:?}"))
+        s.0.assemble_context_full(t, e, budget, &|t: &str| t.len(), whole != 0).map_err(|e| e.to_string())
     })();
     match r {
         Ok(c) => {
@@ -817,7 +817,7 @@ pub unsafe extern "C" fn varvo_tool_get(store: *mut VarvoStore, tool: *const c_c
     let r = (|| {
         let (t, a) = unsafe { (text(tool, "tool")?, text(args, "args")?) };
         let e = if env.is_null() { "" } else { unsafe { text(env, "env")? } };
-        s.0.tool_get(&varvo_core::ToolCall { tool: t, args: a, env: e }).map_err(|e| format!("{e:?}"))
+        s.0.tool_get(&varvo_core::ToolCall { tool: t, args: a, env: e }).map_err(|e| e.to_string())
     })();
     match r {
         Ok(Some(hit)) => {
@@ -844,7 +844,7 @@ pub unsafe extern "C" fn varvo_tool_put(store: *mut VarvoStore, tool: *const c_c
         let res = if result.is_null() { None } else { Some(unsafe { text(result, "result")? }) };
         let en = if env.is_null() { "" } else { unsafe { text(env, "env")? } };
         let tg: Vec<&str> = (0..ntags).map(|i| unsafe { text(*tags.add(i), "tag") }).collect::<Result<_, _>>()?;
-        s.0.tool_put(&varvo_core::ToolCall { tool: t, args: a, env: en }, res, e, &[], &tg).map_err(|e| format!("{e:?}"))
+        s.0.tool_put(&varvo_core::ToolCall { tool: t, args: a, env: en }, res, e, &[], &tg).map_err(|e| e.to_string())
     })();
     match r {
         Ok(id) => {
@@ -863,7 +863,7 @@ pub unsafe extern "C" fn varvo_tool_put(store: *mut VarvoStore, tool: *const c_c
 #[no_mangle]
 pub unsafe extern "C" fn varvo_tool_invalidate(store: *mut VarvoStore, tag: *const c_char) -> i64 {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", -1) };
-    match unsafe { text(tag, "tag") }.and_then(|t| s.0.tool_invalidate(t).map_err(|e| format!("{e:?}"))) {
+    match unsafe { text(tag, "tag") }.and_then(|t| s.0.tool_invalidate(t).map_err(|e| e.to_string())) {
         Ok(n) => {
             ok();
             n as i64
@@ -877,7 +877,7 @@ pub unsafe extern "C" fn varvo_tool_invalidate(store: *mut VarvoStore, tag: *con
 #[no_mangle]
 pub unsafe extern "C" fn varvo_brief_sources(store: *mut VarvoStore, scope: *const c_char) -> *mut VarvoHits {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
-    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief_sources(sc).map_err(|e| format!("{e:?}"))) {
+    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief_sources(sc).map_err(|e| e.to_string())) {
         Ok(src) => {
             let mut out: Vec<VarvoHit> = src.into_iter().map(|(id, v)| VarvoHit { id, text: owned_string(v.body.text.unwrap_or_default()), score: 0.0, trust: v.trust, level: v.level }).collect();
             out.shrink_to_fit();
@@ -902,7 +902,7 @@ pub unsafe extern "C" fn varvo_brief_put(store: *mut VarvoStore, scope: *const c
             return Err("sources is NULL".to_string());
         }
         let ids: Vec<[u8; 16]> = (0..nsources).map(|i| unsafe { std::slice::from_raw_parts(sources.add(16 * i), 16) }.try_into().unwrap()).collect();
-        s.0.brief_put(sc, t, e, &ids).map_err(|e| format!("{e:?}"))
+        s.0.brief_put(sc, t, e, &ids).map_err(|e| e.to_string())
     })();
     match r {
         Ok(id) => {
@@ -921,7 +921,7 @@ pub unsafe extern "C" fn varvo_brief_put(store: *mut VarvoStore, scope: *const c
 #[no_mangle]
 pub unsafe extern "C" fn varvo_brief_json(store: *mut VarvoStore, scope: *const c_char) -> *mut c_char {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", ptr::null_mut()) };
-    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief(sc).map_err(|e| format!("{e:?}"))) {
+    match unsafe { text(scope, "scope") }.and_then(|sc| s.0.brief(sc).map_err(|e| e.to_string())) {
         Ok(Some(b)) => {
             ok();
             owned_string(serde_json::json!({"id": hex(&b.memory_id), "text": b.text, "trust": b.trust, "created_at": b.created_at, "sources": b.sources.iter().map(hex).collect::<Vec<_>>(), "stale": b.stale}).to_string())
