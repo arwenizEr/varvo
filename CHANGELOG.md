@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **Derived memories with no sources** (SPEC #193): `brief_put` with no sources is refused, and `answer_put` with none writes at trust 2. Both took trust 3, the user's, so an agent could write a brief that `min_trust=3` recall returned as the user's word.
 - **The answer cache hits with the caller's recall** (SPEC #192): `answer_get` and `answer_get_like` set aside cached answers among the recalled ids. Recall finds an answer by its question's embedding, so before this the answer itself made every later lookup with recalled ids a miss.
 - **Memories about files** (SPEC #191): files named as `anchors` in a memory's provenance (`file_anchors`, in Rust, Python and Node) are checked on each hit recall returns; once one changed, the hit is `stale`. MCP `remember` takes `files`, the skill `--file`.
 - **What a fact said before** (SPEC #190): `store.replaced_version(id)` (Node `store.replacedVersion(id)`) returns the version a source's rewrite replaced (a keyed fact replaced, a correction, an addition), and the MCP server's `facts` shows it as `before`.
@@ -93,6 +94,8 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- MCP server and `varvo.Memory`: `recall`'s `min_trust`, `sources` and `agents` now apply to the walked facts too (Python `facts_named_in` takes them); a web fact reached by the walk was returned to a recall asking for trust 2 or more.
+- MCP server and `varvo.Memory`: a document's title, origins, keep strings, entities, named state and briefs are masked for secrets like the text itself; a keyed `remember` that a more trusted source or another agent refuses fails with "not changed" and the held memory's id, instead of returning that id as if written; empty text is refused.
 - Error messages say what happened, after the error's name (`Io: No such file or directory (os error 2)`, `Locked: another program holds the store's lock ...`) instead of Rust's debug form (`Io(Os { code: 2, ... })`), in Rust's `Display`, Python, Node, C and `varvo`. A check for the name in the message still works.
 - **A context marks memories about changed files** (SPEC #191, Anchors): Python's `assemble_context` returns a fifth item, `stale`, one flag per fresh memory (**changed**: unpack five); Node's context has `stale`, C's JSON gives each fresh memory `stale`, MCP `context` and the skill's `context` and `sessionstart` add the note `recall` gives.
 - **The first sleep after an open holds a bounded plan:** pointer repair works one cluster at a time, so at 500k memories its peak is 27 MB instead of 77, in the same time (#139).

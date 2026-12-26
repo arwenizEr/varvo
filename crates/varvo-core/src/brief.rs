@@ -63,8 +63,11 @@ impl Store {
 
     /// Keeps `text`, written by the caller's model from `sources`, as the scope's brief: cut to
     /// `brief.max_tokens`, at the lowest trust of its sources. A source below the trust floor or
-    /// outside the scope is refused. A brief already there gets a new version.
+    /// outside the scope is refused, and so is a brief with no sources. A brief already there gets a new version.
     pub fn brief_put(&self, scope: &str, text: &str, embedding: &[f32], sources: &[Id]) -> Result<Id> {
+        if sources.is_empty() {
+            return Err(Error::BadInput("a brief needs its sources: it takes its trust from them"));
+        }
         let p = &self.manifest().brief;
         let in_scope: BTreeSet<Id> = self.with_term(&scope_term(scope))?.into_iter().collect();
         let (mut cited, mut trust) = (Vec::new(), 3u8);

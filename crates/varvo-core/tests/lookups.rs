@@ -413,6 +413,8 @@ fn an_answer_is_reused_only_while_its_sources_are_unchanged() {
     let q = "When can I deploy?";
     let ans = s.answer_put(q, "model-x", "Tuesday at 14:00, with two approvals.", &[0.5, 0.5, 0.0, 0.0], &[a, b]).unwrap();
     assert_eq!(s.current(ans).unwrap().unwrap().2.trust, 1, "the lowest trust of its sources");
+    let bare = s.answer_put("What is 2 + 2?", "model-x", "4", &[0.0, 0.0, 0.0, 1.0], &[]).unwrap();
+    assert_eq!(s.current(bare).unwrap().unwrap().2.trust, 2, "no sources: an agent's own word, never the user's");
 
     let hit = Some("Tuesday at 14:00, with two approvals.".to_string());
     assert_eq!(s.answer_get("  when CAN i   deploy? ", "model-x", None).unwrap(), hit, "case and spacing don't matter");
