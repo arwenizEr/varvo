@@ -62,6 +62,7 @@ impl Store {
         }
         self.focus_remove(id);
         waits.into_iter().try_for_each(|w| w.wait().map(|_| ()))?;
+        self.inner.meter.add("memories_deleted", 1);
         // expired cache results are not purged, but a deleted one is: no entry tells them apart
         // after a reopen, so purge.vv remembers it
         if e.class == CLASS_CACHE {

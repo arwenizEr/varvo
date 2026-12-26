@@ -101,6 +101,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **Metrics for monitoring** (SPEC #201): the meter now counts memories written and deleted, sleeps, and how long recalls and sleeps took (histograms). `store.metrics()` (Rust, Python) gives it in Prometheus' text format with memory, cluster and damage gauges; `varvo meter --prometheus` prints it; `varvo-mcp --http` serves it at `/metrics` behind its token.
 - Python: fact texts go into the keying and resolving prompts on one line (`varvo.facts.one_line`), so a fact can't forge a line of the prompt.
 - An encrypted store refuses a plain cluster cache file when it opens one for recall too, not only when it loads it (follow-up to SPEC #196).
 - `examples/recall_profile`: recall time on a synthetic store, for profiling (BENCHMARKS, "Where recall spends its time").

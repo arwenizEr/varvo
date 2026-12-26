@@ -18,7 +18,7 @@ const USAGE: &str = "usage:
   varvo log <store> [--limit N]
   varvo forget <store> <id>
   varvo repair <store>
-  varvo meter <store>
+  varvo meter <store> [--prometheus]
   varvo set <store> <setting> <value>
   varvo import <store> <file.jsonl> [--max-trust N]
   varvo snapshot <store> <folder | s3://bucket/prefix>
@@ -72,7 +72,7 @@ fn main() -> ExitCode {
             None => Err("forget needs an id".into()),
         },
         "repair" => repair(&root),
-        "meter" => meter(&root),
+        "meter" => meter(&root, has("--prometheus")),
         "archive-offload" => match args.get(2) {
             Some(to) => open_owner(&root).and_then(|s| {
                 s.set_cold_archive(std::sync::Arc::new(s3::Cold { base: Some(to.trim_end_matches('/').into()) })).map_err(|e| why(&e))?;
@@ -147,6 +147,7 @@ fn parse(cmd: &str, args: &[String]) -> std::result::Result<(Vec<String>, std::c
         "ls" | "log" => (&["--limit"], &[], 1, 1),
         "search" => (&["--k"], &[], 2, usize::MAX),
         "export" => (&[], &["--graph", "--cypher"], 1, 1),
+        "meter" => (&[], &["--prometheus"], 1, 1),
         "import" => (&["--max-trust"], &[], 2, 2),
         "show" | "forget" | "archive-offload" | "snapshot" | "restore" | "encrypt" | "migrate" => (&[], &[], 2, 2),
         "set" => (&[], &[], 3, 3),
@@ -332,9 +333,14 @@ fn name<'a>(names: &'a [&'a str], i: u8) -> &'a str {
 
 /// The store's usage counters, summed over every program, with amounts if MANIFEST sets prices.
 /// Reads the meter files only: it doesn't open the store.
-fn meter(root: &Path) -> Res {
+fn meter(root: &Path, prometheus: bool) -> Res {
     Manifest::load(root)?;
     let u = varvo_core::meter::usage(root);
+    if prometheus {
+        // from the files alone: the gauges need the store open (Store::metrics)
+        print!("{}", varvo_core::meter::prometheus(&u, &[]));
+        return Ok(());
+    }
     if u.counters.is_empty() {
         println!("nothing counted yet");
         return Ok(());

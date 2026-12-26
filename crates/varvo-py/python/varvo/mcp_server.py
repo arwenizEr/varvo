@@ -560,7 +560,25 @@ def with_token(app, token: str):
     return guarded
 
 
-def serve_http(mcp, where: str, token: str) -> None:
+def with_metrics(app, memory):
+    """The ASGI app, also answering GET /metrics with the store's meter in Prometheus' text format."""
+    import anyio
+
+    async def routed(scope, receive, send):
+        if scope["type"] == "http" and scope.get("path") == "/metrics" and scope.get("method") == "GET":
+            def text():
+                with memory.lock:
+                    return memory.store.metrics()
+            body = (await anyio.to_thread.run_sync(text)).encode()
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain; version=0.0.4; charset=utf-8")]})
+            await send({"type": "http.response.body", "body": body})
+            return
+        await app(scope, receive, send)
+
+    return routed
+
+
+def serve_http(mcp, where: str, token: str, memory=None) -> None:
     """MCP over streamable HTTP at `where` (HOST:PORT), behind the bearer token."""
     import uvicorn
 
@@ -571,7 +589,8 @@ def serve_http(mcp, where: str, token: str) -> None:
     if mcp.settings.host not in ("127.0.0.1", "localhost", "::1"):
         # MCP's guard against DNS rebinding accepts only local Host headers; the token guards a remote one
         mcp.settings.transport_security = None
-    uvicorn.run(with_token(mcp.streamable_http_app(), token), host=mcp.settings.host, port=mcp.settings.port, log_level="warning")
+    app = mcp.streamable_http_app()
+    uvicorn.run(with_token(with_metrics(app, memory) if memory else app, token), host=mcp.settings.host, port=mcp.settings.port, log_level="warning")
 
 
 def main() -> None:
@@ -592,7 +611,7 @@ def main() -> None:
                     image=fastembed_image(IMAGE_MODELS[a.model]) if a.model in IMAGE_MODELS else None, mask=not a.keep_secrets)
     try:
         if a.http:
-            serve_http(server(memory, read_only=a.read_only), a.http, env("MCP_TOKEN", ""))
+            serve_http(server(memory, read_only=a.read_only), a.http, env("MCP_TOKEN", ""), memory)
         else:
             server(memory, read_only=a.read_only).run()
     finally:

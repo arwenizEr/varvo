@@ -743,6 +743,13 @@ impl PyStore {
         Ok(d)
     }
 
+    /// The meter in Prometheus' text format, with memories, clusters and damaged stretches as
+    /// gauges: what a `/metrics` endpoint serves (SPEC "Meter").
+    fn metrics(&self, py: Python<'_>) -> PyResult<String> {
+        let s = self.store()?;
+        py.detach(|| s.metrics()).map_err(err)
+    }
+
     /// Counts tokens with `count(text) -> int` from now on (None: back to characters / 4). A count
     /// that fails counts as characters / 4.
     #[pyo3(signature = (count=None))]

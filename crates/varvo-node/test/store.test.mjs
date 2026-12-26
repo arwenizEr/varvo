@@ -153,6 +153,8 @@ test('rewrite on surprise with a JS judge, fading with a JS summarizer, focus, t
   // the meter counted the hit and the misses
   const m = s.meter()
   assert.ok(Object.keys(m.counters).length > 0 && Array.isArray(m.tokenizers), JSON.stringify(m))
+  const text = s.metrics()
+  assert.ok(text.includes('# TYPE varvo_recall_seconds histogram') && /^varvo_memories \d+$/m.test(text), text)
   s.close()
 })
 

@@ -56,11 +56,13 @@ fn meter_sums_the_counts_and_prices_them_only_when_asked() {
     s.close().unwrap();
     let r = root.to_str().unwrap();
     let first = varvo(&["meter", r]).1;
-    assert!(first.contains("nothing counted yet"), "{first}");
+    assert!(first.lines().any(|l| l.starts_with("memories_written") && l.trim_end().ends_with(" 1")) && !first.contains("recalls"), "{first}");
     varvo(&["search", r, "zx4471"]); // a recall, in the command's own program
     let (ok, out) = varvo(&["meter", r]);
     assert!(ok && out.lines().any(|l| l.starts_with("recalls") && l.trim_end().ends_with(" 1")), "{out}");
     assert!(out.contains("no price set"), "no price unless the user sets one: {out}");
+    let (ok, out) = varvo(&["meter", r, "--prometheus"]);
+    assert!(ok && out.lines().any(|l| l == "varvo_recalls_total 1") && out.lines().any(|l| l == "varvo_recall_seconds_count 1"), "{out}");
     let (ok, out) = varvo(&["set", r, "cost.input_per_million_tokens", "3.0"]);
     assert!(ok && out.contains("= 3.0"), "{out}");
     let (_, out) = varvo(&["meter", r]);

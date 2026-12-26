@@ -256,10 +256,26 @@ What the store saved and spent, so a cost claim can be checked. Every program th
   - `recalls`, `hits_returned`, `tokens_returned`, `faded_hits_returned`;
   - `tool_cache_hits` / `tool_cache_misses`, `answer_cache_hits` / `answer_cache_misses`;
   - `contexts`, and `stable_prefix_reused` (a context whose stable part matched this program's previous one, so a model's prompt cache could reuse it);
-  - `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (fading, merging and the surprise judge).
+  - `helper_calls`, `helper_tokens_in`, `helper_tokens_out` (fading, merging and the surprise judge);
+  - `memories_written` (new memories, not new versions), `memories_deleted`, `sleeps`;
+  - how long recalls and sleeps took, as histograms: `recall_us_le_<B>` counts the recalls that took at most B microseconds (and more than the bucket below), from 250 µs to 60 s, `recall_us_le_inf` the slower ones, `recall_us_sum` their total; `sleep_us_*` the same for sleeps.
 - **Tokens** are counted by your tokenizer once you set one: `store.set_tokenizer(Some(Box::new(|t: &str| my_tokenizer.count(t))))`. Without one, characters ÷ 4, rounded up, which is rough for non-English text. `Usage::tokenizers` says which was used.
 - **Money:** `Usage::recall_cost` and `helper_cost` are `None` unless you set prices: `varvo set <store> cost.input_per_million_tokens 3.0` (see Settings). Varvo never ships a price, and every amount is an estimate from its own counts.
 - `varvo_core::meter::usage(root)` reads the same totals from the files alone, without opening the store (what `varvo meter` prints).
+
+### `store.metrics() -> Result<String>`
+
+The meter in [Prometheus' text format](https://prometheus.io/docs/instrumenting/exposition_formats/), for a monitoring system (Prometheus, Grafana Agent, an OpenTelemetry collector's Prometheus receiver). Serve it from your app's `/metrics`, or use `varvo-mcp --http`, which does.
+- Each counter as `varvo_<name>_total`; recall and sleep times as the histograms `varvo_recall_seconds` and `varvo_sleep_seconds` (buckets from 0.00025 to 60 seconds); and three gauges read from the open store: `varvo_memories`, `varvo_clusters`, `varvo_damaged`.
+- It counts every program that used the store, like `meter()`. Each call reads the clusters' indexes to count memories, so scrape it every few seconds, not in a loop.
+- `varvo_core::meter::prometheus(&usage, &gauges)` makes the same text from a `Usage` you read yourself.
+
+```rust
+let text = store.metrics()?;
+// varvo_recalls_total 412
+// varvo_recall_seconds_bucket{le="0.0025"} 380
+// varvo_memories 10234
+```
 
 ```rust
 store.set_tokenizer(Some(Box::new(|t: &str| t.split_whitespace().count())));
@@ -765,6 +781,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |
 | `Store.set_setting(path, key, value)` | Changes one setting of a closed store, by dotted path (`"cache.tools.search"`, `"cost.input_per_million_tokens"`); value as JSON |
 | `store.meter()`, `store.set_tokenizer(count=None)` | The meter as a dict: every counter, `tokenizers`, `recall_cost` and `helper_cost` (None without prices); `count(text) -> int` counts tokens from now on |
+| `store.metrics()` | The meter in Prometheus' text format, with the `memories`, `clusters` and `damaged` gauges, as a string: what a `/metrics` endpoint serves (see the Rust `store.metrics()`) |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
 

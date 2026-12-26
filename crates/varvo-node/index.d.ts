@@ -160,6 +160,11 @@ export declare class Store {
   toolInvalidate(tag: string): number
   /** What the store saved and spent, summed over every program that used it. */
   meter(): Meter
+  /**
+   * The meter in Prometheus' text format, with the memories, clusters and damaged gauges:
+   * what a `/metrics` endpoint serves.
+   */
+  metrics(): string
   stats(): Stats
 }
 
