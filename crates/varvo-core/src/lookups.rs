@@ -291,6 +291,18 @@ impl Store {
         crate::meter::Usage::of(&self.inner.root, &self.inner.manifest.cost)
     }
 
+    /// The meter in Prometheus' text format (SPEC "Meter"), with this store's memories, clusters
+    /// and damaged stretches as gauges: what a `/metrics` endpoint serves.
+    pub fn metrics(&self) -> Result<String> {
+        self.inner.refresh()?;
+        let mut live = 0u64;
+        for c in self.inner.clusters.read().unwrap().values() {
+            live += c.read().unwrap().entries.all()?.iter().filter(|(_, e)| !e.deleted && !e.pointer).count() as u64;
+        }
+        let gauges = [("memories", live), ("clusters", self.cluster_count() as u64), ("damaged", self.damaged().len() as u64)];
+        Ok(crate::meter::prometheus(&self.meter(), &gauges))
+    }
+
     /// Counts tokens with your tokenizer from now on, instead of characters ÷ 4.
     pub fn set_tokenizer(&self, f: Option<crate::meter::Tokenizer>) {
         self.inner.meter.set_tokenizer(f);

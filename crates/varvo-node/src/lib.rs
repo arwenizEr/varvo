@@ -880,6 +880,13 @@ impl Store {
         Ok(Meter { counters: u.counters.into_iter().map(|(k, v)| (k, v as i64)).collect(), tokenizers: u.tokenizers, recall_cost: u.recall_cost, helper_cost: u.helper_cost })
     }
 
+    /// The meter in Prometheus' text format, with the memories, clusters and damaged gauges:
+    /// what a `/metrics` endpoint serves.
+    #[napi]
+    pub fn metrics(&self) -> Result<String> {
+        self.store()?.metrics().map_err(err)
+    }
+
     #[napi]
     pub fn stats(&self) -> Result<Stats> {
         let s = self.store()?;

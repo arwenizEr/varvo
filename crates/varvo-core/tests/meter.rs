@@ -114,3 +114,35 @@ fn a_crash_mid_fold_counts_nothing_twice_and_a_tampered_file_is_skipped() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// Writes, deletes, sleeps and the two latency histograms are counted, and the Prometheus text
+/// holds them with cumulative buckets, in seconds, and the gauges (SPEC #201).
+#[test]
+fn latencies_and_counts_reach_the_prometheus_text() {
+    let root = scratch("prom");
+    let s = Store::create(&root, &Manifest::new("t", D, new_id(), 0)).unwrap();
+    let ids = s.write_many(&(0..5).map(|i| mem(format!("memory {i}"), i)).collect::<Vec<_>>()).unwrap();
+    for i in 0..3 {
+        s.recall("memory", &mem(String::new(), i).embedding, RecallOpts { k: 2, probe: None, meaning_weight: None }).unwrap();
+    }
+    s.delete(ids[0]).unwrap();
+    s.sleep(&varvo_core::Keep).unwrap();
+    assert_eq!((n(&s, "memories_written"), n(&s, "memories_deleted"), n(&s, "sleeps")), (5, 1, 1));
+    let buckets: u64 = s.meter().counters.iter().filter(|(k, _)| k.starts_with("recall_us_le_")).map(|(_, v)| v).sum();
+    assert_eq!(buckets, 3, "each recall in one bucket");
+    let text = s.metrics().unwrap();
+    for line in ["varvo_recalls_total 3", "varvo_memories_written_total 5", "varvo_recall_seconds_bucket{le=\"+Inf\"} 3", "varvo_recall_seconds_count 3", "varvo_sleep_seconds_count 1", "varvo_memories 4", "# TYPE varvo_recall_seconds histogram"] {
+        assert!(text.lines().any(|l| l == line), "{line:?} missing from:\n{text}");
+    }
+    assert!(!text.contains("recall_us_"), "histogram counters appear only as the histogram");
+    // cumulative: never decreasing, and every sample line is `name{labels} value`
+    let mut last = 0u64;
+    for l in text.lines().filter(|l| l.starts_with("varvo_recall_seconds_bucket")) {
+        let v: u64 = l.rsplit(' ').next().unwrap().parse().unwrap();
+        assert!(v >= last, "{l}");
+        last = v;
+    }
+    assert!(text.lines().filter(|l| !l.starts_with('#')).all(|l| l.split(' ').count() == 2 && l.starts_with("varvo_")));
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}

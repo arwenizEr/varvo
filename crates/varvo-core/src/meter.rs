@@ -36,6 +36,14 @@ impl Meter {
         }
     }
 
+    /// Counts one `name` that took `us` microseconds, in its histogram's bucket (SPEC "Meter").
+    pub(crate) fn observe(&self, name: &str, us: u64) {
+        let bucket = BOUNDS_US.iter().find(|b| us <= **b).map_or("inf".to_string(), |b| b.to_string());
+        let mut c = self.counters.lock().unwrap();
+        *c.entry(format!("{name}_us_le_{bucket}")).or_default() += 1;
+        *c.entry(format!("{name}_us_sum")).or_default() += us;
+    }
+
     pub(crate) fn tokens(&self, text: &str) -> u64 {
         match &*self.tokenizer.read().unwrap() {
             Some(f) => f(text) as u64,
@@ -188,6 +196,35 @@ pub struct Usage {
     pub recall_cost: Option<f64>,
     /// The helper model's tokens at its two prices.
     pub helper_cost: Option<f64>,
+}
+
+/// The latency histograms' bucket bounds, in microseconds (SPEC "Meter").
+pub const BOUNDS_US: [u64; 13] = [250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 1000000, 10000000, 60000000];
+const HISTOGRAMS: [&str; 2] = ["recall", "sleep"];
+
+/// The meter in Prometheus' text format (0.0.4): counters as `varvo_<name>_total`, the latency
+/// histograms in seconds, then `gauges` as given (name without the `varvo_` prefix, value).
+pub fn prometheus(u: &Usage, gauges: &[(&str, u64)]) -> String {
+    let ok = |n: &str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+    let mut out = String::new();
+    for (k, v) in u.counters.iter().filter(|(k, _)| ok(k) && !HISTOGRAMS.iter().any(|h| k.starts_with(&format!("{h}_us_")))) {
+        out += &format!("# TYPE varvo_{k}_total counter\nvarvo_{k}_total {v}\n");
+    }
+    for h in HISTOGRAMS {
+        let n = |k: String| *u.counters.get(&k).unwrap_or(&0);
+        out += &format!("# TYPE varvo_{h}_seconds histogram\n");
+        let mut seen = 0;
+        for b in BOUNDS_US {
+            seen += n(format!("{h}_us_le_{b}"));
+            out += &format!("varvo_{h}_seconds_bucket{{le=\"{}\"}} {seen}\n", b as f64 / 1e6);
+        }
+        seen += n(format!("{h}_us_le_inf"));
+        out += &format!("varvo_{h}_seconds_bucket{{le=\"+Inf\"}} {seen}\nvarvo_{h}_seconds_sum {}\nvarvo_{h}_seconds_count {seen}\n", n(format!("{h}_us_sum")) as f64 / 1e6);
+    }
+    for (g, v) in gauges.iter().filter(|(g, _)| ok(g)) {
+        out += &format!("# TYPE varvo_{g} gauge\nvarvo_{g} {v}\n");
+    }
+    out
 }
 
 /// The meter of the store at `root`, read from its files alone (the store need not be open).

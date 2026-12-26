@@ -13,7 +13,7 @@ import uvicorn
 from mcp import ClientSession
 from mcp.client.streamable_http import streamablehttp_client
 
-from varvo.mcp_server import Memory, server, with_token
+from varvo.mcp_server import Memory, server, with_metrics, with_token
 
 TOKEN = "test-token-0123456789abcdef"
 
@@ -38,7 +38,7 @@ def main():
     mcp = server(memory)
     port = free_port()
     mcp.settings.host, mcp.settings.port = "127.0.0.1", port
-    srv = uvicorn.Server(uvicorn.Config(with_token(mcp.streamable_http_app(), TOKEN), host="127.0.0.1", port=port, log_level="warning"))
+    srv = uvicorn.Server(uvicorn.Config(with_token(with_metrics(mcp.streamable_http_app(), memory), TOKEN), host="127.0.0.1", port=port, log_level="warning"))
     threading.Thread(target=srv.run, daemon=True).start()
     while not srv.started:
         time.sleep(0.05)
@@ -49,6 +49,18 @@ def main():
     except urllib.error.HTTPError as e:
         assert e.code == 401, e.code
     assert "Friday at noon" in asyncio.run(client(url))
+    # the meter for a monitoring system, behind the same token
+    metrics = f"http://127.0.0.1:{port}/metrics"
+    try:
+        urllib.request.urlopen(metrics)
+        raise AssertionError("metrics without the token were answered")
+    except urllib.error.HTTPError as e:
+        assert e.code == 401, e.code
+    r = urllib.request.urlopen(urllib.request.Request(metrics, headers={"authorization": f"Bearer {TOKEN}"}))
+    assert r.headers["content-type"].startswith("text/plain; version=0.0.4")
+    text = r.read().decode()
+    for line in ("varvo_recalls_total 1", "varvo_memories_written_total 1", "varvo_memories 1", 'varvo_recall_seconds_bucket{le="+Inf"} 1'):
+        assert line in text.splitlines(), (line, text)
     srv.should_exit = True
     memory.close()
     print("ok")

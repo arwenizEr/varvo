@@ -629,6 +629,7 @@ impl Store {
 
     /// `e` is `m`'s embedding in the store's space.
     fn place(&self, m: &NewMemory, e: &[f32], home: (u32, f32), second: Option<(u32, f32)>) -> Result<(Id, Pending)> {
+        self.inner.meter.add("memories_written", 1);
         let id = new_id();
         let embedding = self.encode(e);
         let now = now_micros();
@@ -717,6 +718,7 @@ impl Store {
     /// Recall with a filter, and optionally a reranker: `(reranker, n)` scores the top `n`
     /// (at least `k`) and the `k` it scores highest are returned (SPEC "Recall", step 6).
     pub fn recall_with(&self, text: &str, q: &[f32], o: RecallOpts, filter: &Filter, rerank: Option<(Reranker, usize)>) -> Result<Vec<Hit>> {
+        let started = std::time::Instant::now();
         let ctx = &self.inner.ctx;
         if q.len() != ctx.embed.dims as usize {
             return Err(Error::BadInput("cue embedding dims"));
@@ -983,6 +985,7 @@ impl Store {
         m.add("hits_returned", hits.len() as u64);
         m.add("faded_hits_returned", hits.iter().filter(|h| h.level > 0).count() as u64);
         m.add("tokens_returned", hits.iter().map(|h| m.tokens(&h.text)).sum());
+        m.observe("recall", started.elapsed().as_micros() as u64);
         Ok(hits)
     }
 

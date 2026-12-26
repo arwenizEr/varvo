@@ -226,7 +226,7 @@ Anchors (SPEC "Anchors") reuse the same list: `file_anchors` writes it, `files_c
 
 ### 12c. The meter
 
-`meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted.
+`meter.rs`. Each `Store` gets a program id at open and counts in RAM (one mutex over a small map), with no I/O on the hot path. It writes `meter/<program id>.json` by atomic replace at flush, sleep, `meter()`, close and drop, and holds an `flock` on `meter/<program id>.lock` while it runs. The owner's sleep folds every file whose lock it can take into `meter/folded.json` (write first, then delete, with the folded ids listed so a crash between can't double-count). Counting never fails an operation: if `meter/` can't be written, the store works uncounted. Recall and sleep times go into fixed histogram buckets kept as ordinary counters (`recall_us_le_1000`, ...), so they sum across programs like the rest; `meter::prometheus` turns the sum into Prometheus text, with cumulative buckets, at read time.
 
 ### 12g. Encryption
 
