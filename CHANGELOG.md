@@ -101,6 +101,8 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **A cold open is 14× faster:** an open read the whole last segment of every cluster, twice, though the indexes covered nearly all of it; now it reads only past them (SPEC #202). 221k memories, nothing cached: 22 s to 1.6 s. Damage in bytes an index covers is now found by compaction or `varvo verify`, not at open.
+- `bench/run.py recall --cold-image`: cold-cache recall and open times without sudo, on a disk image remounted before each query.
 - Recipe: retries and a fallback provider for your helper model (guide, Recipes).
 - **Recall quality gates in `cargo test`:** recall@10 against the exact top 10, before and after a sleep, and exact-word recall, each with a floor just under today's value (BENCHMARKS, "Recall quality gates").
 - **One token per agent over HTTP:** `VARVO_MCP_TOKENS` names a file of `<agent> <token> [read-only]` lines. Each call to `varvo-mcp --http` speaks for its token's agent, so agents sharing a server can't rewrite each other's memories, and a read-only token can't write. `forget` now refuses a memory another named agent wrote, as an update already did.

@@ -251,6 +251,13 @@ fn damaged_data_files_never_panic() {
 /// One cluster's memories, with a byte flipped inside the record at index `victim`: (store, ids, the
 /// damaged segment's path, its length before).
 fn damaged_store(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf, Vec<Id>, PathBuf, u64) {
+    let out = damaged_store_indexed(name, seal_bytes, victim);
+    fs::remove_file(out.0.join("clusters/c00000001/cache.vv")).unwrap(); // so open reads the segment
+    out
+}
+
+/// `damaged_store` with the cluster's index kept: it covers the damaged record.
+fn damaged_store_indexed(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf, Vec<Id>, PathBuf, u64) {
     let root = scratch(name);
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.segments.seal_bytes, m.clusters.split_at) = (seal_bytes, 10_000); // one cluster
@@ -268,8 +275,25 @@ fn damaged_store(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf, Vec<Id
     b[at + 20] ^= 0xff; // inside the record's header
     let len = b.len() as u64;
     fs::write(&seg, b).unwrap();
-    fs::remove_file(root.join("clusters/c00000001/cache.vv")).unwrap(); // so open reads the segment
     (root, ids, seg, len)
+}
+
+/// An open reads a segment only past what its index covers (SPEC #202): damage that appeared later
+/// in covered bytes neither stops the open nor costs any other memory; a whole read finds it.
+#[test]
+fn damage_in_indexed_bytes_is_not_read_at_open() {
+    let (root, ids, _, _) = damaged_store_indexed("damage-indexed", 8 << 20, 10);
+    let s = Store::open(&root).unwrap();
+    assert!(s.damaged().is_empty(), "the open read bytes its index covers");
+    for (i, id) in ids.iter().enumerate().filter(|(i, _)| *i != 10) {
+        assert!(s.current(*id).unwrap().is_some(), "memory {i} lost");
+    }
+    s.close().unwrap();
+    fs::remove_file(root.join("clusters/c00000001/cache.vv")).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.damaged().len(), 1, "a whole read reports it");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
 }
 
 #[test]

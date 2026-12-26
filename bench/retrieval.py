@@ -5,6 +5,7 @@ Data and embeddings are cached in bench/data/ (not committed).
 
 import atexit
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -161,11 +162,40 @@ def keep_sudo():
     threading.Thread(target=refresh, daemon=True).start()
 
 
+class Image:
+    """A disk image the store lives on: unmounting it drops its files from the page cache, which
+    `purge` does for the whole machine but only with sudo."""
+
+    def __init__(self):
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.file, self.mnt = self.dir + "/cold.sparseimage", self.dir + "/mnt"
+        subprocess.run(["hdiutil", "create", "-size", "8g", "-fs", "APFS", "-type", "SPARSE", "-volname", "varvocold", self.dir + "/cold"], check=True, capture_output=True)
+        os.mkdir(self.mnt)
+        self.attach()
+        atexit.register(self.drop)
+
+    def attach(self):
+        subprocess.run(["hdiutil", "attach", self.file, "-nobrowse", "-mountpoint", self.mnt], check=True, capture_output=True)
+
+    def detach(self):
+        subprocess.run(["hdiutil", "detach", self.mnt], check=True, capture_output=True)
+
+    def drop(self):
+        subprocess.run(["hdiutil", "detach", "-force", self.mnt], capture_output=True)
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
 def recall(*flags):
     if "--cold" in flags:
         keep_sudo()  # at the start: the first purge comes minutes later, after loading
     texts, emb, picks, queries, qemb, exact = setup()
-    store = fresh_store("recall")
+    image = Image() if "--cold-image" in flags else None
+    if image:
+        path = image.mnt + "/recall"
+        store = varvo.Store.create(path, MODEL, 384, strength_weight=0.0, rotation_seed=1)
+    else:
+        store = fresh_store("recall")
     t = time.perf_counter()
     ids = store.write_many(texts, emb.tolist())
     store.flush()
@@ -197,6 +227,23 @@ def recall(*flags):
                 store.recall("", qemb[qi].tolist(), k=10, probe=probe, meaning_weight=1.0)
                 times.append(time.perf_counter() - t)
             rows[probe]["cold"] = {"queries": len(times), **ms(times)}
+        if image and probe in (12, 24):
+            # The store's disk unmounted and mounted again before every query, so none of its
+            # files is cached; the store is opened (timed apart), then one query is timed.
+            opens, times = [], []
+            store.close()
+            for qi in range(30):
+                image.detach()
+                image.attach()
+                t = time.perf_counter()
+                store = varvo.Store.open(path)
+                opens.append(time.perf_counter() - t)
+                t = time.perf_counter()
+                store.recall("", qemb[qi].tolist(), k=10, probe=probe, meaning_weight=1.0)
+                times.append(time.perf_counter() - t)
+                store.close()
+            store = varvo.Store.open(path)
+            rows[probe]["cold_after_remount"] = {"queries": len(times), **ms(times), "open": ms(opens)}
         print(probe, rows[probe], flush=True)
     exact_source = float(np.mean([int(picks[i]) in set(exact[i].tolist()) for i in range(len(queries))]))
     clusters = store.cluster_count()

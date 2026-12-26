@@ -323,6 +323,11 @@ impl Ctx {
         Ok(scan_segment_with(b, self.embed, self.max_record, self.keys.as_deref())?)
     }
 
+    /// `scan` from the record boundary at `start`, the bytes before it already indexed.
+    pub(crate) fn scan_from(&self, b: &[u8], start: u64) -> Result<Scan, Error> {
+        Ok(scan_segment_from(b, start as usize, self.embed, self.max_record, self.keys.as_deref())?)
+    }
+
     /// The common header flags this store's append-only files carry.
     /// Writes a cache file whole by atomic replace, sealed in pages if the store is encrypted.
     pub(crate) fn replace_cache(&self, path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
@@ -705,8 +710,15 @@ impl Cluster {
         }
         let last = c.segments.last().copied();
         for seg in c.segments.clone().into_iter().filter(|s| *s >= from.0) {
-            let bytes = read_once(&c.seg_path(seg))?;
-            let scan = ctx.scan(&bytes)?;
+            // the segment the index ends in is read only past what it covers (SPEC "Index"): a
+            // segment grown by many small appends is scattered on disk, so reading it whole made a
+            // cold open of 221k memories take 22 s
+            let start = if seg == from.0 { from.1 } else { 0 };
+            let bytes = if start > 0 { crate::os_io::read_once_tail(&c.seg_path(seg), SEGMENT_HEADER_LEN, start)? } else { read_once(&c.seg_path(seg))? };
+            if (bytes.len() as u64) < start {
+                return Cluster::open(no, c.dir, ctx, None, writable); // index claims more than the data holds
+            }
+            let scan = if start > 0 { ctx.scan_from(&bytes, start)? } else { ctx.scan(&bytes)? };
             if writable && !scan.damaged.is_empty() {
                 quarantine(&c.dir, no, seg, &bytes, &scan.damaged)?;
                 c.damaged.extend(scan.damaged.iter().map(|&(at, len)| (seg, at, len)));

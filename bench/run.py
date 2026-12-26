@@ -5,7 +5,7 @@
     python3 bench/run.py ram [memories]   # heap held after opening a store, and its peak while opening
     python3 bench/run.py deletion [memories] [secrets]   # deleted secrets are in no file and no lookup
     python3 bench/run.py poison [facts]   # web, tool, agent and guest attacks change no trusted fact
-    bench/.venv/bin/python bench/run.py recall [--cold]   # needs the venv and the binding, see bench/README.md
+    bench/.venv/bin/python bench/run.py recall [--cold | --cold-image]   # needs the venv and the binding, see bench/README.md
     bench/.venv/bin/python bench/run.py locomo
     bench/.venv/bin/python bench/run.py grow [batch]
     bench/.venv/bin/python bench/run.py strength [weights...]   # LoCoMo retrieval by recall.strength_weight, clock moving

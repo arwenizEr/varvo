@@ -359,8 +359,10 @@ pub(crate) fn all_words(root: &Path, store_id: Id, keys: Option<&crate::crypto::
 fn catch_up_cluster(l: &mut LocatorFile, no: u32, c: &Cluster, ctx: &crate::store::Ctx) -> Result<bool> {
     let (from, mut changed) = (l.covered.get(&no).copied().unwrap_or((0, 0)), false);
     for &seg in c.segments().iter().filter(|s| **s >= from.0) {
-        let bytes = crate::os_io::read_once(&c.seg_path(seg))?;
-        let scan = ctx.scan(&bytes)?;
+        // only past what the locator covered, as the cluster's own open reads (Cluster::open)
+        let start = if seg == from.0 { from.1 } else { 0 };
+        let bytes = crate::os_io::read_once_tail(&c.seg_path(seg), crate::format::SEGMENT_HEADER_LEN, start)?;
+        let scan = ctx.scan_from(&bytes, start)?;
         for (off, rec) in scan.records.iter().filter(|(off, _)| (seg, *off) >= from) {
             let end = off + align8(u32_at(&bytes, *off as usize + 4) as usize) as u64;
             l.note(no, (seg, end), rec);

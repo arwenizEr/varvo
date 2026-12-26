@@ -55,6 +55,22 @@ pub fn read_once(path: &Path) -> io::Result<Vec<u8>> {
     Ok(b)
 }
 
+/// `read_once` of a file's first `head` bytes and of everything from `from` on; the bytes between
+/// are left zero, never read (a segment whose start an index already covers).
+pub fn read_once_tail(path: &Path, head: usize, from: u64) -> io::Result<Vec<u8>> {
+    let f = File::open(path)?;
+    #[cfg(target_vendor = "apple")]
+    let _ = uncached(&f);
+    let mut b = vec![0u8; f.metadata()?.len() as usize];
+    let head = head.min(b.len());
+    let from = (from as usize).clamp(head, b.len());
+    std::os::unix::fs::FileExt::read_exact_at(&f, &mut b[..head], 0)?;
+    std::os::unix::fs::FileExt::read_exact_at(&f, &mut b[from..], from as u64)?;
+    #[cfg(not(target_vendor = "apple"))]
+    let _ = uncached(&f);
+    Ok(b)
+}
+
 pub fn uncached(f: &File) -> io::Result<()> {
     #[cfg(target_vendor = "apple")]
     return check(unsafe { libc::fcntl(f.as_raw_fd(), libc::F_NOCACHE, 1) });

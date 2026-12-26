@@ -92,13 +92,19 @@ pub fn scan_segment(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize)
 
 /// `scan_segment` for a store that may be encrypted: `RCE1` records are opened with `keys`.
 pub fn scan_segment_with(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: usize, keys: Option<&crate::crypto::Keys>) -> Result<Scan> {
+    scan_segment_from(b, SEGMENT_HEADER_LEN, pointer_embed, max_record_bytes, keys)
+}
+
+/// `scan_segment_with` from the record boundary at `start` on: the bytes before it, but for the
+/// header, are not looked at (an index already covers them; SPEC "Index").
+pub fn scan_segment_from(b: &[u8], start: usize, pointer_embed: EmbedSpec, max_record_bytes: usize, keys: Option<&crate::crypto::Keys>) -> Result<Scan> {
     let header = SegmentHeader::decode(b)?;
     let seal = (b.len() >= SEGMENT_HEADER_LEN + SEAL_LEN)
         .then(|| SealFooter::decode(&b[b.len() - SEAL_LEN..]))
         .flatten()
         .filter(|f| f.records_bytes == (b.len() - SEGMENT_HEADER_LEN - SEAL_LEN) as u64);
     let limit = if seal.is_some() { b.len() - SEAL_LEN } else { b.len() };
-    let (mut o, mut records, mut damaged) = (SEGMENT_HEADER_LEN, Vec::new(), Vec::new());
+    let (mut o, mut records, mut damaged) = (start.clamp(SEGMENT_HEADER_LEN, limit), Vec::new(), Vec::new());
     // in an encrypted store only sealed records count: a plain one is damage, never read
     let frame = |b: &[u8], max: usize| frame(b, max).filter(|_| keys.is_none() || b.starts_with(crate::crypto::RCE1));
     loop {
@@ -120,7 +126,7 @@ pub fn scan_segment_with(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: u
             damaged.push((o as u64, (limit - o) as u64)); // a sealed segment has no torn tail
             o = limit;
         }
-        if damaged.is_empty() && f.record_count as usize != records.len() {
+        if start <= SEGMENT_HEADER_LEN && damaged.is_empty() && f.record_count as usize != records.len() {
             return invalid("sealed segment damaged");
         }
     }

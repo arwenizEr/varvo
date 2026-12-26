@@ -67,7 +67,7 @@ Opening a store, in order:
 2. Read `MANIFEST`, falling back to `MANIFEST.bak` and repairing whichever is bad.
 3. Replay the journal: redo committed transactions that were not applied, delete what uncommitted ones created, then delete the journal files.
 4. Clean `tmp/`.
-5. Open each cluster: cut a torn tail off its open segment (only a tail with nothing valid after it); copy any damaged stretch it read past to `damaged/` and list it in the cluster's report (`Store::damaged`); load its index, catch it up from the segments, or rebuild it if it is missing, damaged, ahead of the data, or points into a retired segment.
+5. Open each cluster: load its index, then read its segments only past what the index covers (`os_io::read_once_tail`, a header and a tail; the bytes before were durable when the index was saved, and a segment grown by small appends is scattered on disk, so reading it whole made a cold open of 221k memories take 22 s). Cut a torn tail off its open segment (only a tail with nothing valid after it); copy any damaged stretch it read past to `damaged/` and list it in the cluster's report (`Store::damaged`). Rebuild the index from whole segments if it is missing, damaged, ahead of the data, or points into a retired segment. The locator catches up the same way, past what it covered.
 6. Load the centroids (rebuilt if missing) and the agent clock (restarted from the newest record if lost).
 7. Find the archive's valid end; start one writer thread per shard.
 

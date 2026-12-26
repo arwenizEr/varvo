@@ -87,6 +87,8 @@ fn a_purge_interrupted_after_compaction_is_never_finished() {
     let mut b = fs::read(&seg).unwrap();
     b[64 + 60] ^= 0xff;
     fs::write(&seg, b).unwrap();
+    // an open reads only past what the index covers (SPEC #202): without it, the segment is read whole
+    fs::remove_file(root.join("clusters/c00000001/cache.vv")).unwrap();
     let s = Store::open(&root).unwrap();
     assert!(!s.damaged().is_empty());
     s.delete(id).unwrap();
