@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **The answer cache hits with the caller's recall** (SPEC #192): `answer_get` and `answer_get_like` set aside cached answers among the recalled ids. Recall finds an answer by its question's embedding, so before this the answer itself made every later lookup with recalled ids a miss.
 - **Memories about files** (SPEC #191): files named as `anchors` in a memory's provenance (`file_anchors`, in Rust, Python and Node) are checked on each hit recall returns; once one changed, the hit is `stale`. MCP `remember` takes `files`, the skill `--file`.
 - **What a fact said before** (SPEC #190): `store.replaced_version(id)` (Node `store.replacedVersion(id)`) returns the version a source's rewrite replaced (a keyed fact replaced, a correction, an addition), and the MCP server's `facts` shows it as `before`.
 - **A fade's helper is handed the text's marked strings** (SPEC #189): numbers, dates, codes, paths and code names, after the keep strings, not enforced (`varvo_core::marked_strings`, `varvo.marked_strings`). A 7B model's trims answered 65.8% of LongMemEval questions against 55.0%.

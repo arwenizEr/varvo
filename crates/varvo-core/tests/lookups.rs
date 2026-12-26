@@ -419,7 +419,11 @@ fn an_answer_is_reused_only_while_its_sources_are_unchanged() {
     assert_eq!(s.answer_get(q, "model-y", None).unwrap(), None, "another model's answer is not reused");
     assert_eq!(s.answer_get("When can I deploy today?", "model-x", None).unwrap(), None, "only the exact question");
     assert_eq!(s.answer_get(q, "model-x", Some(&[b, a])).unwrap(), hit, "the same sources, in any order");
-    let c = write(&s, mem("Deploys are frozen in December", [0.0, 0.0, 1.0, 0.0]));
+    let found: Vec<_> = s.recall(q, &[0.5, 0.5, 0.0, 0.0], RecallOpts { k: 3, probe: None, meaning_weight: None }).unwrap().iter().map(|h| h.memory_id).collect();
+    assert!(found.contains(&ans), "recall finds the answer by its question's embedding");
+    assert_eq!(s.answer_get(q, "model-x", Some(&found)).unwrap(), hit, "the answer itself in the recalled memories is set aside");
+    assert_eq!(s.answer_get_like("When may I deploy?", &[0.5, 0.5, 0.0, 0.0], "model-x", &found).unwrap(), hit, "also put another way");
+    let c =write(&s, mem("Deploys are frozen in December", [0.0, 0.0, 1.0, 0.0]));
     assert_eq!(s.answer_get(q, "model-x", Some(&[a, b, c])).unwrap(), None, "a newly relevant memory forces a fresh answer");
 
     let act = s.rewrite_on_surprise(a, &mem("The deploy window is Thursday 10:00", [0.6, 0.0, 0.0, 0.8]), &Contradicts).unwrap();
