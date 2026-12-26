@@ -404,6 +404,8 @@ export interface WriteOptions {
   /** "normal" (default), "pinned", "cache" or "episode". */
   memoryClass?: string
   entities?: Array<string>
+  /** A project or topic this memory belongs to: it may then feed that scope's brief. */
+  scope?: string
   /**
    * The file the memory stands for: JSON with `type` ("image/png") and `uri`; the embedding
    * is then the file's, from a model that puts text and files in one space.

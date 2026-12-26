@@ -413,6 +413,10 @@ fn an_answer_is_reused_only_while_its_sources_are_unchanged() {
     let q = "When can I deploy?";
     let ans = s.answer_put(q, "model-x", "Tuesday at 14:00, with two approvals.", &[0.5, 0.5, 0.0, 0.0], &[a, b]).unwrap();
     assert_eq!(s.current(ans).unwrap().unwrap().2.trust, 1, "the lowest trust of its sources");
+    for bad in [[f32::NAN, 0.0, 0.0, 0.0], [f32::INFINITY, 0.0, 0.0, 0.0], [1e38, 1e38, 1e38, 1e38]] {
+        assert!(matches!(s.write(&mem("bad", bad)), Err(varvo_core::Error::BadInput(_))), "{bad:?}: a value or a length not finite");
+        assert!(matches!(s.recall("bad", &bad, RecallOpts { k: 1, probe: None, meaning_weight: None }), Err(varvo_core::Error::BadInput(_))));
+    }
     let bare = s.answer_put("What is 2 + 2?", "model-x", "4", &[0.0, 0.0, 0.0, 1.0], &[]).unwrap();
     assert_eq!(s.current(bare).unwrap().unwrap().2.trust, 2, "no sources: an agent's own word, never the user's");
 

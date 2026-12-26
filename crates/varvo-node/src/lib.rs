@@ -94,6 +94,8 @@ pub struct WriteOptions {
     /// "normal" (default), "pinned", "cache" or "episode".
     pub memory_class: Option<String>,
     pub entities: Option<Vec<String>>,
+    /// A project or topic this memory belongs to: it may then feed that scope's brief.
+    pub scope: Option<String>,
     /// The file the memory stands for: JSON with `type` ("image/png") and `uri`; the embedding
     /// is then the file's, from a model that puts text and files in one space.
     pub media: Option<String>,
@@ -429,8 +431,8 @@ fn position(names: &[&str], name: &str, what: &str) -> Result<u8> {
 fn new_memory(text: String, embedding: &[f64], o: Option<&WriteOptions>) -> Result<NewMemory> {
     let mut m = NewMemory { text, embedding: embedding.iter().map(|x| *x as f32).collect(), trust: 3, provenance: r#"{"origin":"node"}"#.into(), ..Default::default() };
     if let Some(o) = o {
-        m.trust = o.trust.unwrap_or(3);
         m.source_kind = o.source.as_deref().map(|s| position(&SOURCES, s, "source")).transpose()?.unwrap_or(0);
+        m.trust = o.trust.unwrap_or([3, 2, 1, 0, 3, 3][m.source_kind as usize]); // the most its source may claim
         if let Some(p) = &o.provenance {
             m.provenance = p.clone();
         }
@@ -440,6 +442,7 @@ fn new_memory(text: String, embedding: &[f64], o: Option<&WriteOptions>) -> Resu
         m.class = o.memory_class.as_deref().map(|c| position(&CLASSES, c, "memoryClass")).transpose()?.unwrap_or(0);
         m.entities = o.entities.clone().unwrap_or_default();
         m.media = o.media.clone();
+        m.terms = o.scope.iter().map(|s| varvo_core::scope_term(s)).collect();
     }
     Ok(m)
 }
