@@ -93,9 +93,28 @@ pub enum Error {
     Cold(String),
 }
 
+/// The variant's name first (the guide's troubleshooting table is keyed by it), then what happened.
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Error::Io(e) => write!(f, "Io: {e}"),
+            Error::Format(e) => write!(f, "Format: a file failed its checks ({e:?})"),
+            Error::Manifest(m) => write!(f, "Manifest: {m}"),
+            Error::Locked => write!(f, "Locked: another program holds the store's lock (join it as a guest, or close the other program)"),
+            Error::Exists => write!(f, "Exists: the folder is not empty"),
+            Error::NoSuchCluster(n) => write!(f, "NoSuchCluster: cluster {n} does not exist"),
+            Error::Closed => write!(f, "Closed: the store was closed, or a writer thread stopped, before the operation finished"),
+            Error::BadInput(m) => write!(f, "BadInput: {m}"),
+            Error::Trust(m) => write!(f, "Trust: {m}"),
+            Error::NotFound => write!(f, "NotFound: no live memory has that id"),
+            Error::Stale => write!(f, "Stale: the version named is no longer the current one"),
+            Error::NeedsRecovery => write!(f, "NeedsRecovery: a committed change failed to apply; close and reopen the store to finish it"),
+            Error::TooLarge => write!(f, "TooLarge: the record is bigger than segments.max_record_bytes"),
+            Error::Guest => write!(f, "Guest: only the program that owns the store can do this"),
+            Error::KeyNeeded => write!(f, "KeyNeeded: the store is encrypted; open it with its key"),
+            Error::WrongKey => write!(f, "WrongKey: that key doesn't open this store"),
+            Error::Cold(m) => write!(f, "Cold: {m}"),
+        }
     }
 }
 

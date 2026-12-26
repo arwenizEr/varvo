@@ -1,6 +1,6 @@
 # Troubleshooting
 
-What each error means and what to do about it. In Rust these are the `varvo_core::Error` variants. In Python they arrive as `RuntimeError` with the variant's name in the message; the MCP server returns them as tool errors.
+What each error means and what to do about it. In Rust these are the `varvo_core::Error` variants. In Python they arrive as `RuntimeError`, in Node as an `Error`, from C in `varvo_last_error()` and from `varvo` on its error line, each message starting with the variant's name and then saying what happened (`Trust: provenance must be a JSON object with at least one key`); the MCP server returns them as tool errors.
 
 | Error | What happened | What to do |
 | --- | --- | --- |
@@ -11,15 +11,15 @@ What each error means and what to do about it. In Rust these are the `varvo_core
 | `Exists` | `create` was given a folder that isn't empty. | Point it at a new or empty folder, or `open` the existing store. |
 | `NotFound` | No live memory has that id. It was deleted, or the id is wrong. | Check the id with `varvo ls` or `varvo show`. |
 | `Stale` | A compare-and-swap lost: `put_state` named a version that isn't the state's current one any more. | Read again with `get_state`, decide again, and retry with the new version. |
-| `Trust("...")` | A trust rule refused it, and the message says which. The write claims more trust than its source may (user 3, agent 2, tool 1, web 0), has no provenance (a JSON object with at least one key), or pins or sets importance below trust 2. Or a less trusted source, or another named agent, tried to change a state. | Give it the right source and a provenance. To record a disagreement, use rewrite on surprise: it keeps a less trusted contradiction as a note. Never raise a source's trust to get past this. |
-| `BadInput("...")` | The call is malformed, and the message says what. "this tool is not in cache.tools": opt the tool in with `varvo set` first, and only if it has no effects. Or the write is malformed: an embedding of the wrong length, or a class, source, trust or importance out of range; a cache key on a memory that is neither a cache result nor a named state; a `max_record_bytes` above 64 MiB at `create`. | Fix the call. |
+| `Trust: ...` | A trust rule refused it, and the message says which. The write claims more trust than its source may (user 3, agent 2, tool 1, web 0), has no provenance (a JSON object with at least one key), or pins or sets importance below trust 2. Or a less trusted source, or another named agent, tried to change a state. | Give it the right source and a provenance. To record a disagreement, use rewrite on surprise: it keeps a less trusted contradiction as a note. Never raise a source's trust to get past this. |
+| `BadInput: ...` | The call is malformed, and the message says what. "this tool is not in cache.tools": opt the tool in with `varvo set` first, and only if it has no effects. Or the write is malformed: an embedding of the wrong length, or a class, source, trust or importance out of range; a cache key on a memory that is neither a cache result nor a named state; a `max_record_bytes` above 64 MiB at `create`. | Fix the call. |
 | `TooLarge` | The record is bigger than `segments.max_record_bytes` (1 MiB by default). | Split the text, for example with the MCP server's `remember_document`, or raise the setting when you create the store (at most 64 MiB). |
 | `Closed` | The store was closed, or a writer thread stopped, before the operation finished. | Open it again. If it keeps happening, look for an I/O error just before it. |
 | `NeedsRecovery` | A change committed to the journal failed to apply, so writes are refused until it is finished. | Close and reopen the store: the open finishes the change. |
-| `Io(...)` | The disk or the file system said no: full, read-only, or permission denied. | Check free space and folder permissions. The store folder belongs to its owner, mode 0700. |
-| `Format(...)` | A file failed its checks: a bad checksum, a wrong type, a damaged length. | Run `varvo verify`. Caches are rebuilt by `varvo repair`. Damaged records are copied to `damaged/` and reported by `store.damaged()`. |
-| `Manifest("a store in Silt's format ...")` | The store was made before Varvo was renamed from Silt. Its files and labels use the old name. | Copy it into Varvo's format with `varvo migrate <store> <new folder>` (or `Store::migrate`); the old store is left as it was. |
-| `Manifest(...)` | The `MANIFEST` can't be read or has a bad value. | It has a copy, `MANIFEST.bak`, which open falls back to. If both are bad, restore the folder from a backup. |
+| `Io: ...` | The disk or the file system said no: full, read-only, or permission denied. | Check free space and folder permissions. The store folder belongs to its owner, mode 0700. |
+| `Format: ...` | A file failed its checks: a bad checksum, a wrong type, a damaged length. | Run `varvo verify`. Caches are rebuilt by `varvo repair`. Damaged records are copied to `damaged/` and reported by `store.damaged()`. |
+| `Manifest: a store in Silt's format ...` | The store was made before Varvo was renamed from Silt. Its files and labels use the old name. | Copy it into Varvo's format with `varvo migrate <store> <new folder>` (or `Store::migrate`); the old store is left as it was. |
+| `Manifest: ...` | The `MANIFEST` can't be read or has a bad value. | It has a copy, `MANIFEST.bak`, which open falls back to. If both are bad, restore the folder from a backup. |
 
 ## Other things you may see
 

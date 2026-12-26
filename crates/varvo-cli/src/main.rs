@@ -69,7 +69,7 @@ fn main() -> ExitCode {
             Some(to) => open_owner(&root).and_then(|s| {
                 s.set_cold_archive(std::sync::Arc::new(s3::Cold { base: Some(to.trim_end_matches('/').into()) })).map_err(|e| why(&e))?;
                 let r = s.offload_archive().map_err(|e| why(&e))?;
-                s.close().map_err(|e| format!("{e:?}"))?;
+                s.close().map_err(|e| e.to_string())?;
                 println!("offloaded {} archive files ({} bytes) to {to}; the newest stays", r.files, r.bytes);
                 Ok(())
             }),
@@ -77,16 +77,16 @@ fn main() -> ExitCode {
         },
         "archive-fetch" => open_owner(&root).and_then(|s| {
             let r = s.fetch_archive().map_err(|e| why(&e))?;
-            s.close().map_err(|e| format!("{e:?}"))?;
+            s.close().map_err(|e| e.to_string())?;
             println!("fetched back {} archive files ({} bytes)", r.files, r.bytes);
             Ok(())
         }),
         "snapshot" => match args.get(2) {
             Some(t) if t.starts_with("s3://") => snapshot_s3(&root, t),
             Some(t) => open(&root).and_then(|s| {
-                let r = s.snapshot(Path::new(t)).map_err(|e| format!("{e:?}"))?;
+                let r = s.snapshot(Path::new(t)).map_err(|e| e.to_string())?;
                 println!("snapshot of {} files: {} copied, {} extended, {} removed, {} bytes written", r.files, r.copied, r.extended, r.removed, r.bytes_written);
-                s.close().map_err(|e| format!("{e:?}"))
+                s.close().map_err(|e| e.to_string())
             }),
             None => Err("snapshot needs a folder".into()),
         },
@@ -95,7 +95,7 @@ fn main() -> ExitCode {
             None => Err("import needs a file".into()),
         },
         "set" => match (args.get(2), args.get(3)) {
-            (Some(k), Some(v)) => Store::set_setting(&root, k, v).map(|_| println!("{k} = {v}")).map_err(|e| format!("{e:?}")),
+            (Some(k), Some(v)) => Store::set_setting(&root, k, v).map(|_| println!("{k} = {v}")).map_err(|e| e.to_string()),
             _ => Err("set needs a setting and a value".into()),
         },
         "verify" => return verify(&root),
@@ -198,7 +198,7 @@ fn why(e: &varvo_core::Error) -> String {
     match e {
         varvo_core::Error::KeyNeeded => "it is encrypted: set VARVO_PASSPHRASE or VARVO_KEY_FILE".into(),
         varvo_core::Error::WrongKey => "that key doesn't open it".into(),
-        e => format!("{e:?}"),
+        e => e.to_string(),
     }
 }
 
@@ -213,7 +213,7 @@ fn snapshot_s3(root: &Path, url: &str) -> Res {
     let store_id = hex(&s.manifest().store_id());
     let staging = s3::staging(&store_id);
     let r = s.snapshot(&staging).map_err(|e| why(&e))?;
-    s.close().map_err(|e| format!("{e:?}"))?;
+    s.close().map_err(|e| e.to_string())?;
     let (uploaded, removed, bytes) = s3::push(&target, &staging, &store_id)?;
     println!("snapshot of {} files to {url}: {uploaded} uploaded ({bytes} bytes), {removed} removed (staged in {}, {} copied there)", r.files, staging.display(), r.copied + r.extended);
     Ok(())
@@ -335,7 +335,7 @@ fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
         if get("sources").is_some() {
             // a source's version is read below: the writes before this line must be applied first
             for p in pending.drain(..) {
-                p.wait().map_err(|e| format!("{e:?}"))?;
+                p.wait().map_err(|e| e.to_string())?;
             }
         }
         let sources: Vec<(Id, Id)> = get("sources")
@@ -371,15 +371,15 @@ fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
                 }
             }
             Err(e) => {
-                eprintln!("varvo: line {} not imported: {e:?}", n + 1); // a trust rule, for example
+                eprintln!("varvo: line {} not imported: {e}", n + 1); // a trust rule, for example
                 skipped.1 += 1;
             }
         }
     }
     for p in pending {
-        p.wait().map_err(|e| format!("{e:?}"))?;
+        p.wait().map_err(|e| e.to_string())?;
     }
-    s.close().map_err(|e| format!("{e:?}"))?;
+    s.close().map_err(|e| e.to_string())?;
     println!("imported {} memories{}{}", ids.len(), if skipped.0 > 0 { format!("; {} expired cache results skipped", skipped.0) } else { String::new() }, if skipped.1 > 0 { format!("; {} refused", skipped.1) } else { String::new() });
     Ok(())
 }
@@ -387,7 +387,7 @@ fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
 fn info(root: &Path) -> Res {
     let m = Manifest::load(root)?;
     let s = open(root)?;
-    let mems = s.memories().map_err(|e| format!("{e:?}"))?;
+    let mems = s.memories().map_err(|e| e.to_string())?;
     let count = |f: &dyn Fn(&IndexEntry) -> usize, n: usize| (0..n).map(|k| mems.iter().filter(|(_, _, e)| f(e) == k).count()).collect::<Vec<_>>();
     let disk: u64 = walk(root).iter().filter_map(|p| p.metadata().ok()).map(|m| m.len()).sum();
     println!("store       {}", root.display());
@@ -410,10 +410,10 @@ fn info(root: &Path) -> Res {
 
 fn ls(root: &Path, limit: Option<usize>) -> Res {
     let s = open(root)?;
-    let mems = s.memories().map_err(|e| format!("{e:?}"))?;
+    let mems = s.memories().map_err(|e| e.to_string())?;
     println!("{:<32}  {:<7}  lvl  trust  text", "id", "class");
     for (id, _, e) in mems.iter().take(limit.unwrap_or(usize::MAX)) {
-        let text = s.current(*id).map_err(|e| format!("{e:?}"))?.and_then(|c| c.2.body.text).unwrap_or_default();
+        let text = s.current(*id).map_err(|e| e.to_string())?.and_then(|c| c.2.body.text).unwrap_or_default();
         if !out(format_args!("{}  {:<7}  {:>3}  {:>5}  {}", hex(id), name(&CLASSES, e.class), e.level, e.trust, safe(&text, 80))) {
             break;
         }
@@ -425,7 +425,7 @@ fn search(root: &Path, words: &str, k: usize) -> Res {
     let s = open(root)?;
     // exact words only: the command has no embedding model, so the cue's embedding is unused
     let zero = vec![0.0; s.manifest().embedding.dims as usize];
-    for h in s.recall(words, &zero, RecallOpts { k, probe: None, meaning_weight: Some(0.0) }).map_err(|e| format!("{e:?}"))? {
+    for h in s.recall(words, &zero, RecallOpts { k, probe: None, meaning_weight: Some(0.0) }).map_err(|e| e.to_string())? {
         println!("{}  trust {}  level {}  {}", hex(&h.memory_id), h.trust, h.level, safe(&h.text, 100));
     }
     Ok(())
@@ -433,7 +433,7 @@ fn search(root: &Path, words: &str, k: usize) -> Res {
 
 fn show(root: &Path, id: &str) -> Res {
     let s = open(root)?;
-    let Some((home, e, v)) = s.current(parse_id(id)?).map_err(|e| format!("{e:?}"))? else { return Err(format!("no live memory {id}")) };
+    let Some((home, e, v)) = s.current(parse_id(id)?).map_err(|e| e.to_string())? else { return Err(format!("no live memory {id}")) };
     println!("id          {id}");
     println!("home        cluster {home}");
     println!("class       {}   level {}   trust {}   importance {}", name(&CLASSES, v.class), v.level, v.trust, v.importance);
@@ -462,8 +462,8 @@ fn export_graph(root: &Path, cypher: bool) -> Res {
     if !cypher && !out(format_args!("subject,property,text,id,names")) {
         return Ok(());
     }
-    for (id, _, _) in s.memories().map_err(|e| format!("{e:?}"))? {
-        let Some((_, _, v)) = s.current(id).map_err(|e| format!("{e:?}"))? else { continue };
+    for (id, _, _) in s.memories().map_err(|e| e.to_string())? {
+        let Some((_, _, v)) = s.current(id).map_err(|e| e.to_string())? else { continue };
         let Some(key) = v.body.keywords.iter().flatten().find_map(|k| k.strip_prefix("key:")) else { continue };
         let (subject, property) = key.split_once(" | ").unwrap_or((key, ""));
         let text = v.body.text.clone().unwrap_or_default();
@@ -487,8 +487,8 @@ fn export_graph(root: &Path, cypher: bool) -> Res {
 fn export(root: &Path) -> Res {
     let s = open(root)?;
     let model = s.manifest().embedding.model_id.clone();
-    for (id, home, _) in s.memories().map_err(|e| format!("{e:?}"))? {
-        let Some((_, e, v)) = s.current(id).map_err(|e| format!("{e:?}"))? else { continue };
+    for (id, home, _) in s.memories().map_err(|e| e.to_string())? {
+        let Some((_, e, v)) = s.current(id).map_err(|e| e.to_string())? else { continue };
         // the exact terms that carry connections (entity:, scope:, tag:, brief:), not the text's own words
         let terms: Vec<&String> = v.body.keywords.iter().flatten().filter(|k| k.contains(':')).collect();
         let line = json!({
@@ -546,16 +546,16 @@ fn log(root: &Path, limit: Option<usize>) -> Res {
 fn forget(root: &Path, id: &str) -> Res {
     let s = open(root)?;
     let mid = parse_id(id)?;
-    let Some((_, _, v)) = s.current(mid).map_err(|e| format!("{e:?}"))? else { return Err(format!("no live memory {id}")) };
+    let Some((_, _, v)) = s.current(mid).map_err(|e| e.to_string())? else { return Err(format!("no live memory {id}")) };
     let text = v.body.text.unwrap_or_default();
-    s.delete(mid).map_err(|e| format!("{e:?}"))?;
+    s.delete(mid).map_err(|e| e.to_string())?;
     if !s.is_owner() {
         println!("deleted; another program owns the store, and its next sleep removes the text from every file");
         return Ok(());
     }
     // a sleep that fades nothing runs the purge (SPEC "Delete")
-    let r = s.sleep(&varvo_core::Keep).map_err(|e| format!("{e:?}"))?;
-    s.close().map_err(|e| format!("{e:?}"))?;
+    let r = s.sleep(&varvo_core::Keep).map_err(|e| e.to_string())?;
+    s.close().map_err(|e| e.to_string())?;
     let left = if text.is_empty() { Vec::new() } else { varvo_core::files_holding(root, text.as_bytes()).map_err(|e| e.to_string())? };
     if left.is_empty() {
         println!("deleted and purged ({} removed): its text is in no file of the store", r.purged);
@@ -579,8 +579,8 @@ fn repair(root: &Path) -> Res {
         }
     }
     let s = open_owner(root)?;
-    let (n, damaged) = (s.memories().map_err(|e| format!("{e:?}"))?.len(), s.damaged().len());
-    s.close().map_err(|e| format!("{e:?}"))?;
+    let (n, damaged) = (s.memories().map_err(|e| e.to_string())?.len(), s.damaged().len());
+    s.close().map_err(|e| e.to_string())?;
     println!("rebuilt {removed} cache files from the segments: {n} memories{}", if damaged > 0 { format!("; {damaged} damaged stretches read past and kept in damaged/") } else { String::new() });
     Ok(())
 }
@@ -636,22 +636,22 @@ fn verify(root: &Path) -> ExitCode {
                 Ok(sc) if !sc.damaged.is_empty() => Err(format!("{} damaged stretch(es) at {:?}: {} records still readable", sc.damaged.len(), sc.damaged.iter().map(|d| d.0).collect::<Vec<_>>(), sc.records.len())),
                 Ok(sc) if sc.end < b.len() as u64 => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
                 Ok(sc) => Ok(format!("{} records", sc.records.len())),
-                Err(e) => Err(format!("{e:?}")),
+                Err(e) => Err(e.to_string()),
             },
-            "cache.vv" => CacheHeader::decode(&b, id).map_err(|e| format!("{e:?}")).and_then(|h| {
+            "cache.vv" => CacheHeader::decode(&b, id).map_err(|e| e.to_string()).and_then(|h| {
                 let part = |(at, len): (u64, u64)| b.get(at as usize..(at + len) as usize).ok_or("section past the end".to_string());
                 IndexFile::decode(part(h.index)?, id).map_err(|e| format!("index: {e:?}"))?;
                 VectorsView::new(part(h.vectors)?, id).map_err(|e| format!("vectors: {e:?}"))?;
                 TermsFile::decode(part(h.terms)?, id).map_err(|e| format!("terms: {e:?}"))?;
                 Ok("index, vectors and terms".into())
             }),
-            "centroids.vv" => CentroidsFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
-            "locator.vv" => LocatorFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
-            "words.vv" => WordsFile::decode(&b, id).map(|w| format!("{} words", w.words.len())).map_err(|e| format!("{e:?}")),
-            "places.vv" => PlacesFile::decode(&b, id).map(|p| format!("{} memories", p.memories.len())).map_err(|e| format!("{e:?}")),
-            "focus.vv" => decode_focus(&b, id).map(|f| format!("{} entries", f.len())).map_err(|e| format!("{e:?}")),
-            "clock.vv" => ClockFile::decode(&b, id).map(|_| String::new()).map_err(|e| format!("{e:?}")),
-            n if rel.starts_with("archive") && n.ends_with(".vv") => CommonHeader::decode(&b).map_err(|e| format!("{e:?}")).and_then(|_| {
+            "centroids.vv" => CentroidsFile::decode(&b, id).map(|_| String::new()).map_err(|e| e.to_string()),
+            "locator.vv" => LocatorFile::decode(&b, id).map(|_| String::new()).map_err(|e| e.to_string()),
+            "words.vv" => WordsFile::decode(&b, id).map(|w| format!("{} words", w.words.len())).map_err(|e| e.to_string()),
+            "places.vv" => PlacesFile::decode(&b, id).map(|p| format!("{} memories", p.memories.len())).map_err(|e| e.to_string()),
+            "focus.vv" => decode_focus(&b, id).map(|f| format!("{} entries", f.len())).map_err(|e| e.to_string()),
+            "clock.vv" => ClockFile::decode(&b, id).map(|_| String::new()).map_err(|e| e.to_string()),
+            n if rel.starts_with("archive") && n.ends_with(".vv") => CommonHeader::decode(&b).map_err(|e| e.to_string()).and_then(|_| {
                 let (mut o, mut blocks) = (40, 0);
                 while let Some((n, _)) = b.get(o..).and_then(|x| read_block_with(x, keys)) {
                     (o, blocks) = (o + n, blocks + 1);
