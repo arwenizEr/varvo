@@ -299,7 +299,7 @@ pub(crate) fn read_archive(root: &Path, archive_no: u32, offset: u64, ctx: &crat
     let mut o = 0;
     while o < raw.len() {
         let len = ctx.frame(&raw[o..]).ok_or(FormatError::BadChecksum)?;
-        out.push(ctx.parse(&raw[o..o + len])?);
+        out.push(ctx.parse_plain(&raw[o..o + len])?);
         o += align8(len);
     }
     Ok(out)
@@ -322,7 +322,7 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
             let mut r = 0;
             while r < raw.len() {
                 let len = ctx.frame(&raw[r..]).ok_or(FormatError::BadChecksum)?;
-                if gone.contains(&ctx.parse(&raw[r..r + len])?.memory_id()) {
+                if gone.contains(&ctx.parse_plain(&raw[r..r + len])?.memory_id()) {
                     changed = true;
                 } else {
                     kept.extend_from_slice(&raw[r..r + align8(len)]);

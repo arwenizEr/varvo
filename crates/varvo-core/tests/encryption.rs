@@ -176,3 +176,66 @@ fn a_plain_store_is_copied_into_an_encrypted_one_with_every_memory_and_version()
         let _ = fs::remove_dir_all(d);
     }
 }
+
+/// A guest's writes drained by the owner, and records copied by compaction, go through the journal:
+/// sealed there as in the segments (they were logged plain, and a redo after a crash wrote them
+/// plain into the segment).
+#[test]
+fn the_journal_holds_no_plain_text_after_a_drain_or_a_compaction() {
+    let root = scratch("journal");
+    let key = Key::External { id: "k", key: &OUTSIDE };
+    let mut m = Manifest::new("t", 4, new_id(), 0);
+    m.durability.group_commit_ms = 20;
+    Store::create_encrypted(&root, &m, key).unwrap().close().unwrap();
+    let owner = Store::open_with_key(&root, key).unwrap();
+    let guest = Store::join_with_key(&root, key).unwrap();
+    let (id, p) = guest.write(&mem(format!("guest says {SECRET}"), 3)).unwrap();
+    p.wait().unwrap();
+    let t = std::time::Instant::now();
+    while owner.current(id).unwrap().is_none() {
+        assert!(t.elapsed().as_secs() < 10, "the owner never drained the guest");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(files_holding(&root, SECRET.as_bytes()).unwrap().is_empty(), "drained: {:?}", files_holding(&root, SECRET.as_bytes()));
+    drop(guest);
+    let ids: Vec<_> = (0..40).map(|i| owner.write(&mem(format!("filler {i} {SECRET}x"), i)).unwrap()).map(|(id, p)| { p.wait().unwrap(); id }).collect();
+    for id in &ids[..30] {
+        owner.delete(*id).unwrap();
+    }
+    owner.sleep(&varvo_core::Keep).unwrap();
+    assert!(files_holding(&root, SECRET.as_bytes()).unwrap().is_empty(), "compacted: {:?}", files_holding(&root, SECRET.as_bytes()));
+    owner.close().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Without the key nothing can be added: a plain record put into an encrypted segment is never
+/// read, and a plain cache file is rebuilt from the segments instead of trusted.
+#[test]
+fn an_encrypted_store_reads_no_plain_record_or_cache_put_into_it() {
+    if cfg!(feature = "test-encrypt") {
+        return; // every store is encrypted there: no plain record to take
+    }
+    let (plain, root) = (scratch("planted-plain"), scratch("planted"));
+    let key = Key::External { id: "k", key: &OUTSIDE };
+    let m = Manifest::new("t", 4, new_id(), 0);
+    let p = Store::create(&plain, &m).unwrap(); // the same store id, so its records pass every check but the seal
+    p.write(&mem("INJECTED without the key".into(), 1)).unwrap().1.wait().unwrap();
+    p.close().unwrap();
+    let s = Store::create_encrypted(&root, &m, key).unwrap();
+    s.write(&mem("a sealed note".into(), 2)).unwrap().1.wait().unwrap();
+    s.close().unwrap();
+    let seg = |r: &PathBuf| r.join("clusters/c00000001/s00000001.vv");
+    let planted = fs::read(seg(&plain)).unwrap()[64..].to_vec();
+    let mut b = fs::read(seg(&root)).unwrap();
+    b.extend(&planted);
+    b.extend(&planted); // twice, so the first is damage with a valid-looking record after it
+    fs::write(seg(&root), b).unwrap();
+    fs::copy(plain.join("clusters/c00000001/cache.vv"), root.join("clusters/c00000001/cache.vv")).unwrap();
+    let s = Store::open_with_key(&root, key).unwrap();
+    let hits = s.recall("INJECTED", &mem(String::new(), 1).embedding, opts()).unwrap();
+    assert!(hits.iter().all(|h| !h.text.contains("INJECTED")) && hits.iter().any(|h| h.text == "a sealed note"), "{hits:?}");
+    s.close().unwrap();
+    for d in [plain, root] {
+        let _ = fs::remove_dir_all(d);
+    }
+}

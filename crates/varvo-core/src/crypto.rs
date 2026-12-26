@@ -172,10 +172,12 @@ impl Keys {
         }
         let wrap = wrapping_key(&enc.kdf, secret)?;
         let nonce: [u8; NONCE] = unhex(&enc.nonce)?.try_into().map_err(|_| CryptoError::Malformed("nonce"))?;
-        let data = XChaCha20Poly1305::new(&(*wrap).into())
-            .decrypt(&XNonce::from(nonce), Payload { msg: &unhex(&enc.wrapped_key)?, aad: &aad(&format!("{label}.key"), &store_id, &[]) })
-            .map_err(|_| CryptoError::WrongKey)?;
-        let data: [u8; 32] = data.try_into().map_err(|_| CryptoError::Malformed("data key"))?;
+        let data = Zeroizing::new(
+            XChaCha20Poly1305::new(&(*wrap).into())
+                .decrypt(&XNonce::from(nonce), Payload { msg: &unhex(&enc.wrapped_key)?, aad: &aad(&format!("{label}.key"), &store_id, &[]) })
+                .map_err(|_| CryptoError::WrongKey)?,
+        );
+        let data: [u8; 32] = data.as_slice().try_into().map_err(|_| CryptoError::Malformed("data key"))?;
         Ok(Keys::from_data(Zeroizing::new(data), store_id, label))
     }
 

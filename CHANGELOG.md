@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **Encrypted stores keep their journal sealed** (SPEC #196): a guest's writes drained by the owner, and records copied by compaction or a purge, were logged in the journal in the clear, and a crash at the wrong moment had recovery write them, plain, into the segments. The journal now holds the sealed bytes the segment receives. An encrypted store treats a plain record in a segment or inbox as damage and a plain cache file as missing, so nothing can be added to it without the key. A purge also removes `damaged/` copies that hold a deleted memory.
 - **A guest sees its own writes and deletes everywhere** (SPEC #195): lookups by id, entity or term, and recall, count a guest's queued writes and deletes at once. Lookups by id used to wait for the owner's drain, so a framework adapter replacing a document by id as a guest doubled it, and a guest's delete still showed in its own recall.
 - **Embeddings must be finite** (SPEC #194): a write or a recall cue with NaN, an infinity, or values so large the norm overflows is refused (`BadInput`). Such an embedding's NaN similarity ranked it first for every cue under exact recall.
 - **Derived memories with no sources** (SPEC #193): `brief_put` with no sources is refused, and `answer_put` with none writes at trust 2. Both took trust 3, the user's, so an agent could write a brief that `min_trust=3` recall returned as the user's word.
@@ -96,6 +97,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- Key material is zeroed after use in the ciphers and Argon2 too (their `zeroize` features), and the unwrapped data key's temporary copy.
 - Skill: a transcript count an older version kept as named state (`transcript:<session_id>`, a pinned memory that showed in every context) is moved to the cursor file and the state deleted, the first time that session's hook runs.
 - Python: a `Store` lets go of the GIL during writes, `flush`, `recall`, `sleep`, `delete`, `snapshot` and `close`, so other threads (and async executors) keep running through an fsync, and it may be used from several threads at once. A callback (`rerank`, judge, gist, `count`) may call the same store; it used to fail with "Already borrowed", which a judge or gist swallowed.
 - LangChain and LlamaIndex: replacing a document by its id refuses one kept at a higher trust, and writes the new one before removing the old, so a failed write loses nothing; an id twice in one call is refused. Scores are cosine similarities, so `score_threshold` and `SimilarityPostprocessor` work (they were rank-fusion scores near 0.01). LangChain applies `filter=` (it was ignored). A LlamaIndex query without an embedding says so.

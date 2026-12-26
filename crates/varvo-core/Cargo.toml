@@ -6,8 +6,8 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-argon2 = "0.6"
-chacha20poly1305 = "0.11"
+argon2 = { version = "0.6", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
 crc32c = "0.6.9"
 getrandom = "0.3"
 half = "2.7.1"

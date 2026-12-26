@@ -99,6 +99,8 @@ pub fn scan_segment_with(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: u
         .filter(|f| f.records_bytes == (b.len() - SEGMENT_HEADER_LEN - SEAL_LEN) as u64);
     let limit = if seal.is_some() { b.len() - SEAL_LEN } else { b.len() };
     let (mut o, mut records, mut damaged) = (SEGMENT_HEADER_LEN, Vec::new(), Vec::new());
+    // in an encrypted store only sealed records count: a plain one is damage, never read
+    let frame = |b: &[u8], max: usize| frame(b, max).filter(|_| keys.is_none() || b.starts_with(crate::crypto::RCE1));
     loop {
         while let Some(len) = frame(&b[o..limit], max_record_bytes) {
             records.push((o as u64, super::parse_with(&b[o..o + len], pointer_embed, keys)?));

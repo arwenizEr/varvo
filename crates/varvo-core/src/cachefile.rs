@@ -56,6 +56,10 @@ pub(crate) fn seal(path: &Path, plain: Vec<u8>, keys: Option<&Keys>) -> Vec<u8> 
 /// The plain bytes of the stored file `stored`, read from `path`.
 pub(crate) fn unseal(path: &Path, stored: Vec<u8>, keys: Option<&Keys>) -> io::Result<Vec<u8>> {
     if stored.len() < HEAD || stored[13] & FLAG_ENCRYPTED == 0 {
+        if keys.is_some() {
+            // a plain cache in an encrypted store was put there without the key: rebuilt instead
+            return Err(bad("a plain cache file in an encrypted store"));
+        }
         return Ok(stored); // a plain file: the layout's own checks judge it
     }
     let k = keys.ok_or_else(|| bad("an encrypted cache file needs the store's key"))?;
