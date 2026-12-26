@@ -244,3 +244,21 @@ fn the_walk_names_a_subject_ending_in_a_dot() {
     s.close().unwrap();
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn writes_of_one_new_key_from_many_threads_make_one_memory() {
+    let root = scratch("threads");
+    let s = Store::create(&root, &Manifest::new("m", 4, new_id(), 0)).unwrap();
+    let got: Vec<(Id, Keyed)> = std::thread::scope(|sc| {
+        let hs: Vec<_> = (0..8).map(|i| {
+            let s = &s;
+            sc.spawn(move || s.write_keyed("Ana | city", &fact(&format!("Ana lives in town {i}"), [1.0, 0.0, 0.0, 0.0], 3)).unwrap())
+        }).collect();
+        hs.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(got.iter().all(|(id, _)| *id == got[0].0), "every write landed on the one memory holding the key");
+    assert_eq!(got.iter().filter(|(_, w)| *w == Keyed::Written).count(), 1, "the key was created once");
+    assert_eq!(s.facts_about("ana").unwrap().len(), 1);
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
