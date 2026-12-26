@@ -1445,3 +1445,19 @@ Two micro-changes were measured and dropped:
 
 So recall is bound by reading files, as the design intends: the page cache is the working memory, and no index is held in RAM. The levers are fewer clusters probed and smaller files, not a faster language.
 
+
+## The MCP server under load (2026-12-26)
+
+Apple M1, 16 GB, macOS 26.6.2. `varvo-mcp --http` as its own process over a store of 2,000 memories, the default model (bge-small-en-v1.5 through fastembed, on the CPU), and N MCP clients in one other process, each looping for 20 s over `recall` (k 5, 80% of calls) and `remember` (20%), all on 127.0.0.1 (`HF_HUB_OFFLINE=1 bench/.venv/bin/python bench/mcp_load.py`, raw numbers in `bench/results/mcp_load_2026-12-26.json`). No call failed.
+
+| Clients | Calls/s before | Calls/s now | recall p50 / p99 before | recall p50 / p99 now |
+| --- | --- | --- | --- | --- |
+| 1 | 77 | 76 | 11.5 / 14.1 ms | 11.7 / 14.2 ms |
+| 4 | 84 | 118 | 45 / 62 ms | 31 / 46 ms |
+| 16 | 79 | 121 | 194 / 230 ms | 122 / 177 ms |
+| 32 | 76 | 107 | 407 / 512 ms | 282 / 425 ms |
+
+- **Before**, the server answered one call at a time: FastMCP runs a plain (not `async`) tool on its event loop, so one call held up every other client, and the server's lock covered the embedding too. Throughput stayed at one client's whatever the number of clients.
+- **Now** each tool runs on a worker thread, embeddings are computed outside the lock, and reads take no lock (the store is safe across threads): 1.4–1.5× the calls per second from 4 clients up, and lower latency at every level but one client.
+- **What limits it now:** the server process uses about 5 of the M1's 8 cores, most of it embedding cues and texts. Inside the store a recall took 5.2 ms on average (its own histogram, from `/metrics`). Embedding queries in batches of 16 instead of one at a time costs 2.0 instead of 3.3 ms each, so batching concurrent cues would gain at most about that much; not built.
+- A single agent sees no change. Past about 4 clients, latency grows with the queue: plan one server per ~100 calls a second on a machine like this one, or embed on a GPU.

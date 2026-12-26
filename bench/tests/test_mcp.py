@@ -35,6 +35,8 @@ def main():
     varvo.Store.set_setting(path, "helper_model.min_tokens", "0")
     memory = Memory(path, embed, embed, model="stand-in", gist=cut)
     mcp = server(memory)
+    # every tool runs off the event loop, so one client's call never holds up another's
+    assert all(t.is_async for t in mcp._tool_manager.list_tools()), [t.name for t in mcp._tool_manager.list_tools() if not t.is_async]
     assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts"}
     assert "recalls" in memory.status()["meter"] or memory.status()["meter"]["tokenizers"] == ["chars/4"]
 
