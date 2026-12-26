@@ -25,8 +25,8 @@ store.close()
 | --- | --- |
 | `VarvoVectorStore.open(path, embedding, *, model_id="langchain", passphrase=None, key=None, trust=2, source="agent", meaning_weight=None)` | Opens the store at `path`, made if missing with `embedding`'s dimensions; as a guest if another program has it. `passphrase` or `key` for an encrypted store. `trust` and `source` say what the documents are, for Varvo's trust rules (by default an agent's notes). `meaning_weight` 0 to 1 weighs meaning against exact words (by default the store's setting) |
 | `VarvoVectorStore.from_texts(texts, embedding, metadatas=None, *, ids=None, path=...)` | Opens the store at `path` and adds the texts |
-| `add_texts(texts, metadatas=None, *, ids=None)`, `add_documents(documents, ids=None)` | Adds documents and returns their ids. An id you give that is already there replaces that document; without ids, new ones are made |
-| `similarity_search(query, k=4)`, `similarity_search_with_score(query, k=4)` | The `k` best documents by meaning and exact words; scores run from 0 to 1 |
+| `add_texts(texts, metadatas=None, *, ids=None)`, `add_documents(documents, ids=None)` | Adds documents and returns their ids. An id you give that is already there replaces that document, once the new one is written; without ids, new ones are made. Refused (`ValueError`) for a document kept at a higher trust than this store writes at, and for an id given twice in one call |
+| `similarity_search(query, k=4, filter=None)`, `similarity_search_with_score(query, k=4, filter=None)`, `similarity_search_by_vector(embedding, k=4, filter=None)` | The `k` best documents by meaning and exact words. The score is the cosine similarity of query and document (1 the same), so `score_threshold` works. `filter={"topic": "drink"}` keeps documents whose metadata has every key at that value |
 | `similarity_search_by_vector(embedding, k=4)` | By meaning only |
 | `get_by_ids(ids)`, `delete(ids)` | Documents by id; deleting hides them at once, and the store's next sleep removes them from every file |
 | `as_retriever(...)` | LangChain's retriever, from `VectorStore` |
@@ -75,8 +75,8 @@ store.close()
 | Call | What it does |
 | --- | --- |
 | `VarvoVectorStore.open(path, dims, *, model_id="llama-index", passphrase=None, key=None, trust=2, source="agent")` | Opens the store at `path`, made if missing for embeddings of `dims` numbers; as a guest if another program has it. `passphrase` or `key` for an encrypted store; `trust` and `source` say what the nodes are |
-| `add(nodes)` | Adds embedded nodes (LlamaIndex embeds them first). A node id that is already there is replaced |
-| `query(VectorStoreQuery)` | The `similarity_top_k` best nodes by meaning, and exact words when there is a query string. Metadata filters with `==` and `!=` (and, or, not) and `doc_ids` and `node_ids` narrow it; other operators raise `NotImplementedError` |
+| `add(nodes)` | Adds embedded nodes (LlamaIndex embeds them first). A node id that is already there is replaced, once the new one is written. Refused (`ValueError`) for a node kept at a higher trust than this store writes at, and for a node id given twice in one call |
+| `query(VectorStoreQuery)` | The `similarity_top_k` best nodes by meaning, and exact words when there is a query string; it needs the query's embedding. `similarities` are cosines (1 the same), so `SimilarityPostprocessor` cutoffs work. Metadata filters with `==` and `!=` (and, or, not) and `doc_ids` and `node_ids` narrow it; other operators raise `NotImplementedError` |
 | `delete(ref_doc_id)` | Deletes every node of that source document |
 | `get_nodes(node_ids, filters=None)`, `delete_nodes(node_ids, filters=None)` | Nodes by id |
 | `client` | The `varvo.Store`, for everything else |
@@ -101,6 +101,8 @@ memory = ChatMemoryBuffer.from_defaults(chat_store=chat_store, chat_store_key="a
 | `VarvoChatStore.open(path, embed_model, *, model_id="llama-index", passphrase=None, key=None)` | Opens the store at `path` (made if missing); `embed_model` embeds each message, so recall finds it by meaning too |
 | `set_messages`, `get_messages`, `add_message`, `delete_messages`, `delete_message`, `delete_last_message`, `get_keys` | LlamaIndex's interface, by key |
 | `client`, `close()` | The `varvo.Store`; closing it |
+
+**Opened as a guest** (another program owns the store), search finds a document at once, but looking one up by id (`get_by_ids`, `get_nodes`, `delete`, replacing it, a chat's messages) sees it only once the owner has applied it, about 100 ms later (API, "Store::join").
 
 ## Testing an adapter
 

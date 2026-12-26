@@ -68,3 +68,20 @@ def test_adding_a_node_again_replaces_it():
     store.add([node])
     assert [n.get_content() for n in store.get_nodes([node.node_id])] == ["The office moved to Lisbon."]
     store.close()
+
+
+def test_replacing_keeps_trust_and_similarities_are_cosines():
+    path = tempfile.mkdtemp() + "/s"
+    store, index = build(path)
+    hit = index.as_retriever(similarity_top_k=1).retrieve("The office is in Porto.")[0]
+    assert hit.node.get_content() == "The office is in Porto." and -1.0 <= hit.score <= 1.0 + 1e-6 and abs(hit.score) > 0.05  # a cosine, not a rank fusion score (about 0.01)
+    node = store.get_nodes([hit.node.node_id])[0]
+    store.close()
+    low = VarvoVectorStore.open(path, DIMS, trust=0, source="web")
+    node.text, node.embedding = "Moved, says a web page.", HashEmbedding()._vec("Moved, says a web page.")
+    with pytest.raises(ValueError, match="Trust"):
+        low.add([node])
+    assert [n.get_content() for n in low.get_nodes([node.node_id])] == ["The office is in Porto."]
+    with pytest.raises(ValueError):
+        low.add([node, node])
+    low.close()

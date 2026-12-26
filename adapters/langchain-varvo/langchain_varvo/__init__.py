@@ -65,13 +65,22 @@ class VarvoVectorStore(VectorStore):
         ids = [i if i is not None else str(uuid.uuid4()) for i in (ids or [None] * len(texts))]
         if not (len(texts) == len(metadatas) == len(ids)):
             raise ValueError("texts, metadatas and ids differ in length")
+        if len(set(ids)) < len(ids):
+            raise ValueError("an id appears twice in one call")
+        old = {doc_id: self._varvo_ids(doc_id) for doc_id in ids}
+        for doc_id, varvo_ids in old.items():  # checked before anything is written
+            for v in varvo_ids:
+                m = self.store.get(v)
+                if m is not None and m["trust"] > self.trust:
+                    raise ValueError(f"Trust: document {doc_id!r} is kept at trust {m['trust']}; this store writes at {self.trust}, so it may not replace it")
         vectors = self._embedding.embed_documents(texts)
         for text, meta, doc_id, vector in zip(texts, metadatas, ids, vectors):
-            for old in self._varvo_ids(doc_id):  # the same id again replaces it
-                self.store.delete(old)
             provenance = json.dumps({"origin": ORIGIN, "id": doc_id, "metadata": meta})
             self.store.write(text, vector, trust=self.trust, source_kind=self.source_kind, provenance=provenance, entities=[_entity(doc_id)])
         self.store.flush()
+        for varvo_ids in old.values():  # the same id again replaces it, once the new one is written
+            for v in varvo_ids:
+                self.store.delete(v)
         return ids
 
     @staticmethod
@@ -79,21 +88,25 @@ class VarvoVectorStore(VectorStore):
         p = json.loads(provenance or "{}")
         return Document(page_content=text, metadata=p.get("metadata", {}), id=p.get("id"))
 
-    def similarity_search_with_score(self, query: str, k: int = 4, **kwargs: Any) -> List[Tuple[Document, float]]:
-        return self._search(query, self._embedding.embed_query(query), k, kwargs.get("meaning_weight", self.meaning_weight))
+    def similarity_search_with_score(self, query: str, k: int = 4, filter: Optional[dict] = None, **kwargs: Any) -> List[Tuple[Document, float]]:
+        return self._search(query, self._embedding.embed_query(query), k, kwargs.get("meaning_weight", self.meaning_weight), filter)
 
-    def similarity_search(self, query: str, k: int = 4, **kwargs: Any) -> List[Document]:
-        return [d for d, _ in self.similarity_search_with_score(query, k, **kwargs)]
+    def similarity_search(self, query: str, k: int = 4, filter: Optional[dict] = None, **kwargs: Any) -> List[Document]:
+        return [d for d, _ in self.similarity_search_with_score(query, k, filter, **kwargs)]
 
-    def similarity_search_by_vector(self, embedding: List[float], k: int = 4, **kwargs: Any) -> List[Document]:
-        return [d for d, _ in self._search("", embedding, k, 1.0)]  # no text: meaning only
+    def similarity_search_by_vector(self, embedding: List[float], k: int = 4, filter: Optional[dict] = None, **kwargs: Any) -> List[Document]:
+        return [d for d, _ in self._search("", embedding, k, 1.0, filter)]  # no text: meaning only
 
-    def _search(self, text: str, vector: List[float], k: int, meaning_weight: Optional[float]) -> List[Tuple[Document, float]]:
-        hits = self.store.search(text, vector, k=k, meaning_weight=meaning_weight)
-        return [(self._document(h["text"], h["provenance"]), h["score"]) for h in hits]
+    def _search(self, text: str, vector: List[float], k: int, meaning_weight: Optional[float], filter: Optional[dict] = None) -> List[Tuple[Document, float]]:
+        # a filter keeps documents whose metadata has every key at the given value, from a wider set of hits
+        hits = self.store.search(text, vector, k=k * 8 if filter else k, meaning_weight=meaning_weight)
+        docs = [(self._document(h["text"], h["provenance"]), h["similarity"]) for h in hits]
+        if filter:
+            docs = [(d, s) for d, s in docs if all(d.metadata.get(key) == want for key, want in filter.items())]
+        return docs[:k]
 
     def _select_relevance_score_fn(self):
-        return lambda score: score  # Varvo's scores are already 0 (unrelated) to 1
+        return lambda score: max(0.0, score)  # the cosine similarity of the query and the document
 
     def delete(self, ids: Optional[List[str]] = None, **kwargs: Any) -> Optional[bool]:
         if ids is None:

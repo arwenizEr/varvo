@@ -140,3 +140,35 @@ except RuntimeError as e:
     assert "media is JSON" in str(e)
 _s.close()
 print("ok: media")
+# the GIL is let go during I/O, so other threads run; a callback may call back into the store
+import threading as _th
+import time as _time
+_s = varvo.Store.create(_t.mkdtemp() + "/s", "m", 16)
+_ticks, _stop = [0], _th.Event()
+def _spin():
+    while not _stop.is_set():
+        _ticks[0] += 1
+        _time.sleep(0.001)
+_spinner = _th.Thread(target=_spin)
+_spinner.start()
+_t0 = _time.time()
+for _i in range(30):
+    _s.write(f"fact {_i}", _vecs[_i])
+    _s.flush()
+_took = _time.time() - _t0
+_stop.set()
+_spinner.join()
+assert _ticks[0] > _took * 1000 / 4, (_ticks, _took)  # with the GIL held through each fsync, it barely ran
+_writers = [_th.Thread(target=lambda j=j: [_s.write(f"thread {j} fact {i}", _vecs[(j * 7 + i) % 60]) for i in range(20)]) for j in range(4)]
+[w.start() for w in _writers]
+[w.join() for w in _writers]
+_s.flush()
+_h = _s.search("fact", _vecs[0], k=5, rerank=lambda cue, texts: [len(_s.recall(t, _vecs[0], k=1)) for t in texts])
+assert len(_h) == 5, _h
+_s.close()
+try:
+    _s.recall("x", _vecs[0])
+    raise AssertionError("a closed store answered")
+except RuntimeError as e:
+    assert "closed" in str(e)
+print("ok: threads")
