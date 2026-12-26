@@ -385,8 +385,10 @@ pub(crate) fn catch_up_archive(l: &mut LocatorFile, root: &Path, ctx: &crate::st
         let mut b = vec![0u8; f.metadata()?.len().saturating_sub(from) as usize];
         std::os::unix::fs::FileExt::read_exact_at(&f, &mut b, from)?;
         let mut o = 0;
-        while let Some((n, raw)) = b.get(o..).and_then(|x| read_block_with(x, ctx.keys.as_deref())) {
-            l.note_archive(no, from + o as u64, from + (o + n) as u64, &block_records(&raw, ctx)?);
+        while let Some((n, raw)) = b.get(o..).and_then(|x| next_block(x, ctx.keys.as_deref())) {
+            if let Some(raw) = raw {
+                l.note_archive(no, from + o as u64, from + (o + n) as u64, &block_records(&raw, ctx)?);
+            }
             o += n;
             changed = true;
         }

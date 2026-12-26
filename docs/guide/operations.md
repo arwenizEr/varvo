@@ -81,7 +81,8 @@ The format is a draft (v0.1) and may change between versions. A newer Varvo may 
 
 ## Deleting for good
 
-- `store.delete(id)` (or the MCP `forget` tool) hides a memory at once. The next sleep removes its bytes from every file, along with anything made from it: summaries, merged memories, cached answers.
+- `store.delete(id)` (or the MCP `forget` tool) hides a memory at once. The next sleep removes its bytes from every file, along with anything made from it: summaries, merged memories, cached answers, and older versions made from it, such as an earlier brief.
+- A purge cut short by a crash or an error is finished by the next sleep: the store lists the memories it still has to remove in `purge.vv` until they are gone. Don't delete that file: it is the only record of a purge left half done.
 - `varvo forget <store> <id>` deletes and purges at once, then checks that the text is in no file of the store:
 
 ```bash

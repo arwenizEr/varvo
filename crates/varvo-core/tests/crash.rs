@@ -618,3 +618,77 @@ fn kill_9_during_a_migration_leaves_the_silt_store_whole() {
     assert!(cut > 0 && whole > 0, "{whole} whole, {cut} cut: the kills never landed in a copy");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const PURGE_ENV: &str = "VARVO_CRASH_PURGE";
+
+/// Runs only as the child of `kill_9_during_purges_leaves_no_deleted_text`: writes a marked
+/// memory, rewrites it (an archived version), deletes it and sleeps, until killed. Prints each
+/// marker once its delete has returned.
+#[test]
+#[ignore]
+fn child_purger() {
+    let Ok(dir) = std::env::var(PURGE_ENV) else { return };
+    struct Contradicts;
+    impl varvo_core::Judge for Contradicts {
+        fn judge(&self, _: &str, _: &str) -> varvo_core::Outcome {
+            varvo_core::Outcome::Contradicts
+        }
+    }
+    let s = Store::open(std::path::Path::new(&dir)).unwrap();
+    let n: u32 = std::env::var("VARVO_CRASH_RUN").unwrap().parse().unwrap();
+    let emb = |i: u32| (0..DIMS).map(|d| ((i * 7 + d as u32) as f32 * 0.31).sin()).collect::<Vec<f32>>();
+    let mem = |text: String, i: u32| varvo_core::NewMemory { text, embedding: emb(i), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() };
+    println!("go");
+    std::io::stdout().flush().unwrap();
+    for i in 0.. {
+        let mark = format!("gone{n}x{i}q");
+        let (id, p) = s.write(&mem(format!("{mark} {FILLER}"), i)).unwrap();
+        p.wait().unwrap();
+        s.rewrite_on_surprise(id, &mem(format!("{mark} again"), i + 1), &Contradicts).unwrap();
+        s.flush().unwrap();
+        s.delete(id).unwrap();
+        println!("{mark}");
+        std::io::stdout().flush().unwrap();
+        s.sleep(&varvo_core::Keep).unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_purges_leaves_no_deleted_text() {
+    let dir = std::env::temp_dir().join(format!("varvo-crash-purge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let s = Store::create(&dir, &Manifest::new("crash-embed", DIMS, new_id(), 0)).unwrap();
+    let keep = s.write_many(&(0..20u32).map(|i| varvo_core::NewMemory { text: format!("kept {i} {FILLER}"), embedding: (0..DIMS).map(|d| ((i + d as u32) as f32).cos()).collect(), trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    let mut marks = Vec::new();
+    for run in 0..16u64 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_purger", "--ignored", "--nocapture"])
+            .env(PURGE_ENV, &dir)
+            .env("VARVO_CRASH_RUN", run.to_string())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        while lines.next().is_some_and(|l| l.unwrap() != "go") {}
+        let reader = std::thread::spawn(move || lines.map_while(|l| l.ok()).collect::<Vec<String>>());
+        std::thread::sleep(Duration::from_millis(40 + run * 23));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        marks.extend(reader.join().unwrap());
+        // the next sleep finishes whatever purge the kill cut short
+        let s = Store::open(&dir).unwrap();
+        s.sleep(&varvo_core::Keep).unwrap();
+        for id in &keep {
+            assert!(s.current(*id).unwrap().is_some(), "run {run}: a kept memory was lost");
+        }
+        s.close().unwrap();
+        for m in &marks {
+            assert_eq!(varvo_core::files_holding(&dir, m.as_bytes()).unwrap(), Vec::<std::path::PathBuf>::new(), "run {run}: {m} was deleted");
+        }
+    }
+    assert!(!marks.is_empty(), "no delete ran");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -307,3 +307,23 @@ fn archive_blocks_are_split_at_the_limit_and_a_larger_claim_is_refused() {
     b.extend_from_slice(&c);
     assert!(read_block(&b).is_none(), "refused before allocating for it");
 }
+
+/// `purge.vv` (SPEC "Files"): round-trips, byte for byte as specified, and every flip is caught.
+#[test]
+fn the_purge_list_round_trips_and_detects_every_flip() {
+    let ids: std::collections::BTreeSet<Id> = [[1; 16], [9; 16]].into();
+    let b = encode_purge(&ids, STORE);
+    assert_eq!(b.len(), 40 + 4 + 32 + 4);
+    assert_eq!((b[12], &b[40..44]), (file_type::PURGE, &2u32.to_le_bytes()[..]));
+    assert_eq!(&b[44..60], &[1; 16]);
+    assert_eq!(decode_purge(&b, STORE).unwrap(), ids);
+    assert!(decode_purge(&b, [8; 16]).is_err(), "another store's");
+    assert!(decode_purge(&encode_purge(&Default::default(), STORE), STORE).unwrap().is_empty());
+    for i in 0..b.len() {
+        for x in 1..=255u8 {
+            let mut d = b.clone();
+            d[i] ^= x;
+            assert!(decode_purge(&d, STORE).is_err(), "flip {x:#x} at byte {i}");
+        }
+    }
+}

@@ -1040,6 +1040,8 @@ pub(crate) struct Inner {
     pub(crate) needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
     pub(crate) maintaining: Mutex<()>,
+    /// Held while `purge.vv` is read and replaced.
+    pub(crate) pending: Mutex<()>,
     pub(crate) locator: RwLock<LocatorFile>,
     /// Each cluster's covered point in the saved `locator.vv`; None when it must be written.
     pub(crate) locator_saved: Mutex<Option<BTreeMap<u32, (u32, u64)>>>,
@@ -1681,21 +1683,23 @@ impl Inner {
         for seg in sealed {
             let _paused = pause_shards(self, txs);
             if c.read().unwrap().segments.contains(&seg) {
-                done += self.compact_segment(&c, no, seg, &dir, false, false)? as usize;
+                done += self.compact_segment(&c, no, seg, &dir, false, None)? as usize;
             }
         }
         let _paused = pause_shards(self, txs);
         // a small cluster may never fill a segment, so a big enough open one is a candidate too (SPEC #65)
         let open = c.read().unwrap().open.as_ref().map(|s| (s.no, s.len));
         if let Some((seg, _)) = open.filter(|o| o.1 >= self.manifest.segments.compact_open_bytes) {
-            done += self.compact_segment(&c, no, seg, &dir, true, false)? as usize;
+            done += self.compact_segment(&c, no, seg, &dir, true, None)? as usize;
         }
         c.write().unwrap().touched = false; // in this pause, so a later write marks it again
         Ok(done)
     }
 
-    /// `force` compacts whatever the live share, as delete needs.
-    pub(crate) fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool, force: bool) -> Result<bool> {
+    /// `purging` (the memories a delete's purge removes) compacts whatever the live share, and
+    /// drops older versions made from them instead of archiving them.
+    pub(crate) fn compact_segment(&self, c: &Shared, no: u32, seg: u32, dir: &Path, open: bool, purging: Option<&BTreeSet<Id>>) -> Result<bool> {
+        let force = purging.is_some();
         let path = dir.join(format!("s{seg:08x}.vv"));
         let bytes = read_once(&path)?;
         let scan = self.ctx.scan(&bytes)?;
@@ -1713,6 +1717,10 @@ impl Inner {
                 return Ok(false);
             }
         }
+        // a memory awaiting its purge keeps its version here: dropping it would leave no entry marking it
+        if !force && scan.records.iter().any(|(_, r)| c.read().unwrap().doomed.contains(&r.memory_id())) {
+            return Ok(false);
+        }
         let entries = c.read().unwrap().entries.all()?;
         let (mut keep, mut replaced, mut archived) = (Vec::new(), Vec::new(), Vec::new());
         let mut accessed = BTreeSet::new(); // memories whose dropped access records live elsewhere
@@ -1723,6 +1731,8 @@ impl Inner {
             let alive = e.is_some_and(|e| !e.deleted);
             match rec {
                 Record::Version(v) if here && alive => keep.push(Record::Version(VersionRecord { access_count: e.unwrap().access_count, last_access: e.unwrap().last_access, ..v.clone() })),
+                // an older version made from a memory being purged goes with it (SPEC "Delete", step 2)
+                Record::Version(v) if purging.is_some_and(|g| v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| g.contains(m)))) => {}
                 // a replaced version goes to the archive unless the version that replaced it says an
                 // older one is already there (rewrites and fades always archive)
                 Record::Version(v) if alive && !e.unwrap().pointer => {
@@ -2621,6 +2631,7 @@ impl Store {
                     clock: Mutex::new(clock),
                     needs_recovery: AtomicBool::new(false),
                     maintaining: Mutex::new(()),
+                    pending: Mutex::new(()),
                     locator_saved: Mutex::new(None),
                     centroids_saved: Mutex::new(None),
                     locator: RwLock::new(locator),
@@ -2683,6 +2694,7 @@ impl Store {
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes, archive_roll, flags)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
+            pending: Mutex::new(()),
             // a locator holding every word in RAM is written at the next chance, moving them to words.vv
             locator_saved: Mutex::new((!located && !locator.words_all && locator.places.is_some()).then(|| locator.covered.clone())),
             centroids_saved: Mutex::new(None),

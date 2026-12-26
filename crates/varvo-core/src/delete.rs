@@ -28,8 +28,8 @@ pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<V
                 // blocks back to back after the header (SPEC "Archive")
                 Ok(file_type::ARCHIVE) => {
                     let (mut o, mut hit) = (COMMON_HEADER_LEN, false);
-                    while let Some((n, raw)) = b.get(o..).and_then(read_block) {
-                        (hit, o) = (hit || holds(&raw), o + n);
+                    while let Some((n, raw)) = b.get(o..).and_then(|x| next_block(x, None)) {
+                        (hit, o) = (hit || raw.is_some_and(|r| holds(&r)), o + n);
                     }
                     hit
                 }
@@ -62,11 +62,13 @@ impl Store {
         }
         self.focus_remove(id);
         waits.into_iter().try_for_each(|w| w.wait().map(|_| ()))?;
-        // expired cache results are not purged, but a deleted one is
-        // shortcut: a crash before the next sleep forgets a deleted cache result's purge; it still
-        // leaves with its segment's next compaction.
+        // expired cache results are not purged, but a deleted one is: no entry tells them apart
+        // after a reopen, so purge.vv remembers it
         if e.class == CLASS_CACHE {
             if let Some(c) = self.inner.cluster(home).filter(|_| self.is_owner()) {
+                self.inner.pending_update(|p| {
+                    p.insert(id);
+                })?;
                 c.write().unwrap().doomed.insert(id);
             }
         }
@@ -78,12 +80,40 @@ impl Store {
 type Found = (BTreeSet<(u32, u32)>, BTreeMap<Id, u32>);
 
 impl Inner {
+    /// The memories `purge.vv` lists: purges not yet finished (SPEC "Delete").
+    fn pending(&self) -> Result<BTreeSet<Id>> {
+        let path = self.root.join("purge.vv");
+        if !path.exists() {
+            return Ok(BTreeSet::new());
+        }
+        Ok(decode_purge(&crate::cachefile::read(&path, self.ctx.keys())?, self.ctx.store_id)?)
+    }
+
+    /// Changes `purge.vv` durably; an empty list removes it.
+    fn pending_update(&self, f: impl FnOnce(&mut BTreeSet<Id>)) -> Result<()> {
+        let _held = self.pending.lock().unwrap();
+        let mut ids = self.pending()?;
+        let before = ids.clone();
+        f(&mut ids);
+        let path = self.root.join("purge.vv");
+        match () {
+            _ if ids == before => {}
+            _ if ids.is_empty() => {
+                fs::remove_file(&path)?;
+                crate::os_io::sync_dir(&self.root)?;
+            }
+            _ => self.ctx.replace_cache(&path, encode_purge(&ids, self.ctx.store_id))?,
+        }
+        Ok(())
+    }
+
     /// Sleep's purge of every memory deleted since the last one, with the writers paused: delete
     /// what was made from them, compact every segment holding their records, rewrite the archive
     /// without them, drop the journal files, and rebuild the locator. Returns how many memories
     /// were purged and how many segments compacted.
     pub(crate) fn purge(&self) -> Result<(usize, usize)> {
         let mut gone: BTreeSet<Id> = self.clusters.read().unwrap().values().flat_map(|c| c.read().unwrap().doomed.clone()).collect();
+        gone.extend(self.pending()?); // a purge cut short, whose compaction left no entry pointing at a version
         if gone.is_empty() {
             return Ok((0, 0));
         }
@@ -116,8 +146,8 @@ impl Inner {
         if !groups.is_empty() {
             self.journaled_many(groups.into_iter().collect(), Vec::new(), Vec::new(), Vec::new(), Vec::new())?;
         }
-        // the archive first: once compaction drops a version, a crash would leave nothing marking
-        // the memory as unpurged
+        // from here on, a compaction may leave no entry marking a memory as unpurged
+        self.pending_update(|p| p.extend(gone.iter().copied()))?;
         let holding: BTreeSet<u32> = {
             let l = self.locator.read().unwrap();
             gone.iter().filter_map(|id| l.memory(id)).flat_map(|m| m.archived.into_iter().map(|a| a.archive_no)).collect()
@@ -132,13 +162,18 @@ impl Inner {
             crate::cold::purged(&self.root, no, &self.ctx)?;
         }
         let mut compacted = 0;
+        // an encrypted damaged stretch can't be read for ids: the copies of compacted segments go
+        let sealed: BTreeSet<String> = match self.ctx.keys() {
+            Some(_) => hits.iter().map(|(no, seg)| format!("c{no:08x}-s{seg:08x}-")).collect(),
+            None => BTreeSet::new(),
+        };
         for (no, seg) in hits {
             let Some(c) = self.cluster(no) else { continue };
             let (dir, open) = {
                 let g = c.read().unwrap();
                 (g.seg_path(seg).parent().unwrap().to_owned(), g.open_no() == Some(seg))
             };
-            compacted += self.compact_segment(&c, no, seg, &dir, open, true)? as usize;
+            compacted += self.compact_segment(&c, no, seg, &dir, open, Some(&gone))? as usize;
         }
         // every transaction is applied (the writers are paused), and their entries hold record bytes
         self.journal.lock().unwrap().retire_all()?;
@@ -148,13 +183,15 @@ impl Inner {
         // shortcut: matched by the memory id in the bytes, so a stretch holding only the middle of
         // a record's text is kept; match the texts too if damage turns out common
         for p in fs::read_dir(self.root.join("damaged")).into_iter().flatten().flatten().map(|e| e.path()) {
-            if fs::read(&p).is_ok_and(|b| b.windows(16).any(|w| gone.iter().any(|id| w == id))) {
+            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            if sealed.iter().any(|pre| name.starts_with(pre)) || fs::read(&p).is_ok_and(|b| b.windows(16).any(|w| gone.iter().any(|id| w == id))) {
                 fs::remove_file(&p)?;
             }
         }
         for c in self.clusters.read().unwrap().values() {
             c.write().unwrap().doomed.clear();
         }
+        self.pending_update(|p| p.retain(|id| !gone.contains(id)))?;
         let _ = fs::remove_file(self.root.join("locator.vv"));
         *self.locator_saved.lock().unwrap() = None; // written again with the caches, whatever their age
         Ok((gone.len(), compacted))
@@ -177,9 +214,13 @@ impl Inner {
                         continue;
                     }
                     let Record::Version(v) = rec else { continue };
+                    if !v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| gone.contains(m))) {
+                        continue;
+                    }
                     let current = g.entries.get(&id)?.is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (seg, off));
-                    if current && v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| gone.contains(m))) {
-                        derived.insert(id, no);
+                    match current {
+                        true => drop(derived.insert(id, no)),
+                        false => drop(hits.insert((no, seg))), // an older version made from it: compaction drops it
                     }
                 }
             }

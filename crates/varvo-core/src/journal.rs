@@ -103,7 +103,9 @@ fn redo(root: &Path, store_id: Id, step: &Entry, flags: u8) -> Result<()> {
         }
         Entry::Archive { archive_no, offset, block, .. } => {
             let path = root.join(format!("archive/a{archive_no:08x}.vv"));
-            if !path.exists() {
+            // a file created after the commit may hold less than its header: a kill came first
+            if fs::metadata(&path).map_or(true, |m| m.len() < COMMON_HEADER_LEN as u64) {
+                let _ = fs::remove_file(&path);
                 create_with_header(&path, file_type::ARCHIVE, store_id, flags)?;
             }
             redo_write(&path, *offset, block)
@@ -317,12 +319,21 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
         }
         let b = fs::read(crate::cold::path(root, no, ctx)?)?;
         let (mut new, mut o, mut changed) = (b[..40.min(b.len())].to_vec(), 40, false);
-        while let Some((n, raw)) = b.get(o..).and_then(|x| read_block_with(x, ctx.keys.as_deref())) {
+        while let Some((n, raw)) = b.get(o..).and_then(|x| next_block(x, ctx.keys.as_deref())) {
+            // a damaged block stays as it was: its versions can't be read, so can't be told apart
+            let Some(raw) = raw else {
+                new.extend_from_slice(&b[o..o + n]);
+                o += n;
+                continue;
+            };
             let mut kept = Vec::new();
             let mut r = 0;
             while r < raw.len() {
                 let len = ctx.frame(&raw[r..]).ok_or(FormatError::BadChecksum)?;
-                if gone.contains(&ctx.parse_plain(&raw[r..r + len])?.memory_id()) {
+                let rec = ctx.parse_plain(&raw[r..r + len])?;
+                // its own versions, and older versions made from it (SPEC "Delete", step 2)
+                let made_from = matches!(&rec, Record::Version(v) if v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| gone.contains(m))));
+                if made_from || gone.contains(&rec.memory_id()) {
                     changed = true;
                 } else {
                     kept.extend_from_slice(&raw[r..r + align8(len)]);
@@ -336,9 +347,12 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
             }
             o += n;
         }
+        // a damaged block and what follows stay as they were: dropping them would lose other memories' versions
+        new.extend_from_slice(&b[o.min(b.len())..]);
         if changed {
             out.push((format!("archive/a{no:08x}.vv"), new));
-            if is_cold {
+            // a stub a crash left beside the hot file still names a copy holding them
+            if is_cold || crate::cold::has_stub(root, no) {
                 cold.push(no);
             }
         }

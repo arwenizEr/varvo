@@ -87,7 +87,25 @@ impl Store {
             last_access: e.last_access,
             access_count: e.access_count,
             cluster_no: home,
-            body: Body { provenance: Some(m.provenance.clone()), ..old.body.clone() },
+            // the user's own word now: no longer made from lower-trust sources (Trust, rule 2), and
+            // it keeps the terms this write gave as well
+            body: Body {
+                provenance: Some(m.provenance.clone()),
+                sources: None,
+                keywords: {
+                    let new: Vec<String> = m.entities.iter().map(|e| crate::store::entity_term(e)).chain(m.terms.iter().cloned()).collect();
+                    match old.body.keywords.clone() {
+                        // none held: the text's words, as the first write had them
+                        None => crate::store::keywords_with(old.body.text.as_deref().unwrap_or(""), &new),
+                        Some(mut k) => {
+                            let fresh: Vec<String> = new.into_iter().filter(|t| !k.contains(t)).collect();
+                            k.extend(fresh);
+                            Some(k)
+                        }
+                    }
+                },
+                ..old.body.clone()
+            },
             ..old
         };
         self.rewrite(home, Record::Version(v), (e.segment_no, e.offset)).wait()?;
