@@ -126,6 +126,18 @@ fn export_then_import_restores_memories_and_their_connections() {
     let s = Store::open(&capped).unwrap();
     assert!(s.memories().unwrap().iter().all(|(id, _, _)| s.current(*id).unwrap().unwrap().2.trust == 0), "every memory at trust 0");
     drop(s);
+    // a mistyped flag is refused, never ignored; a bad line anywhere imports nothing
+    let strict = base.join("strict");
+    Store::create(&strict, &Manifest::new("test-embed", 4, new_id(), 0)).unwrap().close().unwrap();
+    for bad in [&["--max-trust=9"][..], &["--maxtrust", "0"], &["--max-trust", "zero"], &["extra"]] {
+        let (ok, out) = varvo(&[&["import", strict.to_str().unwrap(), file.to_str().unwrap()][..], bad].concat());
+        assert!(!ok, "{bad:?}: {out}");
+    }
+    let broken = base.join("broken.jsonl");
+    std::fs::write(&broken, format!("{dump}not json\n")).unwrap();
+    let (ok, out) = varvo(&["import", strict.to_str().unwrap(), broken.to_str().unwrap(), "--max-trust=0"]);
+    assert!(!ok && out.is_empty(), "{out}");
+    assert!(Store::open(&strict).unwrap().memories().unwrap().is_empty(), "the store is as it was");
     std::fs::remove_dir_all(&base).unwrap();
 }
 
@@ -226,7 +238,8 @@ fn snapshots_to_object_storage_push_restore_and_keep_one_writer() {
     let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
     assert!(ok && out.contains("uploaded"), "{out}");
     let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
-    assert!(ok && out.contains(" 0 uploaded"), "nothing changed, nothing sent: {out}");
+    // the segment is not sent again; only a small file the open and close rewrote (focus) may be
+    assert!(ok && (out.contains(" 0 uploaded") || out.contains(" 1 uploaded")), "nothing written, almost nothing sent: {out}");
     let b = root.join("b");
     let (ok, out) = run(&["restore", &url, b.to_str().unwrap()], "sb");
     assert!(ok, "{out}");
@@ -236,6 +249,13 @@ fn snapshots_to_object_storage_push_restore_and_keep_one_writer() {
     s.write_many(&[NewMemory { text: "written in b".into(), embedding: vec![0.0, 1.0, 0.0, 0.0], trust: 3, provenance: r#"{"o":1}"#.into(), ..Default::default() }]).unwrap();
     s.close().unwrap();
     assert!(run(&["snapshot", b.to_str().unwrap(), &url], "sb").0, "the restored copy continues");
+    // a file rewritten at the same length (MANIFEST after a setting) still reaches the bucket
+    Store::set_setting(&b, "recall.meaning_weight", "0.6").unwrap();
+    Store::set_setting(&b, "recall.meaning_weight", "0.7").unwrap();
+    assert!(run(&["snapshot", b.to_str().unwrap(), &url], "sb").0);
+    let c = root.join("c");
+    assert!(run(&["restore", &url, c.to_str().unwrap()], "sc").0);
+    assert_eq!(std::fs::read(c.join("MANIFEST")).unwrap(), std::fs::read(b.join("MANIFEST")).unwrap(), "the bucket holds the MANIFEST as it is now");
     let (ok, out) = run(&["snapshot", a.to_str().unwrap(), &url], "sa");
     assert!(!ok && out.contains("another copy"), "the old copy is refused: {out}");
     std::fs::remove_dir_all(&root).unwrap();

@@ -191,9 +191,25 @@ fn listing(dir: &Path) -> Res<Vec<(String, u64)>> {
     Ok(files.iter().map(|(k, t)| (k.clone(), t["len"].as_u64().unwrap_or(0))).collect())
 }
 
+/// A file name from a SNAPSHOT, refused unless it stays inside the folder: plain parts only, so a
+/// bucket someone else can write to can't place files anywhere else on the machine that restores.
+fn inside(name: &str) -> Res<&str> {
+    let ok = !name.is_empty() && Path::new(name).components().all(|c| matches!(c, std::path::Component::Normal(_)));
+    ok.then_some(name).ok_or_else(|| format!("{name:?}: not a path inside the store"))
+}
+
+/// The object a file's bytes go to: its name and the SHA-256 of its content, so an object never
+/// changes once written. A push uploads only what no object holds yet, and a SNAPSHOT names the
+/// objects it needs, so one interrupted at any point leaves the last whole snapshot readable.
+fn object_for(name: &str, bytes: &[u8]) -> (String, String) {
+    let sha: String = Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect();
+    (format!("{name}.{}", &sha[..32]), sha)
+}
+
 /// Pushes the staged snapshot in `dir` to `s3`: claims the WRITER object first (refused if another
-/// copy pushed since this one last did), then uploads the files whose size changed, removes those
-/// the snapshot no longer has, and puts SNAPSHOT last. Returns (uploaded, removed, bytes).
+/// copy pushed since this one last did), uploads each file whose content no object holds yet,
+/// puts SNAPSHOT naming the objects, and only then removes the objects no snapshot needs any more.
+/// Returns (uploaded, removed, bytes).
 pub fn push(s3: &S3, dir: &Path, store_id: &str) -> Res<(usize, usize, u64)> {
     let mine = std::fs::read_to_string(etag_file(dir)).ok().map(|s| s.trim().to_string());
     let remote = s3.get("WRITER")?;
@@ -223,33 +239,40 @@ pub fn push(s3: &S3, dir: &Path, store_id: &str) -> Res<(usize, usize, u64)> {
         s => return Err(format!("claiming WRITER: HTTP {s} {}", String::from_utf8_lossy(&claimed.body))),
     }
     let have: std::collections::HashMap<String, u64> = s3.list()?.into_iter().collect();
-    let files = listing(dir)?;
     let (mut uploaded, mut removed, mut bytes) = (0, 0, 0u64);
-    for (name, len) in &files {
-        if have.get(name) == Some(len) {
-            continue; // append-only files of the same length hold the same bytes
+    let mut files = serde_json::Map::new();
+    for (name, len) in listing(dir)? {
+        let b = std::fs::read(dir.join(inside(&name)?)).map_err(|e| format!("{name}: {e}"))?;
+        if b.len() as u64 != len {
+            return Err(format!("{name}: the staged copy is not the length its SNAPSHOT lists"));
         }
-        let b = std::fs::read(dir.join(name)).map_err(|e| format!("{name}: {e}"))?;
-        let r = s3.put(name, &b, &[])?;
-        if r.status != 200 {
-            return Err(format!("putting {name}: HTTP {}", r.status));
+        let (key, sha) = object_for(&name, &b);
+        if have.get(&key) != Some(&len) {
+            let r = s3.put(&key, &b, &[])?;
+            if r.status != 200 {
+                return Err(format!("putting {name}: HTTP {}", r.status));
+            }
+            (uploaded, bytes) = (uploaded + 1, bytes + len);
         }
-        (uploaded, bytes) = (uploaded + 1, bytes + b.len() as u64);
+        files.insert(name, serde_json::json!({"len": len, "sha256": sha, "object": key}));
     }
-    let wanted: std::collections::HashSet<&str> = files.iter().map(|f| f.0.as_str()).collect();
+    let wanted: std::collections::HashSet<String> = files.values().filter_map(|t| t["object"].as_str().map(str::to_owned)).collect();
+    let snap = serde_json::json!({"store_id": store_id, "seq": seq, "files": files}).to_string();
+    if s3.put("SNAPSHOT", snap.as_bytes(), &[])?.status != 200 {
+        return Err("putting SNAPSHOT failed".into());
+    }
+    // after SNAPSHOT: until it is in place, the previous one and every object it names stay whole
     for name in have.keys().filter(|n| !wanted.contains(n.as_str()) && !matches!(n.as_str(), "SNAPSHOT" | "WRITER")) {
         s3.delete(name)?;
         removed += 1;
-    }
-    let snap = std::fs::read(dir.join("SNAPSHOT")).map_err(|e| e.to_string())?;
-    if s3.put("SNAPSHOT", &snap, &[])?.status != 200 {
-        return Err("putting SNAPSHOT failed".into());
     }
     Ok((uploaded, removed, bytes))
 }
 
 /// Downloads the snapshot at `s3` into `to` (a new or empty folder, which becomes a store), and
-/// records the WRITER this copy now continues from in its staging folder. Returns (files, bytes, store id).
+/// records the WRITER this copy now continues from in its staging folder. Every file is checked
+/// against its listed length and SHA-256, and synced before the restore is reported. Returns
+/// (files, bytes, store id).
 pub fn restore(s3: &S3, to: &Path) -> Res<(usize, u64, String)> {
     if to.exists() && std::fs::read_dir(to).map_err(|e| e.to_string())?.next().is_some() {
         return Err(format!("{} is not empty", to.display()));
@@ -260,23 +283,36 @@ pub fn restore(s3: &S3, to: &Path) -> Res<(usize, u64, String)> {
     }
     let v: serde_json::Value = serde_json::from_slice(&snap.body).map_err(|e| e.to_string())?;
     let store_id = v["store_id"].as_str().ok_or("SNAPSHOT without a store id")?.to_string();
+    let files = v["files"].as_object().ok_or("SNAPSHOT without files")?;
+    for name in files.keys() {
+        inside(name)?; // every name checked before anything is written
+    }
     let writer = s3.get("WRITER")?;
+    let mut dirs = std::collections::BTreeSet::new();
     for d in ["", "clusters", "archive", "journal", "tmp", "inbox"] {
         std::fs::create_dir_all(to.join(d)).map_err(|e| e.to_string())?;
+        dirs.insert(to.join(d));
     }
     let (mut n, mut bytes) = (0, 0u64);
-    let files = v["files"].as_object().ok_or("SNAPSHOT without files")?;
     for (name, t) in files {
-        let r = s3.get(name)?;
-        if r.status != 200 || r.body.len() as u64 != t["len"].as_u64().unwrap_or(0) {
-            return Err(format!("{name}: HTTP {} or the wrong length", r.status));
+        let object = t["object"].as_str().unwrap_or(name); // a snapshot pushed before objects were named by content
+        let r = s3.get(object)?;
+        let sha: String = Sha256::digest(&r.body).iter().map(|b| format!("{b:02x}")).collect();
+        if r.status != 200 || r.body.len() as u64 != t["len"].as_u64().unwrap_or(0) || t["sha256"].as_str().is_some_and(|want| want != sha) {
+            return Err(format!("{name}: HTTP {}, or not the length or content its SNAPSHOT lists", r.status));
         }
         let p = to.join(name);
         if let Some(parent) = p.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            dirs.insert(parent.to_path_buf());
         }
-        std::fs::write(&p, &r.body).map_err(|e| e.to_string())?;
+        let mut f = std::fs::File::create(&p).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, &r.body).map_err(|e| e.to_string())?;
+        varvo_core::os_io::durable_sync(&f).map_err(|e| e.to_string())?;
         (n, bytes) = (n + 1, bytes + r.body.len() as u64);
+    }
+    for d in &dirs {
+        varvo_core::os_io::sync_dir(d).map_err(|e| e.to_string())?;
     }
     let st = staging(&store_id);
     std::fs::create_dir_all(&st).map_err(|e| e.to_string())?;
@@ -333,5 +369,27 @@ impl varvo_core::ColdArchive for Cold {
             200 | 204 | 404 => Ok(()),
             s => Err(io(format!("removing {location}: HTTP {s}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_snapshot_names_only_paths_inside_the_store() {
+        for ok in ["MANIFEST", "clusters/c00000001/s00000001.vv", "archive/a00000001.vv"] {
+            assert!(inside(ok).is_ok(), "{ok}");
+        }
+        for bad in ["", "../x", "clusters/../../x", "/etc/passwd", "./MANIFEST", "a//b/.."] {
+            assert!(inside(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn an_object_is_named_by_its_content() {
+        let (a, _) = object_for("MANIFEST", b"one");
+        let (b, _) = object_for("MANIFEST", b"two");
+        assert!(a != b && a.starts_with("MANIFEST.") && object_for("MANIFEST", b"one").0 == a);
     }
 }
