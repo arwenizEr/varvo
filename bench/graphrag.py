@@ -16,7 +16,7 @@ import numpy as np
 
 import answer
 from beam import grade, pack
-from retrieval import DATA, QUERY_PREFIX, embed, fresh_store
+from retrieval import DATA, QUERY_PREFIX, embed, fresh_store, release_embedder
 from varvo.mcp_server import chunks
 
 REVISION = "dc3a111e77dbaf8bbaf51ef331f3cfc9b1b5c546"
@@ -60,6 +60,7 @@ def graphrag(n="200", systems="varvo,rag"):
                 ctx["varvo"][q["id"]] = pack([(pos[h[0]], parts[pos[h[0]]]) for h in store.recall(q["question"], v.tolist(), 30)], BUDGET)
         if store:
             store.close()
+    release_embedder()
     for s, cs in ctx.items():
         replies = answer.run_batch(f"graphrag-{s}-{len(qs)}", {q["id"]: READER.format(ctx=cs[q["id"]], question=q["question"]) for q in qs}, 300, "medium")
         verdicts = answer.run_batch(f"graphrag-{s}-judge-{len(qs)}", {q["id"]: JUDGE.format(question=q["question"], answer=q["answer"], reply=replies.get(q["id"], "")) for q in qs}, 5, "low")

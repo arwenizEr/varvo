@@ -1,0 +1,45 @@
+{
+  "benchmark": "beam",
+  "date": "2026-12-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "revision": "3205395e897e7318c7b094ef4e6047b9b82dbb03",
+    "questions": 200,
+    "budget_chars": 16000,
+    "systems": {
+      "varvo": {
+        "score": 0.3265,
+        "abstention": 0.25,
+        "contradiction_resolution": 0.2437,
+        "event_ordering": 0.0506,
+        "information_extraction": 0.3646,
+        "instruction_following": 0.575,
+        "knowledge_update": 0.375,
+        "multi_session_reasoning": 0.347,
+        "preference_following": 0.45,
+        "summarization": 0.3468,
+        "temporal_reasoning": 0.2625
+      },
+      "rag": {
+        "score": 0.3222,
+        "abstention": 0.35,
+        "contradiction_resolution": 0.275,
+        "event_ordering": 0.0604,
+        "information_extraction": 0.3823,
+        "instruction_following": 0.5125,
+        "knowledge_update": 0.25,
+        "multi_session_reasoning": 0.3787,
+        "preference_following": 0.5458,
+        "summarization": 0.3424,
+        "temporal_reasoning": 0.125
+      }
+    }
+  }
+}

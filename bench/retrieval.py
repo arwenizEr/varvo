@@ -34,6 +34,26 @@ def embed(texts, prefix=""):
     return _model.encode([prefix + t for t in texts], batch_size=256, normalize_embeddings=True, convert_to_numpy=True, show_progress_bar=False).astype(np.float32)
 
 
+def release_embedder(free=60, wait=120):
+    """Drops the embedder and its GPU memory before a reader model loads, then waits (at most `wait`
+    seconds) for macOS to count `free`% of memory free again: it lags the release by some seconds."""
+    import gc
+    import subprocess
+    import time
+
+    import torch
+
+    global _model
+    _model = None
+    gc.collect()
+    torch.mps.empty_cache()
+    for _ in range(wait // 5):
+        r = subprocess.run(["sysctl", "-n", "kern.memorystatus_level"], capture_output=True, text=True)
+        if not r.stdout.strip().isdigit() or int(r.stdout) >= free:
+            return
+        time.sleep(5)
+
+
 def cached(name, make):
     path = DATA / name
     if not path.exists():
