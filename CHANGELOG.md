@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **A guest sees its own writes and deletes everywhere** (SPEC #195): lookups by id, entity or term, and recall, count a guest's queued writes and deletes at once. Lookups by id used to wait for the owner's drain, so a framework adapter replacing a document by id as a guest doubled it, and a guest's delete still showed in its own recall.
 - **Embeddings must be finite** (SPEC #194): a write or a recall cue with NaN, an infinity, or values so large the norm overflows is refused (`BadInput`). Such an embedding's NaN similarity ranked it first for every cue under exact recall.
 - **Derived memories with no sources** (SPEC #193): `brief_put` with no sources is refused, and `answer_put` with none writes at trust 2. Both took trust 3, the user's, so an agent could write a brief that `min_trust=3` recall returned as the user's word.
 - **The answer cache hits with the caller's recall** (SPEC #192): `answer_get` and `answer_get_like` set aside cached answers among the recalled ids. Recall finds an answer by its question's embedding, so before this the answer itself made every later lookup with recalled ids a miss.

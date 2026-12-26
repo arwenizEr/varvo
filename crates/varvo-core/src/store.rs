@@ -2872,6 +2872,15 @@ impl Store {
     /// A memory's home cluster, merged index entry and current version, if it is live.
     pub fn current(&self, id: Id) -> Result<Option<(u32, IndexEntry, VersionRecord)>, Error> {
         self.inner.refresh()?;
+        // a guest sees what it queued itself at once, as recall does
+        if let Some((c, latest, gone)) = self.queued()? {
+            if gone.contains(&id) {
+                return Ok(None);
+            }
+            if let (Some(v), Some(e)) = (latest.get(&id), c.entries.get(&id)?) {
+                return Ok(Some((v.cluster_no, e, v.clone())));
+            }
+        }
         let home = self.inner.locator.read().unwrap().memory(&id).map(|m| m.home);
         let Some(c) = home.and_then(|h| self.inner.cluster(h)) else { return Ok(None) };
         let g = c.read().unwrap();

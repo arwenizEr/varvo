@@ -730,6 +730,8 @@ impl Store {
         let probe = o.probe.unwrap_or(self.manifest().clusters.probe as usize);
         let w = o.meaning_weight.unwrap_or(self.manifest().recall.meaning_weight);
         let (now, agent, qn) = (now_micros(), self.agent_time(), norm(q).max(1e-12));
+        // what a guest deleted is gone for it at once, before the owner applies the delete
+        let gone: &std::collections::HashSet<Id> = &self.inner.guest.as_ref().map(|g| g.gone.lock().unwrap().iter().map(|(_, id)| *id).collect()).unwrap_or_default();
         let cue: BTreeSet<String> = tokens(text).into_iter().collect();
         let sorted: &[String] = &cue.iter().cloned().collect::<Vec<_>>();
         let mut nos: Vec<u32> = self.nearest(q, probe).iter().map(|(no, _)| *no).collect();
@@ -786,7 +788,7 @@ impl Store {
                     let cache = g.open_cache(ctx);
                     let mut entries = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
                     let (lists, pre) = g.cue_terms(sorted, &entries, cache.as_ref(), ctx)?;
-                    entries.retain(|_, e| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now)); // in place: no second map
+                    entries.retain(|i, e| !e.deleted && !(e.expires_at != 0 && e.expires_at <= now) && !gone.contains(i)); // in place: no second map
                     let terms: HashMap<String, Vec<Id>> = sorted.iter().cloned().zip(lists).filter(|(_, l)| !l.is_empty()).collect();
                     let paths: Vec<_> = g.segments().iter().map(|&n| (n, g.seg_path(n))).collect();
                     // BM25 skips terms in over half the documents, so they need no texts
@@ -984,10 +986,28 @@ impl Store {
         Ok(hits)
     }
 
+    /// A guest's own queued versions that the owner has not drained yet, as one cluster, with the
+    /// latest version of each; and the memories it deleted. `None` for the owner.
+    pub(crate) fn queued(&self) -> Result<Option<(crate::store::Cluster, HashMap<Id, VersionRecord>, std::collections::HashSet<Id>)>> {
+        let Some(g) = &self.inner.guest else { return Ok(None) };
+        let gone: std::collections::HashSet<Id> = g.gone.lock().unwrap().iter().map(|(_, id)| *id).collect();
+        let latest: HashMap<Id, VersionRecord> = g.mine.lock().unwrap().iter().filter(|(_, v)| !gone.contains(&v.memory_id)).map(|(_, v)| (v.memory_id, v.clone())).collect();
+        let ctx = &self.inner.ctx;
+        let mut c = crate::store::Cluster::empty(0, self.inner.root.clone(), ctx.embed.dims);
+        let mut at = 0u64;
+        for v in latest.values() {
+            let rec = Record::Version(v.clone());
+            c.apply(0, at, &rec, ctx)?;
+            at += rec.encode().len() as u64;
+        }
+        Ok(Some((c, latest, gone)))
+    }
+
     /// A guest's own queued versions that the owner has not drained yet, as one more cluster read.
     fn mine(&self, q: &[f32], qn: f32, cue: &BTreeSet<String>) -> Result<Option<Loaded>> {
         let Some(g) = &self.inner.guest else { return Ok(None) };
-        let latest: HashMap<Id, VersionRecord> = g.mine.lock().unwrap().iter().map(|(_, v)| (v.memory_id, v.clone())).collect();
+        let gone: std::collections::HashSet<Id> = g.gone.lock().unwrap().iter().map(|(_, id)| *id).collect();
+        let latest: HashMap<Id, VersionRecord> = g.mine.lock().unwrap().iter().filter(|(_, v)| !gone.contains(&v.memory_id)).map(|(_, v)| (v.memory_id, v.clone())).collect();
         if latest.is_empty() {
             return Ok(None);
         }

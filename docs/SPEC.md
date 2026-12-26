@@ -300,6 +300,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 192 | The answer cache's Get with the caller's recalled memories never hit after a Put: recall finds the answer itself by its question's embedding, so the recalled set always held one memory more than the sources | Answer cache: cached answers (`cache` memories of source_kind 4) in the recalled memories are set aside before comparing them with the sources, in Get and in Get put another way |
 | 193 | A brief or a cached answer put with no sources took trust 3, the user's, since its trust started at the highest and only went down per source: any caller, or text injected into one, could write a memory that `min_trust` 3 recall returns as the user's word | A brief needs sources; an answer with none takes trust 2, an agent's own |
 | 194 | An embedding holding NaN, an infinity or values so large that its norm overflowed was written, and its NaN similarity ranked it first for every cue under exact recall | Write and recall refuse an embedding with a value that is not finite or a norm that is not finite |
+| 195 | A guest saw its own queued writes in recall but not when it looked a memory up by id or entity, nor its own deletes anywhere, so a framework adapter replacing a document by id as a guest doubled it | A guest's own queued writes and deletes count at once in recall and in every lookup by id, entity or term ("Seeing the latest") |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -921,7 +922,7 @@ Any number of programs may open a store at once. One of them is the **owner** an
 
 A record that fails the trust rules is dropped. "Current" and "home" include records earlier in the same drain.
 
-**Seeing the latest.** Segments only grow, so a guest sees new records by reading past where it last stopped. It reloads an index, the centroids or the locator when that file has been replaced. A guest's write is visible to itself at once and to other programs after the next drain, at most about 0.1 seconds later.
+**Seeing the latest.** Segments only grow, so a guest sees new records by reading past where it last stopped. It reloads an index, the centroids or the locator when that file has been replaced. A guest's write or delete is visible to itself at once, in recall and in every lookup by id, entity or term, and to other programs after the next drain, at most about 0.1 seconds later.
 
 **Inbox files.** One per guest, `inbox/<guest id>.vv` (file\_type 9; the guest id is a new UUIDv7 each time a guest opens, written as 32 lowercase hex digits): the common header, then ordinary records of kinds 1–3 with cluster\_no zero. Guests never queue pointers; sleep adds them. `inbox/<guest id>.mark` is 12 bytes: the offset `u64` drained through, then a CRC32C of those 8 bytes. With no `.mark`, draining starts at offset 40. The owner never cuts a guest's file: it drains up to the first record that fails its checks, and deletes the inbox once drained to there and its lock is free (the inbox first, then its `.mark`). The guest holds a lock on its inbox while it runs and starts a new file at `seal_bytes`. The owner deletes an inbox once it is fully drained and its guest has let go of it or died.
 
