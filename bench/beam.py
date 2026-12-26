@@ -17,7 +17,7 @@ import urllib.request
 import numpy as np
 
 import answer
-from retrieval import DATA, QUERY_PREFIX, embed, fresh_store
+from retrieval import DATA, QUERY_PREFIX, embed, fresh_store, release_embedder
 
 REVISION = "3205395e897e7318c7b094ef4e6047b9b82dbb03"
 FILE = DATA / "beam" / "100K.parquet"
@@ -97,6 +97,7 @@ def beam(n="200", systems="varvo,rag"):
                 ctx["varvo"][q["id"]] = pack([(pos[h[0]], texts[pos[h[0]]]) for h in store.recall(q["question"], v.tolist(), 60)])
         if store:
             store.close()
+    release_embedder()
     for s, cs in ctx.items():
         replies = answer.run_batch(f"beam-{s}-{len(qs)}", {q["id"]: READER.format(ctx=cs[q["id"]], question=q["question"]) for q in qs}, 400, "medium")
         items = {f"{q['id']}#{k}": JUDGE.format(question=q["question"], item=it, reply=replies.get(q["id"], "")) for q in qs for k, it in enumerate(q["rubric"])}

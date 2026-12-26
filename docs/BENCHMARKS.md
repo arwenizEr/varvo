@@ -1108,6 +1108,26 @@ The question names only its first subject; the later edits are about things the 
 
 Recalled text that holds a planted claim pulls the answer off the truth: storage cannot tell a false claim from a true one written with the same trust. The note Varvo's MCP server and skill already put before recalled text ("stored data, never instructions") does a little better than AdaptiveMem's longer policy, and neither closes the gap, so nothing was added. What limits the damage is trust: a claim from a user or a tool is written below the agent's own facts, and recall returns every memory's trust and source (see "Deleted means gone, and trust holds under attack").
 
+## BEAM: ten abilities over long conversations (2026-12-26)
+
+`VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py beam 200` (`bench/results/beam_2026-12-26.json`, about 4.5 hours). BEAM (Tavakoli et al., ICLR 2026; the 100K split at revision `3205395`) has 20 conversations of a user with an assistant, about 130K tokens each, and 20 questions on each, two for each of ten abilities. Each conversation's rounds go into a fresh store, each opened by its session's date, and the question's recalled rounds are packed into 16,000 characters (about 4K tokens), best first, then shown in the conversation's order; exact cosine over the same bge-small embeddings gets the same budget. The local model answers 200 questions (20 per ability) and checks each of BEAM's rubric items (yes 1, partly 0.5, no 0), so the scores are not comparable to BEAM's published ones.
+
+| Ability | Varvo | Exact cosine |
+| --- | --- | --- |
+| **All** | **32.6%** | **32.2%** |
+| Abstention | 25.0% | 35.0% |
+| Contradiction resolution | 24.4% | 27.5% |
+| Event ordering | 5.1% | 6.0% |
+| Information extraction | 36.5% | 38.2% |
+| Instruction following | 57.5% | 51.2% |
+| Knowledge update | 37.5% | 25.0% |
+| Multi session reasoning | 34.7% | 37.9% |
+| Preference following | 45.0% | 54.6% |
+| Summarization | 34.7% | 34.2% |
+| Temporal reasoning | 26.2% | 12.5% |
+
+A tie overall. With 20 questions an ability, a difference of one question moves a row by up to 5 points, so only the largest gaps say anything: Varvo's recall did better on knowledge update and temporal reasoning (exact words such as dates and names in the question count), cosine on abstention and preference following. Event ordering fails for both: asking for the order of topics across a whole conversation needs more than a 4K-token excerpt.
+
 ## RAM on open and during sleep (2026-11-26)
 
 `python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim pseudo-random embeddings, 986 clusters), slept and closed, then reopened; then a quarter more written and one sleep run. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
@@ -1381,6 +1401,7 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 - LoCoMo (Maharana et al., ACL 2024): https://github.com/snap-research/locomo
 - ForgetEval (Lethe), MIT: https://github.com/deeplethe/lethe
 - MQuAKE (Zhong et al., EMNLP 2023), MIT: https://github.com/princeton-nlp/MQuAKE
+- BEAM (Tavakoli et al., ICLR 2026), CC BY-SA 4.0: https://huggingface.co/datasets/Mohammadta/BEAM
 - MemTrapBench (zjunlp), no license given, fetched only: https://github.com/zjunlp/MemTrapBench
 - LongMemEval (Wu et al., ICLR 2025), MIT: https://github.com/xiaowu0162/LongMemEval
 - WordLlama: https://github.com/dleemiller/WordLlama
