@@ -1,0 +1,18 @@
+{
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "date": "2026-12-26",
+ "a_mem_commit": "ceffb86",
+ "questions": 1532,
+ "metric": "share of evidence turns in the top 10, LoCoMo categories 1-4",
+ "results": {
+  "A-MEM (all-MiniLM-L6-v2)": 0.4553,
+  "Varvo (all-MiniLM-L6-v2)": 0.5307,
+  "Varvo (bge-small, default)": 0.6184
+ }
+}

@@ -1484,3 +1484,24 @@ The third gate shows a weakness, not a strength: among about 125 memories on the
 | a cue term in ≤ 10 documents: weight 0.5 | 0.7129 | **0.3543** | 0.3780 | 0.6180 |
 
 Every variant lifts the synthetic gate to 1.000, and none beats today's fusion on all four: the best on science text loses on finance and on conversations. Why was not measured; a likely reason is that in real cues a term found in almost no document is as often a rare form of a common word as the name being asked for. LongMemEval-S (first 60 questions) put every answer session in the top 10 under all six, so it can't tell them apart. The fusion stays; the variants were a switch in a local build, not kept. A change that lifts the gate without losing here raises its floor.
+
+## A-MEM baseline: LoCoMo retrieval (2026-12-26)
+
+`bench/.venv/bin/python bench/amem_base.py` (`bench/results/amem_base_2026-12-26.json`, about 4 minutes on the CPU, no model call). The share of evidence turns among the top 10, over LoCoMo's 1,532 questions of categories 1–4, each conversation's turns stored as `speaker: text`:
+
+| System | Evidence in top 10 |
+| --- | --- |
+| A-MEM (`agiresearch/A-mem` at ceffb86, all-MiniLM-L6-v2) | 0.4553 |
+| Varvo, the same embedding model | 0.5307 |
+| Varvo, its default (bge-small-en-v1.5) | 0.6184 |
+
+**Why A-MEM needs no model here.** In the published library, recall (`search_agentic`) is ChromaDB's top k over each note's text, then the notes linked from those, and its model can't change that ranking:
+- `analyze_content` is never called, so notes get no keywords or tags from the model.
+- Link evolution shows the model its neighbours as `memory index:<i>` and stores the indices it answers as links, but `search_agentic` looks links up by note id, so no link resolves.
+- Neighbour updates change context and tags, which are not embedded.
+
+A cosine top 10 over the same texts with the same model is therefore A-MEM's ranking, whatever model it is given (ChromaDB's L2 distance on unit vectors orders them the same).
+
+With the same embedding model, Varvo finds 7.5 points more of the evidence: its keyword ranking, fused with meaning, finds names and dates the small model misses. Its default model adds 8.8 more.
+
+This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoMo answer F1 from its own research code, which embeds the model's keywords and tags too. It is not this library, and isn't measured here.
