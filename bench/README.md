@@ -15,6 +15,7 @@ python3 bench/run.py deletion     # deleted secrets are in no file and no lookup
 python3 bench/run.py poison       # attacks from web, tools, other agents and guests change no trusted fact
 bench/.venv/bin/python bench/run.py recall
 sudo -v && bench/.venv/bin/python bench/run.py recall --cold   # cold page cache too; sudo must be in the same shell
+bench/.venv/bin/python bench/run.py recall --cold-image   # cold open and recall without sudo: the store on a disk image, remounted before each query
 bench/.venv/bin/python bench/run.py locomo
 bench/.venv/bin/python bench/run.py demo       # the dashboard in bench/demo/, from the recorded run; `demo live` asks the model again
 bench/.venv/bin/python bench/run.py all        # every free benchmark in order (hours: lme_m and domains embed for most of it); a failure doesn't stop the rest

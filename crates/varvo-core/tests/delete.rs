@@ -188,6 +188,8 @@ fn the_purge_removes_a_damaged_copy_of_a_deleted_memory() {
     let mut b = fs::read(&seg).unwrap();
     b[64 + 60] ^= 0xff; // inside the first version's record
     fs::write(&seg, b).unwrap();
+    // an open reads only past what the index covers (SPEC #202): without it, the segment is read whole
+    fs::remove_file(root.join("clusters/c00000001/cache.vv")).unwrap();
     let s = Store::open(&root).unwrap();
     assert!(!s.damaged().is_empty() && !files_holding(&root, SECRET.as_bytes()).is_empty(), "the old version sits in damaged/");
     s.delete(id).unwrap();

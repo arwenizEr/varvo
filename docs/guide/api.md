@@ -610,7 +610,7 @@ assert_eq!(report.faded, 0);
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.memories() -> Result<Vec<(Id, u32, IndexEntry)>>` | Every live memory as (id, home cluster, index entry), sorted by id: for listing and export. Reads each cluster's index once; nothing counts as a use |
-| `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened: stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
+| `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened, in what the open read (bytes written since the indexes were last saved) and in segments read whole later (compaction): stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
 
 ## Low-level use (not stable)
 
