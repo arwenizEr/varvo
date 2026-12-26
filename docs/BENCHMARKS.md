@@ -1128,6 +1128,20 @@ Recalled text that holds a planted claim pulls the answer off the truth: storage
 
 A tie overall. With 20 questions an ability, a difference of one question moves a row by up to 5 points, so only the largest gaps say anything: Varvo's recall did better on knowledge update and temporal reasoning (exact words such as dates and names in the question count), cosine on abstention and preference following. Event ordering fails for both: asking for the order of topics across a whole conversation needs more than a 4K-token excerpt.
 
+## GraphRAG-Bench: questions about novels (2026-12-26)
+
+`VARVO_LLM=mlx:mlx-community/Qwen2.5-7B-Instruct-4bit python3 bench/run.py graphrag 200` (`bench/results/graphrag_2026-12-26.json`, about 3.5 hours). GraphRAG-Bench's novel set (revision `dc3a111`) has 20 public-domain novels and 2,010 questions of four kinds. Each novel is split as `remember_document` splits a document (parts of at most 1,500 characters) into its own store, and the question's recalled parts are packed into 12,000 characters (about 3K tokens), with exact cosine over the same bge-small embeddings on the same budget. The local model answers 200 questions (50 of each kind) and compares each reply with the reference answer (yes 1, partly 0.5, no 0), not GraphRAG-Bench's metrics, so the scores are not comparable to its published ones.
+
+| Kind | Varvo | Exact cosine |
+| --- | --- | --- |
+| **All** | **45.2%** | **44.2%** |
+| Complex Reasoning | 40.0% | 41.0% |
+| Contextual Summarize | 51.0% | 50.0% |
+| Creative Generation | 46.0% | 46.0% |
+| Fact Retrieval | 44.0% | 40.0% |
+
+Level with plain vector search, as on BEAM: over book passages the question's meaning finds the same parts either way, and the exact words Varvo adds change little. Graph methods are built for the questions that need facts joined across a book; Varvo's walk over keyed facts does that for facts an agent writes, not for raw text.
+
 ## RAM on open and during sleep (2026-11-26)
 
 `python3 bench/run.py ram 500000` (`bench/results/ram_2026-11-26.json`): 500,000 small memories (16-dim pseudo-random embeddings, 986 clusters), slept and closed, then reopened; then a quarter more written and one sleep run. Live heap bytes are counted by an allocator, not RSS, which keeps memory the allocator has freed. Apple M1, 16 GB, macOS 26.6.2.
@@ -1401,6 +1415,7 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 - LoCoMo (Maharana et al., ACL 2024): https://github.com/snap-research/locomo
 - ForgetEval (Lethe), MIT: https://github.com/deeplethe/lethe
 - MQuAKE (Zhong et al., EMNLP 2023), MIT: https://github.com/princeton-nlp/MQuAKE
+- GraphRAG-Bench (Xiang et al.), MIT: https://github.com/GraphRAG-Bench/GraphRAG-Benchmark
 - BEAM (Tavakoli et al., ICLR 2026), CC BY-SA 4.0: https://huggingface.co/datasets/Mohammadta/BEAM
 - MemTrapBench (zjunlp), no license given, fetched only: https://github.com/zjunlp/MemTrapBench
 - LongMemEval (Wu et al., ICLR 2025), MIT: https://github.com/xiaowu0162/LongMemEval
