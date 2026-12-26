@@ -101,6 +101,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- **One token per agent over HTTP:** `VARVO_MCP_TOKENS` names a file of `<agent> <token> [read-only]` lines. Each call to `varvo-mcp --http` speaks for its token's agent, so agents sharing a server can't rewrite each other's memories, and a read-only token can't write. `forget` now refuses a memory another named agent wrote, as an update already did.
 - **The MCP server serves clients side by side:** FastMCP ran each tool on its event loop, one call at a time, and the server's lock also covered embedding. Tools now run on worker threads and embed outside the lock, and reads take no lock: 1.4–1.5× the calls per second with 4 to 32 clients on an M1 (`bench/mcp_load.py`, BENCHMARKS "The MCP server under load").
 - **Metrics for monitoring** (SPEC #201): the meter now counts memories written and deleted, sleeps, and how long recalls and sleeps took (histograms). `store.metrics()` (Rust, Python) gives it in Prometheus' text format with memory, cluster and damage gauges; `varvo meter --prometheus` prints it; `varvo-mcp --http` serves it at `/metrics` behind its token.
 - Python: fact texts go into the keying and resolving prompts on one line (`varvo.facts.one_line`), so a fact can't forge a line of the prompt.

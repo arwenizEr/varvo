@@ -97,6 +97,21 @@ varvo-mcp --store ~/.varvo/team --http 0.0.0.0:8765            # agents connect 
 claude mcp add --transport http varvo http://myhost:8765/mcp --header "Authorization: Bearer $VARVO_MCP_TOKEN"
 ```
 
+**One token per agent.** With one shared token, every agent writes as the server's `--agent`, so one agent can rewrite or delete another's memories. Set `VARVO_MCP_TOKENS` to a file of one line per agent instead (keep it readable only by you, `chmod 600`). Each call then speaks for the agent its token names: what it writes carries that name, another agent's correction of it is kept as a conflict note, and `forget` refuses another named agent's memory. A token marked `read-only` gets every tool, but those that write answer with an error.
+
+```bash
+cat > ~/.varvo/tokens <<END
+# agent  token  [read-only]
+planner  $(openssl rand -hex 32)
+critic   $(openssl rand -hex 32)
+dashboard $(openssl rand -hex 32) read-only
+END
+chmod 600 ~/.varvo/tokens
+VARVO_MCP_TOKENS=~/.varvo/tokens varvo-mcp --store ~/.varvo/team --http 0.0.0.0:8765
+```
+
+A token shorter than 16 characters, a token listed twice, or a line in another form stops the server with the line's number. With `VARVO_MCP_TOKENS` set, `VARVO_MCP_TOKEN` is not used. Rotate a token by editing the file and restarting the server.
+
 A store records the model that made it. Opened with another model, the server stops with an error naming the right one: searching with the wrong model would return nonsense.
 
 ## Tools
@@ -111,7 +126,7 @@ A store records the model that made it. Opened with another model, the server st
 | `context` | `query`, `budget` (characters, default 4000), `whole` (true when the question asks what the agent itself said, suggested or wrote: faded conversations then come back whole) | What to have in mind this turn: `stable`, every pinned memory as `[trust N] text` lines that stay the same while the pins do (keep it at the start of the context), with its `stable_hash`; and `fresh`, the best matches that fit the rest of the budget (`id`, `text`, `trust`, `level`). Each fresh memory has a `form`: `full`, `short` (a faded version) or `cut` (cut to fit); call `detail` for the whole text. One about a file that changed since has a `stale` note, as in `recall` |
 | `detail` | `memory_id` | The memory's most detailed version kept (`text`, `level`, `trust`): the full text of one that faded |
 | `update` | `memory_id`, `text`, `kind` (`"correction"`, the default, or `"addition"`), `source`, `origin` | New information about a memory the agent recalled. A correction from an equal or more trusted source replaces it (the old version stays in the archive); from a less trusted one, a web page against the agent's own memory say, it is kept as a note and the memory is unchanged. An addition becomes a note. The agent is the judge here; the store applies the trust rules |
-| `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file |
+| `forget` | `memory_id` | Hides the memory at once; the next `sleep` removes its text from every file. Refused for a memory another named agent wrote (`--agent`, or its token's agent) |
 | `related` | `memory_id`, `depth` (default 2, at most 4) | The memories connected to one, for questions that need several steps: those sharing an entity with it and those it links to, then theirs. Each with `text`, `trust` and `depth` (hops) |
 | `state_get` | `name` | Named state the agent keeps exactly (a task's step, a plan, a checkpoint): `value` and `version`, or nothing. It never fades |
 | `state_put` | `name`, `value`, `expected_version` | Saves it only if it hasn't changed since the agent read it (compare-and-swap); otherwise `saved: false` and the `current` value to merge with. Every earlier value is kept |
@@ -134,6 +149,27 @@ varvo-mcp --store ~/.varvo/with-pictures --model jinaai/jina-clip-v1
 ```
 
 `jinaai/jina-clip-v1` finds pictures best (93.3% recall@10 on Flickr30k's 1,000 test pictures from their captions) and costs a little text recall against the default (SciFact nDCG@10 0.693 against 0.711); `Qdrant/clip-ViT-B-32-text` and `nomic-ai/nomic-embed-text-v1.5` work too ([BENCHMARKS](../BENCHMARKS.md), "Images as memories"). The picture model downloads at the first picture. The file stays where it is: the memory holds its embedding, what the agent said about it, and its path. Recall finds pictures only when asked for them, `recall(query, kinds=["image"])`; a text is always nearer a text query than the right picture. A store keeps the model it was made with: pictures need a store made with one of these.
+
+## Running the server from Python
+
+To serve the memory from your own program (your own ASGI server, tests), the module's parts are:
+
+| Function | What it does |
+| --- | --- |
+| `varvo.mcp_server.Memory.open(path, model=MODEL, agent=None, ...)` | The memory the tools work on: the store at `path` and its fastembed model |
+| `server(memory, read_only=False, tokens=None)` | The FastMCP server with every tool; `read_only` leaves out the tools that write; `tokens` (`{token: (agent, read_only)}`) gives each HTTP call its token's agent |
+| `read_tokens(path)` | Reads a `VARVO_MCP_TOKENS` file into that dict; a bad line stops with its number |
+| `with_token(app, token_or_tokens)` | Wraps an ASGI app: requests without `Authorization: Bearer <token>` for one of the tokens get 401 |
+| `with_metrics(app, memory)` | Wraps an ASGI app: `GET /metrics` answers with `memory.store.metrics()` |
+| `serve_http(mcp, "HOST:PORT", token_or_tokens, memory)` | What `--http` runs: all of the above under uvicorn |
+
+```python
+from varvo.mcp_server import Memory, server, read_tokens, with_token, with_metrics
+memory = Memory.open("/srv/varvo/team")
+tokens = read_tokens("/srv/varvo/tokens")
+app = with_token(with_metrics(server(memory, tokens=tokens).streamable_http_app(), memory), list(tokens))
+# serve `app` with any ASGI server; MCP is at /mcp, the meter at /metrics
+```
 
 ## Example
 
