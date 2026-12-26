@@ -1472,4 +1472,15 @@ Apple M1, 16 GB, macOS 26.6.2. `varvo-mcp --http` as its own process over a stor
 | the same after a sleep (clusters split, pointers repaired) | 0.987–0.988 | 0.97 |
 | a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440 | 0.40 |
 
-The third gate shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it gets its own measurement; a change that lifts this value raises the floor.
+The third gate shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it was measured on real data before anything changed (`bench/results/fusion_2026-12-26.json`, bge-small through fastembed, `strength_weight` 0, after one sleep):
+
+| Fusion | SciFact nDCG@10 | NFCorpus nDCG@10 | FiQA nDCG@10 | LoCoMo evidence in top 10 |
+| --- | --- | --- | --- | --- |
+| **today: RRF k 60, meaning_weight 0.7** | 0.7125 | 0.3495 | **0.3834** | **0.6223** |
+| RRF k 200 | 0.7052 | 0.3506 | 0.3645 | 0.5979 |
+| a cue term in ≤ 1 document: weight 0.3 | 0.7101 | 0.3524 | 0.3821 | 0.6164 |
+| a cue term in ≤ 3 documents: weight 0.3 | 0.7132 | 0.3521 | 0.3784 | 0.6001 |
+| a cue term in ≤ 3 documents: weight 0.5 | **0.7183** | 0.3528 | 0.3815 | 0.6133 |
+| a cue term in ≤ 10 documents: weight 0.5 | 0.7129 | **0.3543** | 0.3780 | 0.6180 |
+
+Every variant lifts the synthetic gate to 1.000, and none beats today's fusion on all four: the best on science text loses on finance and on conversations. Why was not measured; a likely reason is that in real cues a term found in almost no document is as often a rare form of a common word as the name being asked for. LongMemEval-S (first 60 questions) put every answer session in the top 10 under all six, so it can't tell them apart. The fusion stays; the variants were a switch in a local build, not kept. A change that lifts the gate without losing here raises its floor.
