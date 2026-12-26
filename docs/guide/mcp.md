@@ -61,7 +61,7 @@ Four more commands serve an agent harness (the program that runs the model):
   {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/skills/varvo/scripts/memory.py precompact"}]}]}}
   ```
 
-- **`stop`** does the same after every reply, as a Stop hook, so a session is kept as it goes, not only when it is compacted. How many of a transcript's messages are stored is kept in a small file beside the store (`<store>.cursors.json`, one count per session), shared with `precompact`: each message is read and stored once, however often either runs. A transcript line of another shape is skipped.
+- **`stop`** does the same after every reply, as a Stop hook, so a session is kept as it goes, not only when it is compacted. How many of a transcript's messages are stored is kept in a small file beside the store (`<store>.cursors.json`, one count per session; a count an older version kept as named state, `transcript:<session_id>`, is moved there and the state deleted), shared with `precompact`: each message is read and stored once, however often either runs. A transcript line of another shape is skipped.
 - **`sessionstart`** prints what a new session starts from, for a SessionStart hook, whose output the harness puts before the first turn: the pinned memories, the brief of the project (the name of the hook's `cwd`) when one is kept, and the memories that best match the project's name, within `--budget` characters (3,000).
 
   ```json

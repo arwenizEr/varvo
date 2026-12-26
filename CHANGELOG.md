@@ -96,6 +96,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- Skill: a transcript count an older version kept as named state (`transcript:<session_id>`, a pinned memory that showed in every context) is moved to the cursor file and the state deleted, the first time that session's hook runs.
 - Python: a `Store` lets go of the GIL during writes, `flush`, `recall`, `sleep`, `delete`, `snapshot` and `close`, so other threads (and async executors) keep running through an fsync, and it may be used from several threads at once. A callback (`rerank`, judge, gist, `count`) may call the same store; it used to fail with "Already borrowed", which a judge or gist swallowed.
 - LangChain and LlamaIndex: replacing a document by its id refuses one kept at a higher trust, and writes the new one before removing the old, so a failed write loses nothing; an id twice in one call is refused. Scores are cosine similarities, so `score_threshold` and `SimilarityPostprocessor` work (they were rank-fusion scores near 0.01). LangChain applies `filter=` (it was ignored). A LlamaIndex query without an embedding says so.
 - `varvo repair` holds the store's owner lock while it removes the caches, so a program can't open the store between its check and the removal.
