@@ -68,6 +68,7 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
   centroids.vv             all cluster centroids
   focus.vv                 working-memory list
   clock.vv                 the agent clock
+  purge.vv                 deleted memories whose purge is pending
   locator.vv              covered points and cache keys
   words.vv                each word and the clusters holding it
   places.vv               each memory's home, pointer and archived versions
@@ -99,6 +100,8 @@ A store is one folder. Only `MANIFEST`, the segments and the archive are the sou
 | `tmp/` | No | Deleted on open |
 
 `clock.vv` (file\_type 7) holds the agent clock: common header, agent\_time `i64`, last\_wall\_time `i64`, file\_crc `u32` of every byte before it. It is not a source of truth; if lost, the agent clock restarts from the largest agent time found in any record.
+
+`purge.vv` (file\_type 15) lists the memories whose purge (Delete, steps 2–4) has not finished: common header, count `u32`, then count memory ids (16 each), file\_crc `u32` of every byte before it; in an encrypted store it is sealed like a cluster cache. Unlike a cache it is a source of truth, since a purge that compacted a memory's version away leaves no other sign that it still has bytes to remove. It is written by atomic replace and deleted when no purge is pending.
 
 `locator.vv` (file\_type 8) answers "where is it?" for memories, exact words, cache keys and sessions. It is not a source of truth; if lost, it is rebuilt from the cluster segments and the archive.
 
@@ -141,7 +144,7 @@ All binary files use the same building blocks and the same 40-byte file header.
 | 0 | 8 | magic | As above |
 | 8 | 2 | format\_major | Readers MUST refuse a major version they don't know |
 | 10 | 2 | format\_minor | Readers MUST accept a higher minor version |
-| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words, 13 cluster cache, 14 places |
+| 12 | 1 | file\_type | 1 segment, 2 index, 3 centroids, 4 focus, 5 journal, 6 archive, 7 clock, 8 locator, 9 inbox, 10 vectors, 11 terms, 12 words, 13 cluster cache, 14 places, 15 purge |
 | 13 | 1 | flags | Per file type; unknown bits MUST be zero |
 | 14 | 2 | reserved | Zero |
 | 16 | 16 | store\_id | From `MANIFEST`; a file from another store is refused |
@@ -303,6 +306,7 @@ A segment holds records of five kinds. A **version record** stores one version o
 | 195 | A guest saw its own queued writes in recall but not when it looked a memory up by id or entity, nor its own deletes anywhere, so a framework adapter replacing a document by id as a guest doubled it | A guest's own queued writes and deletes count at once in recall and in every lookup by id, entity or term ("Seeing the latest") |
 | 196 | An encrypted store journaled drained and compacted records plain (and longer records at plain offsets), so their text was on disk in the clear and a redo after a crash wrote it into the segments; a plain record or cache file put into an encrypted store was read as genuine; a damaged stretch copied aside kept a deleted memory's text | Journal entries hold the sealed bytes the segment receives; in an encrypted store a plain record is damage and a plain cache is rebuilt; Delete removes `damaged/` copies holding the memory ("Encryption at rest", "Delete") |
 | 197 | A fade or merge kept only a memory's entity terms: a keyed fact lost its key, a scoped memory its scope and a brief its `brief:` term, so after a sleep facts, scoped recall and briefs stopped finding them. A merge grouped only by trust, so two agents' memories became one with no agent, which any agent at that trust could then rewrite | Fades and merges keep the exact terms; a merge groups by trust, class, agent and exact terms, and the merged memory carries the shared agent ("Sleep") |
+| 198 | A purge cut short after compaction was never finished: the open rebuilt the pending deletes from entries that now pointed at tombstones, so a deleted text stayed in `damaged/` and `words.vv`; a delete landing between a sleep's purge and its compaction, and a deleted cache result, were forgotten the same way at the next open. Old versions made from a deleted memory (an earlier brief) stayed in the archive. Rewriting an archive file dropped every block after a damaged one, and a stale stub kept the cold copy of a purged file | `purge.vv` (file\_type 15) holds the pending purges; ordinary compaction skips their segments; older versions made from a deleted memory go; an archive rewrite keeps the bytes from a damaged block on; a stale stub's copy goes too ("Delete") |
 | 156 | 4 | reserved | Zero |
 
 The embedding follows the header, then the body, then zero padding to an 8-byte boundary. No checksum covers the padding, so a reader MUST check that padding bytes are zero.
@@ -829,13 +833,13 @@ A merged memory is a new memory whose home is the cluster being cleaned. Its tex
 Delete removes content for real; it is the only operation that does.
 
 1. Look the memory up in the locator. Write a tombstone in its home cluster and in any cluster that holds a pointer to it. From this moment it is never returned.
-2. Find every version whose `sources` include the deleted memory. Regenerate each without the deleted content, or delete it too.
+2. Find every version whose `sources` include the deleted memory. Regenerate each without the deleted content, or delete it too. A memory whose current version was made from it is deleted; an older version made from it, in a segment or the archive, is removed with the deleted memory's own versions. *(An archive file offloaded to the cold archive is searched only when it holds a version of a deleted memory.)*
 3. Rewrite the archive files that hold old versions of it, leaving those versions out (REPLACE\_FILE in the journal).
 4. Compact every segment that still holds its bytes, delete every applied journal file and drained inbox that carries them, delete every copy in `damaged/` that holds its id, and rewrite the indexes and the locator without it.
 
 Steps 2–4 MUST finish within a set time *(provisional: 24 hours)*; until then the memory is hidden but its bytes may still be on disk.
 
-Steps 2–4 run at the start of the next sleep, with the writers paused, in this order: delete what was made from it (repeated until nothing more is found), tombstone any pointer still live, rewrite the archive, compact, delete the journal files, rebuild the locator from the segments and archive. The archive goes before compaction because a compaction that drops the version also removes the sign that the memory still awaits its purge. A guest's inbox is deleted once its guest has exited; until then the part already drained may still hold the bytes.
+Steps 2–4 run at the start of the next sleep, with the writers paused, in this order: delete what was made from it (repeated until nothing more is found), tombstone any pointer still live, rewrite the archive, compact, delete the journal files, rebuild the locator from the segments and archive. Before the archive is rewritten, every memory the purge will remove (the deleted ones and those made from them) is written to `purge.vv`, and the purge reads it as well as the deleted entries, so a purge cut short by a crash or an error is finished by the next sleep; `purge.vv` goes once the purge is done. A deleted cache result is written to `purge.vv` at once, as no entry marks it. The archive goes before compaction because a compaction that drops the version also removes the sign that the memory still awaits its purge, and an ordinary compaction leaves alone a segment holding a memory whose purge is pending. Rewriting an archive file keeps, as they were, its bytes from a damaged block on, so no other memory's versions are dropped. A rewritten archive file whose stub a crash left beside it loses its cold copy and stub too. A guest's inbox is deleted once its guest has exited; until then the part already drained may still hold the bytes.
 
 ### Changing the embedding model
 
