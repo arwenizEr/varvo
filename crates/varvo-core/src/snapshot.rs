@@ -29,6 +29,16 @@ pub struct SnapshotReport {
 struct Taken {
     len: u64,
     ino: u64,
+    /// CRC32C of the last bytes up to `len` (at most 4096): ext4 hands a replaced file its old inode back.
+    #[serde(default)]
+    tail: u32,
+}
+
+fn tail(f: &File, len: u64) -> std::io::Result<u32> {
+    let from = len.saturating_sub(4096);
+    let mut b = vec![0u8; (len - from) as usize];
+    f.read_exact_at(&mut b, from)?;
+    Ok(crc32c::crc32c(&b))
 }
 
 fn listing_crc(files: &BTreeMap<String, Taken>) -> u32 {
@@ -117,7 +127,7 @@ impl Store {
         let mut now: BTreeMap<String, Taken> = BTreeMap::new();
         for f in listed(root)? {
             let m = fs::metadata(root.join(&f))?;
-            now.insert(f, Taken { len: m.len(), ino: m.ino() });
+            now.insert(f, Taken { len: m.len(), ino: m.ino(), tail: 0 });
         }
         let crate::store::Paused(resume, _maintenance) = paused;
         drop(resume); // the writers run again; `_maintenance` keeps sleep's steps out until the end
@@ -125,7 +135,7 @@ impl Store {
         let before = prev.map(|p| p.1).unwrap_or_default();
         let mut report = SnapshotReport { files: now.len(), ..Default::default() };
         let mut dirs: Vec<PathBuf> = vec![target.to_owned()];
-        for (f, t) in &now {
+        for (f, t) in now.iter_mut() {
             let (src_path, dst_path) = (root.join(f), target.join(f));
             let parent = dst_path.parent().unwrap().to_owned();
             if !dirs.contains(&parent) {
@@ -134,10 +144,12 @@ impl Store {
             }
             let src = File::open(&src_path)?;
             let _ = uncached(&src);
+            // the bytes up to `t.len` don't change while maintenance is held off
+            t.tail = tail(&src, t.len)?;
             let have = fs::metadata(&dst_path).map(|m| m.len()).ok();
             match before.get(f) {
                 // the same file, grown or not: only its new bytes
-                Some(b) if b.ino == t.ino && b.len <= t.len && have == Some(b.len) => {
+                Some(b) if b.ino == t.ino && b.len <= t.len && have == Some(b.len) && tail(&src, b.len)? == b.tail => {
                     if t.len > b.len {
                         let dst = OpenOptions::new().write(true).open(&dst_path)?;
                         report.bytes_written += copy_range(&src, &dst, b.len, t.len)?;

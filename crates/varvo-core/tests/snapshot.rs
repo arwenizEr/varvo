@@ -106,3 +106,25 @@ fn a_snapshot_is_consistent_incremental_and_follows_deletes() {
         let _ = fs::remove_dir_all(d);
     }
 }
+
+/// A file replaced under its old inode with the same length (ext4 hands inodes back) is copied
+/// again: its tail no longer matches (SPEC #200).
+#[test]
+fn a_file_changed_under_the_same_inode_and_length_is_copied_again() {
+    let (root, snap) = (scratch("same-ino"), scratch("same-ino-target"));
+    let s = Store::create(&root, &Manifest::new("t", 4, new_id(), 0)).unwrap();
+    s.write_many(&(0..20).map(|i| mem(format!("memory {i}"), i)).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    s.snapshot(&snap).unwrap();
+    let clock = root.join("clock.vv");
+    let ino = std::os::unix::fs::MetadataExt::ino(&fs::metadata(&clock).unwrap());
+    let mut b = fs::read(&clock).unwrap();
+    b[44] ^= 1; // other bytes, same length, written in place: the same inode
+    fs::write(&clock, &b).unwrap();
+    assert_eq!(std::os::unix::fs::MetadataExt::ino(&fs::metadata(&clock).unwrap()), ino);
+    s.snapshot(&snap).unwrap();
+    assert_eq!(fs::read(snap.join("clock.vv")).unwrap(), b, "the stale copy was kept");
+    drop(s);
+    let _ = (fs::remove_dir_all(&root), fs::remove_dir_all(&snap));
+}
