@@ -200,6 +200,8 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
             BufReader::new(stdout)
                 .lines()
                 .map_while(|l| l.ok())
+                // only the child's lines count: the harness's own "running 1 test" comes first
+                .filter(|l| ["have ", "try ", "ok "].iter().any(|p| l.starts_with(p)))
                 .inspect(|_| { counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed); })
                 .collect::<Vec<_>>()
         });
@@ -351,6 +353,8 @@ fn sleep_crash(bits: u8) {
             BufReader::new(stdout)
                 .lines()
                 .map_while(|l| l.ok())
+                // only the child's lines count: the harness's own "running 1 test" comes first
+                .filter(|l| ["text ", "ack ", "sleep", "slept"].iter().any(|p| l.starts_with(p)))
                 .inspect(|_| {
                     counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 })
