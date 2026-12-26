@@ -134,6 +134,10 @@ pub(crate) fn numbers(root: &Path) -> Result<Vec<u32>> {
 }
 
 /// True if archive file `no` is offloaded (a stub, and no file beside it).
+pub(crate) fn has_stub(root: &Path, no: u32) -> bool {
+    stub_path(root, no).exists()
+}
+
 pub(crate) fn is_cold(root: &Path, no: u32) -> bool {
     !hot(root, no).exists() && stub_path(root, no).exists()
 }

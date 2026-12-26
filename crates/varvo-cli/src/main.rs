@@ -697,7 +697,7 @@ fn verify(root: &Path) -> ExitCode {
     for p in walk(root) {
         let rel = p.strip_prefix(root).unwrap_or(&p).display().to_string();
         let file = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let cache = matches!(file, "cache.vv" | "centroids.vv" | "locator.vv" | "words.vv" | "places.vv" | "focus.vv" | "clock.vv");
+        let cache = matches!(file, "cache.vv" | "centroids.vv" | "locator.vv" | "words.vv" | "places.vv" | "focus.vv" | "clock.vv" | "purge.vv");
         // a cache of an encrypted store is opened first; one whose pages fail is damaged
         let Ok(b) = (if cache { varvo_core::store::read_cache_with(&p, keys) } else { std::fs::read(&p) }) else {
             checked += 1;
@@ -726,6 +726,7 @@ fn verify(root: &Path) -> ExitCode {
             "places.vv" => PlacesFile::decode(&b, id).map(|p| format!("{} memories", p.memories.len())).map_err(|e| e.to_string()),
             "focus.vv" => decode_focus(&b, id).map(|f| format!("{} entries", f.len())).map_err(|e| e.to_string()),
             "clock.vv" => ClockFile::decode(&b, id).map(|_| String::new()).map_err(|e| e.to_string()),
+            "purge.vv" => decode_purge(&b, id).map(|p| format!("{} deletes awaiting their purge (the next sleep)", p.len())).map_err(|e| e.to_string()),
             n if rel.starts_with("archive") && n.ends_with(".vv") => CommonHeader::decode(&b).map_err(|e| e.to_string()).and_then(|_| {
                 let (mut o, mut blocks) = (40, 0);
                 while let Some((n, _)) = b.get(o..).and_then(|x| read_block_with(x, keys)) {

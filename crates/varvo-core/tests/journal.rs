@@ -318,3 +318,48 @@ fn a_too_large_memory_is_refused_at_write_and_a_batch_writes_nothing() {
     assert!(s.recall("small one", &PARIS, varvo_core::RecallOpts { k: 5, probe: None, meaning_weight: None }).unwrap().is_empty(), "none of the batch was written");
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A kill while the first archive file is being created, after its transaction committed, leaves
+/// it empty: recovery writes its header again and redoes the block, instead of refusing to open.
+#[test]
+fn recovery_redoes_a_block_into_an_archive_file_left_empty() {
+    let (s, root) = store("empty-archive");
+    let (id, p) = s.write(&mem("I live in Paris", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    s.rewrite_on_surprise(id, &mem("I live in Berlin", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
+    s.close().unwrap();
+    let a1 = root.join("archive/a00000001.vv");
+    let b = fs::read(&a1).unwrap();
+    let store_id = Manifest::load(&root).unwrap().store_id();
+    // the journal as the kill left it: the archiving transaction committed, not applied
+    let mut j = CommonHeader { flags: b[13], ..CommonHeader::new(file_type::JOURNAL, store_id) }.encode().to_vec();
+    for e in [Entry::Begin(Vec::new()), Entry::Archive { archive_no: 1, offset: 40, versions: Vec::new(), block: b[40..].to_vec() }, Entry::Commit] {
+        j.extend(e.encode(7));
+    }
+    fs::write(root.join("journal/000000000001.vv"), j).unwrap();
+    fs::write(&a1, b"").unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(fs::read(&a1).unwrap(), b, "header and block back in place");
+    assert_eq!(s.recall_detail(id, None).unwrap().map(|v| v.body.text.unwrap()).as_deref(), Some("I live in Paris"));
+    s.close().unwrap();
+}
+
+/// The same kill with nothing journaled yet: an empty newest archive file is no reason to refuse to open.
+#[test]
+fn an_empty_newest_archive_file_without_a_journal_opens() {
+    let (s, root) = store("empty-archive-alone");
+    let (id, p) = s.write(&mem("I live in Paris", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    s.rewrite_on_surprise(id, &mem("I live in Berlin", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
+    s.close().unwrap();
+    fs::write(root.join("archive/a00000002.vv"), b"").unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.recall_detail(id, None).unwrap().map(|v| v.body.text.unwrap()).as_deref(), Some("I live in Paris"));
+    let (id2, p) = s.write(&mem("I work at the museum", PARIS, 0, 3)).unwrap();
+    p.wait().unwrap();
+    s.rewrite_on_surprise(id2, &mem("I work at the library", BERLIN, 0, 3), &says(Outcome::Contradicts)).unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.recall_detail(id2, None).unwrap().map(|v| v.body.text.unwrap()).as_deref(), Some("I work at the museum"));
+    s.close().unwrap();
+}

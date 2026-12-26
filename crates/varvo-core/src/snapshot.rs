@@ -45,7 +45,7 @@ fn previous(dir: &Path) -> Option<(String, BTreeMap<String, Taken>)> {
 
 /// The files a snapshot holds, relative to the store folder (SPEC "Snapshot").
 fn listed(root: &Path) -> Result<Vec<String>> {
-    let mut out: Vec<String> = ["MANIFEST", "MANIFEST.bak", "focus.vv", "clock.vv"].iter().filter(|f| root.join(f).exists()).map(|f| f.to_string()).collect();
+    let mut out: Vec<String> = ["MANIFEST", "MANIFEST.bak", "focus.vv", "clock.vv", "purge.vv"].iter().filter(|f| root.join(f).exists()).map(|f| f.to_string()).collect();
     for (dir, prefix) in [("clusters", None), ("archive", Some('a'))] {
         let Ok(rd) = fs::read_dir(root.join(dir)) else { continue };
         for e in rd {

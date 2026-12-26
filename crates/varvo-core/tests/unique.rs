@@ -59,3 +59,33 @@ fn the_same_text_is_written_once_under_the_trust_rules() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A raise is the user's own word: it no longer cites the agent's sources (so deleting one of them
+/// doesn't take it along), and it keeps the terms this write gave, beside the text's words.
+#[test]
+fn a_raise_drops_the_sources_and_keeps_the_new_terms() {
+    let root = std::env::temp_dir().join(format!("varvo-unique-raise-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    let s = Store::create(&root, &Manifest::new("t", 4, new_id(), 0)).unwrap();
+    let (src, p) = s.write(&mem("a note the agent read", 1, 2, [0.0, 1.0, 0.0, 0.0])).unwrap();
+    p.wait().unwrap();
+    let v = s.current(src).unwrap().unwrap().2.version_id;
+    let id = match s.write_unique(&NewMemory { sources: vec![(src, v)], ..mem("The meeting is at 3pm", 1, 2, [1.0, 0.0, 0.0, 0.0]) }).unwrap() {
+        (id, Unique::Written(p)) => {
+            p.wait().unwrap();
+            id
+        }
+        _ => panic!("the first is written"),
+    };
+    let user = NewMemory { terms: vec!["tag:work".into()], ..mem("The meeting is at 3pm", 0, 3, [1.0, 0.0, 0.0, 0.0]) };
+    assert!(matches!(s.write_unique(&user).unwrap(), (i, Unique::Raised) if i == id));
+    let body = s.current(id).unwrap().unwrap().2.body;
+    assert_eq!(body.sources, None);
+    let k = body.keywords.unwrap();
+    assert!(k.contains(&"tag:work".to_string()) && k.contains(&"meeting".to_string()), "{k:?}");
+    s.delete(src).unwrap();
+    s.sleep(&varvo_core::Keep).unwrap();
+    assert!(s.current(id).unwrap().is_some(), "the user's memory outlives the agent's source");
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}

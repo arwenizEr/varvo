@@ -110,7 +110,7 @@ impl Store {
             write_durably(&dst.join("archive").join(a.file_name()), &out)?;
         }
 
-        for f in ["focus.vv", "clock.vv"] {
+        for f in ["focus.vv", "clock.vv", "purge.vv"] {
             if let Ok(plain) = fs::read(src.join(f)) {
                 write_durably(&dst.join(f), &crate::cachefile::seal(&dst.join(f), plain, Some(&keys)))?;
             }

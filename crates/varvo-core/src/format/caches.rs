@@ -715,6 +715,29 @@ impl CentroidsFile {
     }
 }
 
+/// `purge.vv` (file_type 15): the memories whose purge has not finished (SPEC "Files").
+pub fn encode_purge(ids: &std::collections::BTreeSet<Id>, store_id: Id) -> Vec<u8> {
+    let mut b = CommonHeader::new(file_type::PURGE, store_id).encode().to_vec();
+    b.extend_from_slice(&(ids.len() as u32).to_le_bytes());
+    ids.iter().for_each(|id| b.extend_from_slice(id));
+    with_crc(b)
+}
+
+pub fn decode_purge(b: &[u8], store_id: Id) -> Result<std::collections::BTreeSet<Id>> {
+    let b = checked(b)?;
+    let h = CommonHeader::decode(b)?;
+    if h.file_type != file_type::PURGE || h.store_id != store_id {
+        return invalid("not this store's purge list");
+    }
+    let mut o = 40;
+    let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
+    let ids = take(b, &mut o, n.checked_mul(16).ok_or(FormatError::Invalid("purge count"))?)?;
+    if o != b.len() {
+        return invalid("trailing bytes");
+    }
+    Ok(ids.chunks(16).map(|c| c.try_into().unwrap()).collect())
+}
+
 /// `clock.vv` (file_type 7): the agent clock, in microseconds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClockFile {

@@ -26,7 +26,7 @@ Parts marked **(not built yet)** are designed but not in the code.
  └──────────────────────────────────────────────────────────────────────────┘
                  │
                  ▼
-   <store>/  MANIFEST(.bak)  centroids.vv  locator.vv  places.vv  words.vv  focus.vv  clock.vv  OWNER  inbox/
+   <store>/  MANIFEST(.bak)  centroids.vv  locator.vv  places.vv  words.vv  focus.vv  clock.vv  purge.vv  OWNER  inbox/
              clusters/cNNNNNNNN/sNNNNNNNN.vv + cache.vv (index, vectors, terms)
              journal/  archive/  tmp/
 ```

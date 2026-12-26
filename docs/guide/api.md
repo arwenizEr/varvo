@@ -286,7 +286,7 @@ if store.brief("billing")?.is_none_or(|b| b.stale) {
 ### `store.snapshot(&folder) -> Result<SnapshotReport>`
 
 A consistent copy of the store, taken while it runs, into a folder that is itself a store: open it (or a copy of it) with `Store::open` to restore. Writes go on during the copy; sleep waits until it ends.
-- The copy holds the store's real contents (`MANIFEST`, the segments, the archive) as they were at one point, plus `focus.vv` and `clock.vv`. Caches are rebuilt when the snapshot is opened, so the first open is slower.
+- The copy holds the store's real contents (`MANIFEST`, the segments, the archive) as they were at one point, plus `focus.vv`, `clock.vv` and `purge.vv` (deletes whose purge has not finished, so a restored copy finishes them). Caches are rebuilt when the snapshot is opened, so the first open is slower.
 - Taken again into the same folder, it copies only what changed: new bytes of growing files, files that were replaced, and removes files the store no longer has. So a deleted memory leaves the snapshot at the first snapshot after the sleep that purged it.
 - The report says how many files it holds, copied whole, extended, removed, and the bytes written. Owner only (`Guest` otherwise). A folder inside the store, or holding another store's snapshot, is refused.
 

@@ -260,6 +260,17 @@ pub fn read_block(b: &[u8]) -> Option<(usize, Vec<u8>)> {
     read_block_with(b, None)
 }
 
+/// The next archive block: its length and, unless it is damaged, its records. A damaged block is
+/// stepped over only when its lengths lead to a whole block after it, so the blocks past damage in
+/// the middle of a file stay readable; None at the end, or at damage nothing whole follows.
+pub fn next_block(b: &[u8], keys: Option<&crate::crypto::Keys>) -> Option<(usize, Option<Vec<u8>>)> {
+    if let Some((n, raw)) = read_block_with(b, keys) {
+        return Some((n, Some(raw)));
+    }
+    let n = BLOCK_HEAD.checked_add(u32_at(b.get(..BLOCK_HEAD)?, 0) as usize)?;
+    read_block_with(b.get(n..)?, keys).map(|_| (n, None))
+}
+
 /// `read_block` for a store that may be encrypted: the block is opened with `keys` first.
 pub fn read_block_with(b: &[u8], keys: Option<&crate::crypto::Keys>) -> Option<(usize, Vec<u8>)> {
     if b.len() < BLOCK_HEAD {
