@@ -53,19 +53,35 @@ def keep_session(m, hook, cursors):
     except (OSError, ValueError):
         counts = {}
     done = counts.get(name, 0) if isinstance(counts, dict) else 0
+    old = None
     if not done and sid:  # kept before as named state by an older version of this script
         held = m.state_get(f"transcript:{sid}")
-        done = int(held["value"]) if held and held["value"].isdigit() else 0
+        if held and held["value"].isdigit():
+            done, old = int(held["value"]), held["value"]
     texts = list(transcript(path))
     ids = [i for t in texts[done:] for i in m.remember_document(t, source="tool", origin=f"session:{sid}")]
-    if len(texts) > done:
+    if len(texts) > done or old:
         counts = counts if isinstance(counts, dict) else {}
-        counts[name] = len(texts)
+        counts[name] = max(len(texts), done)
         tmp = f"{cursors}.{os.getpid()}"
         with open(tmp, "w") as f:
             json.dump(counts, f)
         os.replace(tmp, cursors)  # whole or not at all
+    if old:  # the count is in the file now: drop the pinned memory that held it, which context showed
+        drop_state(m, f"transcript:{sid}", old)
     return len(ids)
+
+
+def drop_state(m, name, value):
+    """Deletes the named state `name` holding `value`: a pinned memory whose provenance names it."""
+    for h in m.store.search(value, m.doc(value), k=100, classes=["pinned"]):
+        try:
+            state = json.loads(h["provenance"] or "{}").get("state")
+        except ValueError:
+            continue
+        if state == name:
+            m.store.delete(h["id"])
+    m.store.flush()
 
 
 def start_text(m, project, budget):

@@ -68,4 +68,18 @@ ctx = run("context", "which region do deploys go to")
 assert any(f.get("stale") for f in ctx["fresh"] if "eu-west-2" in f["text"]), ctx
 text = (SCRIPT.parent.parent / "SKILL.md").read_text()
 assert text.startswith("---\nname: varvo\ndescription: "), "skill frontmatter"
+# a store from an older script kept the count as named state: it moves to the file, the state goes
+import varvo
+from varvo.mcp_server import MODEL
+_m = varvo.Memory.open(env["VARVO_STORE"], model=MODEL)
+_m.state_put("transcript:old1", "2")
+_m.close()
+t3 = pathlib.Path(tempfile.mkdtemp()) / "t3.jsonl"
+t3.write_text("\n".join(json.dumps({"message": {"role": "user", "content": c}}) for c in ["already kept one", "already kept two", "The staging cluster is in Frankfurt"]) + "\n")
+old = json.dumps({"session_id": "old1", "transcript_path": str(t3), "hook_event_name": "Stop"})
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=old, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 1
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=old, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 0, "the count survives the state's removal"
+_m = varvo.Memory.open(env["VARVO_STORE"], model=MODEL)
+assert _m.state_get("transcript:old1") is None
+_m.close()
 print("ok")
