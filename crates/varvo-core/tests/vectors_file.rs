@@ -204,9 +204,9 @@ fn section(path: &Path, store_id: Id, i: usize) -> std::ops::Range<usize> {
 }
 
 fn flip(path: &Path, at: usize) {
-    let mut b = varvo_core::store::test_read_cache(path).unwrap(); // plain, damaged, written back plain
+    let mut b = varvo_core::store::test_read_cache(path).unwrap(); // plain, damaged, sealed again
     b[at] ^= 0xff;
-    fs::write(path, b).unwrap();
+    varvo_core::store::test_write_cache(path, b).unwrap();
 }
 
 #[test]

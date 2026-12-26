@@ -144,6 +144,14 @@ impl Inner {
         self.journal.lock().unwrap().retire_all()?;
         *self.locator.write().unwrap() = crate::locator::rebuild(&self.root, &self.clusters.read().unwrap(), &self.ctx)?;
         self.focus.lock().unwrap().retain(|f| !gone.contains(&f.memory_id));
+        // a damaged stretch copied aside may hold a deleted memory's record: that copy goes too
+        // shortcut: matched by the memory id in the bytes, so a stretch holding only the middle of
+        // a record's text is kept; match the texts too if damage turns out common
+        for p in fs::read_dir(self.root.join("damaged")).into_iter().flatten().flatten().map(|e| e.path()) {
+            if fs::read(&p).is_ok_and(|b| b.windows(16).any(|w| gone.iter().any(|id| w == id))) {
+                fs::remove_file(&p)?;
+            }
+        }
         for c in self.clusters.read().unwrap().values() {
             c.write().unwrap().doomed.clear();
         }

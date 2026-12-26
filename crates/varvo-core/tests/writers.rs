@@ -39,7 +39,7 @@ fn clock_survives_close_idle_gaps_and_a_lost_clock_file() {
     let (s, root) = store("clock", 100);
     let store_id = s.manifest().store_id();
     s.close().unwrap();
-    let write = |agent_time, last_wall_time| fs::write(root.join("clock.vv"), ClockFile { agent_time, last_wall_time }.encode(store_id)).unwrap();
+    let write = |agent_time, last_wall_time| varvo_core::store::test_write_cache(&root.join("clock.vv"), ClockFile { agent_time, last_wall_time }.encode(store_id)).unwrap();
 
     write(5 * HOUR, now_micros() - 3 * HOUR); // closed three hours ago
     let t = Store::open(&root).unwrap().agent_time();

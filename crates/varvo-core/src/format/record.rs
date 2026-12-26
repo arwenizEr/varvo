@@ -417,6 +417,10 @@ pub fn parse_with(b: &[u8], pointer_embed: EmbedSpec, keys: Option<&crate::crypt
         let n = frame(&plain, usize::MAX).ok_or(FormatError::BadChecksum)?;
         return parse(&plain[..n], pointer_embed);
     }
+    if keys.is_some() {
+        // an encrypted store's records are all sealed: a plain one was put there without the key
+        return Err(FormatError::Invalid("a plain record in an encrypted store"));
+    }
     parse(b, pointer_embed)
 }
 

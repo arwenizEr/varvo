@@ -523,11 +523,11 @@ fn a_store_from_before_session_terms_rebuilds_its_caches_and_replays() {
     let mut l = LocatorFile::decode(&varvo_core::store::test_read_cache(&p).unwrap(), store_id).unwrap();
     assert!(l.sessions.is_empty(), "written empty now");
     l.sessions.insert(4, ids.iter().copied().collect());
-    fs::write(&p, l.encode(store_id)).unwrap();
+    varvo_core::store::test_write_cache(&p, l.encode(store_id)).unwrap();
     let w = root.join("words.vv");
     let mut words = WordsFile::decode(&varvo_core::store::test_read_cache(&w).unwrap(), store_id).unwrap();
     assert!(words.words.remove("session:4").is_some());
-    fs::write(&w, words.encode(store_id)).unwrap();
+    varvo_core::store::test_write_cache(&w, words.encode(store_id)).unwrap();
 
     let s = Store::open(&root).unwrap();
     // its caches were dropped and rebuilt, now holding the session's term

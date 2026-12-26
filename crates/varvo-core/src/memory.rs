@@ -1016,7 +1016,7 @@ impl Store {
         for v in latest.into_values() {
             let rec = Record::Version(v);
             c.apply(0, seg.len() as u64, &rec, ctx)?;
-            seg.extend(rec.encode());
+            seg.extend(ctx.encode(&rec)); // as stored: sealed in an encrypted store, as reads expect
         }
         let terms = cue.iter().filter_map(|t| c.index.terms.get(t).map(|ids| (t.clone(), ids.clone()))).collect();
         let entries = c.entries.all()?.iter().map(|(i, e)| (*i, *e)).collect();

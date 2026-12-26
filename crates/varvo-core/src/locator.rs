@@ -84,7 +84,7 @@ pub(crate) fn block_records(raw: &[u8], ctx: &crate::store::Ctx) -> Result<Vec<R
     let (mut out, mut o) = (Vec::new(), 0);
     while o < raw.len() {
         let len = ctx.frame(&raw[o..]).ok_or(FormatError::BadChecksum)?;
-        out.push(ctx.parse(&raw[o..o + len])?);
+        out.push(ctx.parse_plain(&raw[o..o + len])?);
         o += align8(len);
     }
     Ok(out)

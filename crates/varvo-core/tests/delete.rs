@@ -169,3 +169,30 @@ fn files_holding_finds_text_in_compressed_archive_blocks_and_stays_fast() {
     assert!(t.elapsed().as_secs_f64() < 5.0, "{:?}", t.elapsed());
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A damaged stretch copied to `damaged/` that holds a deleted memory's old version goes with the
+/// purge, so its text is in no file.
+#[test]
+fn the_purge_removes_a_damaged_copy_of_a_deleted_memory() {
+    if cfg!(feature = "test-encrypt") {
+        return; // damage is found by flipping a plain byte
+    }
+    let root = scratch("damaged");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let (id, _) = s.write_keyed("vault | code", &mem(&format!("the vault code is {SECRET}"), dir(1))).unwrap();
+    s.flush().unwrap();
+    s.write_keyed("vault | code", &mem("the vault code was changed", dir(1))).unwrap();
+    s.write(&mem("an ordinary note after it", dir(2))).unwrap().1.wait().unwrap();
+    s.close().unwrap();
+    let seg = root.join("clusters/c00000001/s00000001.vv");
+    let mut b = fs::read(&seg).unwrap();
+    b[64 + 60] ^= 0xff; // inside the first version's record
+    fs::write(&seg, b).unwrap();
+    let s = Store::open(&root).unwrap();
+    assert!(!s.damaged().is_empty() && !files_holding(&root, SECRET.as_bytes()).is_empty(), "the old version sits in damaged/");
+    s.delete(id).unwrap();
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    assert!(files_holding(&root, SECRET.as_bytes()).is_empty(), "{:?}", files_holding(&root, SECRET.as_bytes()));
+    let _ = fs::remove_dir_all(&root);
+}

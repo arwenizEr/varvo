@@ -278,6 +278,11 @@ impl Ctx {
         frame(b, self.max_record)
     }
 
+    /// A record inside an archive block, plain even in an encrypted store: the block is sealed whole.
+    pub(crate) fn parse_plain(&self, b: &[u8]) -> Result<Record, Error> {
+        Ok(crate::format::parse(b, self.embed)?)
+    }
+
     /// A stored record, opened with the store's key if it is encrypted.
     pub(crate) fn parse(&self, b: &[u8]) -> Result<Record, Error> {
         Ok(parse_with(b, self.embed, self.keys.as_deref())?)
@@ -286,6 +291,15 @@ impl Ctx {
     /// A record as the store keeps it: sealed if the store is encrypted, padded to 8.
     pub(crate) fn encode(&self, rec: &Record) -> Vec<u8> {
         self.seal(rec.encode())
+    }
+
+    /// `encode`, refused if the plain record is over `max_record_bytes`.
+    pub(crate) fn stored(&self, rec: &Record) -> Result<Vec<u8>, Error> {
+        let bytes = rec.encode();
+        if u32_at(&bytes, 4) as usize > self.max_record {
+            return Err(Error::TooLarge);
+        }
+        Ok(self.seal(bytes))
     }
 
     /// A stored record's plain bytes: itself, or opened if it is encrypted. For reading fields
@@ -927,14 +941,16 @@ impl Cluster {
     }
 
     fn append(&mut self, rec: &Record, ctx: &Ctx) -> Result<(u32, u64)> {
-        let bytes = rec.encode();
-        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
-            return Err(Error::TooLarge);
-        }
-        let bytes = ctx.seal(bytes);
+        let bytes = ctx.stored(rec)?;
+        self.append_stored(rec, &bytes, ctx)
+    }
+
+    /// Appends `rec` as `bytes`, its stored form (`Ctx::stored`): the very bytes a transaction
+    /// journaled, so a redo after a crash finds them already in place.
+    fn append_stored(&mut self, rec: &Record, bytes: &[u8], ctx: &Ctx) -> Result<(u32, u64)> {
         let s = self.open.as_mut().expect("open segment");
         let (seg, off) = (s.no, s.len);
-        s.file.write_all_at(&bytes, off)?;
+        s.file.write_all_at(bytes, off)?;
         s.len += bytes.len() as u64;
         s.records += 1;
         let end = s.len;
@@ -1159,11 +1175,7 @@ impl Inner {
         if (KIND_ACCESS..=KIND_POINTER).contains(&old_plain[8]) {
             return Err(FormatError::Invalid("rewrite of a non-version record").into());
         }
-        let bytes = rec.encode();
-        if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > self.ctx.max_record {
-            return Err(Error::TooLarge); // before COMMIT: a decided step must not fail on its input
-        }
-        let bytes = self.ctx.seal(bytes);
+        let bytes = self.ctx.stored(rec)?; // TooLarge before COMMIT: a decided step must not fail on its input
         sync_open(&c)?; // earlier plain writes first, so the journaled offset follows no gap
         let block = archive_block_with(&self.for_archive(&old_bytes)?, self.ctx.keys.as_deref());
         let mut j = self.journal.lock().unwrap();
@@ -1172,14 +1184,14 @@ impl Inner {
         let archived = ArchivedVersion { version_id: id_at(&old_plain, 32), cluster_no: no, segment_no: old.0, offset: old.1 };
         j.log(tx, &[
             Entry::Begin(Vec::new()),
-            Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes },
+            Entry::Append { cluster_no: no, segment_no: seg, offset: off, version_id: v.version_id, bytes: bytes.clone() },
             Entry::Archive { archive_no, offset: aoff, versions: vec![archived], block: block.clone() },
             Entry::Commit,
         ])?;
         // Decided: recovery finishes it at the next open if a step below fails. Until then nothing
         // may append to the store, or it would take the journaled offset and be overwritten by the redo.
         let applied = (|| -> Result<(u32, u64)> {
-            let pos = c.write().unwrap().append(rec, &self.ctx)?;
+            let pos = c.write().unwrap().append_stored(rec, &bytes, &self.ctx)?;
             self.located(no, &c, rec);
             debug_assert_eq!(pos, (seg, off));
             let at = j.archive_write(&block)?;
@@ -1325,6 +1337,7 @@ impl Inner {
                 (s.file.clone(), s.no, s.len)
             };
             sync_open(&c)?;
+            let recs = recs.into_iter().map(|r| Ok((self.ctx.stored(&r)?, r))).collect::<Result<Vec<_>>>()?.into_iter().map(|(b, r)| (r, b)).collect::<Vec<_>>();
             targets.push((no, new, c, file, seg, start, recs));
         }
         let mut j = self.journal.lock().unwrap();
@@ -1333,8 +1346,7 @@ impl Inner {
         log.append(&mut steps);
         for (no, _, _, _, seg, start, recs) in &targets {
             let mut off = *start;
-            for r in recs {
-                let b = self.ctx.encode(r);
+            for (r, b) in recs {
                 let version_id = if let Record::Version(v) = r { v.version_id } else { [0; 16] };
                 log.push(Entry::Append { cluster_no: *no, segment_no: *seg, offset: off, version_id, bytes: b.clone() });
                 off += b.len() as u64;
@@ -1362,8 +1374,8 @@ impl Inner {
         let applied = (|| -> Result<()> {
             for (no, _, c, file, _, _, recs) in &targets {
                 let no = *no;
-                for r in recs {
-                    c.write().unwrap().append(r, &self.ctx)?;
+                for (r, b) in recs {
+                    c.write().unwrap().append_stored(r, b, &self.ctx)?;
                     self.located(no, c, r);
                 }
                 durable_sync(file)?;
@@ -1525,10 +1537,8 @@ impl Inner {
     pub(crate) fn journaled_many(&self, groups: Vec<(u32, Vec<Record>)>, replaced: Vec<u8>, archived: Vec<ArchivedVersion>, extra: Vec<Entry>, replace: Vec<(String, Vec<u8>)>) -> Result<()> {
         let mut targets = Vec::new();
         for (no, recs) in groups.into_iter().filter(|(_, r)| !r.is_empty()) {
-            let encoded: Vec<Vec<u8>> = recs.iter().map(Record::encode).collect();
-            if encoded.iter().any(|b| u32_at(b, 4) as usize > self.ctx.max_record) {
-                return Err(Error::TooLarge); // before COMMIT, as for rewrites
-            }
+            // sealed once: the journal logs, and the segment receives, these very bytes
+            let encoded: Vec<Vec<u8>> = recs.iter().map(|r| self.ctx.stored(r)).collect::<Result<_>>()?; // TooLarge before COMMIT, as for rewrites
             let size: u64 = encoded.iter().map(|b| b.len() as u64).sum();
             let c = self.open_cluster(no)?;
             if c.read().unwrap().open.as_ref().is_some_and(|s| s.records > 0 && s.len + size > self.ctx.seal_bytes) {
@@ -1574,9 +1584,9 @@ impl Inner {
         log.push(Entry::Commit);
         j.log(tx, &log)?;
         let applied = (|| -> Result<()> {
-            for (no, c, file, _, _, recs, _) in &targets {
-                for r in recs {
-                    c.write().unwrap().append(r, &self.ctx)?;
+            for (no, c, file, _, _, recs, encoded) in &targets {
+                for (r, b) in recs.iter().zip(encoded) {
+                    c.write().unwrap().append_stored(r, b, &self.ctx)?;
                     self.located(*no, c, r);
                 }
                 durable_sync(file)?;
@@ -1760,7 +1770,8 @@ impl Inner {
                 }
             }
         }
-        let encoded: Vec<Vec<u8>> = keep.iter().map(Record::encode).collect();
+        // sealed once: the journal logs, and the segment receives, these very bytes
+        let encoded: Vec<Vec<u8>> = keep.iter().map(|r| self.ctx.stored(r)).collect::<Result<_>>()?;
         let live: usize = encoded.iter().map(Vec::len).sum();
         // every copy lands in one open segment, so the journaled offsets stay valid
         if c.read().unwrap().open.as_ref().is_some_and(|s| s.len + live as u64 > self.ctx.seal_bytes) {
@@ -1791,8 +1802,8 @@ impl Inner {
         steps.push(Entry::Commit);
         j.log(tx, &steps)?;
         let applied = (|| -> Result<()> {
-            for r in &keep {
-                c.write().unwrap().append(r, &self.ctx)?;
+            for (r, b) in keep.iter().zip(&encoded) {
+                c.write().unwrap().append_stored(r, b, &self.ctx)?;
                 self.located(no, &c, r);
             }
             if let Some(block) = &block {
@@ -2363,13 +2374,21 @@ pub fn read_cache_with(path: &Path, keys: Option<&crate::crypto::Keys>) -> std::
 }
 
 /// A cache file's plain bytes, for tests that read one directly: opened with the test key of
-/// the store above it if it is encrypted. Written back plain, such a file is still read (SPEC
-/// "Encryption at rest": both kinds coexist).
+/// the store above it if it is encrypted.
 #[doc(hidden)]
 pub fn test_read_cache(path: &Path) -> std::io::Result<Vec<u8>> {
     let root = path.ancestors().skip(1).find(|d| d.join("MANIFEST").exists()).ok_or(std::io::ErrorKind::NotFound)?;
     let m = Manifest::load(root).map_err(|e| std::io::Error::other(e.to_string()))?;
     crate::cachefile::read(path, test_keys(&m).as_deref())
+}
+
+/// Writes a cache file's plain bytes as the store would: sealed with the test key of the store
+/// above it if it is encrypted (a plain cache file there is refused, SPEC "Encryption at rest").
+#[doc(hidden)]
+pub fn test_write_cache(path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
+    let root = path.ancestors().skip(1).find(|d| d.join("MANIFEST").exists()).ok_or(std::io::ErrorKind::NotFound)?;
+    let m = Manifest::load(root).map_err(|e| std::io::Error::other(e.to_string()))?;
+    fs::write(path, crate::cachefile::seal(path, plain, test_keys(&m).as_deref()))
 }
 
 /// The keys that open the store `m` describes: `have`, already opened (a guest taking over), or
