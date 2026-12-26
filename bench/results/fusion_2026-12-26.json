@@ -1,0 +1,75 @@
+{
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "date": "2026-12-26",
+ "model": "BAAI/bge-small-en-v1.5",
+ "configs": {
+  "today (RRF k 60, w 0.7)": {},
+  "RRF k 200": {
+   "VARVO_RRF_K": "200"
+  },
+  "rare term df<=1: w 0.3": {
+   "VARVO_RARE_DF": "1",
+   "VARVO_RARE_W": "0.3"
+  },
+  "rare term df<=3: w 0.3": {
+   "VARVO_RARE_DF": "3",
+   "VARVO_RARE_W": "0.3"
+  },
+  "rare term df<=3: w 0.5": {
+   "VARVO_RARE_DF": "3",
+   "VARVO_RARE_W": "0.5"
+  },
+  "rare term df<=10: w 0.5": {
+   "VARVO_RARE_DF": "10",
+   "VARVO_RARE_W": "0.5"
+  }
+ },
+ "results": {
+  "BEIR scifact nDCG@10": {
+   "today (RRF k 60, w 0.7)": 0.7125,
+   "RRF k 200": 0.7052,
+   "rare term df<=1: w 0.3": 0.7101,
+   "rare term df<=3: w 0.3": 0.7132,
+   "rare term df<=3: w 0.5": 0.7183,
+   "rare term df<=10: w 0.5": 0.7129
+  },
+  "BEIR nfcorpus nDCG@10": {
+   "today (RRF k 60, w 0.7)": 0.3495,
+   "RRF k 200": 0.3506,
+   "rare term df<=1: w 0.3": 0.3524,
+   "rare term df<=3: w 0.3": 0.3521,
+   "rare term df<=3: w 0.5": 0.3528,
+   "rare term df<=10: w 0.5": 0.3543
+  },
+  "BEIR fiqa nDCG@10": {
+   "today (RRF k 60, w 0.7)": 0.3834,
+   "RRF k 200": 0.3645,
+   "rare term df<=1: w 0.3": 0.3821,
+   "rare term df<=3: w 0.3": 0.3784,
+   "rare term df<=3: w 0.5": 0.3815,
+   "rare term df<=10: w 0.5": 0.378
+  },
+  "LoCoMo evidence in top 10": {
+   "today (RRF k 60, w 0.7)": 0.6223,
+   "RRF k 200": 0.5979,
+   "rare term df<=1: w 0.3": 0.6164,
+   "rare term df<=3: w 0.3": 0.6001,
+   "rare term df<=3: w 0.5": 0.6133,
+   "rare term df<=10: w 0.5": 0.618
+  },
+  "LongMemEval-S answer sessions in top 10 (first 60)": {
+   "today (RRF k 60, w 0.7)": 1.0,
+   "RRF k 200": 1.0,
+   "rare term df<=1: w 0.3": 1.0,
+   "rare term df<=3: w 0.3": 1.0,
+   "rare term df<=3: w 0.5": 1.0,
+   "rare term df<=10: w 0.5": 1.0
+  }
+ }
+}
