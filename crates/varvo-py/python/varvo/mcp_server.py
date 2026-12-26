@@ -6,6 +6,7 @@ Text is embedded here, with fastembed on the CPU. The store's MANIFEST records t
 made with another one is refused: searching it with the wrong model would return nonsense.
 """
 import argparse
+import contextvars
 import json
 import os
 import threading
@@ -14,6 +15,8 @@ from typing import Callable, List, Optional
 from . import Store, file_anchors
 
 MODEL = "BAAI/bge-small-en-v1.5"
+# the agent a call over HTTP came from, by its token (VARVO_MCP_TOKENS); None: the server's own --agent
+CALLER: contextvars.ContextVar = contextvars.ContextVar("varvo_caller", default=None)
 # text models whose fastembed image model puts pictures in the same space: with one, the memory can
 # remember pictures (SPEC "Media"); jina-clip-v1 finds them best (BENCHMARKS, "Images as memories")
 IMAGE_MODELS = {"jinaai/jina-clip-v1": "jinaai/jina-clip-v1", "Qdrant/clip-ViT-B-32-text": "Qdrant/clip-ViT-B-32-vision",
@@ -129,8 +132,13 @@ class Memory:
         self.mask = mask_secrets if mask else (lambda t: t)  # credentials never reach the disk unless mask=False
         self.image = image  # image(path) -> the picture's embedding, in the same space as `query`; None: no pictures
 
+    def caller(self) -> Optional[str]:
+        """The agent this call speaks for: its token's (VARVO_MCP_TOKENS), else the server's --agent."""
+        return CALLER.get() or self.agent
+
     def prov(self, fields: dict) -> str:
-        return json.dumps({**fields, "agent": self.agent} if self.agent else fields)
+        agent = self.caller()
+        return json.dumps({**fields, "agent": agent} if agent else fields)
 
     def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None, files: Optional[List[str]] = None) -> str:
         if importance not in (0, 1, 2):
@@ -266,6 +274,11 @@ class Memory:
 
     def forget(self, memory_id: str) -> str:
         with self.lock:
+            # as with a rewrite (SPEC "Trust", rule 7): a named agent can't delete another named agent's memory
+            cur = self.store.get(memory_id)
+            theirs = json.loads(cur["provenance"] or "{}").get("agent") if cur else None
+            if theirs and self.caller() and theirs != self.caller():
+                raise ValueError(f"not forgotten: agent {theirs!r} wrote it, and only it can delete it")
             self.store.delete(memory_id)
             self.store.flush()
         return f"forgotten: {memory_id} (its text leaves every file at the next sleep)"
@@ -345,9 +358,11 @@ class Memory:
 WRITES = ("remember", "remember_image", "remember_document", "update", "forget", "state_put", "brief_put", "sleep")
 
 
-def server(memory: Memory, read_only: bool = False):
+def server(memory: Memory, read_only: bool = False, tokens: Optional[dict] = None):
     """The MCP server over `memory`, its tools registered; read-only leaves out every one that
-    writes, so an agent (or text injected into it) can consult the memory but never change it."""
+    writes, so an agent (or text injected into it) can consult the memory but never change it.
+    `tokens` ({token: (agent, read_only)}, from VARVO_MCP_TOKENS) gives each HTTP call the agent
+    of the token it carries, and refuses the tools that write to a read-only token."""
     from mcp.server.fastmcp import FastMCP
 
     mcp = FastMCP("varvo", log_level="WARNING", instructions=f"Long-term memory across conversations. Remember what will matter later; recall before answering from memory. {DATA_NOTE}")
@@ -362,6 +377,13 @@ def server(memory: Memory, read_only: bool = False):
         def deco(fn):
             @functools.wraps(fn)
             async def run(*a, **k):
+                if tokens:  # over HTTP: who sent this call (the token was checked before it got here)
+                    rc = mcp.get_context().request_context
+                    sent = rc.request.headers.get("authorization", "").removeprefix("Bearer ") if rc and rc.request else ""
+                    agent, ro = tokens.get(sent, (None, True))
+                    if ro and fn.__name__ in WRITES:
+                        raise ValueError(f"this token may only read: {fn.__name__} changes the memory")
+                    CALLER.set(agent)  # the worker thread runs in a copy of this context
                 return await anyio.to_thread.run_sync(functools.partial(fn, *a, **k))
             return mcp.tool()(run)
         return deco
@@ -560,14 +582,17 @@ def fastembed_reranker(name: str):
     return lambda q, texts: [float(s) for s in enc.rerank(q, texts)]
 
 
-def with_token(app, token: str):
-    """The ASGI app, answering only requests that carry `Authorization: Bearer <token>`."""
+def with_token(app, token):
+    """The ASGI app, answering only requests that carry `Authorization: Bearer <token>`, for the
+    token or any of the tokens (an iterable) given."""
     import hmac
 
-    want = f"Bearer {token}".encode()
+    wants = [f"Bearer {t}".encode() for t in ([token] if isinstance(token, str) else token)]
 
     async def guarded(scope, receive, send):
-        if scope["type"] == "http" and not hmac.compare_digest(dict(scope.get("headers") or []).get(b"authorization", b""), want):
+        sent = dict(scope.get("headers") or []).get(b"authorization", b"")
+        # every token compared, so the time taken says nothing about which one nearly matched
+        if scope["type"] == "http" and not sum(hmac.compare_digest(sent, w) for w in wants):
             await send({"type": "http.response.start", "status": 401, "headers": [(b"content-type", b"text/plain")]})
             await send({"type": "http.response.body", "body": b"varvo-mcp: send Authorization: Bearer <VARVO_MCP_TOKEN>\n"})
             return
@@ -594,12 +619,34 @@ def with_metrics(app, memory):
     return routed
 
 
-def serve_http(mcp, where: str, token: str, memory=None) -> None:
-    """MCP over streamable HTTP at `where` (HOST:PORT), behind the bearer token."""
+def read_tokens(path: str) -> dict:
+    """VARVO_MCP_TOKENS: one line per agent, `<agent> <token>` and optionally `read-only`; blank
+    lines and lines starting with # are skipped. Returns {token: (agent, read_only)}."""
+    out = {}
+    with open(os.path.expanduser(path)) as f:
+        for n, line in enumerate(f, 1):
+            parts = line.split()
+            if not parts or parts[0].startswith("#"):
+                continue
+            if len(parts) not in (2, 3) or (len(parts) == 3 and parts[2] != "read-only"):
+                raise SystemExit(f"{path}:{n}: write '<agent> <token>' or '<agent> <token> read-only'")
+            agent, token = parts[0], parts[1]
+            if len(token) < 16:
+                raise SystemExit(f"{path}:{n}: {agent}'s token is shorter than 16 characters (for example: openssl rand -hex 32)")
+            if token in out:
+                raise SystemExit(f"{path}:{n}: that token is also {out[token][0]}'s: give each agent its own")
+            out[token] = (agent, len(parts) == 3)
+    if not out:
+        raise SystemExit(f"{path} lists no agent")
+    return out
+
+
+def serve_http(mcp, where: str, token, memory=None) -> None:
+    """MCP over streamable HTTP at `where` (HOST:PORT), behind the bearer token (or tokens)."""
     import uvicorn
 
-    if len(token) < 16:
-        raise SystemExit("varvo-mcp --http needs VARVO_MCP_TOKEN, at least 16 characters (for example: openssl rand -hex 32)")
+    if isinstance(token, str) and len(token) < 16:
+        raise SystemExit("varvo-mcp --http needs VARVO_MCP_TOKEN, at least 16 characters (for example: openssl rand -hex 32), or VARVO_MCP_TOKENS, a file of one token per agent")
     host, _, port = where.rpartition(":")
     mcp.settings.host, mcp.settings.port = host or "127.0.0.1", int(port)
     if mcp.settings.host not in ("127.0.0.1", "localhost", "::1"):
@@ -627,7 +674,8 @@ def main() -> None:
                     image=fastembed_image(IMAGE_MODELS[a.model]) if a.model in IMAGE_MODELS else None, mask=not a.keep_secrets)
     try:
         if a.http:
-            serve_http(server(memory, read_only=a.read_only), a.http, env("MCP_TOKEN", ""), memory)
+            tokens = read_tokens(env("MCP_TOKENS")) if env("MCP_TOKENS") else None
+            serve_http(server(memory, read_only=a.read_only, tokens=tokens), a.http, list(tokens) if tokens else env("MCP_TOKEN", ""), memory)
         else:
             server(memory, read_only=a.read_only).run()
     finally:
