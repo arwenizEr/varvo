@@ -325,7 +325,7 @@ impl Store {
                     continue;
                 }
                 let group: Vec<usize> = (i..cands.len())
-                    .filter(|&j| !used[j] && cands[j].2.trust == cands[i].2.trust && (j == i || crate::memory::cosine(&cands[i].3, &cands[j].3) >= sim))
+                    .filter(|&j| !used[j] && (j == i || (merge_kind(&cands[j].2) == merge_kind(&cands[i].2) && crate::memory::cosine(&cands[i].3, &cands[j].3) >= sim)))
                     .collect();
                 if group.len() < 2 {
                     continue; // no similar neighbour of the same trust: it stays a gist
@@ -399,12 +399,20 @@ impl Store {
             access_count: e.access_count,
             strength: b as f32,
             cluster_no: home,
-            // the keywords follow the shorter text, keeping the entity terms (SPEC "Related")
-            body: Body { keywords: crate::store::keywords_with(&text, &crate::store::entity_terms(&old.body)), text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
+            // the keywords follow the shorter text, keeping the entity and exact terms (SPEC "Sleep")
+            body: Body { keywords: crate::store::keywords_with(&text, &crate::store::entity_terms(&old.body).into_iter().chain(crate::store::special_terms(&old.body)).collect::<Vec<_>>()), text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
             ..old
         };
         Ok(Some(FadePlan { cluster: home, planned: *e, version: v }))
     }
+}
+
+/// What merged memories must share (SPEC "Sleep", step 3): trust, class, agent and exact terms.
+pub(crate) fn merge_kind(v: &VersionRecord) -> (u8, u8, Option<String>, Vec<String>) {
+    let mut terms = crate::store::special_terms(&v.body);
+    terms.sort();
+    terms.dedup();
+    (v.trust, v.class, v.body.provenance.as_deref().and_then(crate::surprise::agent_of), terms)
 }
 
 #[cfg(test)]

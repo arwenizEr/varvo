@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **Sleep keeps what finds a memory** (SPEC #197): a fade or merge kept only a memory's entity terms, so after a sleep a keyed fact lost its key, a scoped memory its scope and a brief its `brief:` term; facts, scoped recall and briefs stopped finding them. They keep every exact term now. A merge groups only memories of the same trust, class, agent and exact terms, and the merged memory keeps the agent, so another agent at that trust can't rewrite it.
 - **Encrypted stores keep their journal sealed** (SPEC #196): a guest's writes drained by the owner, and records copied by compaction or a purge, were logged in the journal in the clear, and a crash at the wrong moment had recovery write them, plain, into the segments. The journal now holds the sealed bytes the segment receives. An encrypted store treats a plain record in a segment or inbox as damage and a plain cache file as missing, so nothing can be added to it without the key. A purge also removes `damaged/` copies that hold a deleted memory.
 - **A guest sees its own writes and deletes everywhere** (SPEC #195): lookups by id, entity or term, and recall, count a guest's queued writes and deletes at once. Lookups by id used to wait for the owner's drain, so a framework adapter replacing a document by id as a guest doubled it, and a guest's delete still showed in its own recall.
 - **Embeddings must be finite** (SPEC #194): a write or a recall cue with NaN, an infinity, or values so large the norm overflows is refused (`BadInput`). Such an embedding's NaN similarity ranked it first for every cue under exact recall.
@@ -97,6 +98,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- Python: fact texts go into the keying and resolving prompts on one line (`varvo.facts.one_line`), so a fact can't forge a line of the prompt.
 - An encrypted store refuses a plain cluster cache file when it opens one for recall too, not only when it loads it (follow-up to SPEC #196).
 - `examples/recall_profile`: recall time on a synthetic store, for profiling (BENCHMARKS, "Where recall spends its time").
 - Key material is zeroed after use in the ciphers and Argon2 too (their `zeroize` features), and the unwrapped data key's temporary copy.
