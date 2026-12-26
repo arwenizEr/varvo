@@ -638,7 +638,12 @@ fn forget(root: &Path, id: &str) -> Res {
 /// segments and the archive, the store's sources of truth. Needs the store closed by every other program.
 fn repair(root: &Path) -> Res {
     let s = open_owner(root)?;
-    drop(s); // only to check no other program has it open: the caches are removed with it closed
+    s.close().map_err(|e| e.to_string())?;
+    // the store's owner lock is held while the caches go, so no program opens it in between
+    let lock = std::fs::OpenOptions::new().write(true).open(root.join("OWNER")).map_err(|e| e.to_string())?;
+    if !varvo_core::os_io::try_lock(&lock).map_err(|e| e.to_string())? {
+        return Err("another program opened the store: close it first".into());
+    }
     let mut removed = 0;
     for p in walk(root) {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
@@ -647,6 +652,7 @@ fn repair(root: &Path) -> Res {
             removed += 1;
         }
     }
+    drop(lock);
     let s = open_owner(root)?;
     let (n, damaged) = (s.memories().map_err(|e| e.to_string())?.len(), s.damaged().len());
     s.close().map_err(|e| e.to_string())?;

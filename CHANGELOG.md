@@ -95,6 +95,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- `varvo repair` holds the store's owner lock while it removes the caches, so a program can't open the store between its check and the removal.
 - `varvo` command: a flag it doesn't take, a value that isn't a whole number, or an extra argument is refused (exit 2) instead of ignored; `--max-trust=0` used to import at full trust. `import` checks every line before writing any, so a bad line imports nothing (fixing the file and running again used to duplicate the lines before it).
 - S3 snapshots: each file goes to an object named by its content, so a file rewritten at the same size (`MANIFEST` after `change-key` or `set`, the agent clock) reaches the bucket; it used to keep the old one, and a restore then opened with the old key. Objects are removed only after `SNAPSHOT` names the new ones, so an interrupted push leaves the last snapshot restorable. `restore` checks each file's SHA-256, refuses a name outside the folder, and syncs before reporting success. A bucket pushed by an older `varvo` still restores; its next push uploads every file once.
 - C ABI: `varvo_tool_put` and `varvo_facts_named_in_json` refuse a NULL array with a count above 0; the docs say `varvo_close` frees the store even when it fails, and that context budgets count UTF-8 bytes.
