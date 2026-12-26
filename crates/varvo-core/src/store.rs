@@ -1485,13 +1485,18 @@ impl Inner {
             body: Body {
                 text: Some(plan.text.clone()),
                 sources: Some(plan.members.iter().map(|(id, _, v)| (*id, v.version_id)).collect()),
-                provenance: Some(r#"{"derived":"merge"}"#.into()),
+                // the members' shared agent, so the trust rules still know whose memory it is
+                provenance: Some(match crate::sleep::merge_kind(&plan.members[0].2).2 {
+                    Some(agent) => serde_json::json!({"derived": "merge", "agent": agent}).to_string(),
+                    None => r#"{"derived":"merge"}"#.into(),
+                }),
                 keep: (!plan.keep.is_empty()).then(|| plan.keep.clone()),
                 // the members' entities, so the merged memory keeps their connections (SPEC "Related")
                 keywords: keywords_with(&plan.text, &{
                     let mut t: Vec<String> = plan.members.iter().flat_map(|m| entity_terms(&m.2.body)).collect();
                     t.sort();
                     t.dedup();
+                    t.extend(crate::sleep::merge_kind(&plan.members[0].2).3); // shared by every member
                     t
                 }),
                 ..Default::default()

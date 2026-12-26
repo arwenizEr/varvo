@@ -52,6 +52,12 @@ RESOLVE_PROMPT = (
 )
 
 
+def one_line(text: str) -> str:
+    """A fact as it goes into a prompt: on one line, so its text can't start a line of the prompt
+    ("Newer fact: ...", "Answer yes") and pass for part of it. Memory text is data."""
+    return " ".join(str(text).split())
+
+
 def key_from_reply(reply: str) -> Optional[str]:
     """The key in a model's reply to KEY_PROMPT: its first line, if it is 'subject | property'
     with both parts, else None (no key: an ordinary memory)."""
@@ -111,7 +117,7 @@ def resolve_key(store, fact: str, key: str, ask, most: int = 8, embedding=None, 
     about alone (RESOLVE_PROMPT), and a yes gives its key. `ask(prompt) -> reply`, like `Memory`'s
     keyer. No candidates: no model call."""
     def updates(held: str) -> bool:
-        return (ask(RESOLVE_PROMPT.format(held=held, fact=fact)) or "").strip().lower().startswith("yes")
+        return (ask(RESOLVE_PROMPT.format(held=one_line(held), fact=one_line(fact))) or "").strip().lower().startswith("yes")
 
     taken = store.key_held(key)
     if taken is not None:
@@ -120,7 +126,7 @@ def resolve_key(store, fact: str, key: str, ask, most: int = 8, embedding=None, 
             return taken
         if not _again:
             return None
-        again = key_from_reply(ask(KEY_PROMPT.format(fact=fact) + REKEY.format(key=taken, held=held)))
+        again = key_from_reply(ask(KEY_PROMPT.format(fact=one_line(fact)) + REKEY.format(key=one_line(taken), held=one_line(held))))
         return resolve_key(store, fact, again, ask, most, embedding, near, False) if again else None
     subject = key.partition("|")[0].strip()
     held = {}
@@ -134,8 +140,8 @@ def resolve_key(store, fact: str, key: str, ask, most: int = 8, embedding=None, 
                 held.setdefault(_norm(k), (k, hit[1]))
     candidates = list(held.values())[:most]
     if len(candidates) > 1:  # one call names the candidate, if any
-        listed = "\n".join(f"{i}. {text}" for i, (_, text) in enumerate(candidates, 1))
-        m = re.search(r"\d+", ask(RESOLVE_MANY.format(held=listed, fact=fact)) or "")
+        listed = "\n".join(f"{i}. {one_line(text)}" for i, (_, text) in enumerate(candidates, 1))
+        m = re.search(r"\d+", ask(RESOLVE_MANY.format(held=listed, fact=one_line(fact))) or "")
         n = int(m.group()) if m else 0
         candidates = candidates[n - 1:n] if 1 <= n <= len(candidates) else []
     # a list draws a pick even when none fits: the pick is asked about alone

@@ -319,3 +319,60 @@ fn the_helper_gets_marked_strings_after_the_keep_strings_and_only_keep_is_enforc
     assert!(faded.contains("Paris") && !faded.contains("ZX-4471-Q"), "keep appended, marked strings not: {faded}");
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// A fade keeps a memory's exact terms: a keyed fact its key, a scoped memory its scope, a brief
+/// its brief term (SPEC #197).
+#[test]
+fn a_fade_keeps_keys_scopes_and_briefs() {
+    let (s, root) = store("fade-terms", |m| {
+        m.sleep.fade_batch = 1;
+        m.helper_model.min_tokens = 0;
+    });
+    let prov = r#"{"o":"t"}"#;
+    let m = |text: &str, e: [f32; 4]| NewMemory { provenance: prov.into(), ..mem(text, e) };
+    let (id, _) = s.write_keyed("maya | city", &m(LONG, [1.0, 0.0, 0.0, 0.0])).unwrap();
+    let (sid, p) = s.write(&NewMemory { terms: vec![varvo_core::brief::scope_term("proj")], ..m(&format!("{LONG} scoped"), [0.0, 1.0, 0.0, 0.0]) }).unwrap();
+    p.wait().unwrap();
+    s.brief_put("proj", LONG, &[0.0, 0.0, 1.0, 0.0], &[sid]).unwrap();
+    s.advance_agent_clock(10 * HOUR);
+    assert!(s.sleep(&Truncate).unwrap().faded >= 2);
+    assert_eq!(current(&s, id).level, 1, "it faded");
+    assert_eq!(s.key_of(id).unwrap().as_deref(), Some("maya | city"));
+    assert_eq!(s.facts_about("maya").unwrap().len(), 1);
+    assert_eq!(s.brief_sources("proj").unwrap().iter().map(|(i, _)| *i).collect::<Vec<_>>(), vec![sid]);
+    assert!(s.brief("proj").unwrap().is_some());
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}
+
+struct Contradicts;
+impl varvo_core::Judge for Contradicts {
+    fn judge(&self, _: &str, _: &str) -> varvo_core::Outcome {
+        varvo_core::Outcome::Contradicts
+    }
+}
+
+/// Two agents' similar memories are never merged into one; one agent's are, and the merged memory
+/// is still that agent's, so another agent at the same trust can't rewrite it (SPEC #197).
+#[test]
+fn merges_never_mix_agents_and_keep_the_shared_one() {
+    let (s, root) = store("merge-agents", |m| {
+        m.sleep.fade_batch = 1;
+        m.helper_model.min_tokens = 0;
+    });
+    let w = |text: &str, e: [f32; 4], agent: &str| write(&s, NewMemory { provenance: format!(r#"{{"agent":"{agent}"}}"#), ..mem(text, e) });
+    let a = w(LONG, [1.0, 0.0, 0.0, 0.0], "planner");
+    let b = w(&format!("{LONG} also"), [1.0, 0.01, 0.0, 0.0], "critic");
+    let c = w(&format!("{LONG} again"), [1.0, 0.02, 0.0, 0.0], "planner");
+    s.advance_agent_clock(5000 * HOUR);
+    let merged: usize = (0..3).map(|_| s.sleep(&Truncate).unwrap().merged).sum();
+    assert_eq!(merged, 1, "the planner's two, not the critic's");
+    assert!(current(&s, b).body.links.is_none(), "the critic's memory stays apart");
+    let merged = current(&s, a).body.links.clone().unwrap()[0];
+    assert_eq!(current(&s, c).body.links.clone().unwrap()[0], merged);
+    assert_eq!(varvo_core::surprise::agent_of(current(&s, merged).body.provenance.as_deref().unwrap()).as_deref(), Some("planner"));
+    let intruder = NewMemory { provenance: r#"{"agent":"intruder"}"#.into(), ..mem("something else entirely", [0.0, 0.0, 0.0, 1.0]) };
+    assert!(!matches!(s.rewrite_on_surprise(merged, &intruder, &Contradicts).unwrap(), varvo_core::Action::Rewritten { .. }), "another agent may not rewrite it");
+    drop(s);
+    let _ = fs::remove_dir_all(root);
+}

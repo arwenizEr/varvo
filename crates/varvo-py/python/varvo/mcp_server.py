@@ -151,9 +151,9 @@ class Memory:
             emb = self.store.embedding_for(text) or self.doc(text)
             given = key
             if key is None and self.keyer and not pinned and not keep and not entities and not scope:
-                from .facts import KEY_PROMPT, key_from_reply
+                from .facts import KEY_PROMPT, key_from_reply, one_line
                 try:
-                    key = key_from_reply(self.keyer(KEY_PROMPT.format(fact=text)))
+                    key = key_from_reply(self.keyer(KEY_PROMPT.format(fact=one_line(text))))
                 except Exception:  # a failed model call leaves an ordinary memory, never a lost one
                     key = None
             if key and self.keyer and not pinned and not keep and not entities and not scope:
