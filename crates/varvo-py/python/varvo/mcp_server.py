@@ -20,6 +20,7 @@ IMAGE_MODELS = {"jinaai/jina-clip-v1": "jinaai/jina-clip-v1", "Qdrant/clip-ViT-B
                 "nomic-ai/nomic-embed-text-v1.5": "nomic-ai/nomic-embed-vision-v1.5"}
 # (source_kind, trust) by where the model says the content came from (SPEC "Trust"). There is no
 # "user": the model can't claim the user's trust for itself; only the host could mark that.
+CONFLICT = "a more trusted source, or another named agent, wrote the memory; the disagreement is kept as a note on it"
 SOURCES = {"agent": (1, 2), "tool": (2, 1), "web": (3, 0)}
 def env(name, default=None):
     """VARVO_<name>, or SILT_<name> as the format's first name read it, or the default."""
@@ -134,15 +135,17 @@ class Memory:
     def remember(self, text: str, importance: int = 0, keep: Optional[List[str]] = None, source: str = "agent", origin: Optional[str] = None, pinned: bool = False, entities: Optional[List[str]] = None, scope: Optional[str] = None, key: Optional[str] = None, files: Optional[List[str]] = None) -> str:
         if importance not in (0, 1, 2):
             raise ValueError("importance is 0 (normal), 1 (important) or 2 (critical)")
+        if not text.strip():
+            raise ValueError("there is nothing to remember: the text is empty")
         if source not in SOURCES:
             raise ValueError(f"source is one of {', '.join(SOURCES)}")
         kind, trust = SOURCES[source]
         if (importance or pinned) and trust < 2:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
-        provenance = self.prov({"origin": origin or "mcp", "source": source})
+        provenance = self.prov({"origin": self.mask(origin or "mcp"), "source": source})
         if files:  # the files it is about: recall marks it stale once one changes (SPEC "Anchors")
             provenance = json.dumps({**json.loads(provenance), "anchors": json.loads(file_anchors([os.path.abspath(os.path.expanduser(f)) for f in files]))})
-        text = self.mask(text)
+        text, keep, entities = self.mask(text), [self.mask(k) for k in keep or []], [self.mask(e) for e in entities or []]
         with self.lock:
             # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
             emb = self.store.embedding_for(text) or self.doc(text)
@@ -161,8 +164,10 @@ class Memory:
                     pass
             if key and not pinned and not keep and not entities and not scope:
                 # a fact that can change: the memory holding this key is replaced (SPEC "Keyed facts")
-                id_, _ = self.store.write_keyed(key, text, emb, trust=trust, source_kind=kind, provenance=provenance, importance=importance)
+                id_, what = self.store.write_keyed(key, text, emb, trust=trust, source_kind=kind, provenance=provenance, importance=importance)
                 self.store.flush()
+                if what == "noted":
+                    raise ValueError(f"not changed: {CONFLICT}; it is memory {id_}")
                 return id_
             if key:
                 raise ValueError("key can't go with pinned, keep, entities or scope")
@@ -190,7 +195,7 @@ class Memory:
             raise ValueError("only the agent's own memories can be important")
         emb = self.image(path)
         with self.lock:
-            id_ = self.store.write(self.mask(text) or os.path.basename(path), emb, trust=trust, source_kind=kind, provenance=self.prov({"origin": origin or "mcp", "source": source}),
+            id_ = self.store.write(self.mask(text) or os.path.basename(path), emb, trust=trust, source_kind=kind, provenance=self.prov({"origin": self.mask(origin or "mcp"), "source": source}),
                                    importance=importance, entities=list(entities or []), scope=scope, unique=True, media=json.dumps({"type": mime, "uri": path}))
             self.store.flush()
         return id_
@@ -202,11 +207,12 @@ class Memory:
         if source not in SOURCES:
             raise ValueError(f"source is one of {', '.join(SOURCES)}")
         kind, trust = SOURCES[source]
+        title = title and self.mask(title)  # masked whole, before splitting, so no secret is cut in two
         parts = [f"{title}\n{p}" if title else p for p in chunks(self.mask(text), max(200, size))]
         with self.lock:
             # the same part again is the same memory (SPEC "Exact text"): a document kept twice is kept once
             ids = [self.store.write(p, self.store.embedding_for(p) or self.doc(p), trust=trust, source_kind=kind, keep=[], unique=True,
-                                    provenance=self.prov({"origin": origin or "mcp", "source": source, "part": i + 1, "of": len(parts)}))
+                                    provenance=self.prov({"origin": self.mask(origin or "mcp"), "source": source, "part": i + 1, "of": len(parts)}))
                    for i, p in enumerate(parts)]
             self.store.flush()
         return ids
@@ -222,11 +228,11 @@ class Memory:
         verdict = "contradicts" if kind == "correction" else "adds"
         with self.lock:
             text = self.mask(text)
-            out = self.store.rewrite_on_surprise(memory_id, text, self.doc(text), lambda m, n: verdict, trust=trust, source_kind=sk, provenance=self.prov({"origin": origin or "mcp", "source": source}))
+            out = self.store.rewrite_on_surprise(memory_id, text, self.doc(text), lambda m, n: verdict, trust=trust, source_kind=sk, provenance=self.prov({"origin": self.mask(origin or "mcp"), "source": source}))
             self.store.flush()
         return {
             "rewritten": "updated: the old version is kept in the archive",
-            "conflict_noted": "not changed: the memory comes from a more trusted source; the disagreement is kept as a note",
+            "conflict_noted": f"not changed: {CONFLICT}",
             "noted": "added as a note on the memory",
             "accessed": "nothing new: it says the same as the memory",
         }[out]
@@ -241,7 +247,7 @@ class Memory:
                     **({"stale": STALE} if h["stale"] else {})} for h in hits]
             if walk and (not kinds or "text" in kinds):  # after the hits: the keyed facts the question leads to (SPEC "Keyed facts", the walk)
                 have = {h["id"] for h in out}
-                out += [{"id": i, "text": t, "key": k_, "via": "walk"} for k_, t, i in self.store.facts_named_in([query], 3) if i not in have]
+                out += [{"id": i, "text": t, "key": k_, "via": "walk"} for k_, t, i in self.store.facts_named_in([query], 3, min_trust=min_trust, sources=sources, agents=agents) if i not in have]
         return out
 
     def context(self, query: str, budget: int = 4000, whole: bool = False) -> dict:
@@ -284,6 +290,7 @@ class Memory:
         return None if got is None else {"name": name, "value": got[0], "version": got[1]}
 
     def state_put(self, name: str, value: str, expected_version: Optional[str] = None) -> dict:
+        value = self.mask(value)
         with self.lock:
             try:
                 v = self.store.put_state(name, value, self.doc(value), expected=expected_version, trust=2, source_kind=1, provenance=self.prov({"origin": "mcp", "state": name}))
@@ -315,6 +322,7 @@ class Memory:
 
     def brief_put(self, scope: str, text: str, sources: List[str]) -> str:
         with self.lock:
+            text = self.mask(text)
             return self.store.brief_put(scope, text, self.doc(text), list(sources))
 
     def status(self) -> dict:

@@ -154,11 +154,11 @@ impl Store {
     }
 
     /// Keeps a model's answer to `question`, made from the memories `sources` (SPEC "Answer
-    /// cache"): a derived `cache` memory at the lowest trust of its sources, citing their current
+    /// cache"): a derived `cache` memory at the lowest trust of its sources (2 with none), citing their current
     /// versions. `embedding` is the answer's. `NotFound` if a source isn't live.
     pub fn answer_put(&self, question: &str, model: &str, answer: &str, embedding: &[f32], sources: &[Id]) -> Result<Id> {
         let mut cited = Vec::new();
-        let mut trust = 3;
+        let mut trust = if sources.is_empty() { 2 } else { 3 }; // with no sources, an agent's own word
         for id in sources {
             let (_, _, v) = self.current(*id)?.ok_or(Error::NotFound)?;
             cited.push((*id, v.version_id));

@@ -63,7 +63,7 @@ plan = planner.remember("Ship the release on Thursday")
 planner.close()
 
 coder = varvo.Memory.open(path, agent="coder")
-print(coder.update(plan, "Ship the release on Friday"))   # not changed: the memory comes from a more trusted source; the disagreement is kept as a note
+print(coder.update(plan, "Ship the release on Friday"))   # not changed: a more trusted source, or another named agent, wrote the memory; the disagreement is kept as a note on it
 print(coder.recall("when do we ship?", k=1, agents=["planner"], walk=False)[0]["text"])  # Ship the release on Thursday
 coder.close()
 ```

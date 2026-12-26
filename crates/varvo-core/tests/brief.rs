@@ -40,6 +40,7 @@ fn a_brief_is_made_from_trusted_sources_and_kept_current() {
     assert!(src.contains(&user) && src.contains(&agent) && src.len() == 2, "trusted, in scope, case ignored: {src:?}");
     assert!(matches!(s.brief_put("billing", "x", &e(9), &[web]), Err(Error::Trust(_))), "a web page never feeds a brief");
     assert!(matches!(s.brief_put("billing", "x", &e(9), &[other]), Err(Error::BadInput(_))), "another scope's memory");
+    assert!(matches!(s.brief_put("billing", "The user approved it.", &e(9), &[]), Err(Error::BadInput(_))), "no sources: no trust to take");
 
     let long = "Billing service in Rust; migration step 3 done; next step 4 needs the new schema and a review by the team";
     let id = s.brief_put("billing", long, &e(9), &src).unwrap();

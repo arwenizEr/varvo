@@ -30,6 +30,12 @@ fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provena
 type HitRow = (String, String, f64, f32, u8, u8);
 
 /// A class by name (SPEC "Terms").
+const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
+
+fn source_no(name: &str) -> PyResult<u8> {
+    SOURCE.iter().position(|n| *n == name).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {name}")))
+}
+
 fn class_no(name: &str) -> PyResult<u8> {
     Ok(match name {
         "normal" => 0,
@@ -324,10 +330,12 @@ impl PyStore {
 
     /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
     /// `hops` times (the walk), as `(key, text, id)`: for a question that names only the first
-    /// entity of a chain.
-    #[pyo3(signature = (texts, hops=2))]
-    fn facts_named_in(&mut self, texts: Vec<String>, hops: usize) -> PyResult<Vec<(String, String, String)>> {
-        Ok(self.store()?.facts_named_in(&texts, hops).map_err(err)?.into_iter().map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+    /// entity of a chain. `min_trust`, `sources` and `agents` keep only the facts that pass, as in
+    /// `search`.
+    #[pyo3(signature = (texts, hops=2, min_trust=0, sources=None, agents=None))]
+    fn facts_named_in(&mut self, texts: Vec<String>, hops: usize, min_trust: u8, sources: Option<Vec<String>>, agents: Option<Vec<String>>) -> PyResult<Vec<(String, String, String)>> {
+        let filter = varvo_core::Filter { min_trust, sources: sources.map(|v| v.iter().map(|n| source_no(n)).collect()).transpose()?, agents, ..Default::default() };
+        Ok(self.store()?.facts_named_in(&texts, hops).map_err(err)?.into_iter().filter(|(_, v)| filter.allows(v)).map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
     }
 
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
@@ -354,8 +362,6 @@ impl PyStore {
     #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None))]
     #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
     fn search<'py>(&mut self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>, kinds: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
-        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
-        let source_no = |s: &str| SOURCE.iter().position(|n| *n == s).map(|i| i as u8).ok_or_else(|| PyRuntimeError::new_err(format!("unknown source {s}")));
         let filter = varvo_core::Filter {
             min_trust,
             classes: classes.map(|c| c.iter().map(|n| class_no(n)).collect()).transpose()?,
@@ -553,7 +559,6 @@ impl PyStore {
     /// One memory's current version in full, or None: a dict with `id`, `text`, `level`, `trust`,
     /// `source`, `provenance`, `created_at` and `version_id`.
     fn get<'py>(&mut self, py: Python<'py>, memory_id: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
-        const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
         let Some((_, _, v)) = self.store()?.current(id).map_err(err)? else { return Ok(None) };
         let d = pyo3::types::PyDict::new(py);

@@ -272,7 +272,7 @@ if let Some(c) = u.recall_cost { println!("about ${c:.4} of prompt input"); }
 
 A short summary of a project or topic (a **scope**), to start a new session from. Put a memory in a scope on write with `terms: vec![scope_term("billing")]` (Python: `scope="billing"`).
 - `brief_sources(scope)`: what a brief may be made from. These are the scope's live memories at trust `brief.min_trust` (2) or more, strongest first, at most `brief.max_sources`. Web and tool content is never a source: the brief opens every session, so one poisoned page must not reach it.
-- `brief_put(scope, text, &embedding, &sources)`: keeps the brief your model wrote from those sources. A source below the trust floor or outside the scope is refused. The text is cut at a word boundary to `brief.max_tokens`. The brief takes the lowest trust of its sources, and a later put writes a new version of the same memory, with the old one archived.
+- `brief_put(scope, text, &embedding, &sources)`: keeps the brief your model wrote from those sources. A source below the trust floor or outside the scope is refused, and so is a put with no sources (`BadInput`). The text is cut at a word boundary to `brief.max_tokens`. The brief takes the lowest trust of its sources, and a later put writes a new version of the same memory, with the old one archived.
 - `brief(scope)`: the brief (`text`, `trust`, `created_at`, `sources`), and `stale`. It is stale once a source has changed or gone, or `brief.refresh_after` memories in the scope were written since. Varvo has no model of its own, so it tells you, and you write a new one. Deleting a source deletes the brief.
 
 ```rust
@@ -319,7 +319,7 @@ An answer cache, so the same question isn't paid for twice. `answer_put` keeps a
 - **The key:** the question (case and spacing ignored) and the model's id. For a question put another way, use `answer_get_like` (below).
 - **The embedding:** the question's, so a question put another way can find the answer.
 - **`recalled`:** pass the ids your recall returns now, and the answer is also a miss unless they are exactly its sources, so a memory that became relevant since forces a fresh answer. Cached answers among them, the answer itself included (recall finds it by its question's embedding), are set aside first.
-- **Trust and lifetime:** the answer is a `cache` memory, at the lowest trust of its sources. Deleting a source deletes the answer at the next sleep.
+- **Trust and lifetime:** the answer is a `cache` memory, at the lowest trust of its sources, or 2 (an agent's own) when it names none. Deleting a source deletes the answer at the next sleep.
 
 ```rust
 let ids: Vec<Id> = hits.iter().map(|h| h.memory_id).collect();
@@ -756,7 +756,7 @@ Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. 
 | `store.key_held(key)` | The held key a fact written with `key` would replace: the key itself, or the same subject's key whose property words hold this one's or are held by them; `None` otherwise |
 | `store.subjects_named_in(text, own=None)` | The subjects of keyed facts a text names (runs of one to five words, as written, without punctuation, keeping a final dot, or cut at its first or last apostrophe, and runs of up to 24 characters in a script written without spaces); `own` is left out |
 | `varvo.kv.bytes_per_token(config, bytes_per_value=2)`, `varvo.kv.tokens_for(kv_bytes, config)` | What one token of context takes in a model's KV cache, from its Hugging Face `config.json` (grouped-query or multi-head latent attention), and how many tokens fit in a KV budget: size a context budget from it |
-| `store.facts_named_in(texts, hops=2)` | The walk: the keyed facts about the subjects the texts name, then about what those name (give it `[question]` and `hops=3`), as `(key, text, id)` |
+| `store.facts_named_in(texts, hops=2, min_trust=0, sources=None, agents=None)` | The walk: the keyed facts about the subjects the texts name, then about what those name (give it `[question]` and `hops=3`), as `(key, text, id)`; `min_trust`, `sources` and `agents` keep only the facts that pass, as in `search` |
 | `store.write(..., unique=True)`, `store.embedding_for(text)` | A write that returns the existing memory's id when one already holds exactly this text (trust rules apply, see `write_unique`); the stored embedding of a text, or None |
 | `store.brief_sources(scope)`, `store.brief_put(scope, text, embedding, sources)`, `store.brief(scope)` | The brief: `(id, text, trust)` sources (trusted only), keep the summary your model wrote, and get it back as a dict with `stale`. Put memories in a scope with `write(..., scope="billing")` |
 | `store.snapshot(path)` | A consistent, incremental copy into `path` while the store runs: `files`, `copied`, `extended`, `removed`, `bytes_written` |
