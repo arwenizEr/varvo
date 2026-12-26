@@ -837,7 +837,7 @@ Delete removes content for real; it is the only operation that does.
 1. Look the memory up in the locator. Write a tombstone in its home cluster and in any cluster that holds a pointer to it. From this moment it is never returned.
 2. Find every version whose `sources` include the deleted memory. Regenerate each without the deleted content, or delete it too. A memory whose current version was made from it is deleted; an older version made from it, in a segment or the archive, is removed with the deleted memory's own versions. *(An archive file offloaded to the cold archive is searched only when it holds a version of a deleted memory.)*
 3. Rewrite the archive files that hold old versions of it, leaving those versions out (REPLACE\_FILE in the journal).
-4. Compact every segment that still holds its bytes, delete every applied journal file and drained inbox that carries them, delete every copy in `damaged/` that holds its id, and rewrite the indexes and the locator without it.
+4. Compact every segment that still holds its bytes, delete every applied journal file and drained inbox that carries them, delete every copy in `damaged/` that holds its id (in an encrypted store, where a damaged stretch can't be read, every copy taken from a segment this step compacts), and rewrite the indexes and the locator without it.
 
 Steps 2–4 MUST finish within a set time *(provisional: 24 hours)*; until then the memory is hidden but its bytes may still be on disk.
 
