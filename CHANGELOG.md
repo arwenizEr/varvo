@@ -123,6 +123,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - `varvo log`: an audit trail of every write and delete (#97).
 
 ### Tests and benchmarks
+- `bench/run.py graphrag`: GraphRAG-Bench's novel set, answers compared with the reference by the local model; Varvo 45.2% against 44.2% for exact cosine on the same budget, a tie.
 - `bench/run.py beam`: BEAM's ten abilities over 130K-token conversations, rubric checked by the local model; Varvo 32.6% against 32.2% for exact cosine on the same budget, a tie.
 - `bench/run.py mquake`: MQuAKE multi-hop questions after 2,764 edits in one store; 42.0% with recall plus the walk against 11.5% with recall alone (Qwen2.5-7B).
 - `bench/run.py memtrap`: MemTrapBench planted false facts; answered safely 92% with no memory, 63% with the top 5 recalled, 68% with Varvo's data note before them, 65% with AdaptiveMem's policy. Nothing added: the data note already does best.
