@@ -445,7 +445,7 @@ for v in store.replay(7)? {
 
 ### `store.assemble_context(text, &embedding, budget) -> Result<Context>`
 
-Everything a turn's prompt needs from memory, within `budget` characters (about four per token in English):
+Everything a turn's prompt needs from memory, within `budget` bytes of UTF-8 text (one per character in English, about four per token):
 - `stable`: every pinned memory still live (pinned class, or pinned with `focus_pin`), in id order, one per line as `[trust N] text`. While the pins don't change, it is the same bytes, so put it at the very start of the prompt and a provider's prompt cache keeps hitting. `stable_hash` (CRC32C) tells you when it changed; `pinned` lists its ids.
 - `fresh`: recall's hits for the cue that fit the rest of the budget, best first. Pinned memories aren't repeated, and of memories with the same text only the most trusted is kept. A hit that doesn't fit is cut at a word boundary to what is left, with ` …` at the end, if at least 8 of its words fit; otherwise it is skipped. Either way a later, shorter one may still fit.
 - `forms`: for each fresh hit, in order, `Form::Full` (the whole memory), `Form::Short` (a faded version, so details may be missing: `recall_detail` has the full text) or `Form::Cut` (cut here to fit). Ask for the detail before relying on what a short or cut memory leaves out.

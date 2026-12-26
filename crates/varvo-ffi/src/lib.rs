@@ -443,6 +443,9 @@ pub unsafe extern "C" fn varvo_facts_about_json(store: *mut VarvoStore, subject:
 pub unsafe extern "C" fn varvo_facts_named_in_json(store: *mut VarvoStore, texts: *const *const c_char, n: usize, hops: u32) -> *mut c_char {
     let Some(s) = (unsafe { store.as_ref() }) else { return fail("store is NULL", std::ptr::null_mut()) };
     let r = (|| {
+        if texts.is_null() && n > 0 {
+            return Err("texts is NULL".to_string());
+        }
         let list: Vec<String> = (0..n).map(|i| unsafe { text(*texts.add(i), "text") }.map(str::to_owned)).collect::<Result<_, _>>()?;
         s.0.facts_named_in(&list, hops as usize).map_err(|e| e.to_string())
     })();
@@ -843,6 +846,9 @@ pub unsafe extern "C" fn varvo_tool_put(store: *mut VarvoStore, tool: *const c_c
         let (t, a, e) = unsafe { (text(tool, "tool")?, text(args, "args")?, floats(embedding, dims)?) };
         let res = if result.is_null() { None } else { Some(unsafe { text(result, "result")? }) };
         let en = if env.is_null() { "" } else { unsafe { text(env, "env")? } };
+        if tags.is_null() && ntags > 0 {
+            return Err("tags is NULL".to_string());
+        }
         let tg: Vec<&str> = (0..ntags).map(|i| unsafe { text(*tags.add(i), "tag") }).collect::<Result<_, _>>()?;
         s.0.tool_put(&varvo_core::ToolCall { tool: t, args: a, env: en }, res, e, &[], &tg).map_err(|e| e.to_string())
     })();

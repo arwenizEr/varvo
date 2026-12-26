@@ -44,19 +44,27 @@ fn main() -> ExitCode {
     let root = PathBuf::from(root);
     // offloaded archive files are fetched from where their stubs say: a folder or S3
     varvo_core::cold::set_default(Some(std::sync::Arc::new(s3::Cold { base: None })));
-    let flag = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).and_then(|v| v.parse::<usize>().ok());
+    let (pos, flags) = match parse(cmd, &args[1..]) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("varvo: {e} (run varvo alone for the usage)");
+            return ExitCode::from(2);
+        }
+    };
+    let flag = |name: &str| flags.get(name).copied().flatten();
+    let has = |name: &str| flags.contains_key(name);
     let out = match cmd.as_str() {
         "info" => info(&root),
         "ls" => ls(&root, flag("--limit")),
         "search" => {
-            let words: Vec<&str> = args[2..].iter().take_while(|a| *a != "--k").map(String::as_str).collect();
-            search(&root, &words.join(" "), flag("--k").unwrap_or(10))
+            search(&root, &pos[1..].join(" "), flag("--k").unwrap_or(10))
         }
         "show" => match args.get(2) {
             Some(id) => show(&root, id),
             None => Err("show needs an id".into()),
         },
-        "export" if args.iter().any(|a| a == "--graph") => export_graph(&root, args.iter().any(|a| a == "--cypher")),
+        "export" if has("--graph") => export_graph(&root, has("--cypher")),
+        "export" if has("--cypher") => Err("--cypher goes with --graph".into()),
         "export" => export(&root),
         "log" => log(&root, flag("--limit")),
         "forget" => match args.get(2) {
@@ -91,7 +99,10 @@ fn main() -> ExitCode {
             None => Err("snapshot needs a folder".into()),
         },
         "import" => match args.get(2) {
-            Some(f) => import(&root, Path::new(f), flag("--max-trust").map(|t| t.min(3) as u8).unwrap_or(3)),
+            Some(f) => match flag("--max-trust") {
+                Some(t) if t > 3 => Err("--max-trust is 0 to 3".into()),
+                t => import(&root, Path::new(f), t.unwrap_or(3) as u8),
+            },
             None => Err("import needs a file".into()),
         },
         "set" => match (args.get(2), args.get(3)) {
@@ -125,6 +136,46 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The positional arguments and flags of a command, refused unless each flag is one the command
+/// takes, a flag's value is a whole number, and the count of positional arguments is right: a
+/// mistyped `--max-trust=0` must not import a file at full trust.
+fn parse(cmd: &str, args: &[String]) -> std::result::Result<(Vec<String>, std::collections::HashMap<String, Option<usize>>), String> {
+    // (flags taking a number, flags alone, positional arguments: least, most)
+    let (valued, plain, least, most): (&[&str], &[&str], usize, usize) = match cmd {
+        "ls" | "log" => (&["--limit"], &[], 1, 1),
+        "search" => (&["--k"], &[], 2, usize::MAX),
+        "export" => (&[], &["--graph", "--cypher"], 1, 1),
+        "import" => (&["--max-trust"], &[], 2, 2),
+        "show" | "forget" | "archive-offload" | "snapshot" | "restore" | "encrypt" | "migrate" => (&[], &[], 2, 2),
+        "set" => (&[], &[], 3, 3),
+        _ => (&[], &[], 1, 1),
+    };
+    let (mut pos, mut flags) = (Vec::new(), std::collections::HashMap::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if !a.starts_with("--") {
+            pos.push(a.clone());
+            continue;
+        }
+        let (name, inline) = match a.split_once('=') {
+            Some((n, v)) => (n, Some(v.to_string())),
+            None => (a.as_str(), None),
+        };
+        if valued.contains(&name) {
+            let v = inline.or_else(|| it.next().cloned()).ok_or(format!("{name} needs a number"))?;
+            flags.insert(name.to_string(), Some(v.parse::<usize>().map_err(|_| format!("{name} needs a whole number, not {v:?}"))?));
+        } else if plain.contains(&name) && inline.is_none() {
+            flags.insert(name.to_string(), None);
+        } else {
+            return Err(format!("{cmd} doesn't take {a}"));
+        }
+    }
+    if pos.len() < least || pos.len() > most {
+        return Err(format!("{cmd} takes {} argument{}, not {}", if least == most { least.to_string() } else { format!("at least {least}") }, if least == 1 { "" } else { "s" }, pos.len()));
+    }
+    Ok((pos, flags))
 }
 
 type Res = std::result::Result<(), String>;
@@ -309,10 +360,28 @@ fn import(root: &Path, file: &Path, max_trust: u8) -> Res {
     use std::io::BufRead;
     let s = open(root)?;
     let (model, dims) = (s.manifest().embedding.model_id.clone(), s.manifest().embedding.dims as usize);
-    let f = std::fs::File::open(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    let read = || std::fs::File::open(file).map(std::io::BufReader::new).map_err(|e| format!("{}: {e}", file.display()));
+    // every line checked before any is written, so a bad line leaves the store as it was
+    for (n, line) in read()?.lines().enumerate() {
+        let line = line.map_err(|e| e.to_string())?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let j: serde_json::Value = serde_json::from_str(&line).map_err(|e| format!("line {}: {e}; nothing imported", n + 1))?;
+        let get = |k: &str| j.get(k).filter(|v| !v.is_null());
+        if get("model").and_then(|m| m.as_str()) != Some(model.as_str()) {
+            return Err(format!("line {}: made with {:?}, this store uses {model}: its embedding would mean nothing here; nothing imported", n + 1, get("model")));
+        }
+        let named = |names: &[&str], k: &str| get(k).and_then(|v| v.as_str()).is_some_and(|v| names.contains(&v));
+        let fine = get("embedding").and_then(|e| serde_json::from_value::<Vec<f32>>(e.clone()).ok()).is_some_and(|e| e.len() == dims);
+        if !fine || !named(&CLASSES, "class") || !named(&SOURCES, "source") {
+            return Err(format!("line {}: needs an embedding of {dims} numbers, a known class and a known source; nothing imported", n + 1));
+        }
+    }
+    let f = read()?;
     let (mut ids, mut pending, mut skipped) = (HashMap::<String, Id>::new(), Vec::<varvo_core::Pending>::new(), (0usize, 0usize));
     let now = varvo_core::store::now_micros();
-    for (n, line) in std::io::BufReader::new(f).lines().enumerate() {
+    for (n, line) in f.lines().enumerate() {
         let line = line.map_err(|e| e.to_string())?;
         if line.trim().is_empty() {
             continue;

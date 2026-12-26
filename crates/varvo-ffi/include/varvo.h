@@ -45,7 +45,8 @@ int varvo_encrypt_into(const char *path, const char *to, const char *passphrase,
 /* Copies a closed store in Silt's format (Varvo's first name) into to, a new folder, in Varvo's.
  * A plain store: passphrase and key NULL; an encrypted one: its key, which opens the copy too. */
 int varvo_migrate(const char *path, const char *to, const char *passphrase, const uint8_t *key);
-/* Waits for every write, saves the caches and frees the store. NULL is allowed. */
+/* Waits for every write, saves the caches and frees the store, even when it fails (-1): never
+ * use or close it again. NULL is allowed. */
 int varvo_close(VarvoStore *store);
 
 /* Writes a memory; dims floats at embedding. trust 0-3, source_kind 0 user, 1 agent, 2 tool,
@@ -134,7 +135,7 @@ int varvo_sleep_dialogue_as(VarvoStore *store, const char *user);
  * session_no 0: any. Free with varvo_hits_free. */
 VarvoHits *varvo_recall_filtered(VarvoStore *store, const char *text, const float *embedding, size_t dims,
                                size_t k, uint8_t min_trust, uint32_t classes, uint32_t sources, uint64_t session_no);
-/* A turn's context in budget characters, as JSON: stable, stable_hash, fresh, forms. */
+/* A turn's context in budget bytes of UTF-8 text, as JSON: stable, stable_hash, fresh, forms. */
 char *varvo_context_json(VarvoStore *store, const char *text, const float *embedding, size_t dims, size_t budget);
 /* varvo_context_json, and with whole non-zero faded memories in their verbatim text: for a question
  * about what the assistant said. */
