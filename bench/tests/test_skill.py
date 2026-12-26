@@ -33,7 +33,7 @@ t.write_text("\n".join(json.dumps(x) for x in [
     {"type": "user", "message": {"role": "user", "content": "Use the staging bucket varvo-stage-7 for uploads"}},
     {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Noted: uploads go to varvo-stage-7."}, {"type": "tool_use", "name": "Bash", "input": {}}]}},
     {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "secret tool output"}]}},
-]) + "\nnot json\n")
+]) + "\nnot json\n" + "\n".join(json.dumps(x) for x in [{"message": "oops"}, {"message": {"role": "user", "content": 5}}, ["a list"]]) + "\n")
 hook = json.dumps({"session_id": "s1", "transcript_path": str(t), "hook_event_name": "PreCompact"})
 out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], input=hook, env=env, capture_output=True, text=True, check=True).stdout)
 assert out["kept"] == 2, out
@@ -46,6 +46,13 @@ with t.open("a") as f:
 stop = hook.replace("PreCompact", "Stop")
 assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=stop, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 1
 assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=stop, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 0
+# the count is kept beside the store, never as a memory that context would show
+assert not any(h["text"].strip().isdigit() for h in run("recall", "3", "--k", "20"))
+# no session id: one count per transcript file, so another transcript is kept from its start
+t2 = pathlib.Path(tempfile.mkdtemp()) / "t2.jsonl"
+t2.write_text(json.dumps({"message": {"role": "user", "content": "The release train leaves on Wednesdays"}}) + "\n")
+nosid = json.dumps({"transcript_path": str(t2), "hook_event_name": "Stop"})
+assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "stop"], input=nosid, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 1
 # sessionstart prints text a harness puts before the first turn
 start = subprocess.run([sys.executable, str(SCRIPT), "sessionstart"], input=json.dumps({"session_id": "s2", "cwd": "/work/varvo-stage", "hook_event_name": "SessionStart"}), env=env, capture_output=True, text=True, check=True).stdout
 assert start.startswith("Long-term memory (varvo).") and "varvo-stage-7" in start, start

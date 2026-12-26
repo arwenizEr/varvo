@@ -5,6 +5,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 ## Unreleased
 
 ### Format
+- **Embeddings must be finite** (SPEC #194): a write or a recall cue with NaN, an infinity, or values so large the norm overflows is refused (`BadInput`). Such an embedding's NaN similarity ranked it first for every cue under exact recall.
 - **Derived memories with no sources** (SPEC #193): `brief_put` with no sources is refused, and `answer_put` with none writes at trust 2. Both took trust 3, the user's, so an agent could write a brief that `min_trust=3` recall returned as the user's word.
 - **The answer cache hits with the caller's recall** (SPEC #192): `answer_get` and `answer_get_like` set aside cached answers among the recalled ids. Recall finds an answer by its question's embedding, so before this the answer itself made every later lookup with recalled ids a miss.
 - **Memories about files** (SPEC #191): files named as `anchors` in a memory's provenance (`file_anchors`, in Rust, Python and Node) are checked on each hit recall returns; once one changed, the hit is `stale`. MCP `remember` takes `files`, the skill `--file`.
@@ -94,6 +95,8 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- Node: `write`'s `trust` defaults to the most its `source` may claim (agent 2, tool 1, web 0), so `{ source: 'agent' }` alone works; it was 3, refused for any source but user. `write` takes `scope`, so a Node store can feed a brief.
+- Skill: the Stop and PreCompact hooks keep their transcript count in a file beside the store (`<store>.cursors.json`), not as named state, which came back as a bare number in every context's pinned part; a transcript line of an unexpected shape is skipped instead of stopping the hook; a harness that sends no session id gets one count per transcript file.
 - MCP server and `varvo.Memory`: `recall`'s `min_trust`, `sources` and `agents` now apply to the walked facts too (Python `facts_named_in` takes them); a web fact reached by the walk was returned to a recall asking for trust 2 or more.
 - MCP server and `varvo.Memory`: a document's title, origins, keep strings, entities, named state and briefs are masked for secrets like the text itself; a keyed `remember` that a more trusted source or another agent refuses fails with "not changed" and the held memory's id, instead of returning that id as if written; empty text is refused.
 - Error messages say what happened, after the error's name (`Io: No such file or directory (os error 2)`, `Locked: another program holds the store's lock ...`) instead of Rust's debug form (`Io(Os { code: 2, ... })`), in Rust's `Display`, Python, Node, C and `varvo`. A check for the name in the message still works.

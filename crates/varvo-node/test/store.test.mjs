@@ -81,7 +81,7 @@ test('a plain store is copied into an encrypted one', () => {
 test('search with filters, state, context, replay, the brief and a snapshot', () => {
   const path = folder()
   const s = Store.create(path, 'test-model', 4)
-  const user = s.write('the user prefers green tea', e(1), { sessionNo: 4, entities: ['tea'] })
+  const user = s.write('the user prefers green tea', e(1), { sessionNo: 4, entities: ['tea'], scope: 'tea' })
   const web = s.write('a page says green tea is bitter', e(1), { trust: 0, source: 'web', provenance: '{"url":"x"}', entities: ['tea'] })
   const pin = s.write('always answer in English', e(2), { memoryClass: 'pinned' })
   s.flush()
@@ -103,6 +103,8 @@ test('search with filters, state, context, replay, the brief and a snapshot', ()
   assert.ok(c.stable.includes('always answer in English') && c.fresh.length === c.forms.length)
   assert.deepEqual(s.replay(4).map((m) => m.id), [user])
   const sources = s.briefSources('tea')
+  assert.deepEqual(sources.map((x) => x.id), [user])
+  assert.throws(() => s.briefPut('tea', 'x', e(1), []), /BadInput/)
   const b = s.briefPut('tea', 'The user likes green tea.', e(1), sources.map((x) => x.id))
   assert.equal(s.brief('tea').id, b)
   assert.equal(s.brief('tea').stale, false)
@@ -288,5 +290,20 @@ test('a hit is stale once a file in its anchors changes', () => {
   writeFileSync(cfg, "region = 'us-east-1' # moved")
   assert.equal(hit().stale, true)
   assert.deepEqual(s.assembleContext('deploys', e(1), 500).stale, [true], 'context marks it too')
+  s.close()
+})
+
+test('a source alone sets the trust it may claim; embeddings must be finite', () => {
+  const s = Store.create(folder(), 'test-model', 4)
+  const id = s.write('a note of the agent', e(1), { source: 'agent' })
+  s.flush()
+  assert.equal(s.current(id).trust, 2)
+  const page = s.write('a page', e(2), { source: 'web' })
+  s.flush()
+  assert.equal(s.current(page).trust, 0)
+  for (const bad of [[NaN, 0, 0, 0], [Infinity, 0, 0, 0], [1e38, 1e38, 1e38, 1e38]]) {
+    assert.throws(() => s.write('bad', bad), /BadInput/)
+    assert.throws(() => s.recall('bad', bad, 1), /BadInput/)
+  }
   s.close()
 })

@@ -68,6 +68,9 @@ impl Store {
         if sources.is_empty() {
             return Err(Error::BadInput("a brief needs its sources: it takes its trust from them"));
         }
+        if embedding.len() != self.inner.ctx.embed.dims as usize || !crate::memory::finite(embedding) {
+            return Err(Error::BadInput("embedding dims, or a value or a length that is not finite"));
+        }
         let p = &self.manifest().brief;
         let in_scope: BTreeSet<Id> = self.with_term(&scope_term(scope))?.into_iter().collect();
         let (mut cited, mut trust) = (Vec::new(), 3u8);

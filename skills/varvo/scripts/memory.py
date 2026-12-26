@@ -23,32 +23,48 @@ import sys
 
 def transcript(path):
     """The text of a session's user and assistant messages (JSONL, one entry a line), tool calls and
-    their results left out: the same message again is the same memory."""
-    for line in open(path, encoding="utf-8"):
+    their results left out: the same message again is the same memory. A line of another shape is
+    skipped, never fatal: one odd line must not stop every later message from being kept."""
+    for line in open(path, encoding="utf-8", errors="replace"):
         try:
-            msg = json.loads(line).get("message") or {}
+            msg = json.loads(line).get("message")
         except (ValueError, AttributeError):
             continue
-        if msg.get("role") not in ("user", "assistant"):
+        if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
             continue
         content = msg.get("content")
-        parts = [content] if isinstance(content, str) else [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+        blocks = content if isinstance(content, list) else []
+        parts = [content] if isinstance(content, str) else [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
         text = "\n".join(p for p in parts if p.strip())
         if text.strip():
             yield f"{msg['role']}: {text}"
 
 
-def keep_session(m, hook):
-    """Stores the transcript's messages not stored before: how many were read is kept as named state,
-    so a Stop hook after every reply and a PreCompact hook share one place and store each message once."""
-    sid = hook.get("session_id", "")
-    name = f"transcript:{sid}"
-    held = m.state_get(name)
-    done = int(held["value"]) if held else 0
-    texts = list(transcript(hook["transcript_path"]))
+def keep_session(m, hook, cursors):
+    """Stores the transcript's messages not stored before. How many were read is kept per transcript
+    in `cursors`, a small JSON file beside the store (not in it: as a memory it would come back
+    in recall and context), so a Stop hook after every reply and a PreCompact hook share one count
+    and store each message once."""
+    path = hook["transcript_path"]
+    sid = hook.get("session_id") or ""
+    name = sid or os.path.abspath(path)  # a harness that sends no session id: one count per transcript file
+    try:
+        counts = json.load(open(cursors))
+    except (OSError, ValueError):
+        counts = {}
+    done = counts.get(name, 0) if isinstance(counts, dict) else 0
+    if not done and sid:  # kept before as named state by an older version of this script
+        held = m.state_get(f"transcript:{sid}")
+        done = int(held["value"]) if held and held["value"].isdigit() else 0
+    texts = list(transcript(path))
     ids = [i for t in texts[done:] for i in m.remember_document(t, source="tool", origin=f"session:{sid}")]
     if len(texts) > done:
-        m.state_put(name, str(len(texts)), held["version"] if held else None)
+        counts = counts if isinstance(counts, dict) else {}
+        counts[name] = len(texts)
+        tmp = f"{cursors}.{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(counts, f)
+        os.replace(tmp, cursors)  # whole or not at all
     return len(ids)
 
 
@@ -100,7 +116,8 @@ def main():
 
     from varvo.mcp_server import MODEL, env
 
-    m = varvo.Memory.open(env("STORE", os.path.expanduser("~/.varvo/memory")), model=env("MODEL", MODEL))
+    store = env("STORE", os.path.expanduser("~/.varvo/memory"))
+    m = varvo.Memory.open(store, model=env("MODEL", MODEL))
     try:
         if a.cmd == "remember":
             out = {"id": m.remember(a.text, source=a.source, key=a.key, files=a.file)}
@@ -116,7 +133,7 @@ def main():
             out = {"ids": m.remember_document(text, source="tool", origin="offload", title=a.command and f"$ {a.command}") if text.strip() else [],
                    "lines": len(lines), "tail": "\n".join(lines[-a.tail:])}
         elif a.cmd in ("precompact", "stop"):
-            out = {"kept": keep_session(m, json.load(sys.stdin))}
+            out = {"kept": keep_session(m, json.load(sys.stdin), store.rstrip("/") + ".cursors.json")}
         elif a.cmd == "sessionstart":
             hook = json.load(sys.stdin)
             print(start_text(m, os.path.basename(hook.get("cwd") or os.getcwd()), a.budget))

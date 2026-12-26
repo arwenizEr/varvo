@@ -721,6 +721,9 @@ impl Store {
         if q.len() != ctx.embed.dims as usize {
             return Err(Error::BadInput("cue embedding dims"));
         }
+        if !finite(q) {
+            return Err(Error::BadInput("cue embedding has a value or a length that is not finite"));
+        }
         let rotated = self.stored_space(q);
         let q = &*rotated;
         self.inner.refresh()?;
@@ -1044,6 +1047,9 @@ impl crate::store::Inner {
         if !ok {
             return Err(Error::BadInput("embedding dims, class, source_kind, trust or importance out of range"));
         }
+        if !finite(&m.embedding) {
+            return Err(Error::BadInput("embedding has a value or a length that is not finite"));
+        }
         // an upper bound on the record's size, so a batch is refused before any of it is written
         let body = m.text.len() + m.provenance.len() + m.keep.iter().map(|k| k.len() + 8).sum::<usize>() + 256;
         if 160 + body + 2 * m.embedding.len() + 8 > self.ctx.max_record {
@@ -1108,4 +1114,9 @@ mod dot_tests {
             }
         }
     }
+}
+
+/// Every value finite, and the L2 norm too (SPEC "Write", step 3): one NaN makes every similarity NaN.
+pub(crate) fn finite(e: &[f32]) -> bool {
+    e.iter().all(|x| x.is_finite()) && norm(e).is_finite()
 }
