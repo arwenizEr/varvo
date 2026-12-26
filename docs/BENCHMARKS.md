@@ -1461,3 +1461,15 @@ Apple M1, 16 GB, macOS 26.6.2. `varvo-mcp --http` as its own process over a stor
 - **Now** each tool runs on a worker thread, embeddings are computed outside the lock, and reads take no lock (the store is safe across threads): 1.4–1.5× the calls per second from 4 clients up, and lower latency at every level but one client.
 - **What limits it now:** the server process uses about 5 of the M1's 8 cores, most of it embedding cues and texts. Inside the store a recall took 5.2 ms on average (its own histogram, from `/metrics`). Embedding queries in batches of 16 instead of one at a time costs 2.0 instead of 3.3 ms each, so batching concurrent cues would gain at most about that much; not built.
 - A single agent sees no change. Past about 4 clients, latency grows with the queue: plan one server per ~100 calls a second on a machine like this one, or embed on a GPU.
+
+## Recall quality gates (2026-12-26)
+
+`cargo test` fails when recall gets worse, with no model and no download (`crates/varvo-core/tests/quality.rs`, about 5 s). 8,000 synthetic memories of 128 dimensions around 64 topics, written in one batch into about 20 clusters (`clusters.target_records` 400), each with one rare word of its own; 300 cues near the topics.
+
+| Gate | Measured (3 runs) | Floor |
+| --- | --- | --- |
+| recall@10 against the exact top 10 by cosine over every memory, meaning only, after loading | 0.990–0.992 | 0.97 |
+| the same after a sleep (clusters split, pointers repaired) | 0.987–0.988 | 0.97 |
+| a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440 | 0.40 |
+
+The third gate shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it gets its own measurement; a change that lifts this value raises the floor.
