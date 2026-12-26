@@ -157,11 +157,12 @@ impl CacheFile {
         let stored = file.metadata()?.len();
         let mut h = [0u8; HEAD];
         if stored < HEAD as u64 {
-            return Ok(CacheFile { file, sealed: None }); // too short: its decoder says so
+            return Err(bad("a cache file too short to be encrypted"));
         }
         file.read_exact_at(&mut h, 0)?;
         if h[13] & FLAG_ENCRYPTED == 0 {
-            return Ok(CacheFile { file, sealed: None }); // written before encryption was on
+            // a plain cache in an encrypted store was put there without the key: rebuilt instead
+            return Err(bad("a plain cache file in an encrypted store"));
         }
         let mut salt = [0u8; 16];
         file.read_exact_at(&mut salt, HEAD as u64).map_err(|_| bad("encrypted cache file too short"))?;

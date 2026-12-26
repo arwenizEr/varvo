@@ -97,6 +97,8 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB** (SPEC #129, #93); a reader refuses a block that claims more.
 
 ### Library
+- An encrypted store refuses a plain cluster cache file when it opens one for recall too, not only when it loads it (follow-up to SPEC #196).
+- `examples/recall_profile`: recall time on a synthetic store, for profiling (BENCHMARKS, "Where recall spends its time").
 - Key material is zeroed after use in the ciphers and Argon2 too (their `zeroize` features), and the unwrapped data key's temporary copy.
 - Skill: a transcript count an older version kept as named state (`transcript:<session_id>`, a pinned memory that showed in every context) is moved to the cursor file and the state deleted, the first time that session's hook runs.
 - Python: a `Store` lets go of the GIL during writes, `flush`, `recall`, `sleep`, `delete`, `snapshot` and `close`, so other threads (and async executors) keep running through an fsync, and it may be used from several threads at once. A callback (`rerank`, judge, gist, `count`) may call the same store; it used to fail with "Already borrowed", which a judge or gist swallowed.

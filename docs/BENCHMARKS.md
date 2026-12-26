@@ -1420,3 +1420,28 @@ The gap came from spill pointers (SPEC #114). Sleep's pointer repair checked onl
 - MemTrapBench (zjunlp), no license given, fetched only: https://github.com/zjunlp/MemTrapBench
 - LongMemEval (Wu et al., ICLR 2025), MIT: https://github.com/xiaowu0162/LongMemEval
 - WordLlama: https://github.com/dleemiller/WordLlama
+
+## Where recall spends its time (2026-12-26)
+
+Apple M1, 16 GB, APPLE SSD AP0256Q, APFS, macOS 26.6.2. 100,000 synthetic memories (384 dimensions, int8, 40-word texts) in 196 clusters, warm page cache, k 10, cues with text and an embedding (`cargo run --release --example recall_profile -- <dir> 100000 2000`, raw numbers in `bench/results/recall_profile_2026-12-26.json`).
+
+| Worker threads | p50 | p99 |
+| --- | --- | --- |
+| 1 | 4.2 ms | 5.8 ms |
+| 2 | 3.1 ms | 4.3 ms |
+| 4 | 2.5 ms | 3.7 ms |
+| 8 (default: all cores) | 2.5 ms | 3.0 ms |
+
+Under macOS `sample`, a recall's time goes to:
+- reading the probed clusters' files through the page cache (`open`, `pread`);
+- scoring the int8 rows (`read_vectors`);
+- decoding each probed cluster's index entries;
+- checking the vectors section's CRC32C;
+- starting the per-recall worker threads.
+
+Two micro-changes were measured and dropped:
+- Skipping the vectors CRC gained about 2%. Every byte stays checksummed.
+- Applying the int8 scale once per row instead of per value gained nothing, because the loop is not compute-bound.
+
+So recall is bound by reading files, as the design intends: the page cache is the working memory, and no index is held in RAM. The levers are fewer clusters probed and smaller files, not a faster language.
+

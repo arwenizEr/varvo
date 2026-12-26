@@ -235,6 +235,7 @@ fn an_encrypted_store_reads_no_plain_record_or_cache_put_into_it() {
     let hits = s.recall("INJECTED", &mem(String::new(), 1).embedding, opts()).unwrap();
     assert!(hits.iter().all(|h| !h.text.contains("INJECTED")) && hits.iter().any(|h| h.text == "a sealed note"), "{hits:?}");
     s.close().unwrap();
+    assert!(fs::read(root.join("clusters/c00000001/cache.vv")).unwrap()[13] & 0x80 != 0, "the planted cache was rebuilt, sealed");
     for d in [plain, root] {
         let _ = fs::remove_dir_all(d);
     }
