@@ -1,4 +1,4 @@
-//! Write and recall (SPEC "Operations": Write, Recall): routing by nearest centroid, k-means on a
+//! Write and recall: routing by nearest centroid, k-means on a
 //! bulk load, parallel cluster reads, BM25 over the keyword index, weighted reciprocal rank fusion.
 
 use crate::format::*;
@@ -31,10 +31,10 @@ pub struct NewMemory {
     /// Memories this one is about or follows from: walked by `related`.
     pub links: Vec<Id>,
     /// Names of the people, places and things it is about (the caller extracts them): memories
-    /// sharing one are connected, and each is found by exact word (SPEC "Related").
+    /// sharing one are connected, and each is found by exact word.
     pub entities: Vec<String>,
     /// The memories, at their versions, this was made from (a summary, a reflection, an answer):
-    /// it cites them, and deleting one of them deletes this too (SPEC "Delete", step 2).
+    /// it cites them, and deleting one of them deletes this too.
     pub sources: Vec<(Id, Id)>,
     /// Exact terms to index beside the text's own words, as they are (a tag, `tag:orders`):
     /// found by `with_term`-style lookups, never produced by a cue.
@@ -43,7 +43,7 @@ pub struct NewMemory {
     pub ttl_seconds: Option<u64>,
     /// For `cache` memories: the tool call's key, from `lookups::cache_key`.
     pub cache_key: Option<[u8; 32]>,
-    /// The file the memory stands for (SPEC "Media"): JSON with `type` (`image/png`) and `uri`.
+    /// The file the memory stands for: JSON with `type` (`image/png`) and `uri`.
     /// The embedding is then the file's, the text what the caller says about it.
     pub media: Option<String>,
 }
@@ -64,9 +64,9 @@ pub struct Hit {
     pub source_kind: u8,
     pub provenance: Option<String>,
     pub created_at: i64,
-    /// The file it stands for, if any (SPEC "Media"): JSON with `type` and `uri`.
+    /// The file it stands for, if any: JSON with `type` and `uri`.
     pub media: Option<String>,
-    /// A file named in its anchors changed since it was written (SPEC "Anchors"): check before relying on it.
+    /// A file named in its anchors changed since it was written: check before relying on it.
     pub stale: bool,
 }
 
@@ -78,7 +78,7 @@ fn anchors_changed(provenance: Option<&str>) -> bool {
     }
 }
 
-/// What recall may return (SPEC "Recall", step 6); `Filter::default()` lets everything through.
+/// What recall may return; `Filter::default()` lets everything through.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     /// The lowest trust returned.
@@ -92,9 +92,9 @@ pub struct Filter {
     /// Only versions written in this window of wall-clock microseconds, either end open with `None`.
     pub created_after: Option<i64>,
     pub created_before: Option<i64>,
-    /// Only memories these agents wrote: the `agent` key of their provenance (SPEC rule 7).
+    /// Only memories these agents wrote: the `agent` key of their provenance.
     pub agents: Option<Vec<String>>,
-    /// Only these kinds (SPEC "Media"): `text`, or a media type's first part (`image`, `video`).
+    /// Only these kinds: `text`, or a media type's first part (`image`, `video`).
     pub kinds: Option<Vec<String>>,
 }
 
@@ -194,10 +194,10 @@ pub(crate) fn assign(data: &[f32], d: usize, cents: &[f32]) -> Vec<(usize, f32, 
     })
 }
 
-/// The spill rule's candidates: this many nearest clusters other than home (SPEC "Write", step 6).
+/// The spill rule's candidates: this many nearest clusters other than home.
 pub(crate) const SPILL_CANDIDATES: usize = 8;
 
-/// SOAR's choice (SPEC "Write", step 6): among `cands`, the cluster whose offset from `x` runs most
+/// SOAR's choice: among `cands`, the cluster whose offset from `x` runs most
 /// across the home's, so it covers cues the home misses. Any vector length; scaled to 1 here.
 pub(crate) fn spill_pick<'a>(x: &[f32], home: &[f32], cands: impl IntoIterator<Item = (u32, &'a [f32])>, weight: f32) -> Option<u32> {
     let unit = |v: &[f32]| {
@@ -318,7 +318,7 @@ fn candidate(segs: &HashMap<u32, (u64, Vec<u8>)>, e: &IndexEntry, q: &[f32], qn:
     Ok(Some((dot(q, &x) / (qn * n), home)))
 }
 
-/// `dot(q, x)` for a 4-bit row embedding (SPEC "Vectors"): approximate, so recall rescores the
+/// `dot(q, x)` for a 4-bit row embedding: approximate, so recall rescores the
 /// best of what it finds from the records.
 fn dot_i4(q: &[f32], b: &[u8]) -> f32 {
     let (scale, v) = (f32::from_le_bytes(b[..4].try_into().unwrap()), &b[4..]);
@@ -353,7 +353,7 @@ impl Loaded {
         Ok(())
     }
 
-    /// Candidates from the cluster's vectors file (SPEC "Vectors"), plus the entries it does not
+    /// Candidates from the cluster's vectors file, plus the entries it does not
     /// hold, read from their segments. False if the file can't be used: then the caller reads the
     /// segments whole.
     fn read_vectors(&mut self, c: &crate::store::Shared, cache: Option<&crate::store::ClusterCache>, q: &[f32], qn: f32, ctx: &crate::store::Ctx) -> Result<bool> {
@@ -557,7 +557,7 @@ impl Store {
         self.inner.ctx.rotation.as_ref().map_or(x.clone(), |r| r.invert(&x))
     }
 
-    /// An embedding as the store keeps it: rotated, if the store rotates (SPEC "Embedding rotation").
+    /// An embedding as the store keeps it: rotated, if the store rotates.
     pub(crate) fn stored_space<'a>(&self, v: &'a [f32]) -> std::borrow::Cow<'a, [f32]> {
         self.inner.ctx.rotation.as_ref().map_or(std::borrow::Cow::Borrowed(v), |r| std::borrow::Cow::Owned(r.apply(v)))
     }
@@ -575,7 +575,7 @@ impl Store {
         }
         if m.class == CLASS_PINNED {
             let placed = self.write_placed(m, &e)?;
-            self.focus_pin(placed.0, i64::MAX); // in focus at once, as open puts it there (SPEC "Focus")
+            self.focus_pin(placed.0, i64::MAX); // in focus at once, as open puts it there
             return Ok(placed);
         }
         self.write_placed(m, &e)
@@ -675,7 +675,7 @@ impl Store {
         let margin = manifest.clusters.boundary_margin as f32;
         if let Some((c2, _)) = second.filter(|(c2, s2)| *c2 != home.0 && *s2 >= home.1 - margin) {
             let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding } };
-            self.append_unacknowledged(c2, Record::Small(ptr)); // a missing pointer is harmless (SPEC "Write")
+            self.append_unacknowledged(c2, Record::Small(ptr)); // a missing pointer is harmless
         }
         Ok((id, pending))
     }
@@ -686,7 +686,7 @@ impl Store {
         self.recall_with(text, q, o, &Filter::default(), None)
     }
 
-    /// Recall's step 4a (SPEC "Recall"): the best candidates that 4-bit rows scored get their
+    /// Recall's step 4a: the best candidates that 4-bit rows scored get their
     /// similarity again from their records' own embeddings, and their meaning scores with it.
     fn rescore(&self, loaded: &mut [Loaded], q: &[f32], qn: f32, k: usize, meaning_score: &dyn Fn(Option<IndexEntry>, f32) -> f64) -> Result<()> {
         let ctx = &self.inner.ctx;
@@ -716,7 +716,7 @@ impl Store {
     }
 
     /// Recall with a filter, and optionally a reranker: `(reranker, n)` scores the top `n`
-    /// (at least `k`) and the `k` it scores highest are returned (SPEC "Recall", step 6).
+    /// (at least `k`) and the `k` it scores highest are returned.
     pub fn recall_with(&self, text: &str, q: &[f32], o: RecallOpts, filter: &Filter, rerank: Option<(Reranker, usize)>) -> Result<Vec<Hit>> {
         let started = std::time::Instant::now();
         let ctx = &self.inner.ctx;
@@ -741,7 +741,7 @@ impl Store {
         let limit = self.manifest().recall.exact_term_clusters as usize;
         {
             let loc = self.inner.locator.read().unwrap();
-            // words.vv, opened once for the whole cue, then the words noted since (SPEC "Words")
+            // words.vv, opened once for the whole cue, then the words noted since
             let from_file = if loc.words_all { vec![Vec::new(); sorted.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), sorted) };
             for (t, mut cs) in sorted.iter().zip(from_file) {
                 for c in loc.terms.get(t).into_iter().flatten() {
@@ -752,7 +752,7 @@ impl Store {
                 }
             }
             // a kind other than text: also its own nearest clusters, as a text cue's nearest
-            // clusters hold texts (SPEC "Media")
+            // clusters hold texts
             let kinds: Vec<String> = filter.kinds.iter().flatten().filter(|k| *k != "text").map(|k| crate::store::kind_term(k)).collect::<BTreeSet<_>>().into_iter().collect(); // sorted, as words.vv is read
             if !kinds.is_empty() {
                 let from_file = if loc.words_all { vec![Vec::new(); kinds.len()] } else { crate::locator::file_words(&self.inner.root, ctx.store_id, ctx.keys(), &kinds) };
@@ -768,7 +768,7 @@ impl Store {
         }
         let picked: Vec<_> = nos.iter().filter_map(|no| self.inner.cluster(*no)).collect();
 
-        // score = similarity + strength_weight × σ(Bₑ + strength_offset) (SPEC "Recall", step 5)
+        // score = similarity + strength_weight × σ(Bₑ + strength_offset)
         let (decay, boost) = (self.manifest().strength.decay, self.manifest().strength.importance_boost);
         let (sw, so) = (self.manifest().recall.strength_weight, self.manifest().recall.strength_offset);
         let meaning_score = |e: Option<IndexEntry>, sim: f32| {
@@ -786,7 +786,7 @@ impl Store {
             let mut l = loop {
                 let (mut l, paths, few, cache) = {
                     let g = c.read().unwrap();
-                    // one open of the cluster's cache.vv for every section (SPEC "Cluster cache")
+                    // one open of the cluster's cache.vv for every section
                     let cache = g.open_cache(ctx);
                     let mut entries = g.entries.all_from(cache.as_ref().map(|c| &c.file))?;
                     let (lists, pre) = g.cue_terms(sorted, &entries, cache.as_ref(), ctx)?;
@@ -800,7 +800,7 @@ impl Store {
                     let reads = terms.values().filter(|l| l.len() * 2 <= g.live as usize).map(|l| l.iter().filter(|id| !pre.contains_key(*id)).count()).sum::<usize>();
                     (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), approx: false, cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS, cache)
                 };
-                // the vectors file, read through the OS page cache (SPEC "Vectors")
+                // the vectors file, read through the OS page cache
                 if few {
                     if l.read_vectors(c, cache.as_ref(), q, qn, ctx)? {
                         l.cluster = Some(c.clone());
@@ -856,7 +856,7 @@ impl Store {
         // A memory read only through a pointer needs its home's entry for strength. Look it up only
         // if it could still reach the top k; below that, similarity alone sets its rank.
         // shortcut: those lower ranks feed the fusion slightly low; keep strength in pointer
-        // records' clusters once pointers prove their worth (SPEC #44).
+        // records' clusters once pointers prove their worth.
         let mut homes: Vec<f64> = meaning.iter().map(|m| m.1).collect();
         let bar = match o.k {
             k if k == 0 || k > homes.len() || sw == 0.0 => f64::MIN,
@@ -943,7 +943,7 @@ impl Store {
             };
             let Some((mut v, mut home_no)) = found else { continue };
             let mut id = id;
-            // a merged-away memory stands in for the memory it was merged into (SPEC "Recall")
+            // a merged-away memory stands in for the memory it was merged into
             let merged_into = v.body.links.as_ref().and_then(|l| l.first()).copied().filter(|_| v.level == 3 && v.body.text.as_deref() == Some(""));
             if let Some(m) = merged_into {
                 let near = self.home_version(home_no, &m)?.map(|mv| (mv, home_no));
@@ -1047,7 +1047,7 @@ impl crate::store::Inner {
     /// Clusters by cosine between `q` and their centroid, best first. Empty clusters rank last.
     // shortcut: scans every centroid per call, fine for thousands of clusters; keep a normalized
     // matrix in RAM once stores reach ~10k clusters.
-    /// The spill cluster for a memory at `x` whose home is `home` (SPEC "Write", step 6).
+    /// The spill cluster for a memory at `x` whose home is `home`.
     pub(crate) fn spill_for(&self, x: &[f32], home: u32, weight: f32) -> Option<u32> {
         let cents: Vec<(u32, Vec<f32>)> = self.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.live > 0 || g.no == home).map(|g| (g.no, g.centroid.clone())).collect();
         let h = cents.iter().find(|(no, _)| *no == home)?.1.clone();
@@ -1063,7 +1063,7 @@ impl crate::store::Inner {
         r
     }
 
-    /// Input limits, then the trust rules (SPEC "Trust and provenance"): content can never claim
+    /// Input limits, then the trust rules: content can never claim
     /// more trust than its source may.
     pub(crate) fn check(&self, m: &NewMemory) -> Result<()> {
         let ok = m.embedding.len() == self.ctx.embed.dims as usize && m.class <= 3 && m.source_kind <= 5 && m.trust <= 3 && m.importance <= 2;
@@ -1139,7 +1139,7 @@ mod dot_tests {
     }
 }
 
-/// Every value finite, and the L2 norm too (SPEC "Write", step 3): one NaN makes every similarity NaN.
+/// Every value finite, and the L2 norm too: one NaN makes every similarity NaN.
 pub(crate) fn finite(e: &[f32]) -> bool {
     e.iter().all(|x| x.is_finite()) && norm(e).is_finite()
 }

@@ -1,4 +1,4 @@
-//! The answer cache for a question put another way (SPEC "Answer cache"): served only when recall
+//! The answer cache for a question put another way: served only when recall
 //! finds exactly the memories the answer was made from, still unchanged, and the question means
 //! nearly the same; never on closeness alone.
 

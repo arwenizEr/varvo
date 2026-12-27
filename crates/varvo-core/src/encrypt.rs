@@ -1,4 +1,4 @@
-//! Turning encryption on for an existing store (SPEC "Encryption at rest", Turning it on): a copy
+//! Turning encryption on for an existing store (Turning it on): a copy
 //! into a new folder, every record and archive block sealed, checked by reopening it.
 
 use crate::format::*;
@@ -34,7 +34,7 @@ fn write_durably(path: &Path, bytes: &[u8]) -> Result<()> {
 
 impl Store {
     /// Copies the plain store at `src` into `dst`, a new or empty folder, as an encrypted store
-    /// that `key` opens (SPEC "Encryption at rest", Turning it on). Ids and versions don't change;
+    /// that `key` opens (Turning it on). Ids and versions don't change;
     /// `src` is left as it was, and nothing else may open it meanwhile (`Locked` otherwise). The
     /// new store is opened once, which rebuilds its caches, and must hold as many memories.
     /// After a crash, delete `dst` and run it again.

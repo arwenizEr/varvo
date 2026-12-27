@@ -1,4 +1,4 @@
-//! The locator (SPEC "Locator"): where each memory, exact word, cache key and session lives.
+//! The locator: where each memory, exact word, cache key and session lives.
 //! Kept in RAM, saved with the other caches, caught up from what it had not covered on open.
 
 use crate::cachefile::CacheFile;
@@ -96,7 +96,7 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     let mut saved = crate::cachefile::read(&root.join("locator.vv"), ctx.keys()).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
     // its words are in words.vv, written first; without that file they must come from the records,
     // unless the locator still holds them itself (a store from before words.vv). Both files are
-    // checked whole, streamed: RAM holds neither (SPEC #136).
+    // checked whole, streamed: RAM holds neither.
     let words_ok = words_check(&root.join("words.vv"), store_id, ctx.keys()).is_ok();
     let places = root.join("places.vv");
     let (places_ok, places_last) = match places_head(&places, store_id, ctx.keys()) {
@@ -133,7 +133,7 @@ fn slot_digest(&(hash, off, len): &(u64, u32, u32)) -> u32 {
 
 /// `words.vv` checked as `WordsFile::decode` checks it (every list's CRC, words sorted, each
 /// in its slot, every slot accounted for), reading the lists in order through a buffer: RAM holds
-/// a 4-byte digest per slot and one list, not the words (SPEC "Words").
+/// a 4-byte digest per slot and one list, not the words.
 fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) -> Result<()> {
     use std::io::{BufReader, Read};
     let bad = |why| -> Error { FormatError::Invalid(why).into() };
@@ -202,7 +202,7 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
 
 /// `places.vv` checked as `PlacesFile::decode` checks it (every row and archived version, rows
 /// ascending, ranges covering every archived entry), through a fixed buffer instead of decoded:
-/// the last memory id it holds (SPEC "Places").
+/// the last memory id it holds.
 fn places_head(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) -> Result<Id> {
     let f = CacheFile::open(path, keys)?;
     let mut h = [0u8; PLACES_HEADER_LEN];
@@ -239,7 +239,7 @@ fn places_head(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
     Ok(last.unwrap_or_default())
 }
 
-/// Home and pointer of every memory held in RAM, from the clusters' indexes (SPEC "Locator"):
+/// Home and pointer of every memory held in RAM, from the clusters' indexes:
 /// records are replayed cluster by cluster, not in write order, so a memory that moved, or whose
 /// pointer was retired and added again, can come out of the replay wrong.
 pub(crate) fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(u32, IdTable<IndexEntry>)>>) -> Result<()> {
@@ -275,7 +275,7 @@ pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared
     Ok(l)
 }
 
-/// Memory `id`'s row in `places.vv` (SPEC "Places"): the last row first, since a new id is
+/// Memory `id`'s row in `places.vv`: the last row first, since a new id is
 /// later than every one written, then a binary search. The header is read each time: the
 /// owner may have replaced the file since.
 fn file_place(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, id: &Id) -> Result<Option<LocatorMemory>> {
@@ -322,7 +322,7 @@ pub(crate) fn all_places(l: &LocatorFile) -> Result<PlacesFile> {
     Ok(p)
 }
 
-/// The clusters `words.vv` lists for each of `words` (SPEC "Words"), with one open of the file;
+/// The clusters `words.vv` lists for each of `words`, with one open of the file;
 /// none for a word it lacks, or one that fails to read (it only loses its exact-word clusters).
 pub(crate) fn file_words(root: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, words: &[String]) -> Vec<Vec<u32>> {
     let one = |f: &CacheFile, word: &str| -> Result<Vec<u32>> {

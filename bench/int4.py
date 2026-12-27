@@ -1,4 +1,4 @@
-"""4-bit vectors files on a real store (SPEC "Vectors", encoding 3): the 221k-sentence store of
+"""4-bit vectors files on a real store: the 221k-sentence store of
 `bench/run.py encryption`, its 500 queries and their exact top 10. Recall at 8 bits, then at 4 bits
 with rescores of 50 and 20 (the caches rebuilt each time), then back to 8: how much of the exact top
 10 each finds, warm recall time, and the vectors files' bytes.

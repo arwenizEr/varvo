@@ -29,7 +29,7 @@ fn memory(text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provena
 /// (id, text, score, similarity, trust, level) of one recalled memory.
 type HitRow = (String, String, f64, f32, u8, u8);
 
-/// A class by name (SPEC "Terms").
+/// A class by name.
 const SOURCE: [&str; 6] = ["user", "agent", "tool", "web", "derived", "system"];
 
 fn source_no(name: &str) -> PyResult<u8> {
@@ -194,7 +194,7 @@ impl PyStore {
             m.recall.strength_weight = w;
         }
         if rotation_seed.is_some() {
-            m.embedding.rotation = rotation_seed; // SPEC #186: stores built alike recall alike
+            m.embedding.rotation = rotation_seed; // stores built alike recall alike
         }
         let s = match owned_key(passphrase, key, key_id)? {
             Some(k) => varvo_core::Store::create_encrypted(&path, &m, k.key()),
@@ -287,7 +287,7 @@ impl PyStore {
         let links = links.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a link is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
         let terms = scope.iter().map(|s| varvo_core::scope_term(s)).collect();
         let m = NewMemory { keep, importance, session_no, class: class_no(memory_class)?, cache_key, links, entities, terms, media, ..memory(text, embedding, trust, source_kind, provenance) };
-        // unique: a memory already holding exactly this text is used instead (SPEC "Exact text")
+        // unique: a memory already holding exactly this text is used instead
         let (id, p) = if unique {
             match py.detach(|| self.store()?.write_unique(&m).map_err(err))? {
                 (id, varvo_core::Unique::Written(p)) => (id, p),
@@ -433,7 +433,7 @@ impl PyStore {
     }
 
     /// Keeps a model's answer to `question`, made from the memories `sources` (ids); returns its id
-    /// (SPEC "Answer cache").
+    ///.
     fn answer_put(&self, question: &str, model: &str, answer: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
         let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
         Ok(hex(&self.store()?.answer_put(question, model, answer, &embedding, &ids).map_err(err)?))
@@ -455,7 +455,7 @@ impl PyStore {
         self.store()?.answer_get_like(question, &embedding, model, &ids).map_err(err)
     }
 
-    /// Every live memory about this entity, by id (SPEC "Related").
+    /// Every live memory about this entity, by id.
     fn with_entity(&self, name: &str) -> PyResult<Vec<String>> {
         Ok(self.store()?.with_entity(name).map_err(err)?.iter().map(hex).collect())
     }
@@ -468,7 +468,7 @@ impl PyStore {
         Ok(self.store()?.related(id, depth, limit).map_err(err)?.iter().map(|(i, d)| (hex(i), *d)).collect())
     }
 
-    /// A named state's `(value, version)`, or `None` (SPEC "State").
+    /// A named state's `(value, version)`, or `None`.
     fn get_state(&self, name: &str) -> PyResult<Option<(String, String)>> {
         Ok(self.store()?.get_state(name).map_err(err)?.map(|(t, v)| (t, hex(&v))))
     }
@@ -504,8 +504,7 @@ impl PyStore {
         py.detach(|| self.store()?.delete(id).map_err(err))
     }
 
-    /// Checks new information about a memory and acts on the judge's verdict (SPEC "Rewrite on
-    /// surprise"): "accessed", "noted", "rewritten" or "conflict_noted".
+    /// Checks new information about a memory and acts on the judge's verdict: "accessed", "noted", "rewritten" or "conflict_noted".
     #[pyo3(signature = (memory_id, text, embedding, judge, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
     fn rewrite_on_surprise(&self, memory_id: &str, text: String, embedding: Vec<f32>, judge: Py<PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<&'static str> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
@@ -649,7 +648,7 @@ impl PyStore {
         Ok([("memories", memories), ("clusters", s.cluster_count() as f64), ("owner", s.is_owner() as u8 as f64), ("damaged", s.damaged().len() as f64), ("agent_hours", s.agent_time() as f64 / 3.6e9)].into())
     }
 
-    /// A cached tool result for this call (SPEC "Tool cache"): None on a miss, else a dict with
+    /// A cached tool result for this call: None on a miss, else a dict with
     /// `text` (None if the call returned nothing) and `id`. The tool must be in cache.tools.
     #[pyo3(signature = (tool, args, env=""))]
     fn tool_get<'py>(&self, py: Python<'py>, tool: &str, args: &str, env: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyDict>>> {
@@ -671,7 +670,7 @@ impl PyStore {
     }
 
     /// What a brief of `scope` may be made from: `(id, text, trust)`, strongest first, trusted
-    /// memories only (SPEC "Brief").
+    /// memories only.
     fn brief_sources(&self, scope: &str) -> PyResult<Vec<(String, String, u8)>> {
         Ok(self.store()?.brief_sources(scope).map_err(err)?.into_iter().map(|(id, v)| (hex(&id), v.body.text.unwrap_or_default(), v.trust)).collect())
     }
@@ -729,7 +728,7 @@ impl PyStore {
         self.store()?.tool_invalidate(tag).map_err(err)
     }
 
-    /// What the store saved and spent (SPEC "Meter"): every counter summed over every program,
+    /// What the store saved and spent: every counter summed over every program,
     /// `tokenizers`, and `recall_cost` and `helper_cost` (None unless MANIFEST sets prices).
     fn meter<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
         let u = self.store()?.meter();
@@ -744,7 +743,7 @@ impl PyStore {
     }
 
     /// The meter in Prometheus' text format, with memories, clusters and damaged stretches as
-    /// gauges: what a `/metrics` endpoint serves (SPEC "Meter").
+    /// gauges: what a `/metrics` endpoint serves.
     fn metrics(&self, py: Python<'_>) -> PyResult<String> {
         let s = self.store()?;
         py.detach(|| s.metrics()).map_err(err)
@@ -781,14 +780,14 @@ fn set_default_cold_archive(py: Python<'_>, cold: Option<Py<PyAny>>) {
     varvo_core::cold::set_default(cold.map(|c| cold_archive(py, c)));
 }
 
-/// Files as a memory's anchors (SPEC "Anchors"): a JSON list of each path, its size and modification
+/// Files as a memory's anchors: a JSON list of each path, its size and modification
 /// time, for `"anchors"` in a provenance; recall marks a hit stale once one changes.
 #[pyfunction]
 fn file_anchors(paths: Vec<PathBuf>) -> String {
     varvo_core::file_anchors(&paths.iter().map(|p| p.as_path()).collect::<Vec<_>>()).to_string()
 }
 
-/// A text's marked strings, as sleep hands them to a gister beside the keep strings (SPEC #189).
+/// A text's marked strings, as sleep hands them to a gister beside the keep strings.
 #[pyfunction]
 fn marked_strings(text: &str) -> Vec<String> {
     varvo_core::marked_strings(text)

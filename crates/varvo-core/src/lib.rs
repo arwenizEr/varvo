@@ -1,4 +1,4 @@
-//! Varvo: disk-native memory for AI agents. Format spec: docs/SPEC.md.
+//! Varvo: disk-native memory for AI agents.
 
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
@@ -72,7 +72,7 @@ pub enum Error {
     /// The store was closed, or a writer thread stopped, before the operation finished.
     Closed,
     BadInput(&'static str),
-    /// Refused by a trust rule (SPEC "Trust and provenance").
+    /// Refused by a trust rule.
     Trust(&'static str),
     /// No live memory with that id.
     NotFound,

@@ -1,4 +1,4 @@
-//! Snapshots (SPEC "Snapshot"): a consistent point taken in one short pause, then an
+//! Snapshots: a consistent point taken in one short pause, then an
 //! incremental copy of the store's source of truth into a folder that is itself a store.
 
 use crate::os_io::{atomic_replace, durable_sync, sync_dir, uncached};
@@ -53,7 +53,7 @@ fn previous(dir: &Path) -> Option<(String, BTreeMap<String, Taken>)> {
     Some((v.get("store_id")?.as_str()?.to_owned(), files))
 }
 
-/// The files a snapshot holds, relative to the store folder (SPEC "Snapshot").
+/// The files a snapshot holds, relative to the store folder.
 fn listed(root: &Path) -> Result<Vec<String>> {
     let mut out: Vec<String> = ["MANIFEST", "MANIFEST.bak", "focus.vv", "clock.vv", "purge.vv"].iter().filter(|f| root.join(f).exists()).map(|f| f.to_string()).collect();
     for (dir, prefix) in [("clusters", None), ("archive", Some('a'))] {
@@ -94,8 +94,8 @@ fn copy_range(src: &File, dst: &File, from: u64, len: u64) -> Result<u64> {
 }
 
 impl Store {
-    /// Takes a snapshot into `target`, a folder that becomes a store of its own (SPEC
-    /// "Snapshot"): consistent at one point, copying only what changed since the last snapshot
+    /// Takes a snapshot into `target`, a folder that becomes a store of its own:
+    /// consistent at one point, copying only what changed since the last snapshot
     /// into the same folder. Writes go on meanwhile; maintenance waits until it is done.
     pub fn snapshot(&self, target: &Path) -> Result<SnapshotReport> {
         if !self.is_owner() {

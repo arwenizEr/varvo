@@ -1,4 +1,4 @@
-//! Version record body: tagged fields (SPEC "Body: tagged fields").
+//! Version record body: tagged fields.
 
 use super::{id_at, invalid, u16_at, u32_at, FormatError, Id, Result};
 
@@ -25,7 +25,7 @@ pub struct Body {
     pub cache_key: Option<[u8; 32]>,
     pub keywords: Option<Vec<String>>,
     pub attributes: Option<String>,
-    /// JSON naming the file the memory stands for: `type` and `uri` (SPEC "Media").
+    /// JSON naming the file the memory stands for: `type` and `uri`.
     pub media: Option<String>,
     /// Optional tags this version doesn't know, kept so they survive a rewrite.
     pub unknown_optional: Vec<(u16, Vec<u8>)>,

@@ -30,7 +30,7 @@ OPENERS = {"I", "Hi", "My", "Please", "Big", "Can", "Mostly", "It", "The", "Lunc
 
 
 def keep_strings(text):
-    """What a careful agent marks as must-survive: names, places and numbers (SPEC "keep")."""
+    """What a careful agent marks as must-survive: names, places and numbers."""
     names = re.findall(r"\b[A-Z][a-zê]+(?: [A-Z][a-z]+)*\b", text)
     numbers = re.findall(r"\b\d[\d ]*\d\b", text)
     return sorted({n for n in names if n.split()[0] not in OPENERS} | set(numbers))

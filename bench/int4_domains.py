@@ -1,6 +1,6 @@
 """4-bit vectors files on BEIR (FiQA, SciFact, NFCorpus): nDCG@10 and recall@100 of Varvo's recall
 at 8 bits and at 4 bits, on one store per dataset with its caches rebuilt for each setting, so the
-rotation and the clusters are the same. A second data set for SPEC "Vectors", encoding 3.
+rotation and the clusters are the same. A second data set for int4 vectors.
 
     python3 bench/run.py int4_domains
 """

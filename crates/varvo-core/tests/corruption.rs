@@ -42,7 +42,7 @@ fn build(root: &Path) -> Id {
 fn build_bits(root: &Path, bits: u8) -> Id {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight, m.sleep.fade_batch) = (64, 0.0, 1);
-    m.recall.vector_bits = bits; // at 8 bits a damaged cache changes no result (SPEC "Vectors")
+    m.recall.vector_bits = bits; // at 8 bits a damaged cache changes no result
     let s = Store::create(root, &m).unwrap();
     let store_id = s.manifest().store_id();
     let mems: Vec<NewMemory> = (0..400)
@@ -158,7 +158,7 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-/// At 4 bits (SPEC "Vectors"), a damaged cache file still never panics, and recall stays close to
+/// At 4 bits, a damaged cache file still never panics, and recall stays close to
 /// what the undamaged store returns.
 #[test]
 fn damaged_4_bit_cache_files_never_panic_and_change_little() {
@@ -278,7 +278,7 @@ fn damaged_store_indexed(name: &str, seal_bytes: u64, victim: usize) -> (PathBuf
     (root, ids, seg, len)
 }
 
-/// An open reads a segment only past what its index covers (SPEC #202): damage that appeared later
+/// An open reads a segment only past what its index covers: damage that appeared later
 /// in covered bytes neither stops the open nor costs any other memory; a whole read finds it.
 #[test]
 fn damage_in_indexed_bytes_is_not_read_at_open() {

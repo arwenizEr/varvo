@@ -1,4 +1,4 @@
-//! The meter (SPEC "Meter"): what a store saved and spent, in per-program counter files. Counting
+//! The meter: what a store saved and spent, in per-program counter files. Counting
 //! never fails an operation: a store whose `meter/` can't be written works, uncounted.
 
 use crate::format::new_id;
@@ -36,7 +36,7 @@ impl Meter {
         }
     }
 
-    /// Counts one `name` that took `us` microseconds, in its histogram's bucket (SPEC "Meter").
+    /// Counts one `name` that took `us` microseconds, in its histogram's bucket.
     pub(crate) fn observe(&self, name: &str, us: u64) {
         let bucket = BOUNDS_US.iter().find(|b| us <= **b).map_or("inf".to_string(), |b| b.to_string());
         let mut c = self.counters.lock().unwrap();
@@ -198,7 +198,7 @@ pub struct Usage {
     pub helper_cost: Option<f64>,
 }
 
-/// The latency histograms' bucket bounds, in microseconds (SPEC "Meter").
+/// The latency histograms' bucket bounds, in microseconds.
 pub const BOUNDS_US: [u64; 13] = [250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 1000000, 10000000, 60000000];
 const HISTOGRAMS: [&str; 2] = ["recall", "sleep"];
 

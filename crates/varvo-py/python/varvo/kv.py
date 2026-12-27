@@ -1,5 +1,4 @@
-"""What a context costs in the model's KV cache, from the model's own config (SPEC "Context and the
-model's KV cache"): so a context budget can be set from the memory a session may spend.
+"""What a context costs in the model's KV cache, from the model's own config: so a context budget can be set from the memory a session may spend.
 
     import json, varvo
     config = json.load(open("Qwen2.5-7B-Instruct/config.json"))

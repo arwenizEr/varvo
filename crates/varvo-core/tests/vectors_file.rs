@@ -51,7 +51,7 @@ fn recall_all(s: &Store) -> Got {
 fn run(root: &Path) {
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
-    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise (SPEC "Vectors")
+    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise
     let s = Store::create(root, &m).unwrap();
     let ids = s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     assert!(s.clusters().len() > 8);
@@ -214,7 +214,7 @@ fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
     let root = scratch("amortized");
     let mut m = Manifest::new("test-embed", D as u16, new_id(), 0);
     (m.clusters.target_records, m.recall.strength_weight) = (128, 0.0);
-    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise (SPEC "Vectors")
+    m.recall.vector_bits = 8; // exactness through the files is the 8-bit promise
     let s = Store::create(&root, &m).unwrap();
     s.write_many(&(0..2000).map(mem).collect::<Vec<_>>()).unwrap();
     s.close().unwrap();
@@ -250,7 +250,7 @@ fn caches_are_rewritten_only_when_the_new_data_is_worth_it() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// SPEC #156: a small tail in every cluster, under the share rule everywhere, is written once its
+/// a small tail in every cluster, under the share rule everywhere, is written once its
 /// sum passes `segments.cache_unsaved_mb`, the most-changed clusters first.
 #[test]
 fn a_store_wide_tail_past_the_cap_rewrites_the_most_changed_clusters() {
@@ -280,7 +280,7 @@ fn a_store_wide_tail_past_the_cap_rewrites_the_most_changed_clusters() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// 4-bit vectors files (SPEC "Vectors", encoding 3): smaller, marked 4-bit, every reported
+/// 4-bit vectors files: smaller, marked 4-bit, every reported
 /// similarity exact, and with every candidate rescored the same results as 8-bit files.
 #[test]
 fn four_bit_vectors_files_are_smaller_and_recall_the_same() {

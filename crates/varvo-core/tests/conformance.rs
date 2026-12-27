@@ -133,7 +133,7 @@ fn cases() -> Vec<(String, Vec<u8>, Value)> {
     let mut torn = open.clone();
     torn.extend(&recs[1].encode()[..30]);
     out.push(("segment-torn-tail.vv".into(), torn, expect("torn_tail", &offs, &[0, 1, 2, 3, 4], open.len() as u64, false, json!([]))));
-    // damage: one byte flipped inside the note; the records after it are still read (SPEC #128)
+    // damage: one byte flipped inside the note; the records after it are still read
     let mut dam = open.clone();
     dam[offs[2] as usize + 20] ^= 0xff;
     out.push(("segment-damaged-record.vv".into(), dam, expect("damaged", &offs, &[0, 1, 3, 4], open.len() as u64, false, json!([[offs[2], offs[3] - offs[2]]]))));
@@ -239,7 +239,7 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     let end = journal.len() - (torn.len() - 3);
     out.push(("journal.vv".into(), journal, json!({"entries": want, "read_through": end, "committed": [1], "applied": [1]})));
 
-    // the archive: two blocks, versions kept without their embedding (SPEC #66)
+    // the archive: two blocks, versions kept without their embedding
     let archived: Vec<Record> = records().into_iter().map(|r| match r {
         Record::Version(v) => Record::Version(VersionRecord { embedding: Embedding::F16(Vec::new()), ..v }),
         r => r,
@@ -356,7 +356,7 @@ fn the_conformance_kit_matches_its_files_and_decodes_as_expected() {
 /// A whole store as a crash and a dead guest leave it (`conformance/store/`): a committed
 /// transaction not yet applied in the journal, and a guest's inbox not yet drained. Its files hold
 /// random ids and times, so it is written once (`VARVO_WRITE_KIT_STORE=1`), not rebuilt each run;
-/// the test opens a copy and checks the state the spec says open must reach
+/// the test opens a copy and checks the state open must reach
 /// (`conformance/store.json`).
 #[test]
 fn a_store_left_mid_transaction_with_a_guest_inbox_opens_to_the_expected_state() {

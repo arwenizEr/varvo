@@ -1,4 +1,4 @@
-//! Cache files (SPEC "Encryption at rest", Caches): written whole, read in pieces at the offsets
+//! Cache files (Caches): written whole, read in pieces at the offsets
 //! of the plain layout, whether a file is stored plain or in encrypted pages. Every cache file
 //! goes through here, so no layout code knows whether the store is encrypted.
 

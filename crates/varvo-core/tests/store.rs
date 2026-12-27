@@ -308,7 +308,7 @@ fn opening_narrows_a_store_folder_back_to_owner_only() {
     fs::remove_dir_all(&root).unwrap();
 }
 
-/// SPEC "Encryption at rest": every record is `RCE1`, every append-only file says so in its
+/// Every record is `RCE1`, every append-only file says so in its
 /// header, no plain text reaches a segment or the archive, and a flipped byte is caught.
 #[cfg(feature = "test-encrypt")]
 #[test]

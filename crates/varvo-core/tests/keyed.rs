@@ -1,4 +1,4 @@
-//! Keyed facts (SPEC "Keyed facts"): a fact written with a key replaces the memory holding that
+//! Keyed facts: a fact written with a key replaces the memory holding that
 //! key, with no judge; the same text is an access; a less trusted source only leaves a note; the key
 //! survives a rebuild, a judged rewrite, and is freed by a delete.
 
@@ -189,7 +189,7 @@ fn key_held_names_the_key_a_write_would_replace() {
 }
 
 /// A script written without spaces gives its character pairs as terms, others the same words as
-/// before; the walk finds a subject inside such a word (SPEC #179).
+/// before; the walk finds a subject inside such a word.
 #[test]
 fn scripts_without_spaces_give_character_pairs_and_the_walk_finds_their_subjects() {
     use varvo_core::store::tokens;
@@ -211,7 +211,7 @@ fn scripts_without_spaces_give_character_pairs_and_the_walk_finds_their_subjects
 }
 
 /// A name with an ending joined by an apostrophe is named by its part before it, the first or the
-/// last (SPEC #181, #182); the
+/// last; the
 /// whole word is still tried, so "Zoë's Café" keeps its match.
 #[test]
 fn the_walk_names_a_subject_before_an_apostrophe() {
@@ -229,7 +229,7 @@ fn the_walk_names_a_subject_before_an_apostrophe() {
 }
 
 /// A name ending in an abbreviation is held with its final dot, and the walk names it, mid-sentence,
-/// at the end of a question or in quotes (SPEC #185); a plain name before a full stop still matches.
+/// at the end of a question or in quotes; a plain name before a full stop still matches.
 #[test]
 fn the_walk_names_a_subject_ending_in_a_dot() {
     let root = scratch("walk-dot");

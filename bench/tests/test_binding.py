@@ -112,7 +112,7 @@ def main():
 
 if __name__ == "__main__":
     main()
-# SPEC #186: the same rotation seed, the same recall from two stores built alike
+# the same rotation seed, the same recall from two stores built alike
 import tempfile as _t, random as _r
 _rng = _r.Random(7)
 _vecs = [[_rng.gauss(0, 1) for _ in range(16)] for _ in range(300)]
@@ -124,7 +124,7 @@ for _ in range(2):
     _s.close()
 assert _hits[0] == _hits[1], _hits
 print("ok: rotation seed")
-# SPEC #188: a memory standing for a file, recalled by its kind
+# a memory standing for a file, recalled by its kind
 _s = varvo.Store.create(_t.mkdtemp() + "/s", "m", 16, rotation_seed=1)
 _s.write_many([f"note {i}" for i in range(50)], _vecs[:50])
 _media = '{"type":"image/jpeg","uri":"photos/1.jpg"}'

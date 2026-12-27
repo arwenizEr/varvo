@@ -1,4 +1,4 @@
-//! The brief (SPEC "Brief"): trusted sources only, cut to its length, versions of one memory,
+//! The brief: trusted sources only, cut to its length, versions of one memory,
 //! stale when its sources or its scope change, gone with a deleted source.
 
 use varvo_core::format::*;

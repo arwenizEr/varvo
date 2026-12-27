@@ -88,7 +88,7 @@ def fresh_store(name, **kw):
     atexit.register(shutil.rmtree, path, ignore_errors=True)  # built again by every run
     path.parent.mkdir(parents=True, exist_ok=True)
     # these benchmarks measure the index and keyword fusion, so strength stays out of the ranking;
-    # one rotation seed, so two runs over the same embeddings recall alike (SPEC #186)
+    # one rotation seed, so two runs over the same embeddings recall alike
     return varvo.Store.create(str(path), MODEL, 384, **{"strength_weight": 0.0, "rotation_seed": 1, **kw})
 
 

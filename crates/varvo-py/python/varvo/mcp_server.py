@@ -18,10 +18,10 @@ MODEL = "BAAI/bge-small-en-v1.5"
 # the agent a call over HTTP came from, by its token (VARVO_MCP_TOKENS); None: the server's own --agent
 CALLER: contextvars.ContextVar = contextvars.ContextVar("varvo_caller", default=None)
 # text models whose fastembed image model puts pictures in the same space: with one, the memory can
-# remember pictures (SPEC "Media"); jina-clip-v1 finds them best (BENCHMARKS, "Images as memories")
+# remember pictures; jina-clip-v1 finds them best (BENCHMARKS, "Images as memories")
 IMAGE_MODELS = {"jinaai/jina-clip-v1": "jinaai/jina-clip-v1", "Qdrant/clip-ViT-B-32-text": "Qdrant/clip-ViT-B-32-vision",
                 "nomic-ai/nomic-embed-text-v1.5": "nomic-ai/nomic-embed-vision-v1.5"}
-# (source_kind, trust) by where the model says the content came from (SPEC "Trust"). There is no
+# (source_kind, trust) by where the model says the content came from. There is no
 # "user": the model can't claim the user's trust for itself; only the host could mark that.
 CONFLICT = "a more trusted source, or another named agent, wrote the memory; the disagreement is kept as a note on it"
 SOURCES = {"agent": (1, 2), "tool": (2, 1), "web": (3, 0)}
@@ -124,10 +124,10 @@ class Memory:
                 raise ValueError(f"{path} was made with {have[0]} ({have[1]} dims), not {model} ({dims}): pass --model {have[0]} or use another store")
         else:
             self.store = Store.create(path, model, dims, **key)
-        # gist(text, level, keep) writes faded versions; without one nothing fades (SPEC "Sleep", step 2)
+        # gist(text, level, keep) writes faded versions; without one nothing fades
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
         self.rerank = rerank  # rerank(query, texts) -> scores, a cross-encoder; None keeps recall's order
-        self.agent = agent  # this server's name in a shared store: other agents can't overwrite its memories (SPEC rule 7)
+        self.agent = agent  # this server's name in a shared store: other agents can't overwrite its memories
         self.keyer = keyer  # keyer(prompt) -> your model's reply: then remember keys facts itself (varvo.facts)
         self.mask = mask_secrets if mask else (lambda t: t)  # credentials never reach the disk unless mask=False
         self.image = image  # image(path) -> the picture's embedding, in the same space as `query`; None: no pictures
@@ -151,12 +151,12 @@ class Memory:
         if (importance or pinned) and trust < 2:
             raise ValueError("only the agent's own memories can be important or pinned; tool and web content can't raise itself")
         provenance = self.prov({"origin": self.mask(origin or "mcp"), "source": source})
-        if files:  # the files it is about: recall marks it stale once one changes (SPEC "Anchors")
+        if files:  # the files it is about: recall marks it stale once one changes
             provenance = json.dumps({**json.loads(provenance), "anchors": json.loads(file_anchors([os.path.abspath(os.path.expanduser(f)) for f in files]))})
         text, keep, entities = self.mask(text), [self.mask(k) for k in keep or []], [self.mask(e) for e in entities or []]
         # no lock: the store is safe across threads, and each write below is one step in it, so
         # clients embed, ask the keyer and wait for the disk at the same time
-        # the same text again is the same memory (SPEC "Exact text"), and its embedding is reused
+        # the same text again is the same memory, and its embedding is reused
         emb = self.store.embedding_for(text) or self.doc(text)
         given = key
         if key is None and self.keyer and not pinned and not keep and not entities and not scope:
@@ -172,7 +172,7 @@ class Memory:
             except Exception:
                 pass
         if key and not pinned and not keep and not entities and not scope:
-            # a fact that can change: the memory holding this key is replaced (SPEC "Keyed facts")
+            # a fact that can change: the memory holding this key is replaced
             id_, what = self.store.write_keyed(key, text, emb, trust=trust, source_kind=kind, provenance=provenance, importance=importance)
             self.store.flush()
             if what == "noted":
@@ -185,7 +185,7 @@ class Memory:
         return id_
 
     def remember_image(self, path: str, text: str = "", source: str = "agent", origin: Optional[str] = None, importance: int = 0, entities: Optional[List[str]] = None, scope: Optional[str] = None) -> str:
-        """A picture as a memory (SPEC "Media"): its embedding, the file's type and absolute path, and
+        """A picture as a memory: its embedding, the file's type and absolute path, and
         `text`, what is said about it (the file name if empty). The file stays where it is."""
         import mimetypes
 
@@ -218,7 +218,7 @@ class Memory:
         kind, trust = SOURCES[source]
         title = title and self.mask(title)  # masked whole, before splitting, so no secret is cut in two
         parts = [f"{title}\n{p}" if title else p for p in chunks(self.mask(text), max(200, size))]
-        # the same part again is the same memory (SPEC "Exact text"): a document kept twice is kept once
+        # the same part again is the same memory: a document kept twice is kept once
         embs = [self.store.embedding_for(p) or self.doc(p) for p in parts]
         ids = [self.store.write(p, e, trust=trust, source_kind=kind, keep=[], unique=True,
                                 provenance=self.prov({"origin": self.mask(origin or "mcp"), "source": source, "part": i + 1, "of": len(parts)}))
@@ -228,7 +228,7 @@ class Memory:
 
     def update(self, memory_id: str, text: str, kind: str = "correction", source: str = "agent", origin: Optional[str] = None) -> str:
         """New information about a memory, judged by the caller: "correction" contradicts it,
-        "addition" adds to it. The store applies the trust rules (SPEC "Rewrite on surprise")."""
+        "addition" adds to it. The store applies the trust rules."""
         if kind not in ("correction", "addition"):
             raise ValueError('kind is "correction" or "addition"')
         if source not in SOURCES:
@@ -255,7 +255,7 @@ class Memory:
         out = [{"id": h["id"], "text": h["text"], "score": round(h["score"], 4), "trust": h["trust"], "level": h["level"],
                 "source": h["source"], "provenance": h["provenance"], "created_at": h["created_at"], **({"media": json.loads(h["media"])} if h["media"] else {}),
                 **({"stale": STALE} if h["stale"] else {})} for h in hits]
-        if walk and (not kinds or "text" in kinds):  # after the hits: the keyed facts the question leads to (SPEC "Keyed facts", the walk)
+        if walk and (not kinds or "text" in kinds):  # after the hits: the keyed facts the question leads to
             have = {h["id"] for h in out}
             out += [{"id": i, "text": t, "key": k_, "via": "walk"} for k_, t, i in self.store.facts_named_in([query], 3, min_trust=min_trust, sources=sources, agents=agents) if i not in have]
         return out
@@ -274,7 +274,7 @@ class Memory:
 
     def forget(self, memory_id: str) -> str:
         with self.lock:
-            # as with a rewrite (SPEC "Trust", rule 7): a named agent can't delete another named agent's memory
+            # as with a rewrite (rule 7): a named agent can't delete another named agent's memory
             cur = self.store.get(memory_id)
             theirs = json.loads(cur["provenance"] or "{}").get("agent") if cur else None
             if theirs and self.caller() and theirs != self.caller():

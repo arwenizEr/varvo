@@ -1,4 +1,4 @@
-//! `MANIFEST`: the store's identity and every tunable parameter (SPEC "MANIFEST").
+//! `MANIFEST`: the store's identity and every tunable parameter.
 
 use crate::format::{crc, EmbedSpec, Id, ENC_F16, ENC_I8, FORMAT_MAJOR, FORMAT_MINOR};
 use crate::os_io::atomic_replace;
@@ -28,13 +28,13 @@ pub struct Manifest {
     pub focus: FocusParams,
     #[serde(default)]
     pub sleep: SleepParams,
-    /// Encryption at rest (SPEC "Encryption at rest"): the wrapped data key; none for a plain store.
+    /// Encryption at rest: the wrapped data key; none for a plain store.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub encryption: Option<crate::crypto::Encryption>,
-    /// The resume brief (SPEC "Brief").
+    /// The resume brief.
     #[serde(default)]
     pub brief: BriefParams,
-    /// Prices for the meter's estimates (SPEC "Meter"); none by default: Varvo never ships a price.
+    /// Prices for the meter's estimates; none by default: Varvo never ships a price.
     #[serde(default, skip_serializing_if = "CostParams::is_empty")]
     pub cost: CostParams,
 }
@@ -78,11 +78,10 @@ pub struct EmbeddingParams {
     pub dims: u16,
     pub encoding: String,
     pub metric: String,
-    /// The model a change in progress moves to (SPEC "Changing the embedding model").
+    /// The model a change in progress moves to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<Box<EmbeddingParams>>,
-    /// Seed of the rotation applied to every embedding before it is stored (SPEC "Embedding
-    /// rotation"); none: embeddings are stored as given.
+    /// Seed of the rotation applied to every embedding before it is stored; none: embeddings are stored as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rotation: Option<u64>,
 }
@@ -93,10 +92,10 @@ pub struct ClusterParams {
     pub merge_below: u32,
     pub probe: u32,
     pub boundary_margin: f64,
-    /// λ of the spill rule (SPEC "Write", step 6); absent in older stores, which keep the margin rule.
+    /// λ of the spill rule; absent in older stores, which keep the margin rule.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spill_weight: Option<f64>,
-    /// Lowest cluster number never used (SPEC #62); zero in stores written before it existed.
+    /// Lowest cluster number never used; zero in stores written before it existed.
     #[serde(default)]
     pub next_no: u32,
 }
@@ -109,17 +108,17 @@ pub struct RecallParams {
     pub strength_offset: f64,
     #[serde(default = "default_exact_term_clusters")]
     pub exact_term_clusters: u32,
-    /// An encrypted store's RAM for decrypted cache pages (SPEC "Encryption at rest").
+    /// An encrypted store's RAM for decrypted cache pages.
     #[serde(default = "default_decrypted_pages_mb")]
     pub decrypted_pages_mb: u64,
-    /// Bits per dimension of each cluster's vectors file: 8, or 4 with a rescore (SPEC "Vectors").
+    /// Bits per dimension of each cluster's vectors file: 8, or 4 with a rescore.
     #[serde(default = "default_vector_bits")]
     pub vector_bits: u8,
     /// With 4-bit vectors, how many candidates recall rescores from their records.
     #[serde(default = "default_rescore")]
     pub rescore: u32,
     /// Context assembly keeps the memories the last context also had in their order, first, so a
-    /// model's cached prompt prefix reaches further (SPEC "Assemble context").
+    /// model's cached prompt prefix reaches further.
     #[serde(default)]
     pub context_keep_order: bool,
 }
@@ -138,7 +137,7 @@ pub struct SegmentParams {
     #[serde(default = "default_cache_unsaved_mb")]
     pub cache_unsaved_mb: u64,
 }
-/// Archive files (SPEC "Archive"): the size at which the next one starts.
+/// Archive files: the size at which the next one starts.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ArchiveParams {
     pub file_mb: u64,
@@ -158,9 +157,9 @@ pub struct StrengthParams {
     pub importance_boost: f64,
 }
 
-// Defaults for fields added after the first stores were written (SPEC #55).
+// Defaults for fields added after the first stores were written.
 fn default_strength_weight() -> f64 {
-    0.0 // SPEC #142: at every weight measured, strength in the score lowered retrieval
+    0.0 // at every weight measured, strength in the score lowered retrieval
 }
 fn default_strength_offset() -> f64 {
     5.5
@@ -203,10 +202,10 @@ pub struct SurpriseParams {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CacheParams {
     pub default_ttl_seconds: u64,
-    /// The cosine at which a question put another way gets a cached answer (SPEC "Answer cache").
+    /// The cosine at which a question put another way gets a cached answer.
     #[serde(default = "default_answer_similarity")]
     pub answer_similarity: f64,
-    /// The tools whose results may be cached (SPEC "Tool cache"); none by default.
+    /// The tools whose results may be cached; none by default.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub tools: BTreeMap<String, ToolCache>,
 }
@@ -246,7 +245,7 @@ fn default_min_tokens() -> u64 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SleepParams {
     pub merge_similarity: f64,
-    /// A cluster's due fades wait until this many are due (SPEC "Sleep", step 2).
+    /// A cluster's due fades wait until this many are due.
     #[serde(default = "default_fade_batch")]
     pub fade_batch: u32,
     /// ...or until a due memory's strength is this far below the threshold it crossed.
@@ -279,7 +278,7 @@ pub struct FocusParams {
 }
 
 impl Manifest {
-    /// A new store's manifest with the spec's default (often provisional) values.
+    /// A new store's manifest with the default (often provisional) values.
     pub fn new(model_id: &str, dims: u16, store_id: Id, created_at: i64) -> Self {
         Manifest {
             format: "varvo".into(),
@@ -333,7 +332,7 @@ impl Manifest {
         Self::parse(b, false)
     }
 
-    /// A Silt store's `MANIFEST`, for `migrate` only (SPEC "Migrating a Silt store").
+    /// A Silt store's `MANIFEST`, for `migrate` only.
     pub(crate) fn from_silt_bytes(b: &[u8]) -> Result<Self, String> {
         Self::parse(b, true)
     }

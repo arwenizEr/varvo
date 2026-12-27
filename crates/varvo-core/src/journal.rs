@@ -1,4 +1,4 @@
-//! The journal and the archive (SPEC "Journal and crash recovery", "Archive").
+//! The journal and the archive.
 
 use crate::format::*;
 use crate::os_io::{durable_sync, sync_dir};
@@ -331,7 +331,7 @@ pub(crate) fn archive_without(root: &Path, gone: &std::collections::BTreeSet<Id>
             while r < raw.len() {
                 let len = ctx.frame(&raw[r..]).ok_or(FormatError::BadChecksum)?;
                 let rec = ctx.parse_plain(&raw[r..r + len])?;
-                // its own versions, and older versions made from it (SPEC "Delete", step 2)
+                // its own versions, and older versions made from it
                 let made_from = matches!(&rec, Record::Version(v) if v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| gone.contains(m))));
                 if made_from || gone.contains(&rec.memory_id()) {
                     changed = true;

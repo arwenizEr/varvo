@@ -1,4 +1,4 @@
-//! The cold archive (SPEC "Cold archive"): archive files roll, all but the newest can be
+//! The cold archive: archive files roll, all but the newest can be
 //! offloaded, reads fetch them back checked, a missing hook fails clearly, and Delete purges the
 //! copies too. One test, since the default cold archive is process-wide.
 

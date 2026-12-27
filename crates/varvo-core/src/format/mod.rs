@@ -1,4 +1,4 @@
-//! Byte layouts from docs/SPEC.md. Pure functions, no I/O.
+//! Byte layouts of the format. Pure functions, no I/O.
 
 mod body;
 mod caches;
@@ -19,13 +19,13 @@ pub use table::IdTable;
 use std::fmt;
 
 pub const MAGIC: [u8; 8] = [0x89, b'V', b'R', b'V', 0x0D, 0x0A, 0x1A, 0x0A];
-/// The magic of a store written under the format's first name, Silt (SPEC "Migrating a Silt store").
+/// The magic of a store written under the format's first name, Silt.
 pub const SILT_MAGIC: [u8; 8] = [0x89, b'S', b'L', b'T', 0x0D, 0x0A, 0x1A, 0x0A];
 pub const FORMAT_MAJOR: u16 = 0;
 pub const FORMAT_MINOR: u16 = 1;
 /// The highest minor version this build reads and writes: 2 adds encryption at rest.
 pub const FORMAT_MINOR_MAX: u16 = 2;
-/// Common header flag: the file is encrypted (SPEC "Encryption at rest").
+/// Common header flag: the file is encrypted.
 pub const FLAG_ENCRYPTED: u8 = 0x80;
 pub const COMMON_HEADER_LEN: usize = 40;
 
@@ -162,7 +162,7 @@ impl CommonHeader {
         if !(file_type::SEGMENT..=file_type::PURGE).contains(&b[12]) {
             return invalid("file_type");
         }
-        // Only the encrypted bit is defined (SPEC "Encryption at rest"); any other is unknown.
+        // Only the encrypted bit is defined; any other is unknown.
         if b[13] & !FLAG_ENCRYPTED != 0 {
             return invalid("flags");
         }

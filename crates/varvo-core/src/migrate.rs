@@ -1,5 +1,4 @@
-//! Copying a store in Silt's format, Varvo's first name, into Varvo's (SPEC "Migrating a Silt
-//! store"): new magic and file names, `varvo.` labels, and the keys that can be computed again.
+//! Copying a store in Silt's format, Varvo's first name, into Varvo's: new magic and file names, `varvo.` labels, and the keys that can be computed again.
 
 use crate::crypto::Keys;
 use crate::format::*;
@@ -72,7 +71,7 @@ fn new_key(body: &Body) -> Option<[u8; 32]> {
 
 impl Store {
     /// Copies the store at `src`, in Silt's format, into `dst`, a new or empty folder, in Varvo's
-    /// (SPEC "Migrating a Silt store"). An encrypted store needs its `key`, which opens the copy
+    ///. An encrypted store needs its `key`, which opens the copy
     /// too. Ids and versions don't change, and `src` is left as it was. The copy is opened once,
     /// which rebuilds its caches, and must hold as many memories. After a crash, delete `dst` and
     /// run it again.

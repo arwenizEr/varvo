@@ -1,4 +1,4 @@
-//! Embedding rotation (SPEC "Embedding rotation"): new stores keep embeddings rotated, recall
+//! Embedding rotation: new stores keep embeddings rotated, recall
 //! compares cues in the same space, and the order of results is that of the unrotated store.
 
 use varvo_core::format::*;

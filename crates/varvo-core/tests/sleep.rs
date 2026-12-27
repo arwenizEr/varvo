@@ -106,7 +106,7 @@ fn expired_cache_memories_are_tombstoned() {
 
 #[test]
 fn recall_prefers_the_stronger_of_two_equally_similar_memories() {
-    // a store that weighs strength in recall (the default is 0, SPEC #142)
+    // a store that weighs strength in recall (the default is 0)
     let (s, root) = store("rank", |m| m.recall.strength_weight = 0.3);
     let weak = write(&s, mem("first", [1.0, 0.0, 0.0, 0.0]));
     let strong = write(&s, mem("second", [1.0, 0.0, 0.0, 0.0]));
@@ -321,7 +321,7 @@ fn the_helper_gets_marked_strings_after_the_keep_strings_and_only_keep_is_enforc
 }
 
 /// A fade keeps a memory's exact terms: a keyed fact its key, a scoped memory its scope, a brief
-/// its brief term (SPEC #197).
+/// its brief term.
 #[test]
 fn a_fade_keeps_keys_scopes_and_briefs() {
     let (s, root) = store("fade-terms", |m| {
@@ -353,7 +353,7 @@ impl varvo_core::Judge for Contradicts {
 }
 
 /// Two agents' similar memories are never merged into one; one agent's are, and the merged memory
-/// is still that agent's, so another agent at the same trust can't rewrite it (SPEC #197).
+/// is still that agent's, so another agent at the same trust can't rewrite it.
 #[test]
 fn merges_never_mix_agents_and_keep_the_shared_one() {
     let (s, root) = store("merge-agents", |m| {

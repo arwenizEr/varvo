@@ -1,6 +1,6 @@
 """Do two runs over the same embeddings recall alike? 200 LoCoMo questions (answer.sample), one store
 per conversation built `runs` times, the top 20 compared with the first run's: in order, as a set,
-and the share of answer sessions recalled. `seed` is the rotation seed each store gets (SPEC #186);
+and the share of answer sessions recalled. `seed` is the rotation seed each store gets;
 `random` gives each store its own, as stores did before.
 
     python3 bench/run.py rotation_noise 200 5 random

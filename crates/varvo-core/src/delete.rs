@@ -1,4 +1,4 @@
-//! Delete (SPEC "Delete"): the only operation that removes content for real. `delete` hides a
+//! Delete: the only operation that removes content for real. `delete` hides a
 //! memory at once with tombstones; the next sleep's purge removes its bytes from every file.
 
 use crate::format::*;
@@ -25,7 +25,7 @@ pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<V
             let b = fs::read(&p)?;
             let holds = |raw: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
             let found = holds(&b) || match CommonHeader::decode(&b).map(|h| h.file_type) {
-                // blocks back to back after the header (SPEC "Archive")
+                // blocks back to back after the header
                 Ok(file_type::ARCHIVE) => {
                     let (mut o, mut hit) = (COMMON_HEADER_LEN, false);
                     while let Some((n, raw)) = b.get(o..).and_then(|x| next_block(x, None)) {
@@ -81,7 +81,7 @@ impl Store {
 type Found = (BTreeSet<(u32, u32)>, BTreeMap<Id, u32>);
 
 impl Inner {
-    /// The memories `purge.vv` lists: purges not yet finished (SPEC "Delete").
+    /// The memories `purge.vv` lists: purges not yet finished.
     fn pending(&self) -> Result<BTreeSet<Id>> {
         let path = self.root.join("purge.vv");
         if !path.exists() {
@@ -158,7 +158,7 @@ impl Inner {
             self.journaled_many(Vec::new(), Vec::new(), Vec::new(), Vec::new(), archives)?;
             self.journal.lock().unwrap().reload_archive()?;
         }
-        // rewritten in place, so the copies kept elsewhere go too (SPEC "Cold archive")
+        // rewritten in place, so the copies kept elsewhere go too
         for no in cold {
             crate::cold::purged(&self.root, no, &self.ctx)?;
         }

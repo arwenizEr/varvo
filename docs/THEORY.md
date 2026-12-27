@@ -71,7 +71,7 @@ The log law misses by 2.5 to 5 probes on average. A power law misses by 0.2 to 0
 **What it means.**
 - Recall at a fixed probe falls as the store grows. To keep 90%, the probe must grow like the square root of the number of clusters: four times the clusters, about twice the probe. That matches what Varvo measured (24 clusters read at 221k gave about what 48 gave at 1M).
 - A store could choose its probe from its own size, `p = p₀ (C / C₀)^α`, with α measured once.
-- Varvo reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work (SPEC "Spill pointers").
+- Varvo reads far fewer clusters than plain k-means: 93% at 24 clusters on 221k, where k-means needs 39 for 90%. That is the spill pointers' work.
 
 **Varvo's own stores** (BENCHMARKS, "Scale": grown by splitting, with spill pointers) need far fewer, and fewer and fewer. On the 3M store, measured at more probes (`bench/probes_3m.py`, `bench/results/theory_probes_varvo_3m_2026-11-27.json`):
 

@@ -1,4 +1,4 @@
-//! The meter (SPEC "Meter"): counters match a hand count with an owner and a guest, a gone
+//! The meter: counters match a hand count with an owner and a guest, a gone
 //! program's file is folded once even across a crash, and a tampered file is skipped.
 
 use varvo_core::format::*;
@@ -116,7 +116,7 @@ fn a_crash_mid_fold_counts_nothing_twice_and_a_tampered_file_is_skipped() {
 }
 
 /// Writes, deletes, sleeps and the two latency histograms are counted, and the Prometheus text
-/// holds them with cumulative buckets, in seconds, and the gauges (SPEC #201).
+/// holds them with cumulative buckets, in seconds, and the gauges.
 #[test]
 fn latencies_and_counts_reach_the_prometheus_text() {
     let root = scratch("prom");

@@ -1,4 +1,4 @@
-//! Anchors (SPEC "Anchors"): a memory naming files is marked stale on recall once one changes or goes.
+//! Anchors: a memory naming files is marked stale on recall once one changes or goes.
 
 use std::fs;
 use std::path::Path;

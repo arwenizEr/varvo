@@ -1,4 +1,4 @@
-"""The answer cache for questions put another way (SPEC "Answer cache", answer_get_like), on
+"""The answer cache for questions put another way (answer_get_like), on
 LoCoMo: each question's recall (10 turns) is what its answer is made from. The local model rewords
 the question; the reworded one should be served the answer (a hit), while the conversation's other
 questions should not (a wrong answer served). Measured at several cosine thresholds, from the same

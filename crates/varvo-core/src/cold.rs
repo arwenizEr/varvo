@@ -1,4 +1,4 @@
-//! The cold archive (SPEC "Cold archive"): archive files other than the newest kept elsewhere,
+//! The cold archive: archive files other than the newest kept elsewhere,
 //! a stub left in their place, and read back on demand through the program's [`ColdArchive`].
 
 use crate::format::crc;

@@ -1,4 +1,4 @@
-//! Migrating a store in Silt's format, Varvo's first name (SPEC "Migrating a Silt store"): the
+//! Migrating a store in Silt's format, Varvo's first name: the
 //! fixtures in `tests/silt-stores/` were written by Silt itself, plain and encrypted, each with a
 //! keyed fact rewritten once, a named state, a cached answer, a tool result, focus and a clock.
 

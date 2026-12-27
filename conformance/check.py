@@ -1,8 +1,8 @@
-"""A second, minimal reader of Varvo segments, written from docs/SPEC.md alone (no Rust code).
+"""A second, minimal reader of Varvo segments, written independently of the Rust code.
 
     python3 conformance/check.py
 
-Decodes every `segments/*.vv` by the spec and compares the result with the `.json` beside it.
+Decodes every `segments/*.vv` by the format and compares the result with the `.json` beside it.
 Anything it had to guess is a spec bug. The kit's store uses embeddings of 4 dimensions, int8.
 """
 import json
@@ -25,7 +25,7 @@ def crc32c(*parts):
 
 
 class Unreadable(Exception):
-    """Checksums pass but the content is invalid: the segment is refused (SPEC "Segment")."""
+    """Checksums pass but the content is invalid: the segment is refused."""
 
 
 u16 = lambda b, o: struct.unpack_from("<H", b, o)[0]
@@ -37,7 +37,7 @@ hx = lambda b: b.hex()
 
 
 def embedding(b, o, dims, enc):
-    """(json, length) of an embedding at o (SPEC "Encoding basics")."""
+    """(json, length) of an embedding at o."""
     if enc == 2:
         return {"encoding": "int8", "scale": f32(b, o), "values": list(struct.unpack_from(f"<{dims}b", b, o + 4))}, 4 + dims
     if enc == 1:
@@ -57,7 +57,7 @@ def strings(v):
 
 
 def body(b):
-    """SPEC "Body: tagged fields"."""
+    """Body: tagged fields."""
     seen, out, o = set(), {"text": None, "provenance": None, "keep": None, "links": None}, 0
     while o < len(b):
         tag, n = u16(b, o), u32(b, o + 2)
@@ -130,7 +130,7 @@ def record(r):
 
 
 def segment(b):
-    """SPEC "Segment": the torn-write rule, and damage read past."""
+    """The torn-write rule, and damage read past."""
     if b[:8] != b"\x89VRV\r\n\x1a\n" or crc32c(b[0:32]) != u32(b, 32) or crc32c(b[0:56]) != u32(b, 56):
         raise Unreadable("header")
     if b[13] or any(b[14:16]) or any(b[36:40]):
@@ -158,7 +158,7 @@ def segment(b):
 
 
 def common(b, file_type):
-    """The 40-byte common header (SPEC "Encoding basics"), and a whole-file CRC32C at the end."""
+    """The 40-byte common header, and a whole-file CRC32C at the end."""
     if b[:8] != b"\x89VRV\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
         raise Unreadable("common header")
     # no flag is defined in v0.1, so any set bit is unknown: refused, never read past (an
@@ -229,7 +229,7 @@ def fnv1a64(data):
 
 
 def words(b):
-    """SPEC "Words": the header, the terms file's slot blocks, then the lists back to back. Every
+    """The header, the terms file's slot blocks, then the lists back to back. Every
     list is checked, and found again from its word the way a reader does: hash, then probe."""
     common(b, 12)
     if crc32c(b[0:48]) != u32(b, 48) or u32(b, 52):
@@ -295,7 +295,7 @@ def slot_blocks(b, at, n):
 
 
 def index(b):
-    """SPEC "Index": 80-byte entries sorted by memory_id, then a file CRC."""
+    """80-byte entries sorted by memory_id, then a file CRC."""
     common(b, 2)
     file_crc(b)
     n = u32(b, 44)
@@ -312,7 +312,7 @@ def index(b):
 
 
 def vectors(b):
-    """SPEC "Vectors": rows of memory_id, segment, home, offset, norm and the embedding, padded to 8."""
+    """Rows of memory_id, segment, home, offset, norm and the embedding, padded to 8."""
     common(b, 10)
     file_crc(b)
     rows, dims, enc = u32(b, 44), struct.unpack_from("<H", b, 52)[0], b[54]
@@ -332,7 +332,7 @@ def vectors(b):
 
 
 def terms(b):
-    """SPEC "Terms": entries, slot blocks, then each term's list of (entry, times); each term is
+    """Entries, slot blocks, then each term's list of (entry, times); each term is
     found again from its slot."""
     common(b, 11)
     if crc32c(b[0:68]) != u32(b, 68):
@@ -362,7 +362,7 @@ def terms(b):
 
 
 def cache(b):
-    """SPEC "Cluster cache": a header naming the index, vectors and terms sections."""
+    """A header naming the index, vectors and terms sections."""
     common(b, 13)
     if crc32c(b[0:96]) != u32(b, 96) or u32(b, 44) or u32(b, 100):
         raise Unreadable("cache header")
@@ -371,7 +371,7 @@ def cache(b):
 
 
 def locator(b):
-    """SPEC "Locator": covered points, then four counted sections, then a file CRC. A file from an
+    """Covered points, then four counted sections, then a file CRC. A file from an
     older store still holds memories, words and sessions; one written now leaves them empty."""
     common(b, 8)
     file_crc(b)
@@ -435,7 +435,7 @@ class Skip(Exception):
 
 
 def archive(b):
-    """SPEC "Archive": blocks back to back after the header, each a length pair, a CRC and a
+    """Blocks back to back after the header, each a length pair, a CRC and a
     Zstandard frame of whole records (versions without their embedding)."""
     common(b, 6)
     o, blocks = 40, []
@@ -465,7 +465,7 @@ def archive(b):
 
 
 def journal(b):
-    """SPEC "Journal file": entries back to back after the header, each with a sync word, its
+    """Entries back to back after the header, each with a sync word, its
     length, a transaction id, a type and a CRC; reading stops at the first entry that fails."""
     common(b, 5)
     o, out = 40, []

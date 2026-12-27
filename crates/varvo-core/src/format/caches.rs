@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const INDEX_ENTRY_LEN: usize = 80;
 pub const INDEX_HEADER_LEN: usize = 64;
 
-/// One 80-byte entry of an index file (SPEC "Index"), after its reserved-bit checks.
+/// One 80-byte entry of an index file, after its reserved-bit checks.
 pub fn decode_index_entry(x: &[u8]) -> Result<(Id, IndexEntry)> {
     let x = x.get(..INDEX_ENTRY_LEN).ok_or(FormatError::Truncated)?;
     let flags = x[71];
@@ -147,7 +147,7 @@ pub const TERMS_HEADER_LEN: usize = 72;
 pub const TERMS_BLOCK_LEN: usize = 4096;
 pub const TERMS_SLOTS: usize = 255;
 
-/// A cluster's terms file (SPEC "Terms"), built to be read one term at a time.
+/// A cluster's terms file, built to be read one term at a time.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TermsFile {
     pub cluster_no: u32,
@@ -213,7 +213,7 @@ impl TermsHeader {
     }
 }
 
-/// The entries and their entries_crc (SPEC "Terms").
+/// The entries and their entries_crc.
 pub fn decode_terms_entries(b: &[u8], h: &TermsHeader) -> Result<Vec<TermsEntry>> {
     let n = h.entry_count as usize;
     if b.len() != 32 * n + 8 {
@@ -373,7 +373,7 @@ impl TermsFile {
 
 pub const CACHE_HEADER_LEN: usize = 104;
 
-/// `cache.vv` (file_type 13, SPEC "Cluster cache"): where the cluster's index, vectors and
+/// `cache.vv` (file_type 13): where the cluster's index, vectors and
 /// terms sections are, as (offset, length) from the start of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheHeader {
@@ -437,7 +437,7 @@ pub const PLACES_HEADER_LEN: usize = 56;
 /// A row and an archived version in `places.vv` are both this long, checksum included.
 pub const PLACES_ROW_LEN: usize = 36;
 
-/// `places.vv` (file_type 14, SPEC "Places"): each memory's home, pointer and archived versions,
+/// `places.vv` (file_type 14): each memory's home, pointer and archived versions,
 /// in sorted fixed-size rows a reader finds by binary search.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PlacesFile {
@@ -542,7 +542,7 @@ pub fn decode_places_archived(b: &[u8]) -> Result<ArchivedAt> {
 
 pub const WORDS_HEADER_LEN: usize = 56;
 
-/// `words.vv` (file_type 12, SPEC "Words"): each word of the store and the clusters holding it,
+/// `words.vv` (file_type 12): each word of the store and the clusters holding it,
 /// in the terms file's hashed slot blocks, so a reader looks up one word without holding the rest.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WordsFile {
@@ -715,7 +715,7 @@ impl CentroidsFile {
     }
 }
 
-/// `purge.vv` (file_type 15): the memories whose purge has not finished (SPEC "Files").
+/// `purge.vv` (file_type 15): the memories whose purge has not finished.
 pub fn encode_purge(ids: &std::collections::BTreeSet<Id>, store_id: Id) -> Vec<u8> {
     let mut b = CommonHeader::new(file_type::PURGE, store_id).encode().to_vec();
     b.extend_from_slice(&(ids.len() as u32).to_le_bytes());
@@ -791,7 +791,7 @@ pub struct LocatorFile {
     pub covered: BTreeMap<u32, (u32, u64)>,
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
-    /// In RAM, only the memories noted since `places.vv` was written (SPEC "Places"), unless
+    /// In RAM, only the memories noted since `places.vv` was written, unless
     /// `places` is `None`. Written to this file empty.
     pub memories: super::IdTable<LocatorMemory>,
     /// Not stored: `places.vv`, the store id and its keys, whose rows are the memories not in
@@ -803,7 +803,7 @@ pub struct LocatorFile {
     /// Not stored: a row could not be read while noting a record, so the next save rebuilds.
     pub places_failed: bool,
     /// Each term's cluster numbers, sorted: in RAM, only the terms noted since `words.vv` was
-    /// written (SPEC "Words"), unless `words_all`. Written to this file empty.
+    /// written, unless `words_all`. Written to this file empty.
     pub terms: BTreeMap<String, Vec<u32>>,
     /// Not stored: `terms` holds every word (after a rebuild, or a store from before `words.vv`),
     /// so the next save replaces `words.vv` instead of adding to it.
@@ -975,7 +975,7 @@ pub struct VectorRow {
     pub embedding: Vec<u8>,
 }
 
-/// `vectors.vv` (file_type 10): a cluster's live embeddings side by side (SPEC "Vectors").
+/// `vectors.vv` (file_type 10): a cluster's live embeddings side by side.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorsFile {
     pub cluster_no: u32,
@@ -984,7 +984,7 @@ pub struct VectorsFile {
     pub rows: Vec<VectorRow>,
 }
 
-/// A vectors-file row's embedding bytes: the records' encodings, or 4-bit (SPEC "Vectors").
+/// A vectors-file row's embedding bytes: the records' encodings, or 4-bit.
 pub fn row_embedding_len(spec: EmbedSpec) -> Option<usize> {
     match spec.encoding {
         super::ENC_I4 => Some(4 + (spec.dims as usize).div_ceil(2)),
@@ -996,7 +996,7 @@ fn vector_stride(spec: EmbedSpec) -> Option<usize> {
     row_embedding_len(spec).map(|n| align8(36 + n))
 }
 
-/// A 4-bit row embedding (SPEC "Vectors"): scale = the largest |value| / 7, then signed 4-bit
+/// A 4-bit row embedding: scale = the largest |value| / 7, then signed 4-bit
 /// integers two to a byte, the first in the low bits.
 pub fn int4(x: &[f32]) -> Vec<u8> {
     let scale = x.iter().fold(0f32, |m, v| m.max(v.abs())) / 7.0;

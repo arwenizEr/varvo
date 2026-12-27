@@ -1,6 +1,6 @@
 # Varvo Architecture
 
-How the implementation of `SPEC.md` is put together. The spec says *what* is on disk and *what* each operation must do. This file says *how* the program does it. If they disagree, the spec wins.
+How Varvo is put together: its components, threads, data flow and design choices.
 
 Parts marked **(not built yet)** are designed but not in the code.
 
@@ -37,11 +37,11 @@ Varvo is a **library**, not a server. It runs inside the agent's process. The ca
 
 ### 1. Format layer (`format/`)
 
-Pure functions, no I/O. They encode and decode every byte layout in the spec.
+Pure functions, no I/O. They encode and decode every byte layout of the format.
 
 - Common header (40 B), version record header (160 B), small records (48 B: access, note, tombstone, pointer), tagged body fields, embeddings (float16, int8 + scale). New stores rotate every embedding before storing it (random signs, a permutation and a Hadamard transform per block of 128, from the seed in `MANIFEST`), and rotate each cue the same way at recall: one function, `Store::stored_space`, at the four ways in (write, bulk write, rewrite on surprise, recall), plus the model change's re-embedding.
 - Segment header and seal footer; index, centroids and clock files; journal entries; archive blocks (zstd).
-- CRC32C over the exact byte ranges in the spec. Padding must be zero.
+- CRC32C over the exact byte ranges of each layout. Padding must be zero.
 - `scan_segment` returns the valid records by the torn-write rule. At a bad record it looks ahead, on 8-byte boundaries, for a valid frame: with none, the bad record starts a torn tail (a crash's unfinished write) and reading stops; with one, the bad record is damage, listed in `Scan.damaged`, and reading resumes there. A record whose checksums pass but whose content is invalid makes the segment an error.
 - Unknown optional body tags (≥ 0x4000) are kept. Unknown critical tags (< 0x4000) make the record unreadable.
 
@@ -83,7 +83,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 ### 5. Writers and group commit
 
-- **Thread per shard.** Cluster `n` belongs to shard `n % cores`. Only that thread appends to the cluster: the spec's "one writer per cluster".
+- **Thread per shard.** Cluster `n` belongs to shard `n % cores`. Only that thread appends to the cluster: one writer per cluster.
 - `Store::append` and `Store::write` queue a record and return a `Pending`. The shard appends at once, so readers can see the record, and resolves the `Pending` after the next group commit (every `group_commit_ms`, 100 ms by default): one `durable_sync` per dirty segment.
 - A cluster's three caches (index, vectors, terms) are sections of one `cache.vv`, written in one atomic replace, so they always describe the same records. Recall opens it once per cluster (`ClusterCache`) and reads each section from that handle: at 100k memories, 3 opens fewer per cluster, 48 per recall. A damaged vectors or terms section marks the cluster, and the next save writes the file again.
 - A cluster's index entries are not held in RAM (`entries::Entries`). Scans of a cluster (recall, sleep, compaction) read the index section of its `cache.vv` whole through the page cache. One memory's entry (a write, a use, a lookup) comes from a binary search over the file's sorted entries. RAM holds only the entries changed since the file was written, and writing the caches clears them. After a reopen, "every memory needs its pointers checked" is one flag, not a list of every id.
@@ -104,7 +104,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
    - **whole segments**, read without the lock, when the file is missing, damaged, or for another cluster or model, or when a cue term would need more than 64 texts from the cluster.
 
    Varvo keeps no vectors in RAM of its own: what stays in memory is the OS page cache's choice, as for every other file. Sleep's scans and the rebuilds on open read segments with the don't-cache hint (`os_io::read_once`), so they don't push the vectors files out.
-3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`); the weight is 0 by default (SPEC #142), so similarity alone unless a store sets one. A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
+3. **Meaning ranking:** similarity + `strength_weight` × σ(Bₑ + `strength_offset`); the weight is 0 by default, so similarity alone unless a store sets one. A memory read only through a pointer gets its strength from its home cluster, looked up only if it could still reach the top k.
 4. **Keyword ranking:** BM25 over the clusters' keyword lists. Each cue word's list is looked up in the terms section of the cluster's `cache.vv` (one 4 KB slot block and one list read, through the page cache) and joined with the words of versions indexed since; a listed memory counts only while its index entry still points at the listed version, so the answer is exact even for a guest reading a file the owner rewrote. If the file is missing or damaged, the cluster's current versions are read instead, and the cluster is marked so the next sleep or close writes the file again. No cluster's word lists stay in RAM. The file also keeps each listed version's token count and each word's occurrences, so those memories are ranked without reading their text; only memories written since the file need their text. Each worker reads the texts that hold a cue word and keeps only their length and cue-word counts; the main thread does the arithmetic, and only the hits returned read their text again.
 5. **Fusion:** weighted reciprocal rank fusion; `meaning_weight` (0.7) for meaning, the rest for keywords.
 6. A memory merged into another (level 3, empty text, a link) is replaced by the merged memory; each memory appears once.
@@ -112,7 +112,7 @@ Indexes, centroids and the clock are caches. They are written by atomic replace 
 
 If compaction or a split retired a segment or cluster after the copy, the reader copies the index again, or skips a cluster that no longer exists.
 
-A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. A filter naming a file's kind (`image`) adds the `probe` nearest clusters holding that kind's `kind:` term, also from the locator's words: a text cue's nearest clusters hold texts (SPEC "Media"). Returned memories go into focus.
+A cue term held by at most `recall.exact_term_clusters` clusters (a name, a number, a code) adds the clusters the locator lists for it. A filter naming a file's kind (`image`) adds the `probe` nearest clusters holding that kind's `kind:` term, also from the locator's words: a text cue's nearest clusters hold texts. Returned memories go into focus.
 
 Maps keyed by memory id use a cheap hash with a per-process key (ids are UUIDv7, so their last 8 bytes are random). SipHash, the default, was a fifth of recall's time.
 
@@ -222,7 +222,7 @@ Input: memory M and new information C.
 
 `toolcache.rs`, over the same `cache` memories and cache keys as `cache_get`. The key is a SHA-256 of the tool, its listed version, the normalized arguments and the environment. Validators (path, size, mtime) live in the provenance JSON and are `stat`ed on every hit. Tags are `tag:` keyword terms, found through `with_term` like entities and sessions. A put first notes the call's previous result, then deletes it once the new one is durable.
 
-Anchors (SPEC "Anchors") reuse the same list: `file_anchors` writes it, `files_changed` checks it. Recall checks a hit's anchors only when its provenance names some (a substring test before any JSON parse), so a store without anchors pays nothing, and one with them pays a `stat` per anchored hit returned, never per memory scanned.
+Anchors reuse the same list: `file_anchors` writes it, `files_changed` checks it. Recall checks a hit's anchors only when its provenance names some (a substring test before any JSON parse), so a store without anchors pays nothing, and one with them pays a `stat` per anchored hit returned, never per memory scanned.
 
 ### 12c. The meter
 
@@ -230,7 +230,7 @@ Anchors (SPEC "Anchors") reuse the same list: `file_anchors` writes it, `files_c
 
 ### 12g. Encryption
 
-`crypto.rs` holds what SPEC "Encryption at rest" needs, wired into every file a store writes. `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key` are the public way in. The Python binding takes `passphrase=` or `key=`; the MCP server and `varvo` read `VARVO_PASSPHRASE` or `VARVO_KEY_FILE`, and `varvo verify` and `log` decode files with `store::unlock_keys` and `read_cache_with`. Each holds the secret zeroed on drop, only for the call:
+`crypto.rs` holds what encryption at rest needs, wired into every file a store writes. `Store::create_encrypted`, `open_with_key`, `join_with_key` and `change_key` are the public way in. The Python binding takes `passphrase=` or `key=`; the MCP server and `varvo` read `VARVO_PASSPHRASE` or `VARVO_KEY_FILE`, and `varvo verify` and `log` decode files with `store::unlock_keys` and `read_cache_with`. Each holds the secret zeroed on drop, only for the call:
 - **Keys:** `Keys::create`, `open` and `rewrap` wrap and unwrap the data key (Argon2id from a passphrase, or an outside key), and HKDF derives the record key and per-file page keys.
 - **Sealing:** `seal_record` and `open_record` handle `RCE1` records, `seal_block` and `open_block` archive blocks, and `PageCipher` cache files, whole or one read at a time.
 - **Key hygiene:** the data key is zeroed when the keys are dropped. `Key` and `Keys` print as `Key(..)` and `Keys(..)`, never the secret.
@@ -296,4 +296,4 @@ Databases that relied on `mmap` hit correctness and stall problems: page faults 
 
 ## Not in v0.1
 
-Keeping the model's KV cache per memory is being studied, with no component yet (SPEC "Context and the model's KV cache"). Replication across machines, Windows, a FUSE mount for inspection.
+Keeping the model's KV cache per memory is being studied, with no component yet. Replication across machines, Windows, a FUSE mount for inspection.

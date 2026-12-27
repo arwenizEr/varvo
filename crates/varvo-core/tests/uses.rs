@@ -1,4 +1,4 @@
-//! Uses are counted at once and written in batches (SPEC #106): the index sees every use, at most
+//! Uses are counted at once and written in batches: the index sees every use, at most
 //! three access records per memory reach the disk, and nothing is counted twice after a reopen.
 
 use varvo_core::format::*;

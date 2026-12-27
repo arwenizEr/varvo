@@ -68,7 +68,7 @@ On a conversation this short, every way with memory answers all 12 questions. Th
 - **Lookups:** by id, an older version from the archive, a tool cache (opt-in tools, reused for the same call until a file or tag it depends on changes), a model's answer reused only while every memory it came from is unchanged, a meter of what recall returned, what caches and helpers saved or spent, and how long recalls and sleeps took (`varvo meter`, or Prometheus text from `store.metrics()` and `varvo-mcp --http`'s `/metrics`), a session replayed in order, and a working-memory list (focus).
 - **Context assembly:** one call returns a turn's context within a budget: the pinned memories first, in bytes that stay the same while they do (so a provider's prompt cache keeps hitting), then what recall finds.
 - **Sleep (housekeeping):** fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair. Cache files are rewritten only once enough new data makes it worth it, so disk writes stay a fixed multiple of the data.
-- **Conformance kit:** `conformance/` holds segment files with known bytes and their expected decoded values, plus a second reader written from the spec alone that passes them.
+- **Conformance kit:** `conformance/` holds segment files with known bytes and their expected decoded values, plus a second, independent reader in plain Python that passes them.
 - **Inspect CLI:** `varvo info`, `ls`, `search`, `show`, `export` (one JSON line per memory, embedding included) and `import`, `verify` (checks every file without changing anything), `forget` (delete with proof the text is gone), `repair` (rebuild every cache from the segments), `log` (an audit trail), `meter` (usage counters), `snapshot` (a consistent, incremental backup while the store runs, to a folder or S3) with `restore`, `archive-offload` and `archive-fetch` (old archive files kept in a folder or a bucket, read back when needed) and `set` (change a setting safely).
 - **Skill:** `skills/varvo/` gives agents that load skills the same memory, through `scripts/memory.py`, which can also start a session from memory (`sessionstart`), keep each reply's messages (`stop`), keep a long tool output out of the prompt (`offload`) and a session before the harness compacts it (`precompact`).
 - **MCP server:** `varvo-mcp`, so any MCP agent can use a store as its memory, with text embedded locally by fastembed and credentials masked before anything is written; over stdio, or over HTTP behind a token (`--http`) so agents on several machines share one store. The same tools in Python: `varvo.Memory.open(path)`, text in, no vectors to bring; with `keyer=` your model, it keys facts that change by itself.
@@ -172,7 +172,6 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | Where | What |
 | --- | --- |
 | [`docs/guide/`](docs/guide/README.md) | The user guide: quickstart, concepts, API, commands, settings, running a store, troubleshooting |
-| [`docs/SPEC.md`](docs/SPEC.md) | The format specification: byte layouts, operations, trust rules. The source of truth |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the implementation is put together |
 | [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Every measurement, with its method |
 | [`docs/THEORY.md`](docs/THEORY.md) | Claims about Varvo's behaviour, proved, open or refuted, each with its experiment |
@@ -180,7 +179,6 @@ Benchmarks and every other command: [`docs/guide/cli.md`](docs/guide/cli.md).
 | [`conformance/`](conformance/README.md) | Files with known bytes for checking other implementations of the format |
 | [`SECURITY.md`](SECURITY.md) | How to report a vulnerability |
 | [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
-| [`ROADMAP.md`](ROADMAP.md) | What comes next |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md), [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | How to take part |
 | [`RELEASING.md`](RELEASING.md) | The release checklist |
 | [`PROVENANCE.md`](PROVENANCE.md) | Where dependencies, data and models come from, and their licences |

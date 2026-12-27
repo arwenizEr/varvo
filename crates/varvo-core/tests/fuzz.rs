@@ -1,6 +1,6 @@
 //! A mutation fuzzer for every parser, with no outside tools: the files of a real store are
 //! mutated and fed to each decoder, which must never panic and never ask for a huge allocation
-//! (SPEC #129). `cargo test --test fuzz` runs a short pass; `FUZZ_SECS=600 cargo test --release
+//!. `cargo test --test fuzz` runs a short pass; `FUZZ_SECS=600 cargo test --release
 //! --test fuzz -- --ignored` runs for as long as asked.
 use varvo_core::format::*;
 use varvo_core::{Manifest, NewMemory, Store, Truncate};

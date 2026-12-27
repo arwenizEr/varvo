@@ -1,4 +1,4 @@
-//! Sleep (SPEC "Operations", "Sleep"): fade weak memories into shorter versions, merge old gists,
+//! Sleep: fade weak memories into shorter versions, merge old gists,
 //! expire caches, then (writers paused) split and merge clusters, compact, repair pointers.
 
 use crate::format::*;
@@ -8,7 +8,7 @@ use crate::Error;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// A text's marked strings (SPEC "Sleep", step 2): pieces of 2 to 40 characters holding a digit, a
+/// A text's marked strings: pieces of 2 to 40 characters holding a digit, a
 /// path separator, an `_` between letters, or (starting lowercase) a lowercase letter then an uppercase one, split at
 /// whitespace and `,;()[]{}"'` (a backtick span stays whole), `.:!?*` taken off each end; each once,
 /// in order, at most 16. What a model shortening the text tends to drop and a question tends to ask.
@@ -59,8 +59,7 @@ pub trait Gister {
         texts.join("; ")
     }
 
-    /// False for a helper that writes no summaries: then sleep fades and merges nothing (SPEC
-    /// "Sleep", step 2).
+    /// False for a helper that writes no summaries: then sleep fades and merges nothing.
     fn fades(&self) -> bool {
         true
     }
@@ -126,7 +125,7 @@ impl Gister for Truncate {
 
 /// For conversation memories, written as turns that start with a speaker (`user: ...`,
 /// `assistant: ...`, optionally after a `[date]`): level 1 keeps what the user said and the first
-/// half of every other turn's words, level 2 only what the user said (SPEC "Sleep", step 2). A
+/// half of every other turn's words, level 2 only what the user said. A
 /// chat round's facts are mostly the user's own words, and the reply is long: on LongMemEval the
 /// user's words alone answered as many questions as the whole round, except questions about what
 /// the assistant said, in 12% of the text (BENCHMARKS, "What a fade keeps"). Text without a
@@ -193,7 +192,7 @@ pub struct SleepReport {
     pub purged: usize,
 }
 
-/// The helper model's token budget for one sleep (SPEC "Sleep", step 2).
+/// The helper model's token budget for one sleep.
 struct Budget {
     left: std::cell::Cell<Option<u64>>,
     min: u64,
@@ -248,7 +247,7 @@ impl Store {
             let mut due = Vec::new();
             for (id, e) in &entries {
                 if e.class == CLASS_CACHE && e.expires_at != 0 && e.expires_at <= wall {
-                    // tombstones carry wall-clock time (SPEC "Small records")
+                    // tombstones carry wall-clock time
                     let t = SmallRecord { source_kind: 5, trust: 3, memory_id: *id, time: wall, body: SmallBody::Tombstone { pointer_only: false } };
                     expiring.push(self.append(no, Record::Small(t)));
                     continue;
@@ -264,7 +263,7 @@ impl Store {
                 }
             }
             // a cluster fades once enough is due, or once a fade has waited too long: each cluster
-            // changed costs a sync (SPEC "Sleep", step 2)
+            // changed costs a sync
             // measured from the first threshold past its level: how long it has been due at all
             let late = due.iter().any(|(_, e, _, b)| *b < s.level_thresholds[e.level as usize] - slack);
             if due.len() >= batch || late {
@@ -315,7 +314,7 @@ impl Store {
                 if b < s.level_thresholds[2] {
                     if let Record::Version(v) = self.read_record(no, e.segment_no, e.offset)? {
                         if v.body.media.is_some() {
-                            continue; // a merged memory stands for no file (SPEC "Media")
+                            continue; // a merged memory stands for no file
                         }
                         let x = v.embedding.to_f32();
                         cands.push((*id, *e, v, x));
@@ -402,7 +401,7 @@ impl Store {
             access_count: e.access_count,
             strength: b as f32,
             cluster_no: home,
-            // the keywords follow the shorter text, keeping the entity and exact terms (SPEC "Sleep")
+            // the keywords follow the shorter text, keeping the entity and exact terms
             body: Body { keywords: crate::store::keywords_with(&text, &crate::store::entity_terms(&old.body).into_iter().chain(crate::store::special_terms(&old.body)).collect::<Vec<_>>()), text: Some(text), sources: Some(vec![(id, old.version_id)]), ..old.body.clone() },
             ..old
         };
@@ -410,7 +409,7 @@ impl Store {
     }
 }
 
-/// What merged memories must share (SPEC "Sleep", step 3): trust, class, agent and exact terms.
+/// What merged memories must share: trust, class, agent and exact terms.
 pub(crate) fn merge_kind(v: &VersionRecord) -> (u8, u8, Option<String>, Vec<String>) {
     let mut terms = crate::store::special_terms(&v.body);
     terms.sort();

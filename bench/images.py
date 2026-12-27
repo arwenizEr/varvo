@@ -5,7 +5,7 @@ image is a memory whose text is its file name, and each caption is a cue that sh
 
 Measured: recall@1, @5 and @10 of exact search over the image embeddings, and of Varvo stores of them
 (int8, the default, and float16), by meaning alone; then the same cues against a store that also
-holds the pictures as media memories (SPEC "Media") beside text memories: every image's other four
+holds the pictures as media memories beside text memories: every image's other four
 captions, or 2,500 captions of other images only, or 20,000 such texts after a sleep has split the
 store into clusters. Each with no filter (CLIP scores text against text far higher than against
 images, so a text cue recalls texts), by kind (`kinds=["image"]`), and by source (the pictures were

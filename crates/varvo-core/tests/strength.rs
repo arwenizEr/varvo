@@ -1,5 +1,4 @@
-//! The stored-form strength against the exact ACT-R form (SPEC "Strength model",
-//! "Accuracy check").
+//! The stored-form strength against the exact ACT-R form.
 
 use varvo_core::strength::{exact, strength};
 

@@ -1,4 +1,4 @@
-//! The embedding rotation (SPEC "Embedding rotation"): random signs, a permutation and a
+//! The embedding rotation: random signs, a permutation and a
 //! Hadamard transform per block, from a seed, so every machine computes the same vectors.
 
 pub struct Rotation {
