@@ -1,0 +1,21 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "date": "2026-12-27",
+ "graphiti": "graphiti-core 1.0.1, FalkorDB Lite",
+ "llm": "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M (local, llama-server, schema enforced)",
+ "embeddings": "BAAI/bge-small-en-v1.5",
+ "conversation": 0,
+ "turns_stored": 37,
+ "questions": 16,
+ "turns_failed": 0,
+ "ingest_seconds": 3960,
+ "metric": "share of evidence turns among the turns behind the top 10, LoCoMo categories 1-4",
+ "results": {
+  "Graphiti, facts (default search)": 0.6875,
+  "Graphiti, episodes": 0.4688,
+  "Varvo (default)": 0.6562
+ }
+}
