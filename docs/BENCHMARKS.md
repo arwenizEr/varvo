@@ -1520,3 +1520,23 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 **What it was.** An open read the whole segment each cluster's index ends in, twice: once for the cluster, once for the locator's catch-up. Yet the saved index already covered nearly all of it. A segment grows by small appends while every other cluster appends too, so its bytes are probably spread over the disk: a cold read of a 600 KB segment took about 20 ms, against about 1 ms for a file written in one go on the same image. Over 440 clusters, one after another, that made 22 s. The open now reads each segment's header and only the bytes past what the index or the locator covers (SPEC #202); at 50k memories the cold open went from 4.3 s to 0.21 s.
 
 **What remains of the 1.6 s** was not profiled. The open still reads every cluster's index section and checks `words.vv` and `places.vv` whole, one cluster after another. Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
+
+## Zep (Graphiti) baseline on a local model: pilot only (2026-12-27)
+
+`bench/graphiti_base.py` runs Graphiti 1.0.1, Zep's open-source graph engine, on a free local model. Its graph is FalkorDB Lite (embedded), its embeddings bge-small-en-v1.5 (Varvo's default), and its telemetry is off. Each LoCoMo turn is one episode, named by its turn id and added in order. Each question's top 10 is mapped back to its turns and scored as Varvo's is: the share of evidence turns found. "Facts" is Graphiti's default search (facts, counted by the turns they came from, so it may count more than 10 turns); "episodes" is its top 10 turns themselves. Varvo runs on exactly the same turns and questions.
+
+Pilot: the first 30 turns of conversation 0, whose 13 questions have their evidence in those turns. M1, 16 GB.
+
+| Model serving Graphiti | Turns failed | Ingest | Graphiti, facts | Graphiti, episodes | Varvo |
+| --- | --- | --- | --- | --- | --- |
+| Qwen2.5-7B, mlx_lm.server, JSON schema in the prompt | 8 of 30 | 82 s a turn | 0.31 | 0.35 | 0.65 |
+| Qwen3.5-9B, mlx_lm.server, thinking off | 26 of 30 | 66 s a turn | 0.04 | 0.04 | 0.65 |
+| **Qwen2.5-7B Q4_K_M, llama.cpp, schema enforced while decoding** | **0 of 30** | 100 s a turn | **0.85** | **0.77** | 0.65 |
+
+**Read with care.**
+- With the schema only in the prompt, the local models often answer with the schema itself, and Graphiti drops that turn. A server that enforces the schema while decoding (llama.cpp) fixes that, and then Graphiti finds more of the evidence than Varvo on this pilot.
+- 13 questions over 30 turns is far too few to rank the two. With 30 turns, a top 10 is a third of all turns.
+- The full conversation (about 420 turns) would take about 11 hours at 100 s a turn. It was stopped after an hour: with the model loaded (5.3 GB) and the Mac's other apps, swap grew past 13 GB and was eating the disk at about 1.6 GB an hour, so the run would have filled the disk again. It needs a quieter machine, or a GPU.
+- Cost differs by orders of magnitude: Graphiti spends several model calls and about 100 s on each turn it stores on this machine. Varvo stores 30 turns in well under a second plus their embeddings, with no language model.
+
+Graphiti needs its own environment (`uv venv -p 3.12 bench/data/venvs/graphiti` and `uv pip install "graphiti-core[falkordblite,sentence-transformers]==1.0.1"`) and llama.cpp (`brew install llama.cpp`). Run it with `bench/data/venvs/graphiti/bin/python bench/graphiti_base.py [conversation] [turns]`.
