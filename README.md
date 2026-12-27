@@ -27,7 +27,7 @@ All on an Apple M1 (macOS, APFS) unless marked. Method and every other number: [
 
 A small model answers here, so compare the columns with each other, not with published scores.
 
-**Against A-MEM** (LoCoMo retrieval, 1,532 questions, no model needed; BENCHMARKS, "A-MEM baseline"): Varvo puts 53.1% of the evidence turns in its top 10 with A-MEM's own embedding model, against A-MEM's 45.5%, and 61.8% with its default model.
+**Against A-MEM and Letta** (LoCoMo retrieval, 1,532 questions, no language model; BENCHMARKS): Varvo puts 61.8% of the evidence turns in its top 10. Letta's archival search puts 58.1% there with the same embedding model. A-MEM puts 45.5% there with its own; with that model, Varvo puts 53.1% there.
 
 **Facts that change** (MemoryAgentBench, conflict resolution, free on a local 7B model): with keyed facts, a fact written with its subject and property replaces the old one. Single-hop: **92%** at 6k facts, against 79% for plain vector search and 39% with every fact in the prompt. Multi-hop, walking from what the question names to the facts those lead to: **65%** at 6k facts, against 18%, with single-hop at 90%; the keys written once by a 9B local model. Mem0 on the same model scored 54% and 8% at 6k. On LoCoMo the same 7B model scores Varvo and plain vector search level (43.3% and 45.0%, not a significant difference).
 
