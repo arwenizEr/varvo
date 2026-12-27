@@ -2696,9 +2696,13 @@ impl Store {
         if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
             fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
         }
-        // tmp/ holds only scratch files: a copy that dropped the empty folder is still the store
-        if !root.join("tmp").is_dir() && (root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists()) {
-            fs::create_dir(root.join("tmp"))?;
+        // these are empty at rest, and copies (git, unpacked archives) drop empty folders
+        if root.join("MANIFEST").exists() || root.join("MANIFEST.bak").exists() {
+            for d in ["tmp", "journal", "archive", "inbox"] {
+                if !root.join(d).is_dir() {
+                    fs::create_dir(root.join(d))?;
+                }
+            }
         }
         // the key is checked first, so a wrong one changes nothing
         let (_, ctx) = load_manifest(root, have, key)?;

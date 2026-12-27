@@ -1,0 +1,20 @@
+# Linux only: on a private repo macOS minutes count ten times against the free allowance,
+# so macOS runs locally (see CLAUDE.md, "Definition of done").
+name: CI
+on:
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: cargo test --release --test crash -- --ignored
+      - run: cd crates/varvo-core && cargo test --release --features test-encrypt
