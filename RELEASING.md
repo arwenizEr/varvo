@@ -2,6 +2,10 @@
 
 Varvo has no releases yet. This is the checklist for the first one and every one after. A step that fails stops the release.
 
+## Accounts and tokens
+
+Each registry needs an account and a token, kept on your machine and never in the repository: `cargo login` for crates.io (token from crates.io/settings/tokens), a PyPI API token for `twine` or `maturin upload` (pypi.org/manage/account/token), and `npm login` for npm. A version, once published, can never be uploaded again on any of the three, so check `cargo publish --dry-run -p varvo-core` and `npm pack --dry-run` first.
+
 ## Before
 
 1. `main` is clean (`git status`) and every merged change a user would notice has a line in `CHANGELOG.md` under "Unreleased".
@@ -20,7 +24,7 @@ Varvo has no releases yet. This is the checklist for the first one and every one
 ## Version
 
 6. Pick the version. While the format is a draft (0.x), any change listed under "Format" in the changelog raises the minor version, and its changelog line says whether stores written before it open as they are (caches rebuilt once, `docs/guide/operations.md`, "Upgrading Varvo") or must be copied.
-7. Set it in one commit: `Cargo.toml` (`[workspace.package] version`, which every crate takes), `crates/varvo-node/package.json`, and the adapters' `pyproject.toml` files. The Python wheel takes the crate's version.
+7. Set it in one commit: `Cargo.toml` (`[workspace.package] version`, which every crate takes), `crates/varvo-node/package.json`, the `varvo-core = { version = ... }` lines of the crates that depend on it (`grep -rn 'varvo-core = ' crates`), and the adapters' `pyproject.toml` files. The Python wheel takes the crate's version.
 8. In `CHANGELOG.md`, rename "Unreleased" to the version and date, and start a new empty "Unreleased".
 9. Open a pull request with that commit, merge it, and tag the merge: `git tag -a vX.Y.Z -m "Varvo X.Y.Z" && git push origin vX.Y.Z`.
 
@@ -28,7 +32,7 @@ Varvo has no releases yet. This is the checklist for the first one and every one
 
 10. Wheels: `crates/varvo-py/build-wheels.sh` (macOS universal2, Linux x86_64 and aarch64, abi3). Install one in a fresh virtual environment and run the quickstart's Python example before uploading with `twine upload target/wheels/*`.
 11. Rust: `cargo publish -p varvo-core` (the other crates have `publish = false`).
-12. Node: build each platform's `.node` file (`npm run build`), then `npm publish` from `crates/varvo-node`.
+12. Node: `crates/varvo-node/build-binaries.sh` builds the four native files (macOS arm64 and x64, Linux x64 and arm64 for glibc 2.17 and newer) next to `index.js`, which loads the one for its platform. Then `npm publish` from `crates/varvo-node`.
 13. Adapters: `python -m build` and `twine upload` in each `adapters/*` folder, after the wheel they depend on is live.
 14. Write the GitHub release from the version's changelog section.
 

@@ -9,6 +9,9 @@ requires-python = ">=3.9"
 dynamic = ["version"]
 license = "Apache-2.0"
 
+[project.urls]
+Repository = "https://github.com/arwenizEr/varvo"
+
 [project.optional-dependencies]
 # the MCP server embeds text itself, with fastembed (ONNX on the CPU, no PyTorch)
 mcp = ["mcp>=1.2,<2", "fastembed>=0.5,<1"]
