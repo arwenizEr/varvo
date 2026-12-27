@@ -151,6 +151,18 @@ fn segment(sealed: bool) -> (Vec<u8>, Vec<(u64, Record)>) {
 }
 
 #[test]
+fn a_sealed_segment_with_a_wrong_count_but_whole_records_reads_whole() {
+    // a build that sealed segments opened from their tail wrote too small a count
+    let (mut b, recs) = segment(true);
+    let f = SealFooter { record_count: 1, records_bytes: (b.len() - 64 - SEAL_LEN) as u64, sealed_at: 1 };
+    let at = b.len() - SEAL_LEN;
+    b[at..].copy_from_slice(&f.encode());
+    let s = scan_segment(&b, PTR, MAX).unwrap();
+    assert_eq!(s.records, recs);
+    assert!(s.seal.is_some() && s.damaged.is_empty());
+}
+
+#[test]
 fn cutting_a_segment_keeps_exactly_the_records_before_the_cut() {
     for sealed in [false, true] {
         let (b, recs) = segment(sealed);

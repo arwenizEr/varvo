@@ -101,6 +101,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB**; a reader refuses a block that claims more.
 
 ### Library
+- **Fixed:** after a store was reopened, the segment it was writing could be sealed with too small a record count, and a later full read (compaction, `varvo verify`, a lost cache file) refused it as damaged. Sealing now counts the whole segment, and segments already sealed that way read normally again. Only builds from 2026-12-27 wrote such segments.
 - Clusters open in parallel threads: a cold open of 221k memories, 1.6 s to 1.33 s typical and 4.4 s to 1.5 s at worst.
 - **A cold open is 14× faster:** an open read the whole last segment of every cluster, twice, though the indexes covered nearly all of it; now it reads only past them. 221k memories, nothing cached: 22 s to 1.6 s. Damage in bytes an index covers is now found by compaction or `varvo verify`, not at open.
 - `bench/run.py recall --cold-image`: cold-cache recall and open times without sudo, on a disk image remounted before each query.

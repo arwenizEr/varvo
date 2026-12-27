@@ -347,7 +347,10 @@ struct OpenSegment {
     file: Arc<File>,
     no: u32,
     len: u64,
+    /// Records appended past `counted_from`. An open that read only the segment's tail counts only
+    /// those, so sealing counts the whole segment again.
     records: u32,
+    counted_from: u64,
     /// How far this process has fsynced the file: an fsync with nothing new since is skipped.
     synced: Arc<AtomicU64>,
 }
@@ -745,7 +748,7 @@ impl Cluster {
                     durable_sync(&file)?;
                 }
                 // not yet fsynced by this process: after a crash its bytes may be only in the OS cache
-                c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32, synced: Default::default() });
+                c.open = Some(OpenSegment { file: Arc::new(file), no: seg, len: scan.end, records: scan.records.len() as u32, counted_from: start, synced: Default::default() });
             }
         }
         // the first sleep after an open checks every memory's pointers: what changed before is unknown
@@ -984,11 +987,18 @@ fn new_segment(dir: &Path, cluster_no: u32, no: u32, ctx: &Ctx) -> Result<OpenSe
     let path = dir.join(format!("s{no:08x}.vv"));
     atomic_replace(&ctx.tmp, &path, &h.encode())?;
     let file = OpenOptions::new().read(true).write(true).open(&path)?;
-    Ok(OpenSegment { file: Arc::new(file), no, len: SEGMENT_HEADER_LEN as u64, records: 0, synced: Arc::new(AtomicU64::new(SEGMENT_HEADER_LEN as u64)) })
+    Ok(OpenSegment { file: Arc::new(file), no, len: SEGMENT_HEADER_LEN as u64, records: 0, counted_from: 0, synced: Arc::new(AtomicU64::new(SEGMENT_HEADER_LEN as u64)) })
 }
 
-fn seal(s: &OpenSegment) -> Result<()> {
-    let f = SealFooter { record_count: s.records, records_bytes: s.len - SEGMENT_HEADER_LEN as u64, sealed_at: now_micros() };
+fn seal(s: &OpenSegment, ctx: &Ctx) -> Result<()> {
+    let record_count = if s.counted_from > SEGMENT_HEADER_LEN as u64 {
+        let mut b = vec![0u8; s.len as usize];
+        s.file.read_exact_at(&mut b, 0)?;
+        ctx.scan(&b)?.records.len() as u32
+    } else {
+        s.records
+    };
+    let f = SealFooter { record_count, records_bytes: s.len - SEGMENT_HEADER_LEN as u64, sealed_at: now_micros() };
     s.file.write_all_at(&f.encode(), s.len)?;
     durable_sync(&s.file)?;
     Ok(())
@@ -1558,7 +1568,7 @@ impl Inner {
             let encoded: Vec<Vec<u8>> = recs.iter().map(|r| self.ctx.stored(r)).collect::<Result<_>>()?; // TooLarge before COMMIT, as for rewrites
             let size: u64 = encoded.iter().map(|b| b.len() as u64).sum();
             let c = self.open_cluster(no)?;
-            if c.read().unwrap().open.as_ref().is_some_and(|s| s.records > 0 && s.len + size > self.ctx.seal_bytes) {
+            if c.read().unwrap().open.as_ref().is_some_and(|s| s.len > SEGMENT_HEADER_LEN as u64 && s.len + size > self.ctx.seal_bytes) {
                 self.seal_open(&c, false); // every record lands in one open segment
             }
             let c = self.open_cluster(no)?;
@@ -2022,11 +2032,11 @@ impl Inner {
     fn seal_open(&self, c: &Shared, only_if_full: bool) {
         let s = {
             let mut g = c.write().unwrap();
-            let due = g.open.as_ref().is_some_and(|s| if only_if_full { s.len >= self.ctx.seal_bytes } else { s.records > 0 });
+            let due = g.open.as_ref().is_some_and(|s| if only_if_full { s.len >= self.ctx.seal_bytes } else { s.len > SEGMENT_HEADER_LEN as u64 });
             if due { g.open.take() } else { None }
         };
         if let Some(s) = s {
-            if seal(&s).is_err() {
+            if seal(&s, &self.ctx).is_err() {
                 // keep it open so no newer segment follows an unsealed one; the next append retries
                 c.write().unwrap().open = Some(s);
             }
