@@ -188,6 +188,21 @@ fn open_cleans_tmp_locks_and_creates_private_folder() {
 }
 
 #[test]
+fn a_copy_that_dropped_its_empty_folders_still_opens() {
+    for d in ["tmp", "journal", "archive", "inbox"] {
+        let root = scratch(&format!("dropped-{d}"));
+        drop(Store::create(&root, &manifest(1 << 20)).unwrap());
+        fs::remove_dir(root.join(d)).unwrap();
+        let s = Store::open(&root).unwrap();
+        fill(&s);
+        drop(s);
+        assert!(root.join(d).is_dir(), "{d} recreated");
+        drop(Store::open(&root).unwrap());
+        fs::remove_dir_all(&root).unwrap();
+    }
+}
+
+#[test]
 fn manifest_checksum_and_backup() {
     let root = scratch("manifest");
     let m = manifest(1 << 20);
