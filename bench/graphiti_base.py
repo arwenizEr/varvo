@@ -25,6 +25,7 @@ import datetime  # noqa: E402
 import json  # noqa: E402
 import pathlib  # noqa: E402
 import platform  # noqa: E402
+import shutil  # noqa: E402
 import socket  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
@@ -46,6 +47,7 @@ BENCH = pathlib.Path(__file__).resolve().parent
 # Qwen2.5-7B lost 8 of 30 turns to malformed replies and Qwen3.5-9B 26 of 30
 LLM = os.environ.get("GRAPHITI_LLM", "bartowski/Qwen2.5-7B-Instruct-GGUF:Q4_K_M")
 EMBED = "BAAI/bge-small-en-v1.5"
+MIN_FREE = 4 << 30  # bytes free on disk below which no more turns are stored
 
 
 class Embedder(EmbedderClient):
@@ -125,6 +127,11 @@ async def graphiti_scores(turns, qas, port, log):
     await g.build_indices_and_constraints()
     names, failed, t0 = {}, 0, time.monotonic()
     for i, (dia, text, at) in enumerate(turns):
+        # a long run on a busy Mac swaps, and swap takes the disk: stop storing before it is full
+        if shutil.disk_usage("/").free < MIN_FREE:
+            log(f"stopped after {i} turns: under {MIN_FREE >> 30} GB free on disk")
+            turns[i:] = []
+            break
         try:
             r = await g.add_episode(name=dia, episode_body=text, source_description="conversation turn", reference_time=at, group_id="locomo")
             names[r.episode.uuid] = dia
@@ -134,6 +141,8 @@ async def graphiti_scores(turns, qas, port, log):
         if i % 10 == 9:
             log(f"{i + 1}/{len(turns)} turns, {time.monotonic() - t0:.0f} s, {failed} failed")
     ingest_s = time.monotonic() - t0
+    stored = {d for d, _, _ in turns}
+    qas[:] = [(q, ev) for q, ev in qas if ev <= stored]  # only questions whose evidence was stored
     edges, episodes = [], []
     for q, ev in qas:
         r = await g.search(q, group_ids=["locomo"], scope=SearchScope.edges, limit=10)
@@ -170,7 +179,7 @@ def main():
     mean = lambda v: round(sum(v) / len(v), 4)
     out = {"machine": {"chip": platform.processor() or platform.machine(), "macos": platform.mac_ver()[0]}, "date": datetime.date.today().isoformat(),
            "graphiti": "graphiti-core 1.0.1, FalkorDB Lite", "llm": LLM + " (local, llama-server, schema enforced)", "embeddings": EMBED,
-           "conversation": n, "turns": len(turns), "questions": len(qas), "turns_failed": failed, "ingest_seconds": round(ingest_s),
+           "conversation": n, "turns_stored": len(turns), "questions": len(qas), "turns_failed": failed, "ingest_seconds": round(ingest_s),
            "metric": "share of evidence turns among the turns behind the top 10, LoCoMo categories 1-4",
            "results": {"Graphiti, facts (default search)": mean(edges), "Graphiti, episodes": mean(episodes), "Varvo (default)": mean(varvo)}}
     print(json.dumps(out["results"]), flush=True)
