@@ -1540,3 +1540,17 @@ Pilot: the first 30 turns of conversation 0, whose 13 questions have their evide
 - Cost differs by orders of magnitude: Graphiti spends several model calls and about 100 s on each turn it stores on this machine. Varvo stores 30 turns in well under a second plus their embeddings, with no language model.
 
 Graphiti needs its own environment (`uv venv -p 3.12 bench/data/venvs/graphiti` and `uv pip install "graphiti-core[falkordblite,sentence-transformers]==1.0.1"`) and llama.cpp (`brew install llama.cpp`). Run it with `bench/data/venvs/graphiti/bin/python bench/graphiti_base.py [conversation] [turns]`.
+
+## Letta baseline: LoCoMo retrieval (2026-12-27)
+
+`bench/letta_base.py` (`bench/results/letta_base_2026-12-27.json`) uses Letta's self-hosted server, `letta/letta:0.16.8`, the last release that ships it (later images are the Letta Code CLI, which uses Letta's hosted service). Each turn is one archival passage, tagged with its turn id. Each question is searched with Letta's archival search (`agents.passages.search`, the function behind its agents' `archival_memory_search` tool), top 10. Embeddings are bge-small-en-v1.5 for both systems, served to Letta by a small OpenAI-compatible endpoint on this machine. No language model is called. Telemetry stays off: the server sends only when Sentry or Datadog is configured. 1,532 questions, LoCoMo categories 1–4.
+
+| System | Evidence in top 10 |
+| --- | --- |
+| A-MEM (all-MiniLM-L6-v2) | 0.4553 |
+| Letta archival search (bge-small) | 0.5806 |
+| **Varvo (bge-small, default)** | **0.6184** |
+
+Letta's archival search ranks by embedding similarity alone, so with the same model it lands near plain vector search. Varvo's lead (3.8 points) comes from fusing exact words with meaning. Inserting the 5,882 turns through Letta's API took 596 s.
+
+Not measured: Letta's agent loop, where a language model decides when and what to search. That needs a capable model (see the Graphiti pilot above for what a local 7B does to such systems).
