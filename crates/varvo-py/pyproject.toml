@@ -12,6 +12,9 @@ license = "Apache-2.0"
 [project.optional-dependencies]
 # the MCP server embeds text itself, with fastembed (ONNX on the CPU, no PyTorch)
 mcp = ["mcp>=1.2,<2", "fastembed>=0.5,<1"]
+# files described or embedded by other models (varvo.media): PyAV decodes audio and video with its own
+# ffmpeg; transformers runs Hugging Face models such as Whisper or an image captioner
+media = ["av>=12", "transformers>=4.45", "torch", "pillow"]
 
 [project.scripts]
 varvo-mcp = "varvo.mcp_server:main"
