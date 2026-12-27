@@ -14,7 +14,12 @@ Embeddings are bge-small-en-v1.5, as Varvo's default; telemetry is off; the grap
     bench/data/venvs/graphiti/bin/python bench/graphiti_base.py [conversation=0] [turns=all]
 
 Needs its own environment (graphiti-core[falkordblite,sentence-transformers]==1.0.1); the model server is llama.cpp (`brew install llama.cpp`),
-see bench/README.md. Writes bench/results/graphiti_base_<date>.json.
+see bench/README.md. Writes bench/results/graphiti_base_<date>_c<n>....json.
+
+A whole conversation takes a day or more on a laptop, so a run can stop and go on: `touch
+bench/data/STOP` (or under 4 GB free disk) ends it after the current turn and scores the turns
+stored so far; the same command later goes on from there (the graph and the list of stored turns
+are in bench/data/graphiti/; delete that folder to start again).
 """
 import os
 
@@ -29,7 +34,6 @@ import shutil  # noqa: E402
 import socket  # noqa: E402
 import subprocess  # noqa: E402
 import sys  # noqa: E402
-import tempfile  # noqa: E402
 import time  # noqa: E402
 
 from graphiti_core import Graphiti  # noqa: E402
@@ -118,30 +122,43 @@ print(json.dumps([len({{dia[h[0]] for h in s.recall(q, Q[i].tolist(), k=10)}} & 
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
-async def graphiti_scores(turns, qas, port, log):
-    db = AsyncFalkorDB(tempfile.mkdtemp() + "/graph.db")
+async def graphiti_scores(turns, qas, port, log, state):
+    # the graph and the turns already stored live in `state`, so a run stopped (bench/data/STOP,
+    # low disk) scores what it has and the next run of the same arguments goes on from there
+    state.mkdir(parents=True, exist_ok=True)
+    done_file = state / "done.json"
+    done = json.loads(done_file.read_text()) if done_file.exists() else {"stored": {}, "failed": [], "seconds": 0.0}
+    db = AsyncFalkorDB(str(state / "graph.db"))
     driver = FalkorDriver(falkor_db=db, database="locomo")
     llm = OpenAIGenericClient(LLMConfig(api_key="local", model=LLM, small_model=LLM, base_url=f"http://127.0.0.1:{port}/v1", max_tokens=2048))  # json_schema: enforced
     runtime = LLMRuntime(model=LLMTransport(llm, models=[LLM]).model(LLM))
     g = Graphiti(graph_driver=driver, llm_runtime=runtime, embedder=Embedder(), cross_encoder=NoRerank())
     await g.build_indices_and_constraints()
-    names, failed, t0 = {}, 0, time.monotonic()
+    t0, before = time.monotonic(), done["seconds"]
     for i, (dia, text, at) in enumerate(turns):
+        if dia in done["stored"] or dia in done["failed"]:
+            continue
         # a long run on a busy Mac swaps, and swap takes the disk: stop storing before it is full
-        if shutil.disk_usage("/").free < MIN_FREE:
-            log(f"stopped after {i} turns: under {MIN_FREE >> 30} GB free on disk")
-            turns[i:] = []
+        if shutil.disk_usage("/").free < MIN_FREE or (BENCH / "data" / "STOP").exists():
+            log(f"stopped after {i} turns: STOP file or under {MIN_FREE >> 30} GB free on disk")
             break
         try:
             r = await g.add_episode(name=dia, episode_body=text, source_description="conversation turn", reference_time=at, group_id="locomo")
-            names[r.episode.uuid] = dia
+            done["stored"][dia] = r.episode.uuid
         except Exception as e:  # a reply the local model got wrong: that turn is lost to Graphiti, and counted
-            failed += 1
+            done["failed"].append(dia)
             log(f"turn {dia} failed: {type(e).__name__}: {str(e)[:160]}")
+        await db.connection.execute_command("SAVE")  # the graph on disk matches done.json after every turn
+        done["seconds"] = before + time.monotonic() - t0
+        tmp = done_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(done))
+        tmp.replace(done_file)
         if i % 10 == 9:
-            log(f"{i + 1}/{len(turns)} turns, {time.monotonic() - t0:.0f} s, {failed} failed")
-    ingest_s = time.monotonic() - t0
-    stored = {d for d, _, _ in turns}
+            log(f"{i + 1}/{len(turns)} turns, {done['seconds']:.0f} s, {len(done['failed'])} failed")
+    names = {u: d for d, u in done["stored"].items()}
+    failed, ingest_s = len(done["failed"]), done["seconds"]
+    stored = set(done["stored"]) | set(done["failed"])
+    turns[:] = [t for t in turns if t[0] in stored]
     qas[:] = [(q, ev) for q, ev in qas if ev <= stored]  # only questions whose evidence was stored
     edges, episodes = [], []
     for q, ev in qas:
@@ -161,7 +178,9 @@ def main():
     turns, qas = conversation(n, limit)
     print(f"conversation {n}: {len(turns)} turns, {len(qas)} questions", flush=True)
     port = free_port()
-    srv = subprocess.Popen(["llama-server", "-hf", LLM, "--port", str(port), "-c", "16384", "--jinja"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    srv = subprocess.Popen(["llama-server", "-hf", LLM, "--port", str(port), "-c", "16384", "--jinja",
+                            # its prompt cache in RAM grows to 8 GB by default and pushed a long run into swap
+                            "--cache-ram", "0"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         import urllib.request
         for _ in range(7200):  # the first run downloads the model; ready once /health answers 200
@@ -171,10 +190,14 @@ def main():
             except OSError:
                 pass
             time.sleep(0.5)
-        edges, episodes, failed, ingest_s = asyncio.run(graphiti_scores(turns, qas, port, lambda m: print(m, flush=True)))
+        edges, episodes, failed, ingest_s = asyncio.run(graphiti_scores(turns, qas, port, lambda m: print(m, flush=True),
+                                                                       BENCH / "data" / "graphiti" / f"c{n}{'_t' + str(limit) if limit else ''}"))
     finally:
         srv.terminate()
         srv.wait()
+    if not qas:
+        print(f"{len(turns)} turns stored, no question covered yet: nothing to score", flush=True)
+        return
     varvo = varvo_scores(turns, qas)
     mean = lambda v: round(sum(v) / len(v), 4)
     out = {"machine": {"chip": platform.processor() or platform.machine(), "macos": platform.mac_ver()[0]}, "date": datetime.date.today().isoformat(),
