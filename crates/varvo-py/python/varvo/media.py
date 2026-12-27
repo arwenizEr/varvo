@@ -110,3 +110,64 @@ def video_embedder(image: Callable, n: int = 8, frames_of: Callable[[str, int], 
         return (m / max(float(np.linalg.norm(m)), 1e-12)).tolist()
 
     return embed
+
+
+def multivector(dim: int, reps: int = 20, bits: int = 3, proj: Optional[int] = None, seed: int = 0):
+    """(doc, query): one vector for a set of vectors, as late-interaction models give (ColBERT for
+    text, ColPali for page images: one vector per token or patch). Varvo keeps one vector per
+    memory; these Fixed Dimensional Encodings (MUVERA, Dhulipala et al. 2024) make one whose dot
+    product with the query's approximates the sets' Chamfer (MaxSim) similarity. Each of `reps`
+    random hyperplane partitions sorts the vectors into 2**bits buckets; a document's vectors are
+    averaged per bucket (an empty bucket takes its nearest vector), a query's summed; each
+    bucket's is projected to `proj` dims (None, the default, keeps `dim`: projecting down costs
+    recall). The result has reps * 2**bits * (proj or dim) dims: 20,480 for 128-dim ColBERT or
+    ColPali vectors, 20 KB a memory as int8. Use the same arguments, `seed` above all, for the life of
+    a store: they define its vectors."""
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    planes = rng.standard_normal((reps, dim, bits)).astype(np.float32)
+    project = None if proj is None else (rng.choice([-1.0, 1.0], size=(reps, dim, proj)) / np.sqrt(proj)).astype(np.float32)
+    weights = 1 << np.arange(bits)
+    codes = (np.arange(1 << bits)[:, None] >> np.arange(bits)) & 1  # each bucket's side of each plane
+
+    def encode(vectors, query: bool) -> List[float]:
+        x = np.asarray(vectors, dtype=np.float32).reshape(-1, dim)
+        out = []
+        for r in range(reps):
+            side = (x @ planes[r] > 0).astype(np.int64)
+            bucket = side @ weights
+            y = x if project is None else x @ project[r]
+            f = np.zeros((1 << bits, y.shape[1]), dtype=np.float32)
+            np.add.at(f, bucket, y)
+            if not query:
+                n = np.bincount(bucket, minlength=1 << bits)
+                f[n > 0] /= n[n > 0, None]
+                empty = np.flatnonzero(n == 0)
+                if len(empty) and len(x):
+                    f[empty] = y[(codes[empty][:, None, :] != side[None, :, :]).sum(-1).argmin(1)]
+            out.append(f.ravel())
+        return np.concatenate(out).tolist()
+
+    return (lambda vectors: encode(vectors, False)), (lambda vectors: encode(vectors, True))
+
+
+def generated(memory, model: str, prompt: str, run: Callable[[], str], **settings) -> dict:
+    """A generative model's output, made once: the file from an earlier call with the same model,
+    prompt and settings if it is still there, else `run()`'s (it returns the new file's path),
+    remembered with the prompt as its text so recall finds it by kind (`kinds=["image"]`). Returns
+    the path, the memory's id and whether it was made now."""
+    import hashlib
+    import json
+    import os
+
+    name = "generated " + hashlib.sha256(json.dumps([model, prompt, settings], sort_keys=True).encode()).hexdigest()[:32]
+    held = memory.state_get(name)
+    if held:
+        was = json.loads(held["value"])
+        if os.path.isfile(was["path"]):
+            return {**was, "made": False}
+    path = os.path.abspath(run())
+    id_ = memory.remember_file(path, f"{prompt}\n\n(made by {model})", source="tool", origin=f"generated:{model}")
+    memory.state_put(name, json.dumps({"path": path, "id": id_}), held["version"] if held else None)
+    return {"path": path, "id": id_, "made": True}

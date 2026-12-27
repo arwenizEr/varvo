@@ -734,6 +734,8 @@ Pure encode and decode of every byte layout; no I/O. Use it to read store files 
 | `frames(path, n=8)` | `n` frames spread through a video, as PIL images |
 | `audio(path, rate=16000)` | A file's sound (a recording, or a video's soundtrack) as mono float32 samples |
 | `text_of(output)` | The words in any pipeline's output |
+| `multivector(dim, reps=20, bits=3, proj=None, seed=0)` | `(doc, query)`: functions that turn a set of `dim`-dimensional vectors (a late-interaction model's, such as ColBERT or ColPali) into one vector of `reps * 2**bits * dim` dimensions, whose similarity approximates the sets' own score. Make the store with that dimension, and keep the same arguments for its whole life. See [Concepts](concepts.md#one-vector-per-memory) |
+| `generated(memory, model, prompt, run, **settings)` | A generative model's output, made once: the file from an earlier call with the same model, prompt and settings while it still exists, else `run()`'s (it returns the new file's path), remembered with the prompt as its text. Returns `path`, `id` and `made` |
 
 ```python
 from varvo import Memory
