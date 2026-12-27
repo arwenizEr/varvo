@@ -57,7 +57,7 @@ python3 -m venv .venv && .venv/bin/pip install "./crates/varvo-py[mcp]"
 claude mcp add varvo -- "$PWD/.venv/bin/varvo-mcp" --store ~/.varvo/memory
 ```
 
-Your agent now has sixteen memory tools, including `remember`, `recall`, `facts`, `context`, `related`, `forget` and `sleep`. Text is embedded locally on the CPU; nothing leaves the machine. Setup for other clients: [`docs/guide/mcp.md`](docs/guide/mcp.md).
+Your agent now has seventeen memory tools, including `remember`, `remember_file`, `recall`, `facts`, `context`, `related`, `forget` and `sleep`. Text is embedded locally on the CPU; nothing leaves the machine. Setup for other clients: [`docs/guide/mcp.md`](docs/guide/mcp.md).
 
 ### As a Python library
 
@@ -190,7 +190,8 @@ bench/.venv/bin/python bench/run.py demo live   # asks the model again (a paid m
 | Area | What you get |
 | --- | --- |
 | **Storage** | Checksummed append-only segments, crash recovery, int8 or float16 embeddings, optional encryption at rest |
-| **Recall** | Meaning and exact words (BM25) fused; parallel per-cluster reads; memories that stand for images and videos |
+| **Recall** | Meaning and exact words (BM25) fused; parallel per-cluster reads |
+| **Any file** | Recordings, videos, pictures and documents as memories: any Hugging Face model can describe them (Whisper transcripts, captions) or embed them (CLIP), so they are found by what they say or show |
 | **Facts that change** | Keyed facts: a fact written with its subject and property replaces the old one, archived, with no judge call |
 | **Context assembly** | One call returns a turn's context within a token budget, with pinned memories first in stable bytes so prompt caches keep hitting |
 | **Caches** | A tool cache, and model answers reused only while every memory they came from is unchanged |
