@@ -1510,7 +1510,7 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 
 `bench/.venv/bin/python bench/run.py recall --cold-image`: the 221k bge-small sentences on a disk image (an APFS sparse image made with `hdiutil`, no sudo). Unmounting and mounting it again drops its files from the page cache, which `sudo purge` does for the whole machine. Before each of 30 queries the image is remounted, the store opened (timed apart) and one query timed. M1, 16 GB, macOS 26.6.2; 440 clusters.
 
-| | Before (`recall_cold_image_before_2026-12-26.json`) | After (`recall_2026-12-27.json`) |
+| | Before (`recall_cold_image_before_2026-12-26.json`) | After (`recall_cold_image_tail_only_2026-12-27.json`) |
 | --- | --- | --- |
 | Open, nothing cached (typical / slowest) | 21.9 s / 30.6 s | **1.6 s** / 4.4 s |
 | Recall after it, 12 clusters (typical / slowest) | 43.6 ms / 214 ms | 39.6 ms / 139 ms |
@@ -1519,7 +1519,7 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 
 **What it was.** An open read the whole segment each cluster's index ends in, twice: once for the cluster, once for the locator's catch-up. Yet the saved index already covered nearly all of it. A segment grows by small appends while every other cluster appends too, so its bytes are probably spread over the disk: a cold read of a 600 KB segment took about 20 ms, against about 1 ms for a file written in one go on the same image. Over 440 clusters, one after another, that made 22 s. The open now reads each segment's header and only the bytes past what the index or the locator covers (SPEC #202); at 50k memories the cold open went from 4.3 s to 0.21 s.
 
-**What remains of the 1.6 s** was not profiled. The open still reads every cluster's index section and checks `words.vv` and `places.vv` whole, one cluster after another. Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
+**What remained of the 1.6 s** was many small cold reads per cluster (the cache file's header and index section, the segment's header and short tail), one cluster after another. Clusters now open in parallel threads, each from its own folder: typical **1.33 s**, slowest 1.5 s instead of 4.4 s (`recall_2026-12-27.json`, rerun; recall after it 36.7 and 43.2 ms at 12 and 24 clusters). Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
 
 ## Zep (Graphiti) baseline on a local model: pilot only (2026-12-27)
 
