@@ -2490,15 +2490,30 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         }
         crate::os_io::sync_dir(root)?;
     }
-    let mut clusters = BTreeMap::new();
+    let mut todo = Vec::new();
     let mut centroids_complete = true;
     for e in fs::read_dir(root.join("clusters"))? {
         let e = e?;
         if let Some(no) = e.file_name().to_str().and_then(|n| parse_name(n, "c", "")) {
             let cen = centroids.remove(&no);
             centroids_complete &= cen.is_some();
-            clusters.insert(no, Cluster::open(no, e.path(), ctx, cen, writable)?);
+            todo.push((no, e.path(), cen));
         }
+    }
+    // each cluster opens from its own folder only, so several at once: a cold disk serves their
+    // small reads in parallel (221k memories, 440 clusters: 1.0 s one by one)
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 16);
+    let mut parts: Vec<Vec<_>> = (0..threads).map(|_| Vec::new()).collect();
+    for (i, t) in todo.into_iter().enumerate() {
+        parts[i % threads].push(t);
+    }
+    let opened: Vec<Result<Vec<(u32, Cluster)>, Error>> = std::thread::scope(|s| {
+        let hs: Vec<_> = parts.into_iter().map(|part| s.spawn(move || part.into_iter().map(|(no, dir, cen)| Cluster::open(no, dir, ctx, cen, writable).map(|c| (no, c))).collect())).collect();
+        hs.into_iter().map(|h| h.join().expect("a cluster open panicked")).collect()
+    });
+    let mut clusters = BTreeMap::new();
+    for part in opened {
+        clusters.extend(part?);
     }
     centroids_complete &= centroids.is_empty();
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
