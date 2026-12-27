@@ -188,6 +188,38 @@ fn open_cleans_tmp_locks_and_creates_private_folder() {
 }
 
 #[test]
+fn a_segment_sealed_after_a_reopen_counts_all_its_records() {
+    // an open reads only what the index doesn't cover, so it sees just the tail of the open
+    // segment; its seal must still count the records written before the reopen
+    let root = scratch("seal-count");
+    let s = Store::create(&root, &manifest(4 << 10)).unwrap();
+    let c = s.create_cluster().unwrap();
+    let mut ids = Vec::new();
+    let mut write = |s: &Store, n: u32| {
+        for i in 0..n {
+            let id = new_id();
+            s.append_unchecked(c, version(id, ids.len() as u32 + i, "a memory long enough to fill a small segment in a few dozen writes")).wait().unwrap();
+            ids.push(id);
+        }
+    };
+    write(&s, 5);
+    s.close().unwrap(); // its caches now cover the open segment
+    let s = Store::open(&root).unwrap();
+    write(&s, 60); // past seal_bytes: the segment opened from its tail is sealed
+    drop(s);
+    let segments = fs::read_dir(root.join(format!("clusters/c{c:08x}"))).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with('s')).count();
+    assert!(segments > 1, "the first segment was sealed");
+    fs::remove_file(root.join(format!("clusters/c{c:08x}/cache.vv"))).unwrap(); // the next open reads every segment whole
+    let s = Store::open(&root).unwrap();
+    assert!(s.damaged().is_empty());
+    for id in &ids {
+        assert!(s.current(*id).unwrap().is_some());
+    }
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_copy_that_dropped_its_empty_folders_still_opens() {
     for d in ["tmp", "journal", "archive", "inbox"] {
         let root = scratch(&format!("dropped-{d}"));
