@@ -77,7 +77,7 @@ fn decode(b: &[u8]) -> Result<Record> {
 
 #[test]
 fn media_field_bytes_match_the_spec() {
-    // SPEC "Body: tagged fields": u16 tag 0x4003, u32 length, the UTF-8 JSON
+    // U16 tag 0x4003, u32 length, the UTF-8 JSON
     let json = r#"{"type":"image/png","uri":"a.png"}"#;
     let mut b = Vec::new();
     Body { media: Some(json.into()), ..Default::default() }.encode(&mut b);
@@ -242,7 +242,7 @@ fn vectors_file_round_trips_and_every_flipped_byte_is_caught() {
         let mut want = f.rows.clone();
         want.sort_by_key(|r| r.memory_id);
         assert_eq!((back.cluster_no, back.covered, back.spec, back.rows), (9, (3, 4096), spec, want));
-        assert_eq!(back_len(&b, spec), b.len(), "layout as in SPEC");
+        assert_eq!(back_len(&b, spec), b.len(), "layout as specified");
         for i in 0..b.len() {
             let mut d = b.clone();
             d[i] ^= 0x01;
@@ -264,7 +264,7 @@ fn back_len(b: &[u8], spec: EmbedSpec) -> usize {
     64 + stride * u32::from_le_bytes(b[44..48].try_into().unwrap()) as usize + 4
 }
 
-/// The 4-bit layout of SPEC "Vectors", byte by byte: the scale, then signed nibbles, the first low.
+/// The 4-bit layout of The scale, then signed nibbles, the first low.
 #[test]
 fn int4_rows_are_laid_out_as_the_spec_says() {
     let b = int4(&[0.7, -0.35, 0.0, 0.1, -0.7]);
@@ -308,7 +308,7 @@ fn archive_blocks_are_split_at_the_limit_and_a_larger_claim_is_refused() {
     assert!(read_block(&b).is_none(), "refused before allocating for it");
 }
 
-/// `purge.vv` (SPEC "Files"): round-trips, byte for byte as specified, and every flip is caught.
+/// `purge.vv`: round-trips, byte for byte as specified, and every flip is caught.
 #[test]
 fn the_purge_list_round_trips_and_detects_every_flip() {
     let ids: std::collections::BTreeSet<Id> = [[1; 16], [9; 16]].into();

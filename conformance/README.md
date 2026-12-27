@@ -1,6 +1,6 @@
 # Varvo conformance kit
 
-Files with known bytes and the values a reader must decode from them, so anyone can check an implementation of the Varvo format against [`docs/SPEC.md`](../docs/SPEC.md). It covers segments, every record kind, and the store's small fixed-layout files; the cluster cache, words, locator, archive and journal follow.
+Files with known bytes and the values a reader must decode from them, so anyone can check an implementation of the Varvo format. It covers segments, every record kind, and the store's small fixed-layout files; the cluster cache, words, locator, archive and journal follow.
 
 | File | What it checks | Required outcome |
 | --- | --- | --- |
@@ -33,12 +33,12 @@ Its files hold random ids and times, so it is not rebuilt on each run like the o
 
 ## Checking an implementation
 
-`check.py` is a second, minimal reader written from the spec alone, in plain Python with no dependencies. It is also an example of what your own checker can do:
+`check.py` is a second, minimal reader written independently of the Rust code, in plain Python with no dependencies. It is also an example of what your own checker can do:
 
 ```bash
 python3 conformance/check.py     # "all passed"
 ```
 
-The Rust implementation checks the same files in `crates/varvo-core/tests/conformance.rs`, which also writes them (`VARVO_WRITE_KIT=1 cargo test --test conformance`) from fixed inputs. If your reader disagrees with a file, either it or the spec is wrong: open an issue, quoting the spec section you followed.
+The Rust implementation checks the same files in `crates/varvo-core/tests/conformance.rs`, which also writes them (`VARVO_WRITE_KIT=1 cargo test --test conformance`) from fixed inputs. If your reader disagrees with a file, either it or Varvo is wrong: open an issue with the file and what your reader decoded.
 
 The format is a draft (v0.1): files in this kit may change before 1.0.

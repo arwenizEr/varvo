@@ -28,7 +28,7 @@ GIST = (
 
 
 HINTS = "\n\nKeep these exactly as written, where they say something: {hints}"
-# the strings a store hands its gister beside the keep strings (SPEC #189): anything with a digit,
+# the strings a store hands its gister beside the keep strings: anything with a digit,
 # paths, code names. The run of 2026-12-25 used a regex version of the rule, which differs on 5 of
 # the 206 evidence texts (it cut URLs at "://" and kept markdown asterisks).
 from varvo import marked_strings as hints

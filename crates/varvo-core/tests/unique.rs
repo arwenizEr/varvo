@@ -1,4 +1,4 @@
-//! Exact text (SPEC "Exact text: reuse and duplicates"): writes without duplicates under the
+//! Exact text: writes without duplicates under the
 //! trust rules, and embedding reuse.
 
 use varvo_core::format::*;

@@ -72,7 +72,7 @@ pub struct CreateOptions {
     pub passphrase: Option<String>,
     pub key: Option<Buffer>,
     pub key_id: Option<String>,
-    /// The int8 rotation's seed (SPEC #186): stores created with one seed from the same embeddings
+    /// The int8 rotation's seed: stores created with one seed from the same embeddings
     /// recall alike. A seed from the store's id by default.
     pub rotation_seed: Option<i64>,
 }
@@ -618,7 +618,7 @@ impl Store {
     }
 
     /// A fact that can change, with its key ("maya | city"): the memory holding the key is replaced,
-    /// trust rules allowing, the old version archived (SPEC "Keyed facts").
+    /// trust rules allowing, the old version archived.
     #[napi]
     pub fn write_keyed(&self, key: String, text: String, embedding: Vec<f64>, options: Option<WriteOptions>) -> Result<KeyedWrite> {
         let (id, what) = self.store()?.write_keyed(&key, &new_memory(text, &embedding, options.as_ref())?).map_err(err)?;

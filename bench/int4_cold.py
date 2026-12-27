@@ -1,4 +1,4 @@
-"""Cold recall with 8- and 4-bit vectors files (SPEC "Vectors"): the 221k-sentence store of
+"""Cold recall with 8- and 4-bit vectors files: the 221k-sentence store of
 `bench/run.py encryption`, its page cache emptied (`sudo purge`) before every query, so each recall
 reads its clusters from the disk. Half the vector bytes should help most here. Run it in a terminal:
 it asks for the password once.

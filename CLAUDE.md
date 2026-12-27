@@ -79,7 +79,7 @@ docker run --rm -v "$PWD":/src:ro -v varvo-target:/target -v varvo-work:/work \
 
 ## Private planning files: never commit them
 
-- `docs/PLAN.md`, `docs/CONTINUATION.md` and `DECISIONS.md` are private.
+- `docs/PLAN.md`, `docs/CONTINUATION.md`, `DECISIONS.md`, `docs/SPEC.md` and `ROADMAP.md` are private. The spec stays the source of truth locally, but code comments and tracked docs never cite it.
 - Never `git add -f` them, never remove them from `.gitignore`, never copy their text into a tracked file, commit message, PR or issue.
 - Run `git status` before every commit and check none is staged.
 - You may read them and tick their checkboxes locally.

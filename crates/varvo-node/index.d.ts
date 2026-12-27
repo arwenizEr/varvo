@@ -59,7 +59,7 @@ export declare class Store {
   getState(name: string): State | null
   /**
    * A fact that can change, with its key ("maya | city"): the memory holding the key is replaced,
-   * trust rules allowing, the old version archived (SPEC "Keyed facts").
+   * trust rules allowing, the old version archived.
    */
   writeKeyed(key: string, text: string, embedding: Array<number>, options?: WriteOptions | undefined | null): KeyedWrite
   /** The keyed facts held about `subject`. */
@@ -226,7 +226,7 @@ export interface CreateOptions {
   key?: Buffer
   keyId?: string
   /**
-   * The int8 rotation's seed (SPEC #186): stores created with one seed from the same embeddings
+   * The int8 rotation's seed: stores created with one seed from the same embeddings
    * recall alike. A seed from the store's id by default.
    */
   rotationSeed?: number

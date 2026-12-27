@@ -1,4 +1,4 @@
-//! Changing the embedding model (SPEC "Changing the embedding model"): every current version is
+//! Changing the embedding model: every current version is
 //! re-embedded into new clusters under `clusters.next/`, then one journal transaction switches.
 
 use crate::format::*;

@@ -323,7 +323,7 @@ fn kill_9_during_sleep_loses_nothing() {
     sleep_crash(8);
 }
 
-/// The same with 4-bit vectors files (SPEC "Vectors", encoding 3): the caches sleep writes are
+/// The same with 4-bit vectors files: the caches sleep writes are
 /// the other encoding, and recall rescores from the records.
 #[test]
 #[ignore]

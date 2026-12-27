@@ -1,4 +1,4 @@
-//! The brief (SPEC "Brief"): a short summary per scope, written by the caller's model from
+//! The brief: a short summary per scope, written by the caller's model from
 //! trusted sources only, kept as versions of one memory and stale once its sources change.
 
 use crate::format::*;

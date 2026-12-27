@@ -1,4 +1,4 @@
-//! Snapshots (SPEC "Snapshot"): consistent while writes go on, incremental, deletes follow, and
+//! Snapshots: consistent while writes go on, incremental, deletes follow, and
 //! the folder opens as a store.
 
 use varvo_core::format::*;
@@ -108,7 +108,7 @@ fn a_snapshot_is_consistent_incremental_and_follows_deletes() {
 }
 
 /// A file replaced under its old inode with the same length (ext4 hands inodes back) is copied
-/// again: its tail no longer matches (SPEC #200).
+/// again: its tail no longer matches.
 #[test]
 fn a_file_changed_under_the_same_inode_and_length_is_copied_again() {
     let (root, snap) = (scratch("same-ino"), scratch("same-ino-target"));

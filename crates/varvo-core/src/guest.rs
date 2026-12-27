@@ -1,4 +1,4 @@
-//! Several programs on one store (SPEC "Several programs: one owner, many guests"): a guest's
+//! Several programs on one store: a guest's
 //! inbox and its view of the files, and the owner's drain of every inbox.
 
 use crate::format::*;
@@ -190,7 +190,7 @@ impl Inner {
     }
 
     /// Applies each inbox's new records, and moves its mark to where they end, all in one
-    /// transaction (SPEC "Draining"). Runs with every shard paused.
+    /// transaction. Runs with every shard paused.
     fn drain(&self, work: Vec<(Id, Vec<Record>, u64, String)>) -> Result<()> {
         let agent = self.clock.lock().unwrap().tick(now_micros()); // activity from any program
         let mut groups: BTreeMap<u32, Vec<Record>> = BTreeMap::new();
@@ -327,7 +327,7 @@ impl Inner {
             noted |= !recs.is_empty();
         }
         if noted {
-            // replayed cluster by cluster, so home and pointer come from the indexes (SPEC "Locator")
+            // replayed cluster by cluster, so home and pointer come from the indexes
             let indexes = self.clusters.read().unwrap().iter().map(|(no, c)| Ok((*no, c.read().unwrap().entries.all()?))).collect::<Result<Vec<_>>>()?;
             crate::locator::settle(&mut self.locator.write().unwrap(), indexes.into_iter().map(Ok))?;
         }

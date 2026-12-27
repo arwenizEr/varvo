@@ -1,4 +1,4 @@
-"""Training data for a small keyer (ROADMAP, "Keys from a model trained for it"), made apart from every
+"""Training data for a small keyer, made apart from every
 benchmark: a strong free local model writes facts about things that change, in many domains and
 languages, each with its key, and later facts that restate one with a new value and other words, with
 the held key they restate. Written as chat examples in the library's own prompts (varvo.facts), split

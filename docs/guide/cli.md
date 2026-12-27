@@ -81,7 +81,7 @@ Runs the same tests with every store they create encrypted, using a fixed test k
 
 ```bash
 cargo test --test conformance        # the Rust implementation against conformance/
-python3 conformance/check.py         # a second reader, written from the spec alone
+python3 conformance/check.py         # a second, independent reader
 ```
 
 `conformance/` holds segment files with known bytes and the values a reader must decode from them, for anyone writing their own implementation (see `conformance/README.md`).
@@ -306,7 +306,7 @@ Each takes the arguments shown; [BENCHMARKS](../BENCHMARKS.md) has the method an
 | `alias_fuzzy 6k zh,tr` | A fuzzy alias tier (Jaccard of character 3-grams, Graphiti's length and entropy guard) over the keys of `key_agreement`: of the differing subjects whose facts share an English subject, how many it joins at several thresholds, and how many subjects it joins wrongly. No model; keys from the cache |
 | `walk_cost 6k en,tr,zh` | Single-hop over keyed facts with and without the walk, per language: how many walked facts restate a recalled one, where the wrong answers came from, and the answers split by whether recall already held two facts with one English key |
 | `merge_misses 6k zh` | For the facts whose first English keys are equal, where the later one's resolution went in the translated store: the same first key, the earlier fact not among `resolve_key`'s candidates, among them but not picked, picked but not confirmed, or merged (from the model cache) |
-| `confirm_prompts 6k en,tr,zh` | `resolve_key`'s one-fact question before SPEC #187 ("no longer true") against its question now, asked about pairs that should merge and pairs that should not; counts the yes answers |
+| `confirm_prompts 6k en,tr,zh` | `resolve_key`'s one-fact question before change #187 ("no longer true") against its question now, asked about pairs that should merge and pairs that should not; counts the yes answers |
 | `images` | A text cue recalling a picture: Flickr30k's 1k test images embedded by CLIP ViT-B/32, recalled from their captions by exact search and by Varvo stores (int8, float16), then in stores that also hold text memories (downloads the set and the model once) |
 | `image_models` | The text and image model pairs fastembed runs on the CPU (CLIP ViT-B/32, nomic v1.5, jina-clip-v1) on Flickr30k's 1k pictures from their captions, then jina-clip-v1 against bge-small as a text model on SciFact and NFCorpus: which `--model` the MCP server should take to remember pictures |
 | `lme_sessions [n] [depth]` | LongMemEval-S retrieval counted by session, as the benchmark's own protocol and other memory systems report it: recall_any, recall_all and found at 5 and 10 sessions, for Varvo and exact search, from the first `depth` (100) recalled rounds. No model answers |

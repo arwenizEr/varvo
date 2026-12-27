@@ -23,7 +23,7 @@ MODELS = {
     "minishlab/potion-multilingual-128M": ("", ""),
     "minishlab/blink-8M": ("", ""),
     "minishlab/blink-multilingual-64M": ("", ""),
-    # text and images in one space (SPEC "Media"): what varvo-mcp needs to remember pictures
+    # text and images in one space: what varvo-mcp needs to remember pictures
     "jinaai/jina-clip-v1": ("", ""),
 }
 

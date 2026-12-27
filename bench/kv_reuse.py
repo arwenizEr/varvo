@@ -1,4 +1,4 @@
-"""A memory's KV cache kept and joined (SPEC #184, "Context and the model's KV cache"): each recalled
+"""A memory's KV cache kept and joined ("Context and the model's KV cache"): each recalled
 fact's keys and values are computed once, after the prompt's fixed start, and saved; a question's
 context is then loaded and joined instead of read again. MemoryAgentBench FactConsolidation (the 10
 facts plain vector search finds), answered by the local 7B, three ways:

@@ -1,4 +1,4 @@
-"""Keys for facts that can change, written by your model (SPEC "Keyed facts").
+"""Keys for facts that can change, written by your model.
 
 A keyed fact replaces the one before it with the same key, `subject | property`. Give `Memory` a
 `keyer`, any function from a prompt to your model's reply, and `remember` keys each fact itself:

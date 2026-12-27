@@ -1,4 +1,4 @@
-//! The tool cache (SPEC "Tool cache"): opt-in tools, normalized keys, lifetimes, empty results,
+//! The tool cache: opt-in tools, normalized keys, lifetimes, empty results,
 //! validators and tags.
 
 use varvo_core::format::*;

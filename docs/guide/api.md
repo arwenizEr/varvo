@@ -8,7 +8,7 @@ The examples assume `store` is an open `Store`, and `emb` is an embedding with t
 
 Varvo is a draft (format v0.1), so nothing is frozen yet, but this is what is meant to stay:
 - **The stable API** is what the crate root exports (`varvo_core::Store`, `NewMemory`, `Filter`, `cache_key`, and so on) and `Store`'s methods documented on this page outside "Low-level use". Use those paths: the modules behind them (`store`, `memory`, `lookups`, …) are hidden from the crate docs and may move.
-- **`varvo_core::format`** decodes and encodes the files. It follows the spec's format version, not the library's, and changes when the format does.
+- **`varvo_core::format`** decodes and encodes the files. It follows the format's version, not the library's, and changes when the format does.
 - **`varvo_core::manifest`** holds the settings types (`Manifest` and its groups).
 - **Low-level use** (the section near the end): functions for tests, benchmarks and tools that need an exact state or to move the clock. They work, but may change or go without notice.
 
@@ -71,7 +71,7 @@ Store::change_key(path, key, Key::Passphrase(b"a new phrase"))?; // store closed
 let r = Store::encrypt_into(Path::new("/tmp/plain"), Path::new("/tmp/sealed"), Key::Passphrase(b"phrase"))?;
 println!("{} memories copied", r.memories);
 ```
-- `Store::migrate(silt_store, new_folder, key) -> Result<MigrateReport>` copies a store made under Varvo's first name, Silt, into a new, empty folder in Varvo's format (SPEC "Migrating a Silt store"). `key` is `None` for a plain store, or the encrypted store's key, which then opens the copy too. Ids and versions don't change; the caches are rebuilt on the copy's first open. Named states and tool results keep the keys Silt gave them, and are found by them until their next write. The report gives `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. It refuses a store another program has open (`Locked`), memories waiting in an inbox, an offloaded archive, or a journal that Silt's recovery must finish (`BadInput`: open and close the store with Silt first). The Silt store is left exactly as it was. After a crash, delete the new folder and run it again. Opening a Silt store fails with `Manifest`, naming `varvo migrate`.
+- `Store::migrate(silt_store, new_folder, key) -> Result<MigrateReport>` copies a store made under Varvo's first name, Silt, into a new, empty folder in Varvo's format. `key` is `None` for a plain store, or the encrypted store's key, which then opens the copy too. Ids and versions don't change; the caches are rebuilt on the copy's first open. Named states and tool results keep the keys Silt gave them, and are found by them until their next write. The report gives `memories`, `segments`, `records`, `archive_blocks` and `keys_recomputed`. It refuses a store another program has open (`Locked`), memories waiting in an inbox, an offloaded archive, or a journal that Silt's recovery must finish (`BadInput`: open and close the store with Silt first). The Silt store is left exactly as it was. After a crash, delete the new folder and run it again. Opening a Silt store fails with `Manifest`, naming `varvo migrate`.
 
 ```rust
 let r = Store::migrate(Path::new("/tmp/silt-store"), Path::new("/tmp/varvo-store"), None)?;
@@ -667,7 +667,7 @@ For tests, benchmarks and tools. Hidden from the crate docs, and free to change.
 
 ## Format layer (`format`)
 
-Pure encode and decode of every byte layout in [`SPEC.md`](../SPEC.md); no I/O. Use it to read store files directly.
+Pure encode and decode of every byte layout; no I/O. Use it to read store files directly.
 
 | Item | What it does |
 | --- | --- |

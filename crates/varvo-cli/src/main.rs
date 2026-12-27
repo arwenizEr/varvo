@@ -628,7 +628,7 @@ fn forget(root: &Path, id: &str) -> Res {
         println!("deleted; another program owns the store, and its next sleep removes the text from every file");
         return Ok(());
     }
-    // a sleep that fades nothing runs the purge (SPEC "Delete")
+    // a sleep that fades nothing runs the purge
     let r = s.sleep(&varvo_core::Keep).map_err(|e| e.to_string())?;
     s.close().map_err(|e| e.to_string())?;
     let left = if text.is_empty() { Vec::new() } else { varvo_core::files_holding(root, text.as_bytes()).map_err(|e| e.to_string())? };
@@ -713,7 +713,7 @@ fn verify(root: &Path) -> ExitCode {
         };
         let result: std::result::Result<String, String> = match file {
             n if rel.starts_with("clusters") && n.starts_with('s') && n.ends_with(".vv") => match scan_segment_with(&b, spec, max, keys) {
-                // damage has good records after it; the store reads past it and keeps a copy (SPEC "Segment")
+                // damage has good records after it; the store reads past it and keeps a copy
                 Ok(sc) if !sc.damaged.is_empty() => Err(format!("{} damaged stretch(es) at {:?}: {} records still readable", sc.damaged.len(), sc.damaged.iter().map(|d| d.0).collect::<Vec<_>>(), sc.records.len())),
                 Ok(sc) if sc.end < b.len() as u64 => Ok(format!("{} records; torn tail of {} bytes (a crash's unfinished write; recovery cuts it)", sc.records.len(), b.len() as u64 - sc.end)),
                 Ok(sc) => Ok(format!("{} records", sc.records.len())),

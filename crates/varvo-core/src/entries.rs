@@ -1,4 +1,4 @@
-//! A cluster's index entries (SPEC "Index"): the index section of the cluster's `cache.vv` on
+//! A cluster's index entries: the index section of the cluster's `cache.vv` on
 //! disk, read through the OS page cache, and in RAM only the entries changed since it was written. A reader looks
 //! in RAM first, then in the file, so RAM stays bounded by the cache rewrite rule, not by the
 //! number of memories.
@@ -25,8 +25,8 @@ fn section_count(f: &File) -> Result<u32> {
 pub(crate) struct Entries {
     /// Changed since the file was written: the entry now, or `None` for one removed.
     changed: IdTable<Option<IndexEntry>>,
-    /// The cluster's `cache.vv`, whose index section comes first, right after its header (SPEC
-    /// "Cluster cache"); `None` while there is none, when every entry is in `changed`.
+    /// The cluster's `cache.vv`, whose index section comes first, right after its header;
+    /// `None` while there is none, when every entry is in `changed`.
     file: Option<PathBuf>,
     store_id: Id,
     /// An encrypted store's keys, to read the file's pages.

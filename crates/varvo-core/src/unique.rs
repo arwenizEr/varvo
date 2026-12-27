@@ -1,4 +1,4 @@
-//! Exact text (SPEC "Exact text: reuse and duplicates"): find a memory by its exact text, reuse its
+//! Exact text: find a memory by its exact text, reuse its
 //! embedding, and write without making a duplicate.
 
 use crate::format::*;
@@ -44,7 +44,7 @@ impl Store {
     /// The stored embedding of a memory holding exactly `text`, so the caller can skip calling
     /// its model: the same model's embedding of the same text, as the store keeps it.
     pub fn embedding_for(&self, text: &str) -> Result<Option<Vec<f32>>> {
-        // a media memory holds its file's embedding, not its text's (SPEC "Media")
+        // a media memory holds its file's embedding, not its text's
         let found = self.find_text(text)?.into_iter().find(|(_, v)| v.body.media.is_none()).map(|(_, v)| self.caller_embedding(&v.embedding));
         if found.is_some() {
             self.inner.meter.add("embeddings_reused", 1);
@@ -53,7 +53,7 @@ impl Store {
     }
 
     /// Writes `m` unless a live memory of the same class (and scope) already holds exactly its
-    /// text; then the trust rules decide (SPEC "Exact text"). `episode` and `cache` memories are
+    /// text; then the trust rules decide. `episode` and `cache` memories are
     /// always written.
     pub fn write_unique(&self, m: &NewMemory) -> Result<(Id, Unique)> {
         self.check(m)?;

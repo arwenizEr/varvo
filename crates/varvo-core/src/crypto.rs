@@ -1,4 +1,4 @@
-//! Encryption at rest (SPEC "Encryption at rest"): the wrapped data key, the keys derived from it,
+//! Encryption at rest: the wrapped data key, the keys derived from it,
 //! and the three ways bytes are sealed: `RCE1` records, archive blocks, and cache pages. Nothing
 //! here touches a file; the store calls it where it reads and writes.
 
@@ -49,7 +49,7 @@ pub enum Secret<'a> {
     External(&'a [u8; 32]),
 }
 
-/// How a caller gives an encrypted store's key (SPEC "Encryption at rest").
+/// How a caller gives an encrypted store's key.
 #[derive(Clone, Copy)]
 pub enum Key<'a> {
     /// A passphrase, stretched with Argon2id.
@@ -87,9 +87,9 @@ pub struct Keys {
     data: Zeroizing<[u8; 32]>,
     record: XChaCha20Poly1305,
     store_id: Id,
-    /// The labels' first word: "varvo", or "silt" for a store in Silt's format (SPEC "Migrating a Silt store").
+    /// The labels' first word: "varvo", or "silt" for a store in Silt's format.
     label: &'static str,
-    /// The store's decrypted cache pages (SPEC "Encryption at rest", Decrypted pages).
+    /// The store's decrypted cache pages (Decrypted pages).
     pub(crate) pages: std::sync::Arc<crate::cachefile::Pages>,
 }
 
@@ -211,7 +211,7 @@ impl Keys {
         PageCipher { aead: XChaCha20Poly1305::new(&(*derive(&self.data, &self.store_id, &info)).into()), store_id: self.store_id, label: self.label }
     }
 
-    /// A plain record, as `RCE1` bytes padded to 8 (SPEC "Encryption at rest").
+    /// A plain record, as `RCE1` bytes padded to 8.
     pub fn seal_record(&self, plain: &[u8]) -> Vec<u8> {
         let nonce = random::<NONCE>();
         let ct = self.record.encrypt(&XNonce::from(nonce), Payload { msg: plain, aad: &aad(&format!("{}.record", self.label), &self.store_id, &[]) }).expect("a record fits");
@@ -272,7 +272,7 @@ pub fn rce1_len(b: &[u8]) -> Option<usize> {
     (crc32c::crc32c(&b[..len - 4]) == u32::from_le_bytes(b[len - 4..len].try_into().unwrap())).then_some(len)
 }
 
-/// One cache file's page cipher (SPEC "Encryption at rest", Caches).
+/// One cache file's page cipher (Caches).
 pub struct PageCipher {
     aead: XChaCha20Poly1305,
     store_id: Id,

@@ -1,4 +1,4 @@
-//! Records in a segment: the version record and the 48-byte small records (SPEC "Record format").
+//! Records in a segment: the version record and the 48-byte small records.
 
 use super::{align8, crc, f32_at, i64_at, id_at, invalid, put, u16_at, u32_at, u64_at, Body, FormatError, Id, Result};
 
@@ -14,7 +14,7 @@ pub const KIND_POINTER: u8 = 5;
 
 pub const ENC_F16: u8 = 1;
 pub const ENC_I8: u8 = 2;
-/// 4 bits per dimension: a vectors file's rows only, never a record (SPEC "Vectors").
+/// 4 bits per dimension: a vectors file's rows only, never a record.
 pub const ENC_I4: u8 = 3;
 
 pub const CLASS_PINNED: u8 = 1;
@@ -149,7 +149,7 @@ pub struct VersionRecord {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SmallBody {
     Access,
-    /// An access record standing for `earlier` uses before its own (SPEC #106); never zero.
+    /// An access record standing for `earlier` uses before its own; never zero.
     Uses { earlier: u32 },
     /// `conflict`: a contradiction from a less-trusted source, kept for the user to settle.
     Note { text: String, conflict: bool },
@@ -425,7 +425,7 @@ pub fn parse_with(b: &[u8], pointer_embed: EmbedSpec, keys: Option<&crate::crypt
 }
 
 /// The bytes to store for an encoded record: itself, or with `keys` its plain record, unpadded,
-/// sealed as `RCE1` (SPEC "Encryption at rest").
+/// sealed as `RCE1`.
 pub fn seal_with(b: Vec<u8>, keys: Option<&crate::crypto::Keys>) -> Vec<u8> {
     match keys {
         Some(k) => k.seal_record(&b[..u32_at(&b, 4) as usize]),

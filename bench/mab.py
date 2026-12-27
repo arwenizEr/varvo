@@ -189,7 +189,7 @@ class Unnumbered:
 
 
 def build_keyed(name, fs, e):
-    """A store of keyed facts (SPEC "Keyed facts"), exactly as the library makes them: the key from
+    """A store of keyed facts, exactly as the library makes them: the key from
     the library's prompt (varvo.facts.KEY_PROMPT), resolved against the held keys by the same model
     (varvo.facts.resolve_key), then written with write_keyed. A fact the model gives no key is an
     ordinary memory. Returns (store, memory id -> serial, keys matched, replaced, subject -> ids)."""

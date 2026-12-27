@@ -1,4 +1,4 @@
-//! Segment file: header, records, optional seal footer, and the torn-write rule (SPEC "Segment").
+//! Segment file: header, records, optional seal footer, and the torn-write rule.
 
 use super::{align8, crc, file_type, frame, i64_at, invalid, put, u32_at, u64_at, CommonHeader, EmbedSpec, FormatError, Record, Result};
 
@@ -96,7 +96,7 @@ pub fn scan_segment_with(b: &[u8], pointer_embed: EmbedSpec, max_record_bytes: u
 }
 
 /// `scan_segment_with` from the record boundary at `start` on: the bytes before it, but for the
-/// header, are not looked at (an index already covers them; SPEC "Index").
+/// header, are not looked at (an index already covers them).
 pub fn scan_segment_from(b: &[u8], start: usize, pointer_embed: EmbedSpec, max_record_bytes: usize, keys: Option<&crate::crypto::Keys>) -> Result<Scan> {
     let header = SegmentHeader::decode(b)?;
     let seal = (b.len() >= SEGMENT_HEADER_LEN + SEAL_LEN)
@@ -112,7 +112,7 @@ pub fn scan_segment_from(b: &[u8], start: usize, pointer_embed: EmbedSpec, max_r
             records.push((o as u64, super::parse_with(&b[o..o + len], pointer_embed, keys)?));
             o += align8(len);
         }
-        // a valid record further on means this one is damage, not a torn write (SPEC "Segment")
+        // a valid record further on means this one is damage, not a torn write
         match (o + 8..limit).step_by(8).find(|&p| frame(&b[p..limit], max_record_bytes).is_some()) {
             Some(next) => {
                 damaged.push((o as u64, (next - o) as u64));

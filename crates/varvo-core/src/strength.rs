@@ -1,4 +1,4 @@
-//! Strength: ACT-R base-level activation from header fields alone (SPEC "Strength model").
+//! Strength: ACT-R base-level activation from header fields alone.
 
 /// Petrov's hybrid approximation. Times are microseconds on the agent clock; `last_access` is
 /// newest first with zeros for none. Creation counts as the first use, at `first_seen`.

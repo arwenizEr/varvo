@@ -1,5 +1,4 @@
-//! A store on disk: cluster folders, segments, cache files, open-time recovery (SPEC "Store layout",
-//! "Recovery on open"), shard writer threads with group commit, and the agent clock.
+//! A store on disk: cluster folders, segments, cache files, open-time recovery, shard writer threads with group commit, and the agent clock.
 
 use crate::format::*;
 use crate::journal::{self, Journal};
@@ -20,12 +19,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// A terms-file entry still holds its terms: the memory lives in this cluster and its index entry
-/// (from `entries`, the cluster's) points at that version (SPEC "Reading a term").
+/// (from `entries`, the cluster's) points at that version.
 fn current(entries: &IdTable<IndexEntry>, t: &TermsEntry) -> bool {
     entries.get(&t.memory_id).is_some_and(|e| !e.deleted && !e.pointer && (e.segment_no, e.offset) == (t.segment_no, t.offset))
 }
 
-/// Finds a word's list in a hashed file (`terms.vv`, `words.vv`; SPEC "Reading a term"):
+/// Finds a word's list in a hashed file (`terms.vv`, `words.vv`):
 /// `read(at, len)` reads bytes, `block_at(i)` is where slot block i starts, and there are `slots`
 /// slots. Returns the list's raw bytes, whose word was checked here; its decoder checks the rest.
 pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, block_at: &dyn Fn(u64) -> u64, slots: u64, word: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -54,7 +53,7 @@ pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, b
 }
 
 /// Copies each damaged stretch of a segment to `<store>/damaged/` before anything changes the
-/// segment, once (SPEC "Segment"): what can't be read is kept, never dropped silently.
+/// segment, once: what can't be read is kept, never dropped silently.
 fn quarantine(cluster_dir: &Path, no: u32, seg: u32, bytes: &[u8], damaged: &[(u64, u64)]) -> std::io::Result<()> {
     let Some(dir) = cluster_dir.parent().and_then(Path::parent).map(|root| root.join("damaged")) else { return Ok(()) };
     fs::create_dir_all(&dir)?;
@@ -122,7 +121,7 @@ pub fn tokens_of(body: &Body) -> Vec<String> {
     }
 }
 
-/// The keyword term of an entity (SPEC "Body: tagged fields"): `entity:` and the name, lowercase.
+/// The keyword term of an entity: `entity:` and the name, lowercase.
 pub fn entity_term(name: &str) -> String {
     format!("entity:{}", name.trim().to_lowercase())
 }
@@ -146,7 +145,7 @@ pub(crate) fn keywords_with(text: &str, entity_terms: &[String]) -> Option<Vec<S
 }
 
 /// Lowercase, split on anything not a letter or digit, drop terms under 2 characters; a script
-/// written without spaces gives its overlapping character pairs (SPEC "Index").
+/// written without spaces gives its overlapping character pairs.
 pub fn tokens(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     each_token(&lower(text), |t| out.push(t.to_owned()));
@@ -159,7 +158,7 @@ fn lower(text: &str) -> String {
     text.to_lowercase().replace("i\u{307}", "i")
 }
 
-/// A character of a script written without spaces between words (SPEC "Index").
+/// A character of a script written without spaces between words.
 pub fn unspaced(c: char) -> bool {
     matches!(c as u32, 0x3040..=0x30FF | 0x31F0..=0x31FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F | 0x0E00..=0x0EFF | 0x1000..=0x109F | 0x1780..=0x17FF)
 }
@@ -201,7 +200,7 @@ pub(crate) fn term_counts(body: &Body, cue: &[String]) -> (usize, Vec<u32>) {
 }
 
 /// Keyword-index terms of a version.
-/// A version's index terms: its keywords, and its session's term (SPEC "Replay"), which comes
+/// A version's index terms: its keywords, and its session's term, which comes
 /// from the header and is never stored.
 pub fn terms_of(v: &VersionRecord) -> BTreeSet<String> {
     let mut t: BTreeSet<String> = tokens_of(&v.body).into_iter().collect();
@@ -217,7 +216,7 @@ pub fn terms_of(v: &VersionRecord) -> BTreeSet<String> {
     t
 }
 
-/// A memory's kind (SPEC "Media"): the part of its media type before `/`, lowercased; `None` for
+/// A memory's kind: the part of its media type before `/`, lowercased; `None` for
 /// a memory with no media field, which is of kind `text`.
 pub fn kind_of(body: &Body) -> Option<String> {
     let m: serde_json::Value = serde_json::from_str(body.media.as_deref()?).ok()?;
@@ -236,7 +235,7 @@ pub fn normalized_text(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase()
 }
 
-/// A text's exact-match term (SPEC "Exact text"): `text:` and the first 16 bytes of SHA-256 of
+/// A text's exact-match term: `text:` and the first 16 bytes of SHA-256 of
 /// its normalized form, in hex. Derived, never stored; no cue produces it.
 pub fn text_term(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -261,9 +260,9 @@ pub(crate) struct Ctx {
     pub(crate) max_record: usize,
     pub(crate) seal_bytes: u64,
     pub(crate) tmp: PathBuf,
-    /// Applied to every embedding entering the store (SPEC "Embedding rotation").
+    /// Applied to every embedding entering the store.
     pub(crate) rotation: Option<Rotation>,
-    /// An encrypted store's keys (SPEC "Encryption at rest"); none for a plain store.
+    /// An encrypted store's keys; none for a plain store.
     pub(crate) keys: Option<Arc<crate::crypto::Keys>>,
     /// Where offloaded archive files are fetched from, once the program sets one.
     pub(crate) cold: RwLock<Option<Arc<dyn crate::cold::ColdArchive>>>,
@@ -349,7 +348,7 @@ struct OpenSegment {
     no: u32,
     len: u64,
     records: u32,
-    /// How far this process has fsynced the file: an fsync with nothing new since is skipped (SPEC #110).
+    /// How far this process has fsynced the file: an fsync with nothing new since is skipped.
     synced: Arc<AtomicU64>,
 }
 
@@ -376,7 +375,7 @@ pub struct Cluster {
     pub no: u32,
     dir: PathBuf,
     /// Covered point and the words of versions indexed since the terms file; its `entries` stay
-    /// empty: they are in `entries` (SPEC "Index").
+    /// empty: they are in `entries`.
     pub index: IndexFile,
     /// The index entries: on disk in the saved index file, in RAM only what changed since.
     pub(crate) entries: crate::entries::Entries,
@@ -398,8 +397,7 @@ pub struct Cluster {
     fresh_all: bool,
     /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
     pub(crate) doomed: BTreeSet<Id>,
-    /// What the cluster's saved caches hold: covered point, live count and centroid (SPEC "When
-    /// the caches are written"). None until they are written for the first time.
+    /// What the cluster's saved caches hold: covered point, live count and centroid. None until they are written for the first time.
     saved: Option<((u32, u64), u32, Vec<f32>)>,
     /// A compaction retired a segment the saved index may name: write the caches at the next chance.
     caches_stale: bool,
@@ -407,7 +405,7 @@ pub struct Cluster {
     /// recall keeps reading the current versions instead.
     pub(crate) terms_failed: AtomicBool,
     /// Damaged stretches found in this cluster's segments, as (segment, offset, length): read
-    /// past, copied to `damaged/`, reported by `Store::damaged` (SPEC "Segment").
+    /// past, copied to `damaged/`, reported by `Store::damaged`.
     pub(crate) damaged: Vec<(u32, u64, u64)>,
 }
 
@@ -556,7 +554,7 @@ impl Cluster {
 
     /// The cue terms' lists in the terms file, one block and one list read per term.
     fn file_terms(&self, cue: &[String], index: &IdTable<IndexEntry>, cache: &ClusterCache, ctx: &Ctx) -> Result<(Vec<Vec<Id>>, Counts), Error> {
-        // offsets in the terms section are from its start (SPEC "Terms")
+        // offsets in the terms section are from its start
         let base = cache.h.terms.0;
         let read = |at: u64, len: usize| -> Result<Vec<u8>, Error> {
             let mut b = vec![0u8; len];
@@ -609,7 +607,7 @@ impl Cluster {
 
 
     /// The vectors and terms files for the current index, from the records, each segment read
-    /// once (SPEC "Vectors", "Terms").
+    /// once.
     pub(crate) fn cache_files(&self, ctx: &Ctx) -> Result<(VectorsFile, TermsFile), Error> {
         let mut by_seg: BTreeMap<u32, Vec<(Id, IndexEntry)>> = BTreeMap::new();
         for (id, e) in self.entries.all()?.iter().filter(|(_, e)| !e.deleted) {
@@ -681,7 +679,7 @@ impl Cluster {
         }
         c.segments.sort_unstable();
         let loaded = centroid.and_then(|cen| {
-            // the three sections, written together (SPEC "Cluster cache"); older separate files count as none.
+            // the three sections, written together; older separate files count as none.
             // Only the index section and the terms header are read: the vectors are checked when recall reads them.
             let f = crate::cachefile::CacheFile::open(&c.cache_path(), ctx.keys()).ok()?;
             let read = |at: u64, len: usize| -> Option<Vec<u8>> {
@@ -710,7 +708,7 @@ impl Cluster {
         }
         let last = c.segments.last().copied();
         for seg in c.segments.clone().into_iter().filter(|s| *s >= from.0) {
-            // the segment the index ends in is read only past what it covers (SPEC "Index"): a
+            // the segment the index ends in is read only past what it covers: a
             // segment grown by many small appends is scattered on disk, so reading it whole made a
             // cold open of 221k memories take 22 s
             let start = if seg == from.0 { from.1 } else { 0 };
@@ -785,7 +783,7 @@ impl Cluster {
         Ok(out)
     }
 
-    /// Updates the index, terms and centroid for one record, in segment order (SPEC "Index").
+    /// Updates the index, terms and centroid for one record, in segment order.
     pub(crate) fn apply(&mut self, seg: u32, off: u64, rec: &Record, ctx: &Ctx) -> Result<(), Error> {
         let id = rec.memory_id();
         let old = self.entries.get(&id)?;
@@ -857,7 +855,7 @@ impl Cluster {
         Ok(())
     }
 
-    /// Counts `n` uses of a live memory whose newest is at `time` (SPEC "Index": access records).
+    /// Counts `n` uses of a live memory whose newest is at `time` (Access records).
     pub(crate) fn add_uses(&mut self, id: Id, time: i64, n: u32) -> Result<(), Error> {
         let Some(mut e) = self.entries.get(&id)?.filter(|e| !e.pointer && !e.deleted) else { return Ok(()) };
         e.access_count += n;
@@ -935,7 +933,7 @@ pub(crate) fn read_raw_at(f: &File, off: u64, ctx: &Ctx) -> Result<Vec<u8>, Erro
 impl Cluster {
     /// Appends a record to the open segment, which the caller has made sure exists, and returns
     /// its position. The caller seals a full segment afterwards, outside the lock.
-    /// Appends a record whose effect the index already has (batched uses, SPEC #106).
+    /// Appends a record whose effect the index already has (batched uses).
     fn append_counted(&mut self, rec: &Record, ctx: &Ctx) -> Result<()> {
         let bytes = rec.encode();
         if u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize > ctx.max_record {
@@ -1021,7 +1019,7 @@ pub(crate) type Caught = ((u32, u64), Record);
 
 pub(crate) type Shared = Arc<RwLock<Cluster>>;
 
-/// The agent clock (SPEC "Strength model"): it moves only while the store is used.
+/// The agent clock: it moves only while the store is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Clock {
     pub agent_time: i64,
@@ -1063,9 +1061,9 @@ pub(crate) struct Inner {
     /// Each focus member's home as recall last saw it, so ranking focus reads no `places.vv` row;
     /// at most the focus size.
     pub(crate) focus_homes: Mutex<HashMap<Id, u32>>,
-    /// The fresh part of this program's last context, in order (SPEC "Assemble context").
+    /// The fresh part of this program's last context, in order.
     pub(crate) last_fresh: Mutex<Vec<Id>>,
-    /// Set when this program is a guest (SPEC "Several programs").
+    /// Set when this program is a guest.
     pub(crate) guest: Option<crate::guest::Guest>,
     pub(crate) meter: crate::meter::Meter,
 }
@@ -1085,7 +1083,7 @@ impl Inner {
         self.clusters.read().unwrap().get(&no).cloned()
     }
 
-    /// Appends through the cluster's lock without ever holding it during an fsync (SPEC "Readers").
+    /// Appends through the cluster's lock without ever holding it during an fsync.
     /// Only the cluster's shard thread calls this, so the open segment cannot change in between.
     fn append(&self, no: u32, rec: &Record) -> Result<(u32, u64)> {
         let c = self.open_cluster(no)?;
@@ -1137,7 +1135,7 @@ impl Inner {
         Ok(())
     }
 
-    /// Records as the archive keeps them: version records without their embedding (SPEC #66).
+    /// Records as the archive keeps them: version records without their embedding.
     fn for_archive(&self, raw: &[u8]) -> Result<Vec<u8>> {
         let (mut out, mut o) = (Vec::with_capacity(raw.len()), 0);
         while o < raw.len() {
@@ -1172,7 +1170,7 @@ impl Inner {
     }
 
     /// Replaces a memory's current version (at `old`) with `rec` in one journal transaction that
-    /// also copies the old version into the archive (SPEC "Write order for one transaction").
+    /// also copies the old version into the archive.
     /// Runs on the cluster's shard thread, so nothing else appends to it meanwhile.
     fn rewrite(&self, no: u32, rec: &Record, old: (u32, u64)) -> Result<(u32, u64)> {
         let Record::Version(v) = rec else { return Err(Error::BadInput("a rewrite writes a version")) };
@@ -1247,7 +1245,7 @@ impl Inner {
                         }
                     }
                     Record::Small(SmallRecord { body: SmallBody::Note { .. }, .. }) => notes.entry(id).or_default().push(rec),
-                    Record::Small(_) => {} // accesses are merged; pointers and tombstones stay behind (SPEC #63)
+                    Record::Small(_) => {} // accesses are merged; pointers and tombstones stay behind
                 }
             }
         }
@@ -1318,8 +1316,8 @@ impl Inner {
     }
 
     /// Moves the given memories (and their notes) out of cluster `from` into `dests`, creating the
-    /// destinations marked new, then retires `from`, all in one journal transaction (SPEC "Sleep",
-    /// steps 5–6). Runs with every shard paused.
+    /// destinations marked new, then retires `from`, all in one journal transaction.
+    /// Runs with every shard paused.
     #[allow(clippy::type_complexity)]
     fn relocate(&self, from: u32, dests: Vec<(u32, bool, Vec<(VersionRecord, Vec<Record>)>)>, replaced: Vec<u8>, archived: Vec<ArchivedVersion>) -> Result<()> {
         let clusters_dir = self.root.join("clusters");
@@ -1371,7 +1369,7 @@ impl Inner {
             let (archive_no, offset) = j.archive_end()?;
             log.push(Entry::Archive { archive_no, offset, versions: archived, block: block.clone() });
         }
-        // the number of a retired cluster must never come back (SPEC #62)
+        // the number of a retired cluster must never come back
         let mut m = self.manifest.clone();
         m.clusters.next_no = *self.next_cluster_no.lock().unwrap();
         let mbytes = m.to_bytes();
@@ -1505,7 +1503,7 @@ impl Inner {
                     None => r#"{"derived":"merge"}"#.into(),
                 }),
                 keep: (!plan.keep.is_empty()).then(|| plan.keep.clone()),
-                // the members' entities, so the merged memory keeps their connections (SPEC "Related")
+                // the members' entities, so the merged memory keeps their connections
                 keywords: keywords_with(&plan.text, &{
                     let mut t: Vec<String> = plan.members.iter().flat_map(|m| entity_terms(&m.2.body)).collect();
                     t.sort();
@@ -1680,7 +1678,7 @@ impl Inner {
     }
 
     /// Compacts every sealed segment of cluster `no` whose current share is under compact_below
-    /// (SPEC "Sleep", step 7), each in one journal transaction. Runs with every shard paused.
+    ///, each in one journal transaction. Runs with every shard paused.
     // shortcut: reads every sealed segment on every sleep to measure its live share; track dead
     // bytes per segment in RAM if sleep on large stores gets slow.
     /// The writers pause once per segment compacted, not for the whole cluster.
@@ -1699,7 +1697,7 @@ impl Inner {
             }
         }
         let _paused = pause_shards(self, txs);
-        // a small cluster may never fill a segment, so a big enough open one is a candidate too (SPEC #65)
+        // a small cluster may never fill a segment, so a big enough open one is a candidate too
         let open = c.read().unwrap().open.as_ref().map(|s| (s.no, s.len));
         if let Some((seg, _)) = open.filter(|o| o.1 >= self.manifest.segments.compact_open_bytes) {
             done += self.compact_segment(&c, no, seg, &dir, true, None)? as usize;
@@ -1743,7 +1741,7 @@ impl Inner {
             let alive = e.is_some_and(|e| !e.deleted);
             match rec {
                 Record::Version(v) if here && alive => keep.push(Record::Version(VersionRecord { access_count: e.unwrap().access_count, last_access: e.unwrap().last_access, ..v.clone() })),
-                // an older version made from a memory being purged goes with it (SPEC "Delete", step 2)
+                // an older version made from a memory being purged goes with it
                 Record::Version(v) if purging.is_some_and(|g| v.body.sources.as_ref().is_some_and(|s| s.iter().any(|(m, _)| g.contains(m)))) => {}
                 // a replaced version goes to the archive unless the version that replaced it says an
                 // older one is already there (rewrites and fades always archive)
@@ -1854,7 +1852,7 @@ impl Inner {
     }
 
     /// Adds pointers where a memory is now within boundary_margin of a second centroid, and
-    /// retires pointers that no longer apply or lead to the wrong home (SPEC "Sleep", step 8).
+    /// retires pointers that no longer apply or lead to the wrong home.
     /// Runs with every shard paused; a missing pointer is harmless, so no journal is needed.
     /// New pointers are computed for memories indexed since the last sleep (and, after a reopen,
     /// for every memory); every pointer is still checked against its home.
@@ -1866,7 +1864,7 @@ impl Inner {
     }
 
     /// Marks for pointer repair every memory of the clusters nearest one that the splits and
-    /// merges since `before` created or removed: their candidate clusters changed (SPEC "Sleep", step 8).
+    /// merges since `before` created or removed: their candidate clusters changed.
     fn check_neighbours(&self, before: &[(u32, Vec<f32>)]) {
         let now = self.centroids();
         let map = self.clusters.read().unwrap();
@@ -1881,7 +1879,7 @@ impl Inner {
         }
     }
 
-    /// Pointer repair (SPEC "Sleep", step 8), planned without pausing the writers: the records to
+    /// Pointer repair, planned without pausing the writers: the records to
     /// append, and the changed-since marks it checked. A pointer planned from a view a write has
     /// since changed is harmless (Write, step 6), and the next sleep repairs it.
     fn pointer_plan(&self) -> Result<PointerPlan> {
@@ -2039,15 +2037,15 @@ impl Inner {
     /// With `txs` (a sleep, writers running), the writers pause once per cluster rewritten and
     /// once for the store-wide files, never for the whole run; without (open, close), they aren't running.
     fn write_caches(&self, txs: Option<&[Sender<Job>]>) -> Result<()> {
-        // they may cover records recovery will roll back (SPEC #73)
+        // they may cover records recovery will roll back
         if self.needs_recovery.load(Ordering::SeqCst) {
             return Ok(());
         }
-        // SPEC "When the caches are written": only once the new data is worth a rewrite
+        // Only once the new data is worth a rewrite
         let share = self.manifest.segments.cache_rewrite_share;
         let clusters = self.clusters.read().unwrap();
         let loc_saved = self.locator_saved.lock().unwrap().clone();
-        // the store-wide cap (SPEC #156): the share rule alone lets a store that grows a little
+        // the store-wide cap: the share rule alone lets a store that grows a little
         // everywhere keep every new record's index entry and terms in RAM, replayed at each open
         let forced: BTreeSet<u32> = {
             let mut left: Vec<(f64, u64, u32)> = Vec::new(); // (share of new data, new bytes, cluster)
@@ -2091,7 +2089,7 @@ impl Inner {
                 let all = c.entries.all()?;
                 let index = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
                 let id = self.ctx.store_id;
-                // the three sections in one atomic replace (SPEC "Cluster cache")
+                // the three sections in one atomic replace
                 let joined = CacheHeader::join(c.no, &index.encode(id), &vectors.encode(id), &terms.encode(id), id);
                 self.ctx.replace_cache(&c.cache_path(), joined)?;
                 for old in ["index.vv", "vectors.vv", "terms.vv"] {
@@ -2120,7 +2118,7 @@ impl Inner {
             *saved_nos = Some(nos);
         }
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
-            // a row failed to read while noting: rebuilt from the records, not merged (SPEC "Places")
+            // a row failed to read while noting: rebuilt from the records, not merged
             let failed = self.locator.read().unwrap().places_failed;
             let fresh = if failed { Some(crate::locator::rebuild(&self.root, &clusters, &self.ctx)?) } else { None };
             let mut l = self.locator.write().unwrap();
@@ -2131,7 +2129,7 @@ impl Inner {
             let merge = |l: &LocatorFile| -> Result<(PlacesFile, WordsFile)> { Ok((crate::locator::all_places(l)?, WordsFile { words: crate::locator::all_words(&self.root, self.ctx.store_id, self.ctx.keys(), l)? })) };
             let (places, words) = match merge(&l) {
                 Ok(m) => m,
-                // a damaged row or list, found only now that open checks headers alone (SPEC #136)
+                // a damaged row or list, found only now that open checks headers alone
                 Err(_) => {
                     drop(l); // rebuilt outside the lock, as for a failed row above
                     let f = crate::locator::rebuild(&self.root, &clusters, &self.ctx)?;
@@ -2207,7 +2205,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     // Clusters with only unacknowledged appends (access records). They may be lost in a crash, so
     // they wait for the next commit of their cluster or a flush rather than costing an fsync each.
     let mut lazy = BTreeSet::new();
-    // uses counted in the index but not yet written (SPEC #106)
+    // uses counted in the index but not yet written
     let mut uses: BTreeMap<u32, IdMap<(u32, [i64; 3])>> = BTreeMap::new();
     let mut held = 0usize;
     loop {
@@ -2242,7 +2240,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
             }
             Ok(Job::Use(no, id, time)) => {
                 if let Some(c) = inner.cluster(no) {
-                    let _ = c.write().unwrap().add_uses(id, time, 1); // uses MAY be lost (SPEC "Recall", step 7)
+                    let _ = c.write().unwrap().add_uses(id, time, 1); // uses MAY be lost
                 }
                 let m = uses.entry(no).or_default();
                 let u = m.entry(id).or_insert_with(|| {
@@ -2410,7 +2408,7 @@ pub fn test_read_cache(path: &Path) -> std::io::Result<Vec<u8>> {
 }
 
 /// Writes a cache file's plain bytes as the store would: sealed with the test key of the store
-/// above it if it is encrypted (a plain cache file there is refused, SPEC "Encryption at rest").
+/// above it if it is encrypted (a plain cache file there is refused).
 #[doc(hidden)]
 pub fn test_write_cache(path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
     let root = path.ancestors().skip(1).find(|d| d.join("MANIFEST").exists()).ok_or(std::io::ErrorKind::NotFound)?;
@@ -2477,7 +2475,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         .map(|f| f.clusters.into_iter().map(|e| (e.cluster_no, (e.live_records, e.centroid.to_f32()))).collect())
         .unwrap_or_default();
     // a store from before session terms: its caches lack them, so they go and are rebuilt from the
-    // records; the locator last, so a crash part-way does this again on the next open (SPEC #137)
+    // records; the locator last, so a crash part-way does this again on the next open
     let old_sessions = crate::cachefile::read(&root.join("locator.vv"), ctx.keys()).ok().and_then(|b| LocatorFile::decode(&b, ctx.store_id).ok()).is_some_and(|l| !l.sessions.is_empty());
     if writable && old_sessions {
         for e in fs::read_dir(root.join("clusters"))?.flatten() {
@@ -2518,9 +2516,9 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     centroids_complete &= centroids.is_empty();
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
     let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
-    // losing the focus file never loses pinned memories (SPEC "Focus")
+    // losing the focus file never loses pinned memories
     let mut focus = crate::cachefile::read(&root.join("focus.vv"), ctx.keys()).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
-    // one cluster's index at a time, so RAM never holds the whole store's (SPEC #136)
+    // one cluster's index at a time, so RAM never holds the whole store's
     let mut newest = 0;
     for c in clusters.values() {
         let entries = c.entries.all()?;
@@ -2549,7 +2547,7 @@ impl Store {
         Store::create_with(root, manifest, None)
     }
 
-    /// Creates an empty encrypted store and opens it (SPEC "Encryption at rest"): every file it
+    /// Creates an empty encrypted store and opens it: every file it
     /// writes is sealed with a new data key, which `key` wraps. Without that key, the store can't
     /// be opened again: keep it safe.
     pub fn create_encrypted(root: &Path, manifest: &Manifest, key: crate::Key) -> Result<Self, Error> {
@@ -2615,9 +2613,8 @@ impl Store {
         Store::open_owner(root, lock, keys, None)
     }
 
-    /// Wraps an encrypted store's data key with a new passphrase or outside key (SPEC "Encryption
-    /// at rest", Changing the key). The store must be closed, like for [`Store::set_setting`]; no
-    /// file but `MANIFEST` and its copy changes. `WrongKey` if `old` doesn't open it.
+    /// Wraps an encrypted store's data key with a new passphrase or outside key. The store
+    /// must be closed, like for [`Store::set_setting`]; no file but `MANIFEST` and its copy changes. `WrongKey` if `old` doesn't open it.
     pub fn change_key(root: &Path, old: crate::Key, new: crate::Key) -> Result<(), Error> {
         let _lock = owner_lock(root)?.ok_or(Error::Locked)?;
         let mut m = Manifest::load(root).map_err(Error::Manifest)?;
@@ -2631,7 +2628,7 @@ impl Store {
     }
 
     /// Opens a store as its owner if no other program does, otherwise as a guest that reads the
-    /// files directly and queues its writes for the owner (SPEC "Several programs").
+    /// files directly and queues its writes for the owner.
     pub fn join(root: &Path) -> Result<Self, Error> {
         Store::join_as(root, None)
     }
@@ -2691,7 +2688,7 @@ impl Store {
     }
 
     fn open_owner(root: &Path, lock: File, have: Option<Arc<crate::crypto::Keys>>, key: Option<&crate::Key>) -> Result<Self, Error> {
-        // only the owner may read or write it (SPEC "Trust and provenance", on disk): a copy or an
+        // only the owner may read or write it (on disk): a copy or an
         // unpacked archive can arrive with wider modes
         if fs::metadata(root)?.permissions().mode() & 0o077 != 0 {
             fs::set_permissions(root, fs::Permissions::from_mode(0o700))?;
@@ -2799,7 +2796,7 @@ impl Store {
         self.inner.make_cluster(&mut self.inner.next_cluster_no.lock().unwrap())
     }
 
-    /// Creates the first cluster if the store has none (SPEC "Write", step 4).
+    /// Creates the first cluster if the store has none.
     pub(crate) fn ensure_cluster(&self) -> Result<()> {
         let mut next = self.inner.next_cluster_no.lock().unwrap();
         if self.inner.clusters.read().unwrap().is_empty() {
@@ -2887,7 +2884,7 @@ impl Store {
     }
 
     /// Steps 3 and 5–9, each under its own pause, so writes queued meanwhile are made durable
-    /// between them: the writers wait for one step, never for the whole of sleep (SPEC "Sleep").
+    /// between them: the writers wait for one step, never for the whole of sleep.
     pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize, usize), Error> {
         // first: a compaction that drops a deleted version would hide that it still needs purging
         let (purged, mut compacted) = {

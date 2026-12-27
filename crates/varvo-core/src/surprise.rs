@@ -1,4 +1,4 @@
-//! Rewrite on surprise (SPEC "Operations", "Rewrite on surprise").
+//! Rewrite on surprise.
 
 use crate::format::*;
 use crate::memory::{cosine, NewMemory};
@@ -31,7 +31,7 @@ pub enum Action {
     ConflictNoted,
 }
 
-/// What a keyed write did (SPEC "Keyed facts").
+/// What a keyed write did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keyed {
     /// No live memory held the key: a new memory carrying it.
@@ -44,7 +44,7 @@ pub enum Keyed {
     Noted,
 }
 
-/// The `agent` a provenance names (SPEC "Trust and provenance", rule 7), if any.
+/// The `agent` a provenance names (rule 7), if any.
 pub fn agent_of(provenance: &str) -> Option<String> {
     serde_json::from_str::<serde_json::Value>(provenance).ok()?.get("agent")?.as_str().map(str::to_owned)
 }
@@ -62,7 +62,7 @@ fn normalized(s: &str) -> String {
 }
 
 /// A fact's key as (subject, property), each lowercased with its whitespace collapsed; split at
-/// the first `|` (SPEC "Keyed facts"). With no `|`, the whole key is the subject.
+/// the first `|`. With no `|`, the whole key is the subject.
 fn split_key(key: &str) -> (String, String) {
     let (s, p) = key.split_once('|').unwrap_or((key, ""));
     (normalized(s), normalized(p))
@@ -88,7 +88,7 @@ impl Store {
         Ok(self.current(id)?.and_then(|(_, _, v)| v.body.keywords.iter().flatten().find_map(|t| t.strip_prefix("key:")).map(str::to_owned)))
     }
 
-    /// The held key a fact written with `key` would replace, if any (SPEC "Keyed facts"): the key
+    /// The held key a fact written with `key` would replace, if any: the key
     /// itself, or the same subject's key whose property's words hold this one's or are held by
     /// them. A caller that resolves keys with its own model asks this first.
     pub fn key_held(&self, key: &str) -> std::result::Result<Option<String>, Error> {
@@ -122,7 +122,7 @@ impl Store {
         Ok(None)
     }
 
-    /// Writes a fact with a key, what it is about without its value (SPEC "Keyed facts"): a
+    /// Writes a fact with a key, what it is about without its value: a
     /// memory already holding the key is replaced, trust rules allowing, with no judge asked.
     pub fn write_keyed(&self, key: &str, c: &NewMemory) -> std::result::Result<(Id, Keyed), Error> {
         // one at a time in this program, so two writes of a new key can't both create it
@@ -152,7 +152,7 @@ impl Store {
         }))
     }
 
-    /// The keyed facts held about `subject` (SPEC "Keyed facts"), each as its key and current version,
+    /// The keyed facts held about `subject`, each as its key and current version,
     /// found by the subject's term, so nothing per subject is held in RAM.
     pub fn facts_about(&self, subject: &str) -> std::result::Result<Vec<(String, VersionRecord)>, Error> {
         let mut out = Vec::new();
@@ -167,7 +167,7 @@ impl Store {
     }
 
     /// The keyed facts about the subjects `texts` name, then about the subjects those name, up to
-    /// `hops` times (SPEC "Keyed facts", the walk): a multi-hop question names only the first
+    /// `hops` times: a multi-hop question names only the first
     /// entity of its chain. Each as its key and current version, at most 3 per subject: first
     /// those whose property's words the texts hold ("the continent of ..." takes a country's
     /// continent before its capital).
@@ -203,7 +203,7 @@ impl Store {
     /// lowercased, its ends cut of `.,;:!?"'` (once keeping a final `.`), as written, folded or cut at its first or last apostrophe, that is a
     /// held subject, and in a word of a script
     /// written without spaces every run of up to 24 of its characters; `own` (the fact's own
-    /// subject) left out (SPEC "Keyed facts", the walk). The keyword index answers, no file is read.
+    /// subject) left out. The keyword index answers, no file is read.
     pub fn subjects_named_in(&self, text: &str, own: Option<&str>) -> Vec<String> {
         // each run as written, and folded: every character that is not a letter or digit dropped,
         // the way a key often writes a name ("Ford F-Series" held as "ford fseries")
@@ -347,14 +347,14 @@ impl Store {
         })
     }
 
-    /// A named state's current text and version id (SPEC "State"), or `None`.
+    /// A named state's current text and version id, or `None`.
     pub fn get_state(&self, name: &str) -> std::result::Result<Option<(String, Id)>, Error> {
         let Some((id, key)) = self.state_held(name) else { return Ok(None) };
         Ok(self.current(id)?.map(|(_, _, v)| v).filter(|v| v.class == CLASS_PINNED && v.body.cache_key == Some(key)).map(|v| (v.body.text.unwrap_or_default(), v.version_id)))
     }
 
     /// The memory holding a named state, and the key it holds it under: Varvo's, or for a store
-    /// migrated from Silt one not yet written since, Silt's (SPEC "Migrating a Silt store").
+    /// migrated from Silt one not yet written since, Silt's.
     fn state_held(&self, name: &str) -> Option<(Id, [u8; 32])> {
         let l = self.inner.locator.read().unwrap();
         [crate::lookups::cache_key("varvo.state", name), crate::lookups::cache_key("silt.state", name)].into_iter().find_map(|k| l.cache_keys.get(&k).map(|id| (*id, k)))
@@ -362,7 +362,7 @@ impl Store {
 
     /// Sets a named state to `value` if its current version is still `expected` (none for a new
     /// state), and returns the new version id; `Err(Stale)` if another write got there first
-    /// (SPEC "State"). `m` gives the embedding, trust, source and provenance; its text is the value.
+    ///. `m` gives the embedding, trust, source and provenance; its text is the value.
     pub fn put_state(&self, name: &str, m: &NewMemory, expected: Option<Id>) -> std::result::Result<Id, Error> {
         // one put at a time in this program, so two creating the same state can't both win
         static PUTS: std::sync::Mutex<()> = std::sync::Mutex::new(());

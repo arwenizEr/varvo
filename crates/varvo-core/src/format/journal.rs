@@ -1,4 +1,4 @@
-//! Journal entries (file_type 5) and archive blocks (file_type 6), SPEC "Journal file" and "Archive".
+//! Journal entries (file_type 5) and archive blocks (file_type 6).
 
 use super::{crc, id_at, invalid, u32_at, u64_at, FormatError, Id, Result};
 
@@ -215,7 +215,7 @@ pub fn read_entries(b: &[u8]) -> Vec<(usize, u64, Entry)> {
     out
 }
 
-/// The most record bytes an archive block holds (SPEC "Archive"). A reader refuses a block that
+/// The most record bytes an archive block holds. A reader refuses a block that
 /// claims more, so a crafted length field can't make it allocate without bound.
 pub const ARCHIVE_BLOCK_MAX: usize = 64 << 20;
 

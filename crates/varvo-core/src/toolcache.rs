@@ -1,4 +1,4 @@
-//! The tool cache (SPEC "Tool cache"): a tool's result reused for the same call, and dropped once
+//! The tool cache: a tool's result reused for the same call, and dropped once
 //! a file or tag it depends on changes. Only tools listed in `cache.tools` are cached.
 
 use crate::format::*;
@@ -44,7 +44,7 @@ fn stat(path: &Path) -> Option<(u64, i64)> {
     Some((m.len(), t))
 }
 
-/// Files as anchors or validators (SPEC "Anchors", "Tool cache"): each path with its size and
+/// Files as anchors or validators: each path with its size and
 /// modification time in µs, `"size": null` for a file that is not there.
 pub fn file_anchors(paths: &[&Path]) -> serde_json::Value {
     paths

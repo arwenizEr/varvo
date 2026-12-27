@@ -1,4 +1,4 @@
-//! Lookups through the locator (SPEC "Recall detail, cache lookup and replay") and focus (SPEC "Focus").
+//! Lookups through the locator and focus.
 
 use crate::format::*;
 use crate::store::{now_micros, Store};
@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// A turn's context (SPEC "Assemble context").
+/// A turn's context.
 #[derive(Debug, Clone)]
 pub struct Context {
     /// Every live pinned memory, in id order, one per line as `[trust N] text`: the same bytes
@@ -24,7 +24,7 @@ pub struct Context {
     pub forms: Vec<Form>,
 }
 
-/// How much of a memory a context holds (SPEC "Assemble context").
+/// How much of a memory a context holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
     /// All of a level-0 version.
@@ -59,7 +59,7 @@ pub(crate) fn answer_key_labelled(label: &str, model: &str, question: &str) -> [
     cache_key(&format!("{label}.answer"), &format!("{model}\0{q}"))
 }
 
-/// The term an answer carries for its model and its exact set of sources (SPEC "Answer cache"),
+/// The term an answer carries for its model and its exact set of sources,
 /// so the answers made from what a recall finds now are found in one lookup. None without sources.
 fn answers_term(model: &str, sources: &[Id]) -> Option<String> {
     let mut ids = sources.to_vec();
@@ -102,7 +102,7 @@ impl Store {
         Ok(found)
     }
 
-    /// What the memory said before a source rewrote it (SPEC "Replaced version"): the archived
+    /// What the memory said before a source rewrote it: the archived
     /// version its current one replaced, when that current one is a keyed fact replaced, a
     /// correction or an addition; nothing for a fade, a merge or a first version. Counts no use.
     pub fn replaced_version(&self, id: Id) -> Result<Option<VersionRecord>> {
@@ -137,7 +137,7 @@ impl Store {
     }
 
     /// The current versions of a session's memories, in write order: found by the session's
-    /// term (SPEC "Replay"), so nothing per session is held in RAM.
+    /// term, so nothing per session is held in RAM.
     pub fn replay(&self, session_no: u64) -> Result<Vec<VersionRecord>> {
         let mut out = Vec::new();
         for id in self.with_term(&crate::store::session_term(session_no))? {
@@ -153,8 +153,7 @@ impl Store {
         self.inner.focus.lock().unwrap().clone()
     }
 
-    /// Keeps a model's answer to `question`, made from the memories `sources` (SPEC "Answer
-    /// cache"): a derived `cache` memory at the lowest trust of its sources (2 with none), citing their current
+    /// Keeps a model's answer to `question`, made from the memories `sources`: a derived `cache` memory at the lowest trust of its sources (2 with none), citing their current
     /// versions. `embedding` is the answer's. `NotFound` if a source isn't live.
     pub fn answer_put(&self, question: &str, model: &str, answer: &str, embedding: &[f32], sources: &[Id]) -> Result<Id> {
         let mut cited = Vec::new();
@@ -191,7 +190,7 @@ impl Store {
         Ok(got)
     }
 
-    /// `answer_get` for a question put another way (SPEC "Answer cache"): the exact question first,
+    /// `answer_get` for a question put another way: the exact question first,
     /// then the answers the same model made from exactly the memories `recalled` (what the
     /// caller's recall returns for this question now), still unchanged, if one's embedding is close
     /// enough to `embedding`, the question's.
@@ -228,7 +227,7 @@ impl Store {
         Ok(best.map(|b| b.1))
     }
 
-    /// `recalled` without the cached answers in it (SPEC "Answer cache"): recall finds an answer by
+    /// `recalled` without the cached answers in it: recall finds an answer by
     /// its question's embedding, so the answer itself would otherwise always be one memory more.
     fn without_answers(&self, recalled: &[Id]) -> Result<Vec<Id>> {
         let mut out = Vec::with_capacity(recalled.len());
@@ -283,7 +282,7 @@ impl Store {
         Ok(v.body.text)
     }
 
-    /// What the store saved and spent (SPEC "Meter"): every program's counters summed, this
+    /// What the store saved and spent: every program's counters summed, this
     /// program's written first, and amounts where `MANIFEST` sets prices. All are estimates from
     /// Varvo's own counts.
     pub fn meter(&self) -> crate::meter::Usage {
@@ -291,7 +290,7 @@ impl Store {
         crate::meter::Usage::of(&self.inner.root, &self.inner.manifest.cost)
     }
 
-    /// The meter in Prometheus' text format (SPEC "Meter"), with this store's memories, clusters
+    /// The meter in Prometheus' text format, with this store's memories, clusters
     /// and damaged stretches as gauges: what a `/metrics` endpoint serves.
     pub fn metrics(&self) -> Result<String> {
         self.inner.refresh()?;
@@ -308,7 +307,7 @@ impl Store {
         self.inner.meter.set_tokenizer(f);
     }
 
-    /// Every live memory about this entity (SPEC "Related"), sorted.
+    /// Every live memory about this entity, sorted.
     pub fn with_entity(&self, name: &str) -> Result<Vec<Id>> {
         self.with_term(&crate::store::entity_term(name))
     }
@@ -348,7 +347,7 @@ impl Store {
 
     /// The memories connected to `id`, breadth first to `depth`, at most `limit` of them, each with
     /// the depth it was first reached at: through its links, and through every memory sharing one
-    /// of its entities (SPEC "Related"). Nothing counts as a use.
+    /// of its entities. Nothing counts as a use.
     pub fn related(&self, id: Id, depth: usize, limit: usize) -> Result<Vec<(Id, usize)>> {
         let (mut seen, mut out, mut frontier) = (std::collections::BTreeSet::from([id]), Vec::new(), vec![id]);
         for d in 1..=depth {
@@ -375,7 +374,7 @@ impl Store {
     }
 
     /// Damage found in the segments since the store opened, as (cluster, segment, offset, length):
-    /// stretches reading skipped, each copied to `damaged/` (SPEC "Segment"). Empty when sound.
+    /// stretches reading skipped, each copied to `damaged/`. Empty when sound.
     pub fn damaged(&self) -> Vec<(u32, u32, u64, u64)> {
         let mut out = Vec::new();
         for c in self.inner.clusters.read().unwrap().values() {
@@ -398,7 +397,7 @@ impl Store {
     }
 
     /// `assemble_context_with`, and with `whole` a faded memory's verbatim text, for a cue that
-    /// asks what the assistant said (SPEC "Assemble context"): a conversation faded by `Dialogue`
+    /// asks what the assistant said: a conversation faded by `Dialogue`
     /// kept only the user's words. The caller decides, with its own model.
     pub fn assemble_context_full(&self, text: &str, embedding: &[f32], budget: usize, size: &dyn Fn(&str) -> usize, whole: bool) -> Result<Context> {
         let agent = self.agent_time();

@@ -1,4 +1,4 @@
-//! Encrypted stores through the public API (SPEC "Encryption at rest"): created with a
+//! Encrypted stores through the public API: created with a
 //! passphrase or an outside key, refused without it or with a wrong one, shared with guests,
 //! rekeyed, and holding no plain text in any file.
 

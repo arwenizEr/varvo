@@ -1,5 +1,4 @@
-"""How much of a context repeats from one turn to the next (SPEC "Assemble context",
-recall.context_keep_order): LoCoMo's conversations replayed turn by turn, each turn's text the cue,
+"""How much of a context repeats from one turn to the next (recall.context_keep_order): LoCoMo's conversations replayed turn by turn, each turn's text the cue,
 a context of 4,000 characters assembled each turn. A model server or provider reuses its work on a
 prompt only as far as its bytes repeat from the start, so the measure is the share of each context
 that is a byte-for-byte prefix of the turn before's. Rank order against keeping the last context's

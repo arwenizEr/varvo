@@ -1,4 +1,4 @@
-//! Memories that stand for a file (SPEC "Media"): the media field, the kind term, recall by kind
+//! Memories that stand for a file: the media field, the kind term, recall by kind
 //! once the clusters near a text cue hold only texts, and exact text with pictures sharing a caption.
 
 use std::fs;
@@ -53,7 +53,7 @@ const IMAGES: usize = 200;
 fn store(root: &PathBuf) -> Store {
     let mut m = Manifest::new("test-embed", D, new_id(), 0);
     (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below, m.clusters.probe, m.recall.strength_weight) = (32, 64, 2, 2, 0.0);
-    m.embedding.rotation = Some(1); // one seed: the same recalls every run (SPEC #186)
+    m.embedding.rotation = Some(1); // one seed: the same recalls every run
     let s = Store::create(root, &m).unwrap();
     let mut ms: Vec<NewMemory> = (0..IMAGES).map(|i| mem(&format!("photo {i}"), picture(i), media(i))).collect();
     ms.extend((0..3000).map(|i| mem(&format!("note {i}"), text(IMAGES + i), None)));

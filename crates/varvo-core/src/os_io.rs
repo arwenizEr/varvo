@@ -108,7 +108,7 @@ pub fn try_lock(f: &File) -> io::Result<bool> {
     }
 }
 
-/// Write to `tmp_dir`, sync, rename over `final_path`, sync both folders (SPEC "Atomic replace").
+/// Write to `tmp_dir`, sync, rename over `final_path`, sync both folders.
 pub fn atomic_replace(tmp_dir: &Path, final_path: &Path, bytes: &[u8]) -> io::Result<()> {
     let name = final_path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let rand: String = crate::format::new_id()[8..].iter().map(|b| format!("{b:02x}")).collect();
