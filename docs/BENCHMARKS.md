@@ -1470,9 +1470,9 @@ Apple M1, 16 GB, macOS 26.6.2. `varvo-mcp --http` as its own process over a stor
 | --- | --- | --- |
 | recall@10 against the exact top 10 by cosine over every memory, meaning only, after loading | 0.990–0.992 | 0.97 |
 | the same after a sleep (clusters split, pointers repaired) | 0.987–0.988 | 0.97 |
-| a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440 | 0.40 |
+| a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440; 0.39–0.45 over 8 later runs | 0.35 |
 
-The third gate shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it was measured on real data before anything changed (`bench/results/fusion_2026-12-26.json`, bge-small through fastembed, `strength_weight` 0, after one sleep):
+The third gate varies more from run to run than the first two: one CI run measured 0.390, so its floor is 0.35, still far above what a broken keyword index would give. It shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it was measured on real data before anything changed (`bench/results/fusion_2026-12-26.json`, bge-small through fastembed, `strength_weight` 0, after one sleep):
 
 | Fusion | SciFact nDCG@10 | NFCorpus nDCG@10 | FiQA nDCG@10 | LoCoMo evidence in top 10 |
 | --- | --- | --- | --- | --- |
