@@ -74,6 +74,9 @@ def hf_describer(model: str, task: Optional[str] = None, kind: str = "image", pr
         elif task in ("image-text-to-text", "video-text-to-text"):
             media = {"type": "video" if task.startswith("video") else "image", "url": path}
             out = pipe()(text=[{"role": "user", "content": [media, {"type": "text", "text": prompt}]}], return_full_text=False)
+        elif type(pipe()).__name__ == "ImageTextToTextPipeline":
+            # transformers 5 runs image-to-text as image-text-to-text: a captioner then needs an empty prompt
+            out = pipe()(images=path, text="")
         else:
             out = pipe()(path)
         return text_of(out)
