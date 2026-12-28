@@ -116,7 +116,7 @@ A cue term held by at most `recall.exact_term_clusters` clusters (a name, a numb
 
 Maps keyed by memory id use a cheap hash with a per-process key (ids are UUIDv7, so their last 8 bytes are random). SipHash, the default, was a fifth of recall's time.
 
-*(not built yet)* Prefetch hints for the next clusters.
+**No prefetch hints.** Asking the disk for every picked cluster's whole `cache.vv` at once (`F_RDADVISE` / `WILLNEED`) before the workers start was measured and dropped (2026-12-28, 221k memories, cold disk image): cold recall went from 19.2 to 20.9 ms at 12 clusters and from 25.0 to 28.7 ms at 24, and warm recall from 2.41 to 2.60 ms. The hint also fetches the keyword sections recall mostly skips, and the workers already read their clusters in parallel.
 
 ### 7. Journal and archive
 
