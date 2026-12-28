@@ -9,6 +9,9 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - **Smaller word lists in the locator.** `words.vv` now has file type 18: cluster numbers as varint gaps, slots up to three quarters full. On SciFact 375 bytes per memory instead of 518; with the changes above, a store takes 3,961 bytes per memory instead of 5,765 in 0.1.0 (-31%). The older layout (file type 12) is still read and replaced at the locator's next save.
 - **Smaller keyword lists.** The terms section of a cluster's `cache.vv` now has file type 17: each memory in a term's list is a varint gap and a varint count instead of two `u32`, and its hash slots may be three quarters full instead of half. On SciFact the terms take 1,119 bytes per memory instead of 2,028, and the whole store 4,857 instead of 5,765 (-16%), with the same recall time. Stores from 0.1.0 read as before; each cluster's terms are written in the new layout at its next cache rewrite. 0.1.0 refuses a new terms section as an unknown file type and reads that cluster's versions instead (slower, same answers) until it rewrites it.
 
+### Fixed
+- A write made while a sleep ran could fail with `NoSuchCluster` (and be dropped) when the sleep merged or split away the cluster it was routed to. It now goes to its memory's new home, or for a new memory to the nearest cluster.
+
 ## 0.1.0 (2026-12-28)
 
 The first release: `varvo-core` on crates.io, `varvo` on PyPI and npm.
