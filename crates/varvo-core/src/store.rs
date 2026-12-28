@@ -2959,15 +2959,18 @@ impl Store {
             merged += parts.len();
             self.inner.journaled_parts(parts)?;
         }
+        // one pause per cluster that changes, so a write waits for one split, not all of them
+        let before = self.inner.centroids();
+        let c = &self.manifest().clusters;
+        let reshape: Vec<u32> = self.inner.clusters.read().unwrap().values().map(|g| g.read().unwrap()).filter(|g| g.live > c.split_at || g.live < c.merge_below).map(|g| g.no).collect();
+        for no in reshape {
+            let _paused = self.pause();
+            if !self.inner.split(no)? {
+                self.inner.merge_cluster(no)?;
+            }
+        }
         {
             let _paused = self.pause();
-            let nos: Vec<u32> = self.inner.clusters.read().unwrap().keys().copied().collect();
-            let before = self.inner.centroids();
-            for &no in &nos {
-                if !self.inner.split(no)? {
-                    self.inner.merge_cluster(no)?;
-                }
-            }
             self.inner.check_neighbours(&before);
         }
         let touched: BTreeSet<u32> = self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.touched).map(|g| g.no).collect();

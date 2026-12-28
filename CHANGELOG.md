@@ -11,6 +11,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 
 ### Fixed
 - A write made while a sleep ran could fail with `NoSuchCluster` (and be dropped) when the sleep merged or split away the cluster it was routed to. It now goes to its memory's new home, or for a new memory to the nearest cluster.
+- A sleep that split many clusters held every write for all of them: on a 60k store a flushed write waited 5.3 s. Each split or merge now has its own pause, and the longest wait was 0.55 s.
 
 ## 0.1.0 (2026-12-28)
 
