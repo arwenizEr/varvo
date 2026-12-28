@@ -1521,7 +1521,19 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 
 **What remained of the 1.6 s** was many small cold reads per cluster (the cache file's header and index section, the segment's header and short tail), one cluster after another. Clusters now open in parallel threads, each from its own folder: typical **1.33 s**, slowest 1.5 s instead of 4.4 s (`recall_2026-12-27.json`, rerun; recall after it 36.7 and 43.2 ms at 12 and 24 clusters). Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
 
-## Zep (Graphiti) baseline on a local model: pilot only (2026-12-27)
+## Zep (Graphiti) baseline on a local model (2026-12-28)
+
+**One whole conversation** (`graphiti_base_2026-12-28_c0_Qwen2.5-7B-Instruct-GGUF-Q4_K_M.json`): all 419 turns of LoCoMo conversation 0 stored, none failed, and its 150 questions (categories 1–4) scored, with the same model, server and settings as the pilot's best row below. Ingest took 52,924 s (14.7 h) over two sessions; Varvo stores the same turns in under a second plus their embeddings, with no language model.
+
+| System | Evidence in top 10 |
+| --- | --- |
+| Graphiti, facts (its default search) | 0.553 |
+| Graphiti, episodes | 0.304 |
+| **Varvo (bge-small, default)** | **0.612** |
+
+A local 7B model builds Graphiti's graph here, so this is a lower bound for Graphiti: a stronger model would likely extract better facts. It is one conversation of ten; the pilots below showed how much a small sample moves.
+
+### Pilots
 
 `bench/graphiti_base.py` runs Graphiti 1.0.1, Zep's open-source graph engine, on a free local model. Its graph is FalkorDB Lite (embedded), its embeddings bge-small-en-v1.5 (Varvo's default), and its telemetry is off. Each LoCoMo turn is one episode, named by its turn id and added in order. Each question's top 10 is mapped back to its turns and scored as Varvo's is: the share of evidence turns found. "Facts" is Graphiti's default search (facts, counted by the turns they came from, so it may count more than 10 turns); "episodes" is its top 10 turns themselves. Varvo runs on exactly the same turns and questions.
 
