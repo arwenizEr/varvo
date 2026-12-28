@@ -1330,6 +1330,27 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 The same store holds the agent's texts, so its text model's text recall counts too. jina-clip-v1 against bge-small, the server's default, through Varvo (meaning and keywords), nDCG@10: SciFact 0.693 against 0.711, NFCorpus 0.351 against 0.354. So `varvo-mcp --model jinaai/jina-clip-v1` gets pictures for a little text recall; with the default, the server has no `remember_image`. Through `varvo.Memory` with jina-clip-v1, 20 pictures took 3.1 s to remember on the M1's CPU, and 18 of 20 came first for a caption asked with `kinds=["image"]`, none without.
 
+## Late-interaction models (2026-12-28)
+
+`bench/late_interaction.py` (`bench/results/late_interaction_2026-12-28.json`): SciFact (5,183 abstracts, 300 questions), `answerdotai/answerai-colbert-small-v1` (one 96-number vector per token) on the M1's CPU through fastembed. Varvo stores bge-small embeddings; the model rescores Varvo's top k by MaxSim, embedding their texts at query time, as `--rerank` and `Memory(rerank=)` do.
+
+| | nDCG@10 | Rerank time per question |
+| --- | --- | --- |
+| Exact MaxSim over every document (all token vectors in RAM) | 0.749 | |
+| Varvo, bge-small | 0.710 | |
+| Varvo top 30, reranked by MaxSim | 0.743 | 3.46 s |
+| Varvo top 100, reranked by MaxSim | 0.752 | 12.1 s |
+
+- **Reranking Varvo's top 30 gets within 0.006 of scoring every document with the model,** and the top 100 slightly above it, with no extra bytes on disk.
+- **Its cost is embedding the candidates' texts at each query:** about 0.115 s per text here. Recall itself takes a few milliseconds.
+- **Packing each text's token vectors into one long vector (MUVERA's encodings) was tried and dropped.** Stored in Varvo as ordinary embeddings, they scored 0.28 alone and 0.41 fused with keywords, against 0.46 for the mean of the token vectors and 0.71 for bge-small; reranking their top 100 by MaxSim reached 0.736. Several encoding settings were tried; none came close.
+
+**Other real models on files** (`bench/media_real.py`, `bench/results/media_real_2026-12-28.json`), through `remember_file` on the M1's CPU:
+
+- Whisper-small transcribed a spoken sentence word for word but one ("ninth" heard as "night"), in 6.9 s.
+- BLIP captioned 3 Flickr30k pictures: two right in outline ("man wearing a hat", "a dog running in a field"), one wrong ("a man in a white suit" for a karate kick).
+- A video made of 3 pictures as frames, embedded with jina-clip-v1 (the mean of its frames), was found for one picture's caption when recall asked for videos only (`kinds=["video"]`). Among 37 pictures it was not in the top 5: the mean of unlike frames is near none of them.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
