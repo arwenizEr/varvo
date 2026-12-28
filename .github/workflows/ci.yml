@@ -20,3 +20,18 @@ jobs:
       - run: cd crates/varvo-core && cargo test --release --features test-encrypt
       # the conformance kit read by the Python reference checker, so a layout change can't leave it behind
       - run: python3 -m venv /tmp/kit && /tmp/kit/bin/pip install -q zstandard && /tmp/kit/bin/python conformance/check.py
+  python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m venv bench/.venv && bench/.venv/bin/pip install -q maturin numpy "mcp>=1.2,<2" "fastembed>=0.5,<1" uvicorn av zstandard
+      - run: cd crates/varvo-py && VIRTUAL_ENV=$PWD/../../bench/.venv ../../bench/.venv/bin/maturin develop --release -q
+      # the binding, the MCP server, importers and the examples in README.md and docs/guide
+      # (test_guard checks the local benchmark runner, which needs mlx on a Mac)
+      - run: for t in bench/tests/test_*.py; do [ "$t" = bench/tests/test_guard.py ] && continue; echo "== $t"; bench/.venv/bin/python "$t" || exit 1; done
