@@ -1,8 +1,12 @@
 # Changelog
 
-Varvo has no releases yet. The format is a draft (v0.1) and changes between versions; changes to the bytes on disk or to required behavior are listed under **Format**. Numbers like (#106) are pull requests.
+The format is a draft (v0.1) and changes between versions; changes to the bytes on disk or to required behavior are listed under **Format**. Numbers like (#106) are pull requests.
 
 ## Unreleased
+
+## 0.1.0 (2026-12-28)
+
+The first release: `varvo-core` on crates.io, `varvo` on PyPI and npm.
 
 ### Token vectors
 - **A late-interaction reranker embeds each memory once.** `--rerank` with a ColBERT-style model (and `Memory(rerank=)`) keeps the token vectors it computes in a cache beside the store, `tokens/` (file_type 16): int8 with a scale per token, keyed by memory and version. On SciFact a recall reranking the top 30 took 0.016 s instead of 3.46 s once the cache held the candidates, with the same nDCG@10 (0.747). The cache never fills the disk: it stays within `tokens.cache_mb` (1024), writes nothing below a free-space floor (the larger of 5% of the disk and 2 GB), and below the floor each sleep deletes its oldest files. Sleep evicts the weakest memories past the budget, merges small files, and a delete's purge removes a memory's vectors. Rust `Store::token_vectors` / `keep_token_vectors`, Python `store.token_vectors` / `keep_token_vectors`; a Python reranker with `with_ids` gets each hit's ids.

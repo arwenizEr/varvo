@@ -2,7 +2,15 @@
 
 `crates/varvo-node` is Varvo for Node.js 18 or later, with TypeScript types. It is a native module built from the same Rust core as the Python package, so a store made from one opens in the others. It covers the API that Python has. A summarizer for fading may be async, as a model behind a network call is: `await store.sleep(gist)`. A judge for `rewriteOnSurprise` is called synchronously. Counting tokens with your own tokenizer is Python only.
 
-## Build it
+## Install it
+
+```bash
+npm install varvo
+```
+
+The package ships native files for macOS (arm64, x64) and Linux (x64, arm64, glibc 2.17 and newer).
+
+## Build it from the source
 
 You need Rust and Node. From the repository:
 
@@ -14,7 +22,7 @@ npm test             # the tests, with Node's built-in runner
 npm run typecheck    # checks test/types.ts against the generated types
 ```
 
-Then use the folder as a package: `npm install /path/to/varvo/crates/varvo-node` in your project. It isn't on npm yet.
+Then use the folder as a package: `npm install /path/to/varvo/crates/varvo-node` in your project.
 
 ## Example
 

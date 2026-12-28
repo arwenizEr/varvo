@@ -1,6 +1,6 @@
 # Releasing
 
-Varvo has no releases yet. This is the checklist for the first one and every one after. A step that fails stops the release.
+This is the release checklist. A step that fails stops the release.
 
 ## Accounts and tokens
 
