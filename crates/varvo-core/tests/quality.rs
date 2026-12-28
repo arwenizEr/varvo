@@ -70,10 +70,11 @@ fn recall_finds_the_true_top_10_and_exact_words() {
     let words = words as f64 / 200.0;
     eprintln!("recall@10 after loading {loaded:.3}, after sleep {slept:.3}; exact word found {words:.3}; {} clusters", s.cluster_count());
     // measured 2026-12-26: 0.990-0.992, 0.987-0.988 and 0.430-0.440 over three runs (BENCHMARKS,
-    // "Recall quality gates"); raise a floor when a change lifts its value
+    // "Recall quality gates"); the third later ranged 0.39-0.45, so its floor leaves room for that.
+    // Raise a floor when a change lifts its value
     assert!(loaded >= 0.97, "recall@10 after loading fell to {loaded:.3}");
     assert!(slept >= 0.97, "recall@10 after a sleep fell to {slept:.3}");
-    assert!(words >= 0.40, "a cue's exact word found its memory only {words:.3} of the time");
+    assert!(words >= 0.35, "a cue's exact word found its memory only {words:.3} of the time");
     drop(s);
     let _ = fs::remove_dir_all(root);
 }
