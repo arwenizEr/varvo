@@ -18,3 +18,5 @@ jobs:
       - run: cargo test --release
       - run: cargo test --release --test crash -- --ignored
       - run: cd crates/varvo-core && cargo test --release --features test-encrypt
+      # the conformance kit read by the Python reference checker, so a layout change can't leave it behind
+      - run: python3 -m venv /tmp/kit && /tmp/kit/bin/pip install -q zstandard && /tmp/kit/bin/python conformance/check.py
