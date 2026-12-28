@@ -28,7 +28,7 @@ Parts marked **(not built yet)** are designed but not in the code.
                  ▼
    <store>/  MANIFEST(.bak)  centroids.vv  locator.vv  places.vv  words.vv  focus.vv  clock.vv  purge.vv  OWNER  inbox/
              clusters/cNNNNNNNN/sNNNNNNNN.vv + cache.vv (index, vectors, terms)
-             journal/  archive/  tmp/
+             journal/  archive/  tmp/  tokens/tNNNNNNNN.vv (a reranker's token vectors, a cache)
 ```
 
 Varvo is a **library**, not a server. It runs inside the agent's process. The caller supplies embeddings, and optionally helper models for shortening, merging and judging.
@@ -223,6 +223,15 @@ Input: memory M and new information C.
 `toolcache.rs`, over the same `cache` memories and cache keys as `cache_get`. The key is a SHA-256 of the tool, its listed version, the normalized arguments and the environment. Validators (path, size, mtime) live in the provenance JSON and are `stat`ed on every hit. Tags are `tag:` keyword terms, found through `with_term` like entities and sessions. A put first notes the call's previous result, then deletes it once the new one is durable.
 
 Anchors reuse the same list: `file_anchors` writes it, `files_changed` checks it. Recall checks a hit's anchors only when its provenance names some (a substring test before any JSON parse), so a store without anchors pays nothing, and one with them pays a `stat` per anchored hit returned, never per memory scanned.
+
+### 12h. The token-vector cache
+
+`tokens.rs`. A late-interaction reranker (ColBERT and the like) scores a hit by MaxSim over its text's token vectors, and embedding 30 texts at each recall took 3.5 s on a laptop CPU. `Store::token_vectors` and `Store::keep_token_vectors` let it keep them: int8 with one scale per token (int8 kept SciFact's rerank quality; 4-bit, 1-bit and dropping tokens lost a lot), keyed by memory and version, so a faded or rewritten memory misses and is embedded again. Recall never reads these files, so its speed and hot files are untouched.
+
+- **Generations.** New vectors wait in RAM (one mutex) and are written as one file, `tokens/tNNNNNNNN.vv`, at `tokens.batch_mb`, at sleep and at close: written whole by atomic replace, sealed like any cache in an encrypted store, never changed after. A lookup takes the newest generation holding the memory, by binary search over its sorted 48-byte entries, then reads one record; every entry and record has its own CRC32C, so a damaged one is a miss, never wrong numbers.
+- **Disk is never at risk.** Each write first checks the budget (`tokens.cache_mb`) and the free-space floor (the larger of `tokens.free_floor_percent` of the disk and `tokens.free_floor_mb`, `os_io::space`), and drops the batch if either would be crossed. Sleep deletes the oldest generations while free space is below the floor, which frees space without writing any. Over the budget it drops the weakest memories (strength, with importance) to 80% and rewrites; it rewrites a generation mostly dead and merges small ones. A rewrite reads one generation at a time and writes files of at most `tokens.generation_mb`, so RAM stays bounded too, and each of its writes checks the floor again.
+- **Deletes.** The purge rewrites the generations holding a deleted memory, and drops its unwritten vectors, before the delete is finished.
+- Only the owner writes; guests read. The Python `late_interaction` reranker uses it once `Memory` hands it the store: the binding passes each hit's (memory, version) to a reranker whose `with_ids` is true.
 
 ### 12c. The meter
 

@@ -128,6 +128,8 @@ class Memory:
         # gist(text, level, keep) writes faded versions; without one nothing fades
         self.doc, self.query, self.gist, self.lock = doc, query, gist, threading.Lock()
         self.rerank = rerank  # rerank(query, texts) -> scores, a cross-encoder; None keeps recall's order
+        if hasattr(rerank, "store"):
+            rerank.store = self.store  # a late-interaction reranker keeps its token vectors here
         self.agent = agent  # this server's name in a shared store: other agents can't overwrite its memories
         self.keyer = keyer  # keyer(prompt) -> your model's reply: then remember keys facts itself (varvo.facts)
         self.mask = mask_secrets if mask else (lambda t: t)  # credentials never reach the disk unless mask=False
@@ -608,21 +610,39 @@ def fastembed_reranker(name: str):
     from fastembed import LateInteractionTextEmbedding
 
     if name in {m["model"] for m in LateInteractionTextEmbedding.list_supported_models()}:
-        return late_interaction(LateInteractionTextEmbedding(model_name=name, cache_dir=model_cache()))
+        return late_interaction(LateInteractionTextEmbedding(model_name=name, cache_dir=model_cache()), name)
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
     enc = TextCrossEncoder(model_name=name, cache_dir=model_cache())
     return lambda q, texts: [float(s) for s in enc.rerank(q, texts)]
 
 
-def late_interaction(model):
+class late_interaction:
     """rerank(query, texts) -> MaxSim scores: for each query token, its best match among a text's
-    tokens, summed. `model` has fastembed's query_embed and embed."""
-    def rerank(q, texts):
-        qv = next(iter(model.query_embed([q])))
-        return [float((qv @ d.T).max(axis=1).sum()) for d in model.embed(texts)]
+    tokens, summed. `model` has fastembed's query_embed and embed. Once `store` is set (`Memory`
+    sets it), each hit's token vectors come from the store's cache (`Store.token_vectors`), and
+    the ones embedded now are kept there for the next recall (`Store.keep_token_vectors`)."""
 
-    return rerank
+    with_ids = True
+
+    def __init__(self, model, name: str = ""):
+        self.model, self.name, self.store = model, name or getattr(model, "model_name", "late-interaction"), None
+
+    def __call__(self, q, texts, ids=None):
+        import numpy as np
+
+        qv = next(iter(self.model.query_embed([q])))
+        dims = qv.shape[1]
+        cache = self.store is not None and ids is not None
+        docs = [None if b is None else np.frombuffer(b, dtype="<f4").reshape(-1, dims) for b in self.store.token_vectors(self.name, dims, ids)] if cache else [None] * len(texts)
+        miss = [i for i, d in enumerate(docs) if d is None]
+        if miss:
+            new = list(self.model.embed([texts[i] for i in miss]))
+            for i, d in zip(miss, new):
+                docs[i] = d
+            if cache:
+                self.store.keep_token_vectors(self.name, dims, [(*ids[i], np.ascontiguousarray(d, dtype="<f4").tobytes()) for i, d in zip(miss, new)])
+        return [float((qv @ d.T).max(axis=1).sum()) for d in docs]
 
 
 def with_token(app, token):

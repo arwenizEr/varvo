@@ -1,0 +1,26 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "date": "2026-12-28",
+ "model": "answerdotai/answerai-colbert-small-v1",
+ "dataset": "scifact",
+ "docs": 5183,
+ "queries": 300,
+ "cache_bytes": 110986364,
+ "cache_bytes_per_doc": 21414,
+ "results": {
+  "first recall (embeds and keeps)": {
+   "ndcg@10": 0.7463,
+   "seconds per recall": 1.5099
+  },
+  "second recall (from the cache)": {
+   "ndcg@10": 0.747,
+   "seconds per recall": 0.0164
+  },
+  "after a reopen (from disk)": {
+   "seconds per recall": 0.0157
+  }
+ }
+}

@@ -287,6 +287,13 @@ impl Store {
         // a budget that turned a fade away leaves the merges for the next sleep too
         let plans = if gister.fades() && !budget.short.get() { self.plan_merges(agent, gister, &budget)? } else { Vec::new() };
         (report.merged, report.compacted, report.pointers_added, report.pointers_retired, report.purged) = self.maintain(&plans)?;
+        let inner = &self.inner;
+        let strength_of = |id: &Id| -> Option<f64> {
+            let home = inner.locator.read().unwrap().memory(id)?.home;
+            let e = inner.cluster(home)?.read().unwrap().entries.get(id).ok()??;
+            (!e.deleted && !e.pointer).then(|| strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64)
+        };
+        inner.sleep_tokens(&strength_of)?;
         self.inner.meter.add("sleeps", 1);
         self.inner.meter.observe("sleep", started.elapsed().as_micros() as u64);
         crate::meter::fold(&self.inner.root, &self.inner.meter.id);

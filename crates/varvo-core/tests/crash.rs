@@ -709,3 +709,89 @@ fn kill_9_during_purges_leaves_no_deleted_text() {
     assert!(!marks.is_empty(), "no delete ran");
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const TOKENS_ENV: &str = "VARVO_CRASH_TOKENS";
+
+/// A memory's token vectors, made from its id: 40 tokens of 8 numbers.
+fn token_rows(id: &Id) -> Vec<f32> {
+    (0..40 * 8).map(|j| (id[j % 16] as f32 - 128.0) / 64.0 + (j / 16) as f32 / 100.0).collect()
+}
+
+/// Runs only as the child of `kill_9_during_token_writes_and_merges_never_serves_wrong_vectors`:
+/// keep, write, delete one, sleep (merges and purges), again and again.
+#[test]
+#[ignore]
+fn child_token_keeper() {
+    let Ok(dir) = std::env::var(TOKENS_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    let s = if root.join("MANIFEST").exists() {
+        Store::open(root).unwrap()
+    } else {
+        let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+        (m.tokens.free_floor_percent, m.tokens.free_floor_mb, m.tokens.generation_mb) = (0.0, 0, 1);
+        Store::create(root, &m).unwrap()
+    };
+    let mut out = std::io::stdout().lock();
+    for round in 0..u64::MAX {
+        let ids = s.write_many(&(0..20).map(|i| varvo_core::NewMemory { text: format!("note {round} {i}"), embedding: (0..DIMS).map(|d| ((d as u64 + round) % 3) as f32).collect(), trust: 3, provenance: r#"{"origin":"crash"}"#.into(), ..Default::default() }).collect::<Vec<_>>()).unwrap();
+        let at: Vec<(Id, Id)> = ids.iter().map(|id| (*id, s.current(*id).unwrap().unwrap().2.version_id)).collect();
+        let rows: Vec<Vec<f32>> = at.iter().map(|(id, _)| token_rows(id)).collect();
+        let items: Vec<(Id, Id, &[f32])> = at.iter().zip(&rows).map(|((id, v), r)| (*id, *v, &r[..])).collect();
+        s.keep_token_vectors("colbert", 8, &items).unwrap();
+        s.save_tokens_for_tests();
+        for (id, v) in &at {
+            writeln!(out, "kept {} {}", hex(id), hex(v)).unwrap();
+        }
+        if round % 3 == 2 {
+            s.delete(at[0].0).unwrap();
+        }
+        out.flush().unwrap();
+        s.sleep(&varvo_core::Truncate).unwrap(); // merges past four small generations, purges
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_token_writes_and_merges_never_serves_wrong_vectors() {
+    let dir = std::env::temp_dir().join(format!("varvo-crash-tokens-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let parse = |h: &str| -> Id { (0..16).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap() };
+    let mut kept = Vec::new();
+    let (mut hits, mut misses) = (0, 0);
+    for run in 0..20 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_token_keeper", "--ignored", "--nocapture"])
+            .env(TOKENS_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(if run == 0 { 1500 } else { 150 + new_id()[15] as u64 * 2 }));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        for l in reader.join().unwrap() {
+            let w: Vec<&str> = l.split(' ').collect();
+            if let ["kept", id, v] = w[..] {
+                kept.push((parse(id), parse(v)));
+            }
+        }
+        let s = unlocked(|| Store::open(&dir));
+        let got = s.token_vectors("colbert", 8, &kept).unwrap();
+        for ((id, _), g) in kept.iter().zip(&got) {
+            match g {
+                Some(r) => {
+                    let want = token_rows(id);
+                    assert!(r.len() == want.len() && r.iter().zip(&want).all(|(a, b)| (a - b).abs() <= 2.0 / 127.0 * 2.0), "run {run}: wrong vectors served");
+                    hits += 1;
+                }
+                None => misses += 1,
+            }
+        }
+        s.close().unwrap();
+    }
+    assert!(hits > 0, "nothing was ever served: the test did not exercise the cache");
+    eprintln!("{} kept, {hits} served right after a kill, {misses} misses, nothing wrong", kept.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

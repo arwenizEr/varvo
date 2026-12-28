@@ -46,6 +46,7 @@ pub mod file_type {
     pub const CACHE: u8 = 13;
     pub const PLACES: u8 = 14;
     pub const PURGE: u8 = 15;
+    pub const TOKENS: u8 = 16;
 }
 
 /// A UUIDv7 in RFC 9562 byte order, so byte order is time order.
@@ -159,7 +160,7 @@ impl CommonHeader {
         if b[14..16] != [0; 2] || b[36..40] != [0; 4] {
             return invalid("reserved bytes not zero");
         }
-        if !(file_type::SEGMENT..=file_type::PURGE).contains(&b[12]) {
+        if !(file_type::SEGMENT..=file_type::TOKENS).contains(&b[12]) {
             return invalid("file_type");
         }
         // Only the encrypted bit is defined; any other is unknown.
