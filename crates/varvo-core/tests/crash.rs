@@ -585,7 +585,12 @@ fn kill_9_during_a_migration_leaves_the_silt_store_whole() {
     };
     let before = files();
     let (mut whole, mut cut) = (0, 0);
-    for run in 0..24u64 {
+    // a fast machine can finish copies between kills: keep killing, at times spread finely, until
+    // a kill has landed both inside a copy and between copies
+    for run in 0..200u64 {
+        if run >= 24 && cut > 0 && whole > 0 {
+            break;
+        }
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "child_migrator", "--ignored", "--nocapture"])
             .env(MIGRATE_ENV, &dir)
@@ -595,7 +600,7 @@ fn kill_9_during_a_migration_leaves_the_silt_store_whole() {
             .unwrap();
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         while lines.next().is_some_and(|l| l.unwrap() != "go") {}
-        std::thread::sleep(Duration::from_millis(run * 13));
+        std::thread::sleep(Duration::from_micros(run * 7_919 % 312_000));
         child.kill().unwrap();
         child.wait().unwrap();
         assert_eq!(files(), before, "run {run}: the Silt store changed");
