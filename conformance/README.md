@@ -35,7 +35,7 @@ Its files hold random ids and times, so it is not rebuilt on each run like the o
 
 ## Checking an implementation
 
-`check.py` is a second, minimal reader written independently of the Rust code, in plain Python with no dependencies. It is also an example of what your own checker can do:
+`check.py` is a second, minimal reader written independently of the Rust code, in plain Python with no dependencies. CI runs it on every pull request, with the `zstandard` package so the archive and compressed-text cases are checked too. It is also an example of what your own checker can do:
 
 ```bash
 python3 conformance/check.py     # "all passed"
