@@ -274,15 +274,19 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     terms.terms.insert("tea".into(), vec![(0, 2)]);
     terms.terms.insert("session:7".into(), vec![(0, 1)]);
     let bytes = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode(STORE), STORE);
+    let older = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode_as(STORE, false), STORE);
     let e_json = |m: &Id, e: &IndexEntry| json!({"memory_id": hex(m), "segment_no": e.segment_no, "offset": e.offset, "first_seen": e.first_seen, "last_access": e.last_access,
         "access_count": e.access_count, "class": e.class, "level": e.level, "trust": e.trust, "deleted": e.deleted, "pointer": e.pointer, "importance": e.importance, "expires_at": e.expires_at});
-    out.push(("cache.vv".into(), bytes, json!({
+    let cache_json = json!({
         "cluster_no": 3,
         "index": {"covered_through": [2, 4096], "entries": index.entries.iter().map(|(m, e)| e_json(m, e)).collect::<Vec<_>>()},
         "vectors": {"covered": [2, 4096], "dims": 4, "encoding": "int8", "rows": vectors.rows.iter().map(|r| json!({"memory_id": hex(&r.memory_id), "segment_no": r.segment_no, "offset": r.offset, "home": r.home,
             "norm": (r.norm as f64 * 1e6).round() / 1e6, "embedding": emb_json(&emb())})).collect::<Vec<_>>()},
         "terms": {"covered": [2, 4096], "entries": [{"memory_id": hex(&id(1)), "segment_no": 1, "offset": 64, "tokens": 5}], "terms": {"session:7": [[0, 1]], "tea": [[0, 2]]}},
-    })));
+    });
+    out.push(("cache.vv".into(), bytes, cache_json.clone()));
+    // the same cache from an older store: its terms section has file_type 11's fixed u32 lists
+    out.push(("cache-older.vv".into(), older, cache_json));
     out
 }
 
@@ -316,7 +320,7 @@ fn the_small_files_match_their_bytes_and_decode() {
                 n == 2 && o == bytes.len()
             }
             "words.vv" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
-            "cache.vv" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
+            "cache.vv" | "cache-older.vv" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
                 let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
                 IndexFile::decode(part(h.index), STORE).is_ok() && VectorsFile::decode(part(h.vectors), STORE).is_ok() && TermsFile::decode(part(h.terms), STORE).is_ok_and(|t| t.terms.len() == 2)
             }),

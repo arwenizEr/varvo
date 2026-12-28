@@ -573,7 +573,7 @@ impl Cluster {
         let (mut out, mut counts) = (Vec::with_capacity(cue.len()), Counts::default());
         for (k, t) in cue.iter().enumerate() {
             let nos = match hashed_list(&read, &|i| h.block_at(i), h.slots(), t)? {
-                Some(b) => decode_terms_list(&b, h.entry_count)?.1,
+                Some(b) => decode_terms_list(&b, h.entry_count, h.packed)?.1,
                 None => Vec::new(),
             };
             let mut l = Vec::with_capacity(nos.len());
