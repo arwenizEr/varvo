@@ -58,7 +58,8 @@ The user prefers tea (trust 3)
 Install the Python module `varvo` from PyPI: wheels for macOS on Intel and Apple silicon and for Linux on x86_64 and aarch64, Python 3.9 and later, so no Rust is needed. Or build it from the source with Rust installed:
 
 ```bash
-pip install varvo                 # add [mcp] for the MCP server
+pip install "varvo[mcp]"          # varvo.Memory and the MCP server (Python 3.10+), which embed text with fastembed
+pip install varvo                 # only varvo.Store, with embeddings you make yourself
 pip install ./crates/varvo-py     # or build from the source
 ```
 
