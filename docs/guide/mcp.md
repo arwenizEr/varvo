@@ -6,21 +6,22 @@ The server embeds text itself, with [fastembed](https://github.com/qdrant/fastem
 
 ## Install
 
-Varvo is not on PyPI yet, so you build it from the repository. You need Rust (`rustup`) and Python 3.9 or newer.
+You need Python 3.10 or newer (the MCP package's own requirement; `varvo` itself runs on 3.9).
 
 ```bash
-git clone https://github.com/arwenizEr/varvo && cd varvo
-python3 -m venv .venv
-.venv/bin/pip install "./crates/varvo-py[mcp]"
-.venv/bin/varvo-mcp --help
+python3 -m venv ~/.varvo/venv
+~/.varvo/venv/bin/pip install "varvo[mcp]"
+~/.varvo/venv/bin/varvo-mcp --help
 ```
+
+To build it from the source instead (Rust needed): `pip install "./crates/varvo-py[mcp]"` from a clone of the repository.
 
 ## Connect it
 
 **Claude Code:**
 
 ```bash
-claude mcp add varvo -- /path/to/varvo/.venv/bin/varvo-mcp --store ~/.varvo/memory
+claude mcp add varvo -- ~/.varvo/venv/bin/varvo-mcp --store ~/.varvo/memory
 ```
 
 **Claude Desktop:** add this to `claude_desktop_config.json`, then restart the app.
@@ -29,7 +30,7 @@ claude mcp add varvo -- /path/to/varvo/.venv/bin/varvo-mcp --store ~/.varvo/memo
 {
   "mcpServers": {
     "varvo": {
-      "command": "/path/to/varvo/.venv/bin/varvo-mcp",
+      "command": "/Users/you/.varvo/venv/bin/varvo-mcp",
       "args": ["--store", "/Users/you/.varvo/memory"]
     }
   }

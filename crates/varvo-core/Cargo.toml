@@ -4,6 +4,10 @@ description = "Varvo format and store"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+keywords = ["memory", "agents", "llm", "storage", "retrieval"]
+readme = "README.md"
+categories = ["database-implementations", "filesystem"]
 
 [dependencies]
 argon2 = { version = "0.6", features = ["zeroize"] }

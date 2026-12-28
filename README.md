@@ -50,10 +50,10 @@ Most agent memory is a stack of services: a vector database for search, a cache 
 
 ## Quickstart
 
-### As an MCP server (Claude Code, Claude Desktop, any MCP client)
+### As an MCP server (Claude Code, Claude Desktop, any MCP client; Python 3.10+)
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install "./crates/varvo-py[mcp]"
+python3 -m venv .venv && .venv/bin/pip install "varvo[mcp]"
 claude mcp add varvo -- "$PWD/.venv/bin/varvo-mcp" --store ~/.varvo/memory
 ```
 
@@ -61,7 +61,7 @@ Your agent now has seventeen memory tools, including `remember`, `remember_file`
 
 ### As a Python library
 
-The `varvo` module is built from `crates/varvo-py` (setup: [`bench/README.md`](bench/README.md)).
+`pip install "varvo[mcp]"` (wheels for macOS and Linux, Python 3.9 and later; the `mcp` extra brings fastembed, which `varvo.Memory` embeds text with). Rust: `cargo add varvo-core`. Node.js: `npm install varvo`.
 
 ```python
 import varvo, tempfile
