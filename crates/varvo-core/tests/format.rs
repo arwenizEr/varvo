@@ -291,8 +291,8 @@ fn int4_rows_are_laid_out_as_the_spec_says() {
 #[test]
 fn archive_blocks_are_split_at_the_limit_and_a_larger_claim_is_refused() {
     // about 70 MB of records: two blocks, split between records, each within the limit
-    let text = "x".repeat(900_000);
-    let one = version(Embedding::F16(vec![]), Body { text: Some(text), ..Default::default() }, 0).encode();
+    // an optional field, stored as given (a text this long would be compressed)
+    let one = version(Embedding::F16(vec![]), Body { unknown_optional: vec![(0x4fff, vec![b'x'; 900_000])], ..Default::default() }, 0).encode();
     let mut records = Vec::new();
     for _ in 0..78 {
         records.extend(&one);

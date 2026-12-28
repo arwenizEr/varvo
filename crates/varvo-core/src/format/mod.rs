@@ -23,8 +23,9 @@ pub const MAGIC: [u8; 8] = [0x89, b'V', b'R', b'V', 0x0D, 0x0A, 0x1A, 0x0A];
 pub const SILT_MAGIC: [u8; 8] = [0x89, b'S', b'L', b'T', 0x0D, 0x0A, 0x1A, 0x0A];
 pub const FORMAT_MAJOR: u16 = 0;
 pub const FORMAT_MINOR: u16 = 1;
-/// The highest minor version this build reads and writes: 2 adds encryption at rest.
-pub const FORMAT_MINOR_MAX: u16 = 2;
+/// The highest minor version this build reads and writes: 2 adds encryption at rest, 3
+/// compressed text (body tag 0x0007), which an owner open moves every store to.
+pub const FORMAT_MINOR_MAX: u16 = 3;
 /// Common header flag: the file is encrypted.
 pub const FLAG_ENCRYPTED: u8 = 0x80;
 pub const COMMON_HEADER_LEN: usize = 40;

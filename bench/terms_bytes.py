@@ -1,4 +1,4 @@
-"""Bytes per memory on disk, by file and by cache section, with recall's time and nDCG@10 (SciFact).
+"""Bytes per memory on disk, by file and by cache section, with write and recall times and nDCG@10 (SciFact).
 
     bench/.venv/bin/python bench/terms_bytes.py [label]   # appends to bench/results/terms_bytes_<date>.json
 """
@@ -16,8 +16,12 @@ def main():
     E, QE = embedded("scifact", "BAAI/bge-small-en-v1.5", corpus, queries)
     root = tempfile.mkdtemp() + "/s"
     s = varvo.Store.create(root, "BAAI/bge-small-en-v1.5", E.shape[1])
-    back = dict(zip(s.write_many(texts, E.tolist()), range(len(ids))))
-    s.flush(); s.sleep(); s.close()
+    emb = E.tolist()
+    w = time.perf_counter()
+    back = dict(zip(s.write_many(texts, emb), range(len(ids))))
+    s.flush()
+    write_us = 1e6 * (time.perf_counter() - w) / len(ids)
+    s.sleep(); s.close()
     n = len(texts)
     files = collections.Counter()
     for d, _, fs in os.walk(root):
@@ -40,7 +44,7 @@ def main():
            "bytes_per_doc": {k: round(v / n) for k, v in files.most_common() if v / n >= 1}, "total_per_doc": round(sum(files.values()) / n),
            "cache_sections_per_doc": dict(zip(["index", "vectors", "terms"], [round(x / n) for x in sections])),
            "recall_ms_median": round(1000 * float(np.median(times)), 3), "recall_ms_p95": round(1000 * float(np.percentile(times, 95)), 3),
-           "ndcg@10": round(float(np.mean([ndcg([ids[i] for i in hits[q]], qrels[q]) for q in qids])), 4)}
+           "write_us_per_memory": round(write_us, 1), "ndcg@10": round(float(np.mean([ndcg([ids[i] for i in hits[q]], qrels[q]) for q in qids])), 4)}
     print(json.dumps(out))
     path = pathlib.Path(__file__).parent / "results" / f"terms_bytes_{datetime.date.today().isoformat()}.json"
     runs = json.load(open(path))["runs"] if path.exists() else []

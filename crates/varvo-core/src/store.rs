@@ -2650,6 +2650,10 @@ impl Store {
             Some(lock) => Store::open_owner(root, lock, None, key),
             None => {
                 let (manifest, ctx) = load_manifest(root, None, key)?;
+                if manifest.format_minor < 3 {
+                    // an older owner, which could not read the compressed text this guest would queue
+                    return Err(Error::Manifest("the program that owns this store runs an older Varvo; update it, or open the store when it is closed".into()));
+                }
                 let guest = crate::guest::Guest::create(root, ctx.store_id, ctx.keys.clone())?;
                 // the inbox exists before this check, so a model change either sees it or we see the change
                 if Manifest::load(root).map_err(Error::Manifest)?.embedding.next.is_some() {
@@ -2718,7 +2722,12 @@ impl Store {
         let (_, ctx) = load_manifest(root, have, key)?;
         journal::recover(root, ctx.store_id)?; // before tmp/ is cleaned: REPLACE_FILE may need it
         crate::model::abandon(root)?; // a model change that did not commit
-        let (manifest, ctx) = load_manifest(root, ctx.keys, None)?; // recovery may have replaced it
+        let (mut manifest, ctx) = load_manifest(root, ctx.keys, None)?; // recovery may have replaced it
+        if manifest.format_minor < 3 {
+            // this build writes compressed text, which older builds can't read: they refuse the store instead
+            manifest.format_minor = 3;
+            manifest.save(root)?;
+        }
         let flags = ctx.flags();
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;

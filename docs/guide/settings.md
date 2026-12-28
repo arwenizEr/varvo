@@ -35,7 +35,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 
 | Setting | Meaning |
 | --- | --- |
-| `format`, `format_major`, `format_minor` | `varvo`, 0, 1. A store from a newer minor version opens for reading, but is refused for writing |
+| `format`, `format_major`, `format_minor` | `varvo`, 0, 3. The first open by a version that knows minor 3 (compressed text) sets it to 3. A store from a newer minor version is refused |
 | `store_id` | The store's UUID; every file carries it, and a file from another store is refused |
 | `created_at` | When the store was made, in microseconds |
 | `embedding.model_id` | The model whose vectors place memories |

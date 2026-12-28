@@ -80,6 +80,8 @@ Measured on an Apple M1 ([Benchmarks](../BENCHMARKS.md)):
 
 The format is a draft (v0.1) and may change between versions. A newer Varvo may rebuild a store's caches the first time it opens it; for example, stores written before sessions became index terms rebuild them once. Your memories are not changed: caches are always rebuilt from the segments and the archive, which are the store's real contents. The first open after such an upgrade, and the first recalls, are slower while that happens.
 
+Since 0.2, a memory's text is stored compressed when that makes it smaller, and the first open by 0.2 or later marks the store (`format_minor` 3) so that older versions refuse it with "store has a newer minor version" instead of misreading it. Upgrade every program that uses a store together: once a newer one has opened it, an older one can't, and a newer guest refuses to join a store whose owner is older.
+
 ## Deleting for good
 
 - `store.delete(id)` (or the MCP `forget` tool) hides a memory at once. The next sleep removes its bytes from every file, along with anything made from it: summaries, merged memories, cached answers, and older versions made from it, such as an earlier brief.

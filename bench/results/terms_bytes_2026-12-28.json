@@ -104,6 +104,111 @@
    "recall_ms_median": 2.39,
    "recall_ms_p95": 3.115,
    "ndcg@10": 0.7105
+  },
+  {
+   "label": "main (packed terms), plain text",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 2557,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4857,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.722,
+   "recall_ms_p95": 3.568,
+   "write_us_per_memory": 188.7,
+   "ndcg@10": 0.7087
+  },
+  {
+   "label": "main (packed terms), plain text",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 2557,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4856,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.437,
+   "recall_ms_p95": 3.129,
+   "write_us_per_memory": 187.9,
+   "ndcg@10": 0.7089
+  },
+  {
+   "label": "compressed text (zstd 1, body tag 0x0007)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4104,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.465,
+   "recall_ms_p95": 3.187,
+   "write_us_per_memory": 190.1,
+   "ndcg@10": 0.708
+  },
+  {
+   "label": "compressed text (zstd 1, body tag 0x0007)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4104,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.429,
+   "recall_ms_p95": 3.166,
+   "write_us_per_memory": 186.5,
+   "ndcg@10": 0.7085
+  },
+  {
+   "label": "compressed text (zstd 1, body tag 0x0007)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4104,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.467,
+   "recall_ms_p95": 3.15,
+   "write_us_per_memory": 188.8,
+   "ndcg@10": 0.7102
   }
  ]
 }
