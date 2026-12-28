@@ -1572,6 +1572,8 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 
 **What remained of the 1.6 s** was many small cold reads per cluster (the cache file's header and index section, the segment's header and short tail), one cluster after another. Clusters now open in parallel threads, each from its own folder: typical **1.33 s**, slowest 1.5 s instead of 4.4 s (`recall_2026-12-27.json`, rerun; recall after it 36.7 and 43.2 ms at 12 and 24 clusters). Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
 
+**After the smaller files (2026-12-28,** `recall_2026-12-28.json`: packed keyword and word lists, compressed text; same 221k store rebuilt, same 30 queries). With fewer bytes to fetch from a cold disk, cold recall is about twice as fast: **19.0 ms** typical (29.7 slowest) at 12 clusters against 36.7, **24.3 ms** (31.0) at 24 against 43.2. The cold open went from 1.33 s to **1.12 s**. Warm recall and its quality are unchanged: recall@10 0.8998, 0.9244 and 0.9508 at 12, 16 and 24 clusters both days, in 2.39, 3.12 and 4.08 ms against 2.37, 3.15 and 4.18.
+
 ## Zep (Graphiti) baseline on a local model (2026-12-28)
 
 **One whole conversation** (`graphiti_base_2026-12-28_c0_Qwen2.5-7B-Instruct-GGUF-Q4_K_M.json`): all 419 turns of LoCoMo conversation 0 stored, none failed, and its 150 questions (categories 1–4) scored, with the same model, server and settings as the pilot's best row below. Ingest took 52,924 s (14.7 h) over two sessions; Varvo stores the same turns in under a second plus their embeddings, with no language model.
