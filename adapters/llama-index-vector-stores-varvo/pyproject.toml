@@ -8,7 +8,11 @@ version = "0.1.0"
 description = "Varvo, disk-native memory for AI agents, as a LlamaIndex vector store and chat store"
 requires-python = ">=3.9"
 license = "Apache-2.0"
-dependencies = ["llama-index-core>=0.14.25,<0.15", "varvo"]
+readme = "README.md"
+dependencies = ["llama-index-core>=0.14.25,<0.15", "varvo>=0.1,<0.2"]
+
+[project.urls]
+Repository = "https://github.com/arwenizEr/varvo"
 
 [project.optional-dependencies]
 test = ["pytest"]

@@ -1,13 +1,13 @@
 # Agent frameworks
 
-Small packages, for LangChain and LlamaIndex, that put Varvo behind a framework's own interfaces, for documents (vector stores) and for conversations (chat histories),, so a program written for that framework uses Varvo without changes. Each lives in `adapters/` and depends on the `varvo` Python package.
+Small packages, for LangChain and LlamaIndex, that put Varvo behind a framework's own interfaces, for documents (vector stores) and for conversations (chat histories), so a program written for that framework uses Varvo without changes. Each lives in `adapters/` and depends on the `varvo` Python package.
 
 ## LangChain: `langchain-varvo`
 
 A LangChain `VectorStore`, so retrievers, chains and agents can use a Varvo store. It passes LangChain's own standard vector store tests (`langchain-tests`), sync and async.
 
 ```bash
-pip install ./crates/varvo-py ./adapters/langchain-varvo     # needs Rust to build varvo
+pip install langchain-varvo
 ```
 
 ```python
@@ -59,7 +59,7 @@ chain.invoke({"input": "I live in Porto"}, config={"configurable": {"session_id"
 A LlamaIndex vector store, so a `VectorStoreIndex`, its retrievers and query engines can keep their nodes in a Varvo store.
 
 ```bash
-pip install ./crates/varvo-py ./adapters/llama-index-vector-stores-varvo
+pip install llama-index-vector-stores-varvo
 ```
 
 ```python
