@@ -7,6 +7,40 @@ import tempfile
 
 import numpy as np
 
+from varvo.media import hf_describer
+
+
+def captions():
+    """A captioner works whichever pipeline transformers gives for image-to-text: transformers 5
+    runs it as image-text-to-text, which needs an empty prompt."""
+    import sys
+    import types
+
+    calls = []
+
+    class ImageTextToTextPipeline:
+        def __call__(self, images=None, text=None):
+            calls.append((images, text))
+            return [{"input_text": text, "generated_text": "man wearing a hat"}]
+
+    class ImageToTextPipeline:
+        def __call__(self, path):
+            calls.append((path, None))
+            return [{"generated_text": "a dog running"}]
+
+    real = sys.modules.get("transformers")
+    for made, said, call in ((ImageTextToTextPipeline, "man wearing a hat", ("p.jpg", "")), (ImageToTextPipeline, "a dog running", ("p.jpg", None))):
+        sys.modules["transformers"] = types.SimpleNamespace(pipeline=lambda *a, made=made, **k: made())
+        calls.clear()
+        assert hf_describer("any-captioner")("p.jpg") == said and calls == [call], calls
+    if real is not None:
+        sys.modules["transformers"] = real
+    else:
+        del sys.modules["transformers"]
+    print("ok: captions")
+
+
+captions()
 try:
     import av
 except ImportError:
