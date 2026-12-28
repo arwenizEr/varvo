@@ -141,7 +141,22 @@ fn cases() -> Vec<(String, Vec<u8>, Value)> {
     let bad = Record::Version(VersionRecord { body: Body { unknown_optional: vec![(0x0100, vec![1])], ..Default::default() }, ..match &recs[0] { Record::Version(v) => v.clone(), _ => unreachable!() } });
     let (refused, _) = segment(&[bad], false);
     out.push(("segment-unknown-critical-tag.vv".into(), refused, json!({"outcome": "refuse", "reason": "unknown critical tag 0x0100"})));
+    // a text long enough to be stored compressed (body tag 0x0007, one zstd frame)
+    let long = Record::Version(VersionRecord { body: Body { text: Some("The user's locker is 4471 in building C, next to the north stairs. ".repeat(6)), ..Default::default() }, ..match &recs[0] { Record::Version(v) => v.clone(), _ => unreachable!() } });
+    let (packed, offs_p) = segment(std::slice::from_ref(&long), false);
+    let at = offs_p[0] as usize + 160 + emb_len();
+    assert_eq!(u16::from_le_bytes([packed[at], packed[at + 1]]), TAG_TEXT_ZSTD, "the text is stored compressed");
+    let mut r = rec_json(&long);
+    r["offset"] = json!(offs_p[0]);
+    out.push(("segment-compressed-text.vv".into(), packed.clone(), json!({"outcome": "read", "sealed": false, "end": packed.len() as u64, "damaged": [], "records": [r]})));
     out
+}
+
+/// The embedding's bytes in a record.
+fn emb_len() -> usize {
+    let mut b = Vec::new();
+    emb().encode(&mut b);
+    b.len()
 }
 
 /// The store's small fixed-layout files: (file name, bytes, expected values).

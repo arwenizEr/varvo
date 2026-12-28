@@ -198,3 +198,38 @@ fn the_purge_removes_a_damaged_copy_of_a_deleted_memory() {
     assert!(files_holding(&root, SECRET.as_bytes()).is_empty(), "{:?}", files_holding(&root, SECRET.as_bytes()));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_long_text_stored_compressed_is_found_before_the_purge_and_gone_after() {
+    let root = scratch("packed");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let long = format!("The user's {SECRET} locker code opens the north door of building C on weekdays. ").repeat(5);
+    let id = s.write_many(&[mem(&long, dir(1)), mem("The office is on floor 3", dir(2))]).unwrap()[0];
+    s.flush().unwrap();
+    // an encrypted store holds no text anywhere, compressed or not (the test-encrypt feature)
+    assert!(cfg!(feature = "test-encrypt") || !files_holding(&root, long.as_bytes()).is_empty(), "found while it is there, stored compressed");
+    assert!(files_holding(&root, SECRET.as_bytes()).is_empty(), "and not as plain bytes");
+    s.delete(id).unwrap();
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    assert!(files_holding(&root, long.as_bytes()).is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn an_open_moves_the_store_to_minor_3_and_a_guest_refuses_an_older_owner() {
+    let root = scratch("minor");
+    Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap().close().unwrap();
+    let mut m = Manifest::load(&root).unwrap();
+    m.format_minor = 1; // as 0.1.0 left it
+    m.save(&root).unwrap();
+    let owner = Store::open(&root).unwrap();
+    assert_eq!(Manifest::load(&root).unwrap().format_minor, 3);
+    // an older owner leaves it below 3: a guest of this version must not join
+    let mut old = Manifest::load(&root).unwrap();
+    old.format_minor = 1;
+    old.save(&root).unwrap();
+    assert!(Store::join(&root).is_err());
+    owner.close().unwrap();
+    let _ = fs::remove_dir_all(&root);
+}

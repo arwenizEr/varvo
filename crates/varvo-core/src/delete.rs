@@ -15,6 +15,9 @@ type Result<T, E = Error> = std::result::Result<T, E>;
 /// the cost grows with the store's size, not with its square.
 pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<Vec<std::path::PathBuf>> {
     let (mut out, mut stack) = (Vec::new(), vec![root.to_owned()]);
+    // a text is also looked for as this build stores it compressed
+    // shortcut: text compressed by another zstd version may differ, so a check across versions can miss it
+    let packed = std::str::from_utf8(needle).ok().and_then(crate::format::packed_text);
     while let Some(d) = stack.pop() {
         for e in fs::read_dir(&d)? {
             let p = e?.path();
@@ -23,7 +26,7 @@ pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<V
                 continue;
             }
             let b = fs::read(&p)?;
-            let holds = |raw: &[u8]| raw.windows(needle.len()).any(|w| w == needle);
+            let holds = |raw: &[u8]| [Some(needle), packed.as_deref()].into_iter().flatten().any(|n| raw.windows(n.len()).any(|w| w == n));
             let found = holds(&b) || match CommonHeader::decode(&b).map(|h| h.file_type) {
                 // blocks back to back after the header
                 Ok(file_type::ARCHIVE) => {

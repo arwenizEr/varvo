@@ -1,0 +1,50 @@
+{
+  "damaged": [],
+  "end": 320,
+  "outcome": "read",
+  "records": [
+    {
+      "access_count": 1,
+      "body": {
+        "keep": null,
+        "links": null,
+        "provenance": null,
+        "text": "The user's locker is 4471 in building C, next to the north stairs. The user's locker is 4471 in building C, next to the north stairs. The user's locker is 4471 in building C, next to the north stairs. The user's locker is 4471 in building C, next to the north stairs. The user's locker is 4471 in building C, next to the north stairs. The user's locker is 4471 in building C, next to the north stairs. "
+      },
+      "class": 0,
+      "cluster_no": 1,
+      "created_at": 1790000000000000,
+      "embedding": {
+        "encoding": "int8",
+        "scale": 0.5,
+        "values": [
+          1,
+          -2,
+          3,
+          -4
+        ]
+      },
+      "expires_at": 0,
+      "first_seen": 3600000000,
+      "importance": 1,
+      "kind": "version",
+      "last_access": [
+        7200000000,
+        0,
+        0
+      ],
+      "level": 0,
+      "memory_id": "01000000000000000000000000000001",
+      "model_hash": "0102030405060708",
+      "offset": 64,
+      "older_in_archive": false,
+      "prev_version_id": "00000000000000000000000000000000",
+      "session_no": 42,
+      "source_kind": 0,
+      "strength": 0.25,
+      "trust": 3,
+      "version_id": "01000000000000000000000000000002"
+    }
+  ],
+  "sealed": false
+}

@@ -19,6 +19,8 @@ What each error means and what to do about it. In Rust these are the `varvo_core
 | `Io: ...` | The disk or the file system said no: full, read-only, or permission denied. | Check free space and folder permissions. The store folder belongs to its owner, mode 0700. |
 | `Format: ...` | A file failed its checks: a bad checksum, a wrong type, a damaged length. | Run `varvo verify`. Caches are rebuilt by `varvo repair`. Damaged records are copied to `damaged/` and reported by `store.damaged()`. |
 | `Manifest: a store in Silt's format ...` | The store was made before Varvo was renamed from Silt. Its files and labels use the old name. | Copy it into Varvo's format with `varvo migrate <store> <new folder>` (or `Store::migrate`); the old store is left as it was. |
+| `Manifest: store has a newer minor version` | A newer Varvo has opened this store (since 0.2, text is stored compressed), and this program's Varvo is older. | Upgrade this program's Varvo. |
+| `Manifest: the program that owns this store runs an older Varvo ...` | This program joined as a guest, and the owner runs an older Varvo that could not read what this one writes. | Upgrade the owner's Varvo, or join once the owner has closed the store (this program then becomes the owner). |
 | `Manifest: ...` | The `MANIFEST` can't be read or has a bad value. | It has a copy, `MANIFEST.bak`, which open falls back to. If both are bad, restore the folder from a backup. |
 
 ## Other things you may see

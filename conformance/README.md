@@ -8,6 +8,7 @@ Files with known bytes and the values a reader must decode from them, so anyone 
 | `segments/segment-sealed.vv` | The same, sealed with a footer | `read`, `sealed: true` |
 | `segments/segment-torn-tail.vv` | A crash's unfinished write at the end | `torn_tail`: the records before it; the tail is cut |
 | `segments/segment-damaged-record.vv` | One byte flipped inside the note, with good records after it | `damaged`: every other record still read, the damaged stretch listed |
+| `segments/segment-compressed-text.vv` | A version whose text is stored compressed (body tag `0x0007`: one zstd frame that declares its size) | `read`: the text as written |
 | `segments/segment-unknown-critical-tag.vv` | A record whose checksums pass but which holds an unknown critical tag | `refuse`: the segment is refused, not truncated |
 
 | `files/clock.vv` | The agent clock | `agent_time`, `last_wall_time` |

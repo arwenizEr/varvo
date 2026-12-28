@@ -8,6 +8,8 @@ pub const TAG_PROVENANCE: u16 = 0x0003;
 pub const TAG_LINKS: u16 = 0x0004;
 pub const TAG_KEEP: u16 = 0x0005;
 pub const TAG_CACHE_KEY: u16 = 0x0006;
+/// The text as one zstd frame that declares its size, in place of `TAG_TEXT`.
+pub const TAG_TEXT_ZSTD: u16 = 0x0007;
 pub const TAG_KEYWORDS: u16 = 0x4001;
 pub const TAG_ATTRIBUTES: u16 = 0x4002;
 pub const TAG_MEDIA: u16 = 0x4003;
@@ -56,6 +58,33 @@ fn parse_strings(mut v: &[u8]) -> Result<Vec<String>> {
     Ok(out)
 }
 
+/// Texts shorter than this stay plain: zstd saves too little on them.
+const PACK_FROM: usize = 128;
+/// No text is larger than a record can be (`max_record_bytes` is at most 64 MiB).
+const TEXT_MAX: u64 = 1 << 26;
+
+/// The text as stored: zstd level 1 when that saves at least an eighth of it, else none (plain).
+/// The same text gives the same bytes in one build, so `files_holding` can look for them.
+pub fn packed_text(t: &str) -> Option<Vec<u8>> {
+    if t.len() < PACK_FROM {
+        return None;
+    }
+    let c = zstd::bulk::compress(t.as_bytes(), 1).ok()?;
+    (c.len() <= t.len() - t.len() / 8).then_some(c)
+}
+
+fn unpacked_text(v: &[u8]) -> Result<String> {
+    let n = match zstd::zstd_safe::get_frame_content_size(v) {
+        Ok(Some(n)) if n <= TEXT_MAX => n as usize,
+        _ => return invalid("text frame size"),
+    };
+    let out = zstd::bulk::decompress(v, n).or_else(|_| invalid("text frame"))?;
+    if out.len() != n {
+        return invalid("text frame size");
+    }
+    utf8(&out)
+}
+
 fn utf8(v: &[u8]) -> Result<String> {
     std::str::from_utf8(v).map(str::to_owned).or_else(|_| invalid("utf-8"))
 }
@@ -79,7 +108,11 @@ impl Body {
                 f.push((tag, v));
             }
         };
-        add(TAG_TEXT, self.text.as_ref().map(|s| s.as_bytes().to_vec()));
+        match self.text.as_deref().map(|t| (t, packed_text(t))) {
+            Some((_, Some(c))) => add(TAG_TEXT_ZSTD, Some(c)),
+            Some((t, None)) => add(TAG_TEXT, Some(t.as_bytes().to_vec())),
+            None => {}
+        }
         add(TAG_SOURCES, self.sources.as_ref().map(|l| l.iter().flat_map(|(m, v)| m.iter().chain(v).copied()).collect()));
         add(TAG_PROVENANCE, self.provenance.as_ref().map(|s| s.as_bytes().to_vec()));
         add(TAG_LINKS, self.links.as_ref().map(|l| l.concat()));
@@ -118,7 +151,9 @@ impl Body {
             }
             seen.push(tag);
             match tag {
+                TAG_TEXT | TAG_TEXT_ZSTD if body.text.is_some() => return invalid("two texts"),
                 TAG_TEXT => body.text = Some(utf8(v)?),
+                TAG_TEXT_ZSTD => body.text = Some(unpacked_text(v)?),
                 TAG_SOURCES => body.sources = Some(chunks(v, 32)?.map(|c| (id_at(c, 0), id_at(c, 16))).collect()),
                 TAG_PROVENANCE => body.provenance = Some(utf8(v)?),
                 TAG_LINKS => body.links = Some(chunks(v, 16)?.map(|c| id_at(c, 0)).collect()),
@@ -133,5 +168,38 @@ impl Body {
         }
         body.unknown_optional.sort_by_key(|(t, _)| *t);
         Ok(body)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_texts_are_stored_compressed_and_read_back() {
+        let long = "The user moved to Porto in March and prefers green tea in the morning. ".repeat(8);
+        for (t, packed) in [("short note", false), (long.as_str(), true), (&"çğüşöı 中文 ".repeat(40)[..], true)] {
+            let b = Body::text(t);
+            let mut e = Vec::new();
+            b.encode(&mut e);
+            assert_eq!(u16_at(&e, 0) == TAG_TEXT_ZSTD, packed, "{t}");
+            assert!(!packed || e.len() < t.len());
+            assert_eq!(Body::decode(&e).unwrap(), b);
+        }
+    }
+
+    #[test]
+    fn a_bad_or_doubled_text_frame_is_refused() {
+        let field = |tag: u16, v: &[u8]| [&tag.to_le_bytes()[..], &(v.len() as u32).to_le_bytes(), v].concat();
+        let c = packed_text(&"abc ".repeat(100)).unwrap();
+        assert!(Body::decode(&[field(TAG_TEXT, b"x"), field(TAG_TEXT_ZSTD, &c)].concat()).is_err(), "two texts");
+        let mut e = zstd::stream::Encoder::new(Vec::new(), 1).unwrap();
+        e.include_contentsize(false).unwrap();
+        std::io::Write::write_all(&mut e, "abc ".repeat(100).as_bytes()).unwrap();
+        let no_size = e.finish().unwrap();
+        assert!(Body::decode(&field(TAG_TEXT_ZSTD, &no_size)).is_err());
+        assert!(Body::decode(&field(TAG_TEXT_ZSTD, &c[..c.len() - 1])).is_err(), "cut short");
+        let bad_utf8 = zstd::bulk::compress(&[0xff; 200], 1).unwrap();
+        assert!(Body::decode(&field(TAG_TEXT_ZSTD, &bad_utf8)).is_err());
     }
 }

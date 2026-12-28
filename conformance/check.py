@@ -65,8 +65,18 @@ def body(b):
         if len(v) != n or tag in seen:
             raise Unreadable("field")
         seen.add(tag)
+        if tag in (0x0001, 0x0007) and out["text"] is not None:
+            raise Unreadable("two texts")
         if tag == 0x0001:
             out["text"] = v.decode()
+        elif tag == 0x0007:
+            # one zstd frame that declares its size
+            if len(v) < 6 or v[:4] != b"\x28\xb5\x2f\xfd":
+                raise Unreadable("text frame")
+            data = unzstd(v, 1 << 26)
+            if data is None:
+                raise Skip("no zstd module (Python 3.14+, or the zstandard package)")
+            out["text"] = data.decode()
         elif tag == 0x0003:
             out["provenance"] = v.decode()
         elif tag == 0x0004:
@@ -159,7 +169,7 @@ def segment(b):
 
 def common(b, file_type):
     """The 40-byte common header, and a whole-file CRC32C at the end."""
-    if b[:8] != b"\x89VRV\r\n\x1a\n" or b[12] != file_type or crc32c(b[0:32]) != u32(b, 32):
+    if b[:8] != b"\x89VRV\r\n\x1a\n" or b[12] not in (file_type if isinstance(file_type, tuple) else (file_type,)) or crc32c(b[0:32]) != u32(b, 32):
         raise Unreadable("common header")
     # no flag is defined in v0.1, so any set bit is unknown: refused, never read past (an
     # encrypted v0.2 file sets bit 7)
@@ -331,10 +341,25 @@ def vectors(b):
     return {"covered": [u32(b, 48), u64(b, 56)], "dims": dims, "encoding": "int8" if enc == 2 else "float16", "rows": out}
 
 
+def varint(b, o):
+    """A LEB128 varint of at most 5 bytes: (value, next offset)."""
+    x = 0
+    for i in range(5):
+        c = b[o + i]
+        x |= (c & 0x7F) << (7 * i)
+        if not c & 0x80:
+            if (c == 0 and i) or x >= 1 << 32:
+                raise Unreadable("varint")
+            return x, o + i + 1
+    raise Unreadable("varint")
+
+
 def terms(b):
     """Entries, slot blocks, then each term's list of (entry, times); each term is
-    found again from its slot."""
-    common(b, 11)
+    found again from its slot. File type 17 packs a list's entries as varints: the gap from
+    the previous entry number (minus one), then the times; 11 has u32 pairs."""
+    common(b, (11, 17))
+    packed = b[12] == 17
     if crc32c(b[0:68]) != u32(b, 68):
         raise Unreadable("terms header")
     n, blocks, count = u32(b, 44), u32(b, 52), u32(b, 64)
@@ -349,10 +374,20 @@ def terms(b):
         ln = u32(b, o)
         term = b[o + 4:o + 4 + ln].decode()
         k = u32(b, o + 4 + ln)
-        size = 12 + ln + 8 * k
+        if packed:
+            lst, p, nxt = [], o + 8 + ln, 0
+            for _ in range(k):
+                gap, p = varint(b, p)
+                times, p = varint(b, p)
+                lst.append([nxt + gap, times])
+                nxt += gap + 1
+            size = p + 4 - o
+        else:
+            size = 12 + ln + 8 * k
+            lst = [[u32(b, o + 8 + ln + 8 * j), u32(b, o + 12 + ln + 8 * j)] for j in range(k)]
         if crc32c(b[o:o + size - 4]) != u32(b, o + size - 4):
             raise Unreadable("terms list")
-        out[term] = [[u32(b, o + 8 + ln + 8 * j), u32(b, o + 12 + ln + 8 * j)] for j in range(k)]
+        out[term] = lst
         o += size
     if len(out) != count:
         raise Unreadable("terms count")
@@ -511,7 +546,7 @@ def journal(b):
     return {"entries": out, "read_through": o, "committed": done("COMMIT"), "applied": done("APPLIED")}
 
 
-FILES = {"clock.vv": clock, "cache.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words}
+FILES = {"clock.vv": clock, "cache.vv": cache, "cache-older.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words}
 
 
 def main():
