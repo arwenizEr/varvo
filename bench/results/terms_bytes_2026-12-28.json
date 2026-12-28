@@ -1,0 +1,109 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "dataset": "scifact",
+ "runs": [
+  {
+   "label": "before: terms file_type 11",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 2652,
+    "sN.vv": 2557,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 5765,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 2028
+   },
+   "recall_ms_median": 2.398,
+   "recall_ms_p95": 3.102,
+   "ndcg@10": 0.7107
+  },
+  {
+   "label": "after: packed terms, file_type 17",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 2557,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4857,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.42,
+   "recall_ms_p95": 3.183,
+   "ndcg@10": 0.7098
+  },
+  {
+   "label": "after, second run",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 2557,
+    "cache.vv": 1743,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 4857,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.409,
+   "recall_ms_p95": 3.164,
+   "ndcg@10": 0.7099
+  },
+  {
+   "label": "before, run 2",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 2652,
+    "sN.vv": 2558,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 5766,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 2028
+   },
+   "recall_ms_median": 2.38,
+   "recall_ms_p95": 3.104,
+   "ndcg@10": 0.7138
+  },
+  {
+   "label": "before, run 3",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 2652,
+    "sN.vv": 2557,
+    "words.vv": 518,
+    "places.vv": 36
+   },
+   "total_per_doc": 5766,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 2028
+   },
+   "recall_ms_median": 2.39,
+   "recall_ms_p95": 3.115,
+   "ndcg@10": 0.7105
+  }
+ ]
+}

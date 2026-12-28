@@ -118,7 +118,8 @@ fn decode_all(name: &str, b: &[u8], id: Id) {
             let _ = decode_places_archived(b);
             let _ = decode_focus(b, id);
             let _ = ClockFile::decode(b, id);
-            let _ = decode_terms_list(b, 1 << 16);
+            let _ = decode_terms_list(b, 1 << 16, true);
+            let _ = decode_terms_list(b, 1 << 16, false);
         }
     }
 }

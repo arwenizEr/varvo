@@ -179,20 +179,23 @@ pub struct TermsHeader {
     pub covered: (u32, u64),
     pub block_count: u32,
     pub term_count: u32,
+    /// file_type 17: varint lists, slots up to three quarters full.
+    pub packed: bool,
 }
 
 impl TermsHeader {
     pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
         let b = b.get(..TERMS_HEADER_LEN).ok_or(FormatError::Truncated)?;
         let h = CommonHeader::decode(b)?;
-        if h.file_type != file_type::TERMS || h.store_id != store_id {
+        if !matches!(h.file_type, file_type::TERMS | file_type::TERMS_PACKED) || h.store_id != store_id {
             return invalid("not this store's terms file");
         }
         if crc(&[&b[..68]]) != u32_at(b, 68) {
             return Err(FormatError::BadChecksum);
         }
-        let t = TermsHeader { cluster_no: u32_at(b, 40), entry_count: u32_at(b, 44), covered: (u32_at(b, 48), u64_at(b, 56)), block_count: u32_at(b, 52), term_count: u32_at(b, 64) };
-        if t.block_count == 0 || t.term_count as u64 * 2 > t.slots() {
+        let t = TermsHeader { cluster_no: u32_at(b, 40), entry_count: u32_at(b, 44), covered: (u32_at(b, 48), u64_at(b, 56)), block_count: u32_at(b, 52), term_count: u32_at(b, 64), packed: h.file_type == file_type::TERMS_PACKED };
+        let full = if t.packed { t.term_count as u64 * 4 > t.slots() * 3 } else { t.term_count as u64 * 2 > t.slots() };
+        if t.block_count == 0 || full {
             return invalid("terms block_count");
         }
         Ok(t)
@@ -251,17 +254,53 @@ pub fn decode_terms_block(b: &[u8]) -> Result<Vec<(u64, u32, u32)>> {
     Ok(b[..n].as_chunks::<16>().0.iter().map(|x| (u64_at(x, 0), u32_at(x, 8), u32_at(x, 12))).collect())
 }
 
-/// A term list's term and (entry number, occurrences), after its checks; `entries` bounds the numbers.
-pub fn decode_terms_list(b: &[u8], entries: u32) -> Result<(&str, Vec<(u32, u32)>)> {
+/// A LEB128 varint of at most 5 bytes, below 2^32, with no needless zero byte at its end.
+fn varint(b: &[u8], o: &mut usize) -> Result<u32> {
+    let mut x = 0u64;
+    for i in 0..5 {
+        let c = *b.get(*o).ok_or(FormatError::Truncated)?;
+        *o += 1;
+        x |= ((c & 0x7f) as u64) << (7 * i);
+        if c & 0x80 == 0 {
+            return if c == 0 && i > 0 { invalid("varint not minimal") } else { u32::try_from(x).or_else(|_| invalid("varint")) };
+        }
+    }
+    invalid("varint")
+}
+
+fn put_varint(v: &mut Vec<u8>, mut x: u32) {
+    while x >= 0x80 {
+        v.push(x as u8 | 0x80);
+        x >>= 7;
+    }
+    v.push(x as u8);
+}
+
+/// A term list's term and (entry number, occurrences), after its checks; `entries` bounds the
+/// numbers. `packed`: file_type 17's varint gaps and occurrences, else 11's u32 pairs.
+pub fn decode_terms_list(b: &[u8], entries: u32, packed: bool) -> Result<(&str, Vec<(u32, u32)>)> {
     let b = checked(b)?;
     let mut o = 0;
     let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
     let term = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
     let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    if b.len() != o + 8 * count {
-        return invalid("terms list length");
-    }
-    let nos: Vec<(u32, u32)> = b[o..].as_chunks::<8>().0.iter().map(|x| (u32_at(x, 0), u32_at(x, 4))).collect();
+    let nos: Vec<(u32, u32)> = if packed {
+        let (mut nos, mut next) = (Vec::with_capacity(count.min(b.len() / 2)), 0u64);
+        for _ in 0..count {
+            let at = next + varint(b, &mut o)? as u64;
+            nos.push((u32::try_from(at).or_else(|_| invalid("terms list entries"))?, varint(b, &mut o)?));
+            next = at + 1;
+        }
+        if o != b.len() {
+            return invalid("terms list length");
+        }
+        nos
+    } else {
+        if b.len() != o + 8 * count {
+            return invalid("terms list length");
+        }
+        b[o..].as_chunks::<8>().0.iter().map(|x| (u32_at(x, 0), u32_at(x, 4))).collect()
+    };
     if nos.windows(2).any(|w| w[0].0 >= w[1].0) || nos.last().is_some_and(|l| l.0 >= entries) || nos.iter().any(|n| n.1 == 0) {
         return invalid("terms list entries");
     }
@@ -269,8 +308,15 @@ pub fn decode_terms_list(b: &[u8], entries: u32) -> Result<(&str, Vec<(u32, u32)
 }
 
 impl TermsFile {
+    /// file_type 17, packed lists: what writers write.
     pub fn encode(&self, store_id: Id) -> Vec<u8> {
-        let blocks = (2 * self.terms.len()).div_ceil(TERMS_SLOTS).max(1);
+        self.encode_as(store_id, true)
+    }
+
+    /// `packed` false: file_type 11, which readers still read (for tests and the conformance kit).
+    #[doc(hidden)]
+    pub fn encode_as(&self, store_id: Id, packed: bool) -> Vec<u8> {
+        let blocks = if packed { (4 * self.terms.len()).div_ceil(3 * TERMS_SLOTS) } else { (2 * self.terms.len()).div_ceil(TERMS_SLOTS) }.max(1);
         let lists_at = TERMS_HEADER_LEN + 32 * self.entries.len() + 8 + blocks * TERMS_BLOCK_LEN;
         let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
         for (t, nos) in &self.terms {
@@ -278,9 +324,16 @@ impl TermsFile {
             lists.extend_from_slice(&(t.len() as u32).to_le_bytes());
             lists.extend_from_slice(t.as_bytes());
             lists.extend_from_slice(&(nos.len() as u32).to_le_bytes());
-            nos.iter().for_each(|(n, k)| {
-                lists.extend_from_slice(&n.to_le_bytes());
-                lists.extend_from_slice(&k.to_le_bytes());
+            let mut next = 0;
+            nos.iter().for_each(|&(n, k)| {
+                if packed {
+                    put_varint(&mut lists, n - next);
+                    put_varint(&mut lists, k);
+                    next = n + 1;
+                } else {
+                    lists.extend_from_slice(&n.to_le_bytes());
+                    lists.extend_from_slice(&k.to_le_bytes());
+                }
             });
             let c = crc(&[&lists[start..]]);
             lists.extend_from_slice(&c.to_le_bytes());
@@ -292,7 +345,7 @@ impl TermsFile {
             slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
         }
         let mut b = vec![0u8; TERMS_HEADER_LEN];
-        put(&mut b, 0, &CommonHeader::new(file_type::TERMS, store_id).encode());
+        put(&mut b, 0, &CommonHeader::new(if packed { file_type::TERMS_PACKED } else { file_type::TERMS }, store_id).encode());
         put(&mut b, 40, &self.cluster_no.to_le_bytes());
         put(&mut b, 44, &(self.entries.len() as u32).to_le_bytes());
         put(&mut b, 48, &self.covered.0.to_le_bytes());
@@ -343,21 +396,21 @@ impl TermsFile {
         let mut used = BTreeSet::new();
         while o < b.len() {
             let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
-            let count = u32_at(b.get(o + 4 + n..o + 8 + n).ok_or(FormatError::Truncated)?, 0) as usize;
-            let len = 12 + n + 8 * count;
-            let (term, nos) = decode_terms_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, h.entry_count)?;
-            if f.terms.last_key_value().is_some_and(|(k, _)| k.as_str() >= term) {
-                return invalid("terms not sorted");
-            }
-            // the slot a reader reaches first with this hash and this list
-            let hash = term_hash(term.as_bytes());
+            let term = b.get(o + 4..o + 4 + n).ok_or(FormatError::Truncated)?;
+            // the slot a reader reaches first with this term's hash and this list's offset gives its length
+            let hash = term_hash(term);
             let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
-            while slots[i] != (hash, o as u32, len as u32) {
+            while (slots[i].0, slots[i].1) != (hash, o as u32) {
                 probed += 1;
                 if slots[i].1 == 0 || probed == slots.len() {
                     return invalid("term list not in its slot");
                 }
                 i = (i + 1) % slots.len();
+            }
+            let len = slots[i].2 as usize;
+            let (term, nos) = decode_terms_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, h.entry_count, h.packed)?;
+            if f.terms.last_key_value().is_some_and(|(k, _)| k.as_str() >= term) {
+                return invalid("terms not sorted");
             }
             used.insert(i);
             f.terms.insert(term.to_owned(), nos);
@@ -1102,5 +1155,48 @@ impl<'a> VectorsView<'a> {
     pub fn row(&self, i: usize) -> (Id, u32, u64, u32, f32, &'a [u8]) {
         let r = &self.rows[i * self.stride..(i + 1) * self.stride];
         (id_at(r, 0), u32_at(r, 16), u64_at(r, 24), u32_at(r, 20), f32::from_bits(u32_at(r, 32)), &r[36..36 + self.emb])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file() -> TermsFile {
+        let e = |i: u8| TermsEntry { memory_id: [i; 16], segment_no: 1, offset: 64 * i as u64, tokens: 9 };
+        let mut terms = BTreeMap::new();
+        terms.insert("porto".to_string(), vec![(0, 1), (1, 300), (2, 1)]);
+        terms.insert("tea".to_string(), vec![(2, 7)]);
+        terms.insert("x".repeat(200), vec![(0, u32::MAX)]);
+        TermsFile { cluster_no: 3, covered: (1, 4096), entries: (0..3).map(e).collect(), terms }
+    }
+
+    #[test]
+    fn packed_and_old_lists_read_the_same() {
+        let f = file();
+        let (new, old) = (f.encode([7; 16]), f.encode_as([7; 16], false));
+        assert_eq!(new[12], file_type::TERMS_PACKED);
+        assert_eq!(old[12], file_type::TERMS);
+        assert!(new.len() < old.len());
+        assert_eq!(TermsFile::decode(&new, [7; 16]).unwrap(), f);
+        assert_eq!(TermsFile::decode(&old, [7; 16]).unwrap(), f);
+        for i in 0..new.len() {
+            let mut d = new.clone();
+            d[i] ^= 0x40;
+            assert!(TermsFile::decode(&d, [7; 16]).is_err(), "byte {i}");
+        }
+    }
+
+    #[test]
+    fn varints_round_trip_and_refuse_bad_ones() {
+        for x in [0, 1, 127, 128, 300, 1 << 21, u32::MAX] {
+            let mut v = Vec::new();
+            put_varint(&mut v, x);
+            let mut o = 0;
+            assert_eq!((varint(&v, &mut o).unwrap(), o), (x, v.len()));
+        }
+        for bad in [&[0x80, 0x00][..], &[0xff, 0xff, 0xff, 0xff, 0x1f], &[0x80; 6], &[0x80]] {
+            assert!(varint(bad, &mut 0).is_err(), "{bad:?}");
+        }
     }
 }

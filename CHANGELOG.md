@@ -4,6 +4,9 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 
 ## Unreleased
 
+### Format
+- **Smaller keyword lists.** The terms section of a cluster's `cache.vv` now has file type 17: each memory in a term's list is a varint gap and a varint count instead of two `u32`, and its hash slots may be three quarters full instead of half. On SciFact the terms take 1,119 bytes per memory instead of 2,028, and the whole store 4,857 instead of 5,765 (-16%), with the same recall time. Stores from 0.1.0 read as before; each cluster's terms are written in the new layout at its next cache rewrite. 0.1.0 refuses a new terms section as an unknown file type and reads that cluster's versions instead (slower, same answers) until it rewrites it.
+
 ## 0.1.0 (2026-12-28)
 
 The first release: `varvo-core` on crates.io, `varvo` on PyPI and npm.

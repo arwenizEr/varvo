@@ -1330,6 +1330,19 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 The same store holds the agent's texts, so its text model's text recall counts too. jina-clip-v1 against bge-small, the server's default, through Varvo (meaning and keywords), nDCG@10: SciFact 0.693 against 0.711, NFCorpus 0.351 against 0.354. So `varvo-mcp --model jinaai/jina-clip-v1` gets pictures for a little text recall; with the default, the server has no `remember_image`. Through `varvo.Memory` with jina-clip-v1, 20 pictures took 3.1 s to remember on the M1's CPU, and 18 of 20 came first for a caption asked with `kinds=["image"]`, none without.
 
+## Bytes per memory on disk (2026-12-28)
+
+`bench/.venv/bin/python bench/terms_bytes.py` (raw numbers in `bench/results/terms_bytes_2026-12-28.json`): SciFact's 5,183 abstracts (1,501 bytes of text each), bge-small embeddings, after one sleep. Apple M1, macOS 26.6.2. Recall is warm, 300 queries, k 10.
+
+| Bytes per memory | Segments | `cache.vv` (index / vectors / terms) | `words.vv` | Total | Recall median / p95 | nDCG@10 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Terms with fixed `u32` lists, half-empty slots (0.1.0) | 2,557 | 2,652 (160 / 464 / 2,028) | 518 | 5,765 | 2.40 / 3.10 ms (three runs: 2.40, 2.38, 2.39) | 0.7107, 0.7138, 0.7105 |
+| **Packed lists: varint gaps and counts, slots up to three quarters full** | 2,557 | **1,743** (160 / 464 / **1,119**) | 518 | **4,857** | 2.41 / 3.17 ms (two runs: 2.42, 2.41) | 0.7098, 0.7099 |
+
+- Before, the terms took more bytes than the text they index. 47% of them were the lists' fixed 8-byte entries, though most gaps between entry numbers are under 128 and most counts are 1, so one byte each. 31% were hash slots kept half empty, and 20% the terms themselves with their lengths and checksums.
+- Recall time is the same within noise: a list decodes in one pass, and a slot search at three quarters full stays inside one 4 KB block almost always. nDCG moves by up to 0.003 between runs of the same build, because the clusters differ slightly from run to run. The lists hold the same postings, which the format tests check exactly.
+- Next in size: the segments (the text, its int8 embedding, the record's fields) and `words.vv`, the locator's word lists, still in the fixed layout.
+
 ## Late-interaction models (2026-12-28)
 
 `bench/late_interaction.py` (`bench/results/late_interaction_2026-12-28.json`): SciFact (5,183 abstracts, 300 questions), `answerdotai/answerai-colbert-small-v1` (one 96-number vector per token) on the M1's CPU through fastembed. Varvo stores bge-small embeddings; the model rescores Varvo's top k by MaxSim, embedding their texts at query time, as `--rerank` and `Memory(rerank=)` do.
