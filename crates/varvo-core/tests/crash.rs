@@ -464,7 +464,7 @@ fn kill_9_during_an_encrypting_copy_leaves_the_plain_store_whole() {
         child.wait().unwrap();
         // the plain store: every memory, and segments byte for byte as they were
         assert_eq!(segments(), before, "run {run}: the plain store's segments changed");
-        let s = Store::open(&plain).unwrap();
+        let s = unlocked(|| Store::open(&plain));
         assert_eq!(s.memories().unwrap().len(), ids.len(), "run {run}");
         drop(s);
         // the copy: whole and opening, or deleted and made again
@@ -474,11 +474,23 @@ fn kill_9_during_an_encrypting_copy_leaves_the_plain_store_whole() {
             finished += 1;
         } else {
             let _ = std::fs::remove_dir_all(&sealed);
-            assert_eq!(Store::encrypt_into(&plain, &sealed, key).unwrap().memories, ids.len(), "run {run}: again after the crash");
+            assert_eq!(unlocked(|| Store::encrypt_into(&plain, &sealed, key)).memories, ids.len(), "run {run}: again after the crash");
         }
     }
     assert!(finished < 12, "every copy finished before the kill: the test never crashed one");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `f`'s result, tried again for up to 2 s while it is `Locked`: tests run in parallel, and a
+/// child another test spawns holds a copy of every open file until it execs, the lock's included.
+fn unlocked<T>(f: impl Fn() -> std::result::Result<T, varvo_core::Error>) -> T {
+    for _ in 0..200 {
+        match f() {
+            Err(varvo_core::Error::Locked) => std::thread::sleep(Duration::from_millis(10)),
+            r => return r.unwrap(),
+        }
+    }
+    f().unwrap()
 }
 
 const COLD_ENV: &str = "VARVO_CRASH_COLD";
