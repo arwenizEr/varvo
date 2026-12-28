@@ -1060,6 +1060,8 @@ pub(crate) struct Inner {
     pub(crate) needs_recovery: AtomicBool,
     /// Held while the writers are paused for maintenance.
     pub(crate) maintaining: Mutex<()>,
+    /// The shard writers, for a record whose cluster sleep retired while it was queued; emptied at stop.
+    pub(crate) shard_txs: Mutex<Vec<Sender<Job>>>,
     /// Held while `purge.vv` is read and replaced.
     pub(crate) pending: Mutex<()>,
     pub(crate) locator: RwLock<LocatorFile>,
@@ -1103,6 +1105,33 @@ impl Inner {
         self.located(no, &c, rec);
         self.seal_open(&c, true);
         Ok(pos)
+    }
+
+    /// Sends a record queued for a cluster that sleep retired since (merged or split) to its
+    /// memory's home now: the nearest cluster for a new memory. False if it has none, or for a
+    /// pointer (a missing one is harmless).
+    fn forward(&self, rec: Record, done: &Option<Sender<Result<(u32, u64)>>>) -> bool {
+        let home = self.locator.read().unwrap().memory(&rec.memory_id()).map(|m| m.home);
+        let (to, rec) = match rec {
+            Record::Version(v) => {
+                let to = match home {
+                    Some(h) => h,
+                    None if v.prev_version_id == [0; 16] => match self.nearest(&v.embedding.to_f32(), 1).first() {
+                        Some(&(no, _)) => no,
+                        None => return false,
+                    },
+                    None => return false,
+                };
+                (to, Record::Version(VersionRecord { cluster_no: to, ..v }))
+            }
+            Record::Small(s) if !matches!(s.body, SmallBody::Pointer { .. }) => match home {
+                Some(h) => (h, Record::Small(s)),
+                None => return false,
+            },
+            _ => return false,
+        };
+        let txs = self.shard_txs.lock().unwrap();
+        !txs.is_empty() && txs[to as usize % txs.len()].send(Job::Append(to, rec, done.clone())).is_ok()
     }
 
     /// Writes a shard's buffered uses: per memory its three newest as access records, the oldest
@@ -2238,6 +2267,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                             lazy.insert(no);
                         }
                     },
+                    Err(Error::NoSuchCluster(_)) if inner.forward(rec, &done) => {}
                     Err(e) => {
                         if let Some(d) = done {
                             let _ = d.send(Err(e));
@@ -2671,6 +2701,7 @@ impl Store {
                     clock: Mutex::new(clock),
                     needs_recovery: AtomicBool::new(false),
                     maintaining: Mutex::new(()),
+                    shard_txs: Mutex::default(),
                     pending: Mutex::new(()),
                     locator_saved: Mutex::new(None),
                     centroids_saved: Mutex::new(None),
@@ -2744,6 +2775,7 @@ impl Store {
             journal: Mutex::new(Journal::open(root, store_id, seal_bytes, archive_roll, flags)?),
             needs_recovery: AtomicBool::new(false),
             maintaining: Mutex::new(()),
+            shard_txs: Mutex::default(),
             pending: Mutex::new(()),
             // a locator holding every word in RAM is written at the next chance, moving them to words.vv
             locator_saved: Mutex::new((!located && !locator.words_all && locator.places.is_some()).then(|| locator.covered.clone())),
@@ -2767,6 +2799,7 @@ impl Store {
                 (tx, thread::spawn(move || shard_loop(i, rx)))
             })
             .collect();
+        *inner.shard_txs.lock().unwrap() = shards.iter().map(|(t, _)| t.clone()).collect();
         let (stop, stopped) = channel::<()>();
         let (i, txs) = (inner.clone(), shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>());
         let drain = thread::spawn(move || crate::guest::drain_loop(&i, &txs, stopped));
@@ -3026,6 +3059,7 @@ impl Store {
             drop(stop);
             let _ = thread.join();
         }
+        self.inner.shard_txs.lock().unwrap().clear(); // or the shards' channels never disconnect
         for (tx, thread) in self.shards.drain(..) {
             drop(tx);
             let _ = thread.join();
