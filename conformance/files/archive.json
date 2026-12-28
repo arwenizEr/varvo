@@ -1,0 +1,100 @@
+{
+  "blocks": [
+    {
+      "records": [
+        {
+          "access_count": 1,
+          "body": {
+            "keep": [
+              "4471",
+              "building C"
+            ],
+            "links": [
+              "01000000000000000000000000000009"
+            ],
+            "provenance": "{\"origin\":\"chat\"}",
+            "text": "The user's locker is 4471 in building C"
+          },
+          "class": 0,
+          "cluster_no": 1,
+          "created_at": 1790000000000000,
+          "embedding": {
+            "bits": [],
+            "encoding": "float16"
+          },
+          "expires_at": 0,
+          "first_seen": 3600000000,
+          "importance": 1,
+          "kind": "version",
+          "last_access": [
+            7200000000,
+            0,
+            0
+          ],
+          "level": 0,
+          "memory_id": "01000000000000000000000000000001",
+          "model_hash": "0102030405060708",
+          "offset": 0,
+          "older_in_archive": false,
+          "prev_version_id": "00000000000000000000000000000000",
+          "session_no": 42,
+          "source_kind": 0,
+          "strength": 0.25,
+          "trust": 3,
+          "version_id": "01000000000000000000000000000002"
+        }
+      ]
+    },
+    {
+      "records": [
+        {
+          "earlier": 2,
+          "kind": "access",
+          "memory_id": "01000000000000000000000000000001",
+          "offset": 0,
+          "source_kind": 5,
+          "time": 9000000000,
+          "trust": 3
+        },
+        {
+          "conflict": true,
+          "kind": "note",
+          "memory_id": "01000000000000000000000000000001",
+          "offset": 48,
+          "source_kind": 3,
+          "text": "a web page says building D",
+          "time": 9100000000,
+          "trust": 0
+        },
+        {
+          "kind": "tombstone",
+          "memory_id": "01000000000000000000000000000001",
+          "offset": 128,
+          "pointer_only": true,
+          "source_kind": 5,
+          "time": 9000000000,
+          "trust": 3
+        },
+        {
+          "embedding": {
+            "encoding": "int8",
+            "scale": 0.5,
+            "values": [
+              1,
+              -2,
+              3,
+              -4
+            ]
+          },
+          "home_cluster": 7,
+          "kind": "pointer",
+          "memory_id": "01000000000000000000000000000001",
+          "offset": 176,
+          "source_kind": 0,
+          "time": 0,
+          "trust": 3
+        }
+      ]
+    }
+  ]
+}

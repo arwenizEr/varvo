@@ -1,0 +1,27 @@
+{
+  "benchmark": "guests",
+  "date": "2026-11-23",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "memories": 20000,
+    "guests": 4,
+    "this_store": {
+      "recall_p50_us_writing": 14921,
+      "recall_p50_us_paused": 16318,
+      "change_pct": -8.6,
+      "guest_writes_per_s": 350
+    },
+    "another_store": {
+      "recall_p50_us_writing": 28338,
+      "recall_p50_us_paused": 17877,
+      "change_pct": 58.5,
+      "guest_writes_per_s": 358
+    }
+  }
+}

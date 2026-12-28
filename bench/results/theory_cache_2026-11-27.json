@@ -1,0 +1,69 @@
+{
+  "benchmark": "theory",
+  "date": "2026-11-27",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "clusters": 383,
+    "probe": 12,
+    "vectors_mb": 85.7,
+    "hit_ratio": {
+      "the benchmark's loop": {
+        "25% of vectors": {
+          "lru": 0.444,
+          "clock": 0.58,
+          "2q": 0.446
+        },
+        "50% of vectors": {
+          "lru": 0.738,
+          "clock": 0.804,
+          "2q": 0.735
+        },
+        "75% of vectors": {
+          "lru": 0.905,
+          "clock": 0.939,
+          "2q": 0.897
+        }
+      },
+      "random": {
+        "25% of vectors": {
+          "lru": 0.459,
+          "clock": 0.591,
+          "2q": 0.46
+        },
+        "50% of vectors": {
+          "lru": 0.759,
+          "clock": 0.81,
+          "2q": 0.757
+        },
+        "75% of vectors": {
+          "lru": 0.93,
+          "clock": 0.95,
+          "2q": 0.924
+        }
+      },
+      "zipf 1.2": {
+        "25% of vectors": {
+          "lru": 0.64,
+          "clock": 0.743,
+          "2q": 0.644
+        },
+        "50% of vectors": {
+          "lru": 0.872,
+          "clock": 0.899,
+          "2q": 0.869
+        },
+        "75% of vectors": {
+          "lru": 0.969,
+          "clock": 0.975,
+          "2q": 0.964
+        }
+      }
+    }
+  }
+}

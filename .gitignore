@@ -1,0 +1,18 @@
+/target
+__pycache__/
+bench/.venv/
+bench/data/
+docs/PLAN.md
+docs/CONTINUATION.md
+DECISIONS.md
+.DS_Store
+.env
+.env.*
+bench/demo/dashboard_artifact.html
+# the compiled binding, built into the package folder by maturin develop
+*.so
+docs/AUDIT.md
+.claude/settings.local.json
+*.egg-info/
+docs/SPEC.md
+ROADMAP.md

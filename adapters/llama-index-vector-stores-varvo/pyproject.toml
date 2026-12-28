@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "llama-index-vector-stores-varvo"
+version = "0.1.0"
+description = "Varvo, disk-native memory for AI agents, as a LlamaIndex vector store and chat store"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+readme = "README.md"
+dependencies = ["llama-index-core>=0.14.25,<0.15", "varvo>=0.1,<0.2"]
+
+[project.urls]
+Repository = "https://github.com/arwenizEr/varvo"
+
+[project.optional-dependencies]
+test = ["pytest"]
+
+[tool.setuptools.packages.find]
+include = ["llama_index.vector_stores.varvo", "llama_index.storage.chat_store.varvo"]
+namespaces = true
+
+[tool.pytest.ini_options]
+asyncio_default_fixture_loop_scope = "function"

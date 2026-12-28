@@ -1,0 +1,37 @@
+{
+  "benchmark": "grow",
+  "date": "2026-11-23",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "memories": 220910,
+    "batch": 2000,
+    "sleeps": 111,
+    "grow_seconds": 3213.1,
+    "kmeans_clusters": 432,
+    "split_clusters": 385,
+    "recall_at_10": {
+      "12": {
+        "kmeans": 0.8352,
+        "split_on_arrival": 0.8306,
+        "points_behind": 0.5
+      },
+      "24": {
+        "kmeans": 0.9108,
+        "split_on_arrival": 0.9182,
+        "points_behind": -0.7
+      },
+      "32": {
+        "kmeans": 0.935,
+        "split_on_arrival": 0.9382,
+        "points_behind": -0.3
+      }
+    }
+  }
+}

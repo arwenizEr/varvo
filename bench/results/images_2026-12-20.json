@@ -1,0 +1,103 @@
+{
+  "benchmark": "images",
+  "date": "2026-12-20",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "sentence-transformers/clip-ViT-B-32",
+    "images": 1000,
+    "cues": 5000,
+    "dims": 512,
+    "exact": {
+      "recall@1": 0.5884,
+      "recall@5": 0.8344,
+      "recall@10": 0.9008
+    },
+    "mean_cosine": {
+      "caption_to_its_image": 0.3126,
+      "caption_to_another_caption_of_its_image": 0.7327
+    },
+    "int8": {
+      "recall@1": 0.589,
+      "recall@5": 0.8348,
+      "recall@10": 0.9004
+    },
+    "float16": {
+      "recall@1": 0.5882,
+      "recall@5": 0.8346,
+      "recall@10": 0.9008
+    },
+    "own_captions": {
+      "text_memories": 4000,
+      "clusters": 1.0,
+      "no_filter": {
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.0
+      },
+      "by_kind": {
+        "recall@1": 0.671,
+        "recall@5": 0.891,
+        "recall@10": 0.938
+      },
+      "by_source": {
+        "recall@1": 0.671,
+        "recall@5": 0.891,
+        "recall@10": 0.938
+      }
+    },
+    "unrelated_texts": {
+      "text_memories": 2500,
+      "clusters": 1.0,
+      "no_filter": {
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.002
+      },
+      "by_kind": {
+        "recall@1": 0.65,
+        "recall@5": 0.876,
+        "recall@10": 0.936
+      },
+      "by_source": {
+        "recall@1": 0.65,
+        "recall@5": 0.876,
+        "recall@10": 0.936
+      }
+    },
+    "unrelated_texts_exact_images_only": {
+      "recall@1": 0.65,
+      "recall@5": 0.874,
+      "recall@10": 0.936
+    },
+    "many_texts_after_sleep": {
+      "text_memories": 20000,
+      "clusters": 42.0,
+      "no_filter": {
+        "recall@1": 0.0,
+        "recall@5": 0.0,
+        "recall@10": 0.0
+      },
+      "by_kind": {
+        "recall@1": 0.628,
+        "recall@5": 0.872,
+        "recall@10": 0.93
+      },
+      "by_source": {
+        "recall@1": 0.578,
+        "recall@5": 0.79,
+        "recall@10": 0.83
+      },
+      "by_kind_every_cluster": {
+        "recall@1": 0.628,
+        "recall@5": 0.872,
+        "recall@10": 0.93
+      }
+    }
+  }
+}

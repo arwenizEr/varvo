@@ -1,0 +1,34 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "date": "2026-12-28",
+ "whisper": {
+  "said": "We moved the product launch to Friday the ninth because the payment provider needs two more days for review.",
+  "heard": "We moved the product launch to Friday the night because the payment provider needs two more days for review.",
+  "seconds": 6.9
+ },
+ "blip": [
+  {
+   "file": "1007129816.jpg",
+   "caption": "man wearing a hat",
+   "reference": "The man with pierced ears is wearing glasses and an orange hat."
+  },
+  {
+   "file": "1009434119.jpg",
+   "caption": "a dog running in a field",
+   "reference": "A black and white dog is running in a grassy garden surrounded by a white fence."
+  },
+  {
+   "file": "101362133.jpg",
+   "caption": "a man in a white suit",
+   "reference": "A young female student performing a downward kick to break a board held by her Karate instructor."
+  }
+ ],
+ "video": {
+  "query": "A man with glasses is wearing a beer can crocheted hat.",
+  "video_found_alone": true,
+  "video_rank_among_37_images": null
+ }
+}

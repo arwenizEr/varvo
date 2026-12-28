@@ -1,0 +1,15 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "date": "2026-12-27",
+ "letta": "letta/letta:0.16.8 (self-hosted server), letta-client 1.12.1",
+ "embeddings": "BAAI/bge-small-en-v1.5",
+ "questions": 1532,
+ "metric": "share of evidence turns in the top 10, LoCoMo categories 1-4",
+ "insert_seconds": 596,
+ "results": {
+  "Letta archival search": 0.5806
+ }
+}

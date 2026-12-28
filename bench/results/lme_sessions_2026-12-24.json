@@ -1,0 +1,60 @@
+{
+  "benchmark": "lme_sessions",
+  "date": "2026-12-24",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 500,
+    "answerable": 470,
+    "rounds_read": 100,
+    "varvo": {
+      "answerable": {
+        "recall_any@5": 0.9723,
+        "recall_all@5": 0.8894,
+        "found@5": 0.941,
+        "rounds_any@5": 0.9596,
+        "recall_any@10": 0.9872,
+        "recall_all@10": 0.9553,
+        "found@10": 0.9741,
+        "rounds_any@10": 0.9766
+      },
+      "all": {
+        "recall_any@5": 0.972,
+        "recall_all@5": 0.884,
+        "found@5": 0.9372,
+        "rounds_any@5": 0.958,
+        "recall_any@10": 0.988,
+        "recall_all@10": 0.954,
+        "found@10": 0.974,
+        "rounds_any@10": 0.978
+      }
+    },
+    "exact": {
+      "answerable": {
+        "recall_any@5": 0.966,
+        "recall_all@5": 0.866,
+        "found@5": 0.925,
+        "rounds_any@5": 0.9532,
+        "recall_any@10": 0.9745,
+        "recall_all@10": 0.9447,
+        "found@10": 0.9633,
+        "rounds_any@10": 0.9702
+      },
+      "all": {
+        "recall_any@5": 0.964,
+        "recall_all@5": 0.864,
+        "found@5": 0.9221,
+        "rounds_any@5": 0.948,
+        "recall_any@10": 0.976,
+        "recall_all@10": 0.942,
+        "found@10": 0.9629,
+        "rounds_any@10": 0.968
+      }
+    }
+  }
+}

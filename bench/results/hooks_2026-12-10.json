@@ -1,0 +1,36 @@
+{
+  "benchmark": "hooks",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "sessions": 13,
+    "tool_results": 6656,
+    "lines": 100,
+    "tail": 40,
+    "result_lines_median": 6,
+    "result_lines_p90": 37,
+    "offloaded": 145,
+    "tool_result_chars": 6538206,
+    "saved_chars": 1098194,
+    "saved_share_of_tool_results": 0.168,
+    "saved_share_read_again": 0.1678,
+    "other_thresholds": {
+      "60": {
+        "offloaded": 332,
+        "saved_share_of_tool_results": 0.2252,
+        "saved_share_read_again": 0.221
+      },
+      "200": {
+        "offloaded": 39,
+        "saved_share_of_tool_results": 0.0802,
+        "saved_share_read_again": 0.0744
+      }
+    }
+  }
+}

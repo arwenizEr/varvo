@@ -1,0 +1,62 @@
+{
+  "benchmark": "rotation_noise",
+  "date": "2026-12-11",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "random": {
+      "questions": 200,
+      "runs": 5,
+      "seed": "random",
+      "answer_sessions_recalled": [
+        0.9052,
+        0.9052,
+        0.9052,
+        0.9052,
+        0.9052
+      ],
+      "top20_order_differs": [
+        164,
+        161,
+        162,
+        168
+      ],
+      "top20_set_differs": [
+        38,
+        40,
+        42,
+        42
+      ]
+    },
+    "seed_1": {
+      "questions": 200,
+      "runs": 5,
+      "seed": "1",
+      "answer_sessions_recalled": [
+        0.9052,
+        0.9052,
+        0.9052,
+        0.9052,
+        0.9052
+      ],
+      "top20_order_differs": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "top20_set_differs": [
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  },
+  "note": "bench/run.py rotation_noise 200 5 random, then 200 5 1: one file"
+}

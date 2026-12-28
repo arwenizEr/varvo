@@ -1,0 +1,75 @@
+{
+  "benchmark": "theory",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "fade_uses": {
+      "k10": {
+        "k": 10,
+        "seeds": "0,1,2",
+        "budgets": {
+          "10% of bytes saved": {
+            "returned": 0.8386,
+            "used among returned": 0.8366,
+            "evidence (bound)": 0.8905,
+            "no history": 0.8135
+          },
+          "20% of bytes saved": {
+            "returned": 0.7375,
+            "used among returned": 0.7277,
+            "evidence (bound)": 0.8121,
+            "no history": 0.667
+          },
+          "30% of bytes saved": {
+            "returned": 0.6175,
+            "used among returned": 0.6175,
+            "evidence (bound)": 0.746,
+            "no history": 0.5507
+          },
+          "50% of bytes saved": {
+            "returned": 0.3594,
+            "used among returned": 0.4252,
+            "evidence (bound)": 0.5738,
+            "no history": 0.3072
+          }
+        }
+      },
+      "k5": {
+        "k": 5,
+        "seeds": "0,1,2",
+        "budgets": {
+          "10% of bytes saved": {
+            "returned": 0.8298,
+            "used among returned": 0.8281,
+            "evidence (bound)": 0.8905,
+            "no history": 0.8135
+          },
+          "20% of bytes saved": {
+            "returned": 0.7118,
+            "used among returned": 0.7158,
+            "evidence (bound)": 0.8121,
+            "no history": 0.667
+          },
+          "30% of bytes saved": {
+            "returned": 0.6148,
+            "used among returned": 0.5992,
+            "evidence (bound)": 0.746,
+            "no history": 0.5507
+          },
+          "50% of bytes saved": {
+            "returned": 0.3795,
+            "used among returned": 0.3998,
+            "evidence (bound)": 0.5738,
+            "no history": 0.3072
+          }
+        }
+      }
+    }
+  }
+}

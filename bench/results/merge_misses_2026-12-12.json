@@ -1,0 +1,19 @@
+{
+  "benchmark": "merge_misses",
+  "date": "2026-12-12",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "pairs": 141,
+    "picked_not_confirmed": 74,
+    "merged": 19,
+    "no_list": 32,
+    "candidate_not_picked": 12,
+    "not_a_candidate": 4
+  }
+}

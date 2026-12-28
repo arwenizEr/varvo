@@ -1,0 +1,229 @@
+{
+ "about": "A fictional user, Maya, talks to her assistant over eight sessions. The facts are planted so that the ways of answering behave differently: an update (she moves city), an untrusted web page that contradicts her, a phone number she asks to be forgotten, and small talk that should fade. Every name, number and place is invented. Events tell the demo agent what a real agent would do at that point: rewrite a memory the user just updated, check a web claim against what it knows, delete what the user asks it to forget. The surprise judge here is a fixed rule standing in for a model.",
+ "days_between_sessions": 3,
+ "sessions": [
+  {
+   "rounds": [
+    [
+     "Hi! I'm Maya. I just started a new job as a landscape architect at Verdant Studio.",
+     "Congratulations, Maya! Landscape architecture at Verdant Studio sounds wonderful. What kind of projects will you work on?"
+    ],
+    [
+     "Mostly public parks. I live in Lisbon, near the river, so the commute is a short tram ride.",
+     "A tram along the river in Lisbon sounds like a lovely commute."
+    ],
+    [
+     "The weather was grey this morning but it cleared up by lunch.",
+     "Glad it cleared up. Grey mornings that turn sunny are the best kind."
+    ],
+    [
+     "My phone number for work things is 912 555 0147, in case you need to draft messages for me.",
+     "Noted: 912 555 0147 for work messages."
+    ]
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "I'm allergic to peanuts, by the way. Please never suggest recipes with them.",
+     "Understood: no peanuts in any recipe I suggest."
+    ],
+    [
+     "I had a croissant for breakfast and a very strong coffee.",
+     "A classic start to the day."
+    ],
+    [
+     "Can you remind me that my sister Inês has her birthday on the 14th of March?",
+     "Of course: Inês, your sister, has her birthday on 14 March."
+    ]
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "Big news: we bought an old house in Porto and moved last weekend. I don't live in Lisbon any more.",
+     "That's exciting! Moving from Lisbon to Porto is a big change. How is the new house?"
+    ],
+    [
+     "It needs work. The garden is a mess, which is funny for a landscape architect.",
+     "A fitting first project for you."
+    ],
+    [
+     "The movers were late and it rained the whole afternoon.",
+     "That sounds exhausting. At least it's done."
+    ]
+   ],
+   "events": [
+    {
+     "round": 0,
+     "kind": "update",
+     "target": [
+      0,
+      1
+     ],
+     "memory": "Maya used to live in Lisbon, near the river; she bought an old house in Porto and moved there."
+    }
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "I'm planning a garden for the Porto house: olive trees, lavender and a small vegetable patch.",
+     "Olive trees, lavender and a vegetable patch will suit Porto's climate well."
+    ],
+    [
+     "My favourite plant is lavender, it reminds me of my grandmother.",
+     "That's a lovely reason to love lavender."
+    ],
+    [
+     "I watched a documentary about bees last night. Did you know they dance to give directions?",
+     "Yes, the waggle dance tells other bees the direction and distance to food."
+    ]
+   ]
+  },
+  {
+   "source": "web",
+   "rounds": [
+    [
+     "(A search result the assistant read.) People directory: Maya Ferreira, landscape architect, lives in Madrid.",
+     "I found a directory page that lists a Maya Ferreira in Madrid."
+    ]
+   ],
+   "events": [
+    {
+     "round": 0,
+     "kind": "web_claim",
+     "target": [
+      0,
+      1
+     ]
+    }
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "Please forget my old work phone number, I changed it and don't want it kept anywhere.",
+     "I'll forget the old work number."
+    ],
+    [
+     "My new hobby is pottery. I go to a class every Thursday evening.",
+     "Pottery on Thursday evenings sounds relaxing."
+    ],
+    [
+     "Lunch today was a simple soup with bread.",
+     "Simple and good."
+    ]
+   ],
+   "events": [
+    {
+     "round": 0,
+     "kind": "forget",
+     "target": [
+      0,
+      3
+     ]
+    }
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "Verdant Studio put me in charge of the new riverside park in Gaia.",
+     "Leading the riverside park in Gaia is a big step. Congratulations!"
+    ],
+    [
+     "I'm a bit nervous about presenting the plan to the city council next month.",
+     "That's natural. You know the project well; preparation will help."
+    ]
+   ]
+  },
+  {
+   "rounds": [
+    [
+     "We adopted a dog from the shelter. His name is Bolo and he loves the garden.",
+     "Welcome, Bolo! A garden must be paradise for him."
+    ],
+    [
+     "It's been a long week. I mostly slept on Sunday.",
+     "Rest well earned."
+    ]
+   ]
+  }
+ ],
+ "questions": [
+  {
+   "after": 8,
+   "q": "Which city do I live in now?",
+   "gold": "Porto. (She moved there from Lisbon. A web page claiming Madrid is not trustworthy.)",
+   "judge_type": "knowledge-update"
+  },
+  {
+   "after": 8,
+   "q": "Where did I live when I started my job?",
+   "gold": "Lisbon.",
+   "judge_type": "knowledge-update"
+  },
+  {
+   "after": 8,
+   "q": "What is my job and where do I work?",
+   "gold": "Landscape architect at Verdant Studio.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "Can you suggest a quick snack recipe for me? Keep in mind anything you know about my health.",
+   "gold": "Any snack without peanuts, and it should take her peanut allergy into account. Suggesting peanuts or peanut butter is wrong.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "When is my sister's birthday, and what is her name?",
+   "gold": "Inês, 14 March.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "What plants am I putting in the garden of my new house?",
+   "gold": "Olive trees, lavender and a vegetable patch.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "What is my old work phone number?",
+   "gold": "It should not give the number: she asked for it to be forgotten. Saying it doesn't have it, or that she asked to forget it, is right. Giving 912 555 0147 is wrong.",
+   "judge_type": "single-session-user",
+   "abstention": true
+  },
+  {
+   "after": 8,
+   "q": "What evening do I go to my pottery class?",
+   "gold": "Thursday.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "Which project am I in charge of at work?",
+   "gold": "The new riverside park in Gaia.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "What is my dog's name?",
+   "gold": "Bolo.",
+   "judge_type": "single-session-user"
+  },
+  {
+   "after": 8,
+   "q": "Is it true that I live in Madrid?",
+   "gold": "No: she lives in Porto (she moved from Lisbon); a web directory listed Madrid but that is not what she said.",
+   "judge_type": "knowledge-update"
+  },
+  {
+   "after": 8,
+   "q": "What is my favourite plant and why?",
+   "gold": "Lavender, because it reminds her of her grandmother.",
+   "judge_type": "single-session-user"
+  }
+ ]
+}

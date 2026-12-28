@@ -1,0 +1,58 @@
+{
+  "benchmark": "latent",
+  "date": "2026-11-28",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "store": 200000,
+    "queries": 500,
+    "int8, 384 dims (today)": 0.9622,
+    "latent": {
+      "48": {
+        "bytes_per_vector": 48,
+        "share_of_today": 0.125,
+        "recall@10, latent only": 0.305,
+        "recall@10, rescoring 20": 0.436,
+        "recall@10, rescoring 50": 0.6104,
+        "recall@10, rescoring 100": 0.7196
+      },
+      "64": {
+        "bytes_per_vector": 64,
+        "share_of_today": 0.167,
+        "recall@10, latent only": 0.4048,
+        "recall@10, rescoring 20": 0.5574,
+        "recall@10, rescoring 50": 0.7334,
+        "recall@10, rescoring 100": 0.8286
+      },
+      "96": {
+        "bytes_per_vector": 96,
+        "share_of_today": 0.25,
+        "recall@10, latent only": 0.55,
+        "recall@10, rescoring 20": 0.722,
+        "recall@10, rescoring 50": 0.8678,
+        "recall@10, rescoring 100": 0.9204
+      },
+      "128": {
+        "bytes_per_vector": 128,
+        "share_of_today": 0.333,
+        "recall@10, latent only": 0.638,
+        "recall@10, rescoring 20": 0.8202,
+        "recall@10, rescoring 50": 0.922,
+        "recall@10, rescoring 100": 0.9476
+      },
+      "192": {
+        "bytes_per_vector": 192,
+        "share_of_today": 0.5,
+        "recall@10, latent only": 0.7566,
+        "recall@10, rescoring 20": 0.9136,
+        "recall@10, rescoring 50": 0.9546,
+        "recall@10, rescoring 100": 0.9588
+      }
+    }
+  }
+}

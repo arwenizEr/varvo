@@ -1,0 +1,28 @@
+{
+  "benchmark": "keys_add",
+  "date": "2026-12-25",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "key_llm": "mlx:mlx-community/Qwen3.5-9B-4bit",
+    "adds (how many, multi-session)": {
+      "questions": 59,
+      "turns": 184,
+      "memories_left": 183,
+      "questions_with_a_merge": 1,
+      "merges_by_one_change_shortcut": 0
+    },
+    "updates (knowledge update)": {
+      "questions": 70,
+      "turns": 142,
+      "memories_left": 140,
+      "questions_with_a_merge": 2,
+      "merges_by_one_change_shortcut": 0
+    }
+  }
+}

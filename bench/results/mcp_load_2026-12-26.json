@@ -1,0 +1,198 @@
+{
+ "machine": {
+  "chip": "Apple M1",
+  "ram_gb": 16,
+  "disk": "APPLE SSD AP0256Q",
+  "filesystem": "APFS",
+  "os": "macOS 26.6.2"
+ },
+ "date": "2026-12-26",
+ "memories": 2000,
+ "mix": "80% recall k=5, 20% remember",
+ "levels": [
+  {
+   "clients": 1,
+   "seconds": 20.0,
+   "calls": 1513,
+   "calls_per_second": 75.6,
+   "errors": 0,
+   "error_samples": [],
+   "recall": {
+    "calls": 1226,
+    "p50_ms": 11.7,
+    "p90_ms": 12.46,
+    "p99_ms": 13.85
+   },
+   "remember": {
+    "calls": 287,
+    "p50_ms": 19.05,
+    "p90_ms": 20.43,
+    "p99_ms": 30.31
+   }
+  },
+  {
+   "clients": 4,
+   "seconds": 20.1,
+   "calls": 2371,
+   "calls_per_second": 117.9,
+   "errors": 0,
+   "error_samples": [],
+   "recall": {
+    "calls": 1872,
+    "p50_ms": 31.04,
+    "p90_ms": 36.8,
+    "p99_ms": 43.64
+   },
+   "remember": {
+    "calls": 499,
+    "p50_ms": 44.05,
+    "p90_ms": 56.11,
+    "p99_ms": 68.42
+   }
+  },
+  {
+   "clients": 16,
+   "seconds": 20.4,
+   "calls": 2472,
+   "calls_per_second": 120.9,
+   "errors": 0,
+   "error_samples": [],
+   "recall": {
+    "calls": 1965,
+    "p50_ms": 122.34,
+    "p90_ms": 146.0,
+    "p99_ms": 186.07
+   },
+   "remember": {
+    "calls": 507,
+    "p50_ms": 151.6,
+    "p90_ms": 191.91,
+    "p99_ms": 222.08
+   }
+  },
+  {
+   "clients": 32,
+   "seconds": 20.8,
+   "calls": 2229,
+   "calls_per_second": 107.2,
+   "errors": 0,
+   "error_samples": [],
+   "recall": {
+    "calls": 1806,
+    "p50_ms": 281.65,
+    "p90_ms": 317.38,
+    "p99_ms": 423.17
+   },
+   "remember": {
+    "calls": 423,
+    "p50_ms": 297.34,
+    "p90_ms": 389.26,
+    "p99_ms": 470.36
+   }
+  }
+ ],
+ "server_metrics": [
+  "varvo_recall_seconds_bucket{le=\"0.00025\"} 0",
+  "varvo_recall_seconds_bucket{le=\"0.0005\"} 0",
+  "varvo_recall_seconds_bucket{le=\"0.001\"} 0",
+  "varvo_recall_seconds_bucket{le=\"0.0025\"} 180",
+  "varvo_recall_seconds_bucket{le=\"0.005\"} 3732",
+  "varvo_recall_seconds_bucket{le=\"0.01\"} 6564",
+  "varvo_recall_seconds_bucket{le=\"0.025\"} 6867",
+  "varvo_recall_seconds_bucket{le=\"0.05\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"0.1\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"0.25\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"1\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"10\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"60\"} 6869",
+  "varvo_recall_seconds_bucket{le=\"+Inf\"} 6869",
+  "varvo_recall_seconds_sum 35.714701",
+  "varvo_recall_seconds_count 6869",
+  "varvo_memories 3716"
+ ],
+ "before_fix": {
+  "note": "same run before tools moved off the event loop and embedding out of the lock (main at 11a7658)",
+  "levels": [
+   {
+    "clients": 1,
+    "seconds": 20.0,
+    "calls": 1537,
+    "calls_per_second": 76.8,
+    "errors": 0,
+    "error_samples": [],
+    "recall": {
+     "calls": 1245,
+     "p50_ms": 11.47,
+     "p90_ms": 12.11,
+     "p99_ms": 14.07
+    },
+    "remember": {
+     "calls": 292,
+     "p50_ms": 18.92,
+     "p90_ms": 20.24,
+     "p99_ms": 24.24
+    }
+   },
+   {
+    "clients": 4,
+    "seconds": 20.1,
+    "calls": 1683,
+    "calls_per_second": 83.7,
+    "errors": 0,
+    "error_samples": [],
+    "recall": {
+     "calls": 1334,
+     "p50_ms": 45.28,
+     "p90_ms": 53.65,
+     "p99_ms": 61.98
+    },
+    "remember": {
+     "calls": 349,
+     "p50_ms": 51.74,
+     "p90_ms": 59.8,
+     "p99_ms": 73.79
+    }
+   },
+   {
+    "clients": 16,
+    "seconds": 20.6,
+    "calls": 1633,
+    "calls_per_second": 79.2,
+    "errors": 0,
+    "error_samples": [],
+    "recall": {
+     "calls": 1270,
+     "p50_ms": 193.97,
+     "p90_ms": 212.53,
+     "p99_ms": 230.43
+    },
+    "remember": {
+     "calls": 363,
+     "p50_ms": 197.46,
+     "p90_ms": 213.96,
+     "p99_ms": 237.73
+    }
+   },
+   {
+    "clients": 32,
+    "seconds": 20.8,
+    "calls": 1579,
+    "calls_per_second": 75.8,
+    "errors": 0,
+    "error_samples": [],
+    "recall": {
+     "calls": 1286,
+     "p50_ms": 407.48,
+     "p90_ms": 435.69,
+     "p99_ms": 511.82
+    },
+    "remember": {
+     "calls": 293,
+     "p50_ms": 414.09,
+     "p90_ms": 439.91,
+     "p99_ms": 514.06
+    }
+   }
+  ]
+ }
+}

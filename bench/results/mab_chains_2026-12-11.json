@@ -1,0 +1,17 @@
+{
+  "benchmark": "mab_chains",
+  "date": "2026-12-11",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "missed": 36,
+    "answer_in_prompt": 15,
+    "links_reach_within_3": 0,
+    "links_reach_within_4": 7
+  }
+}

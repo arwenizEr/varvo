@@ -1,0 +1,66 @@
+{
+  "benchmark": "session_context",
+  "date": "2026-12-24",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 20,
+    "context_chars": 32000,
+    "questions": 150,
+    "seconds": 19460,
+    "answer_sessions_in_context": {
+      "window": 0.9357,
+      "session": 0.8162
+    },
+    "varvo": {
+      "accuracy": 0.6,
+      "by_type": {
+        "abstention": 0.7667,
+        "knowledge-update": 0.65,
+        "multi-session": 0.35,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.2,
+        "single-session-user": 0.65,
+        "temporal-reasoning": 0.5
+      }
+    },
+    "window": {
+      "accuracy": 0.62,
+      "by_type": {
+        "abstention": 0.8667,
+        "knowledge-update": 0.6,
+        "multi-session": 0.4,
+        "single-session-assistant": 0.9,
+        "single-session-preference": 0.45,
+        "single-session-user": 0.75,
+        "temporal-reasoning": 0.25
+      }
+    },
+    "session": {
+      "accuracy": 0.5867,
+      "by_type": {
+        "abstention": 0.8667,
+        "knowledge-update": 0.4,
+        "multi-session": 0.2,
+        "single-session-assistant": 0.95,
+        "single-session-preference": 0.5,
+        "single-session-user": 0.8,
+        "temporal-reasoning": 0.25
+      }
+    },
+    "window_vs_varvo": {
+      "better": 20,
+      "worse": 17
+    },
+    "session_vs_varvo": {
+      "better": 15,
+      "worse": 17
+    }
+  }
+}

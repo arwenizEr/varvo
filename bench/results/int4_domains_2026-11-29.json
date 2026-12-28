@@ -1,0 +1,100 @@
+{
+  "benchmark": "int4_domains",
+  "date": "2026-11-29",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "scifact": {
+      "dataset": "scifact",
+      "documents": 5183,
+      "queries": 300,
+      "8 bits": {
+        "meaning": {
+          "ndcg@10": 0.713,
+          "recall@100": 0.945
+        },
+        "fused": {
+          "ndcg@10": 0.7105,
+          "recall@100": 0.9717
+        },
+        "vectors_mb": 4.4,
+        "typical_ms": 3.52
+      },
+      "4 bits": {
+        "meaning": {
+          "ndcg@10": 0.713,
+          "recall@100": 0.95
+        },
+        "fused": {
+          "ndcg@10": 0.7102,
+          "recall@100": 0.9717
+        },
+        "vectors_mb": 2.41,
+        "typical_ms": 3.62
+      }
+    },
+    "nfcorpus": {
+      "dataset": "nfcorpus",
+      "documents": 3633,
+      "queries": 323,
+      "8 bits": {
+        "meaning": {
+          "ndcg@10": 0.3436,
+          "recall@100": 0.3111
+        },
+        "fused": {
+          "ndcg@10": 0.3546,
+          "recall@100": 0.3241
+        },
+        "vectors_mb": 3.08,
+        "typical_ms": 2.02
+      },
+      "4 bits": {
+        "meaning": {
+          "ndcg@10": 0.3436,
+          "recall@100": 0.3109
+        },
+        "fused": {
+          "ndcg@10": 0.3545,
+          "recall@100": 0.3211
+        },
+        "vectors_mb": 1.69,
+        "typical_ms": 2.09
+      }
+    },
+    "fiqa": {
+      "dataset": "fiqa",
+      "documents": 57638,
+      "queries": 648,
+      "8 bits": {
+        "meaning": {
+          "ndcg@10": 0.3997,
+          "recall@100": 0.689
+        },
+        "fused": {
+          "ndcg@10": 0.384,
+          "recall@100": 0.6983
+        },
+        "vectors_mb": 48.88,
+        "typical_ms": 5.95
+      },
+      "4 bits": {
+        "meaning": {
+          "ndcg@10": 0.3997,
+          "recall@100": 0.6737
+        },
+        "fused": {
+          "ndcg@10": 0.3836,
+          "recall@100": 0.6983
+        },
+        "vectors_mb": 26.75,
+        "typical_ms": 6.34
+      }
+    }
+  }
+}

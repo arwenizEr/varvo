@@ -1,0 +1,19 @@
+[workspace]
+resolver = "2"
+members = ["crates/varvo-core", "crates/varvo-py", "crates/varvo-cli", "crates/varvo-ffi", "crates/varvo-node"]
+# the Python and Node bindings link against their runtimes: built with maturin and napi (docs/guide)
+default-members = ["crates/varvo-core", "crates/varvo-cli", "crates/varvo-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/arwenizEr/varvo"
+
+# Argon2id stretches a passphrase over 64 MiB on purpose; unoptimised, a test that opens an
+# encrypted store would take many seconds for it
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3

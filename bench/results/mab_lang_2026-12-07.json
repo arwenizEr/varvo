@@ -1,0 +1,56 @@
+{
+  "benchmark": "mab_lang",
+  "date": "2026-12-07",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "intfloat/multilingual-e5-small",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "key_llm": "mlx:mlx-community/Qwen3.5-9B-4bit",
+    "runs": {
+      "sh_6k-zh_rag": {
+        "accuracy": 0.61,
+        "questions": 100,
+        "facts": 455
+      },
+      "sh_6k-zh_varvo_key": {
+        "accuracy": 0.73,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "sh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.59,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "mh_6k-zh_rag": {
+        "accuracy": 0.21,
+        "questions": 100,
+        "facts": 455
+      },
+      "mh_6k-zh_varvo_key": {
+        "accuracy": 0.17,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      },
+      "mh_6k-zh_varvo_key_qlib": {
+        "accuracy": 0.25,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 57,
+        "replaced": 57
+      }
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "benchmark": "cut_details",
+  "date": "2026-12-10",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "offloaded_results": 147,
+    "questions": 100,
+    "lines": 100,
+    "tail": 40,
+    "k": 5,
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "right_from_tail": 0.05,
+    "right_with_recall": 0.48,
+    "source_in_recall": 0.68
+  }
+}

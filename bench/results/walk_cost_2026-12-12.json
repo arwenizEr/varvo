@@ -1,0 +1,112 @@
+{
+  "benchmark": "walk_cost",
+  "date": "2026-12-12",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "en": {
+      "plain": 0.95,
+      "walk": 0.93,
+      "better": 2,
+      "worse": 4,
+      "walked_any": 77,
+      "walked_facts": 246,
+      "walked_restating": 2,
+      "worse_answer_in_walked_only": 0,
+      "worse_answer_from_restating": 0,
+      "split": {
+        "merged_walked": {
+          "questions": 67,
+          "plain_right": 65,
+          "walk_right": 63
+        },
+        "merged": {
+          "questions": 20,
+          "plain_right": 19,
+          "walk_right": 19
+        },
+        "unmerged_walked": {
+          "questions": 10,
+          "plain_right": 9,
+          "walk_right": 9
+        },
+        "unmerged": {
+          "questions": 3,
+          "plain_right": 2,
+          "walk_right": 2
+        }
+      }
+    },
+    "tr": {
+      "plain": 0.76,
+      "walk": 0.71,
+      "better": 3,
+      "worse": 8,
+      "walked_any": 51,
+      "walked_facts": 167,
+      "walked_restating": 1,
+      "worse_answer_in_walked_only": 0,
+      "worse_answer_from_restating": 0,
+      "split": {
+        "unmerged_walked": {
+          "questions": 37,
+          "plain_right": 26,
+          "walk_right": 21
+        },
+        "unmerged": {
+          "questions": 35,
+          "plain_right": 26,
+          "walk_right": 26
+        },
+        "merged_walked": {
+          "questions": 14,
+          "plain_right": 12,
+          "walk_right": 12
+        },
+        "merged": {
+          "questions": 14,
+          "plain_right": 12,
+          "walk_right": 12
+        }
+      }
+    },
+    "zh": {
+      "plain": 0.74,
+      "walk": 0.67,
+      "better": 1,
+      "worse": 8,
+      "walked_any": 45,
+      "walked_facts": 151,
+      "walked_restating": 6,
+      "worse_answer_in_walked_only": 0,
+      "worse_answer_from_restating": 0,
+      "split": {
+        "unmerged": {
+          "questions": 47,
+          "plain_right": 29,
+          "walk_right": 29
+        },
+        "unmerged_walked": {
+          "questions": 36,
+          "plain_right": 31,
+          "walk_right": 24
+        },
+        "merged_walked": {
+          "questions": 9,
+          "plain_right": 8,
+          "walk_right": 8
+        },
+        "merged": {
+          "questions": 8,
+          "plain_right": 6,
+          "walk_right": 6
+        }
+      }
+    }
+  }
+}

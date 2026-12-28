@@ -1,0 +1,47 @@
+{
+  "benchmark": "mab",
+  "date": "2026-12-08",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "sh_6k_varvo_key_qlib": {
+        "accuracy": 0.91,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 150,
+        "replaced": 150
+      },
+      "mh_6k_varvo_key_qlib": {
+        "accuracy": 0.67,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 150,
+        "replaced": 150
+      },
+      "sh_32k_varvo_key_qlib": {
+        "accuracy": 0.9,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "mh_32k_varvo_key_qlib": {
+        "accuracy": 0.61,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      }
+    },
+    "note": "the walk's reader prompt plain when nothing is walked (PR #214); 6k and 32k run apart the same day, keys by Qwen3.5-9B partly made again"
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "benchmark": "mab",
+  "date": "2026-12-11",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "k": 10,
+    "runs": {
+      "mh_32k_varvo_key_qlib4": {
+        "accuracy": 0.67,
+        "questions": 100,
+        "facts": 2310,
+        "key_matches": 798,
+        "replaced": 798
+      },
+      "mh_6k_varvo_key_qlib4": {
+        "accuracy": 0.66,
+        "questions": 100,
+        "facts": 455,
+        "key_matches": 150,
+        "replaced": 150
+      }
+    }
+  },
+  "note": "the walk at four hops (facts_named_in(q, 4)) against three: mh_32k_varvo_key_qlib 64%, mh_6k 69% (bench/results/mab_walk_dot_*); link oracle on the 36 missed at 32k: 15 had the answer in the prompt; of the 21 others, an exact subject-name match reached 0 more within 3 hops and 7 at 4"
+}

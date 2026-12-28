@@ -1,0 +1,29 @@
+[package]
+name = "varvo-core"
+description = "Varvo format and store"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["memory", "agents", "llm", "storage", "retrieval"]
+readme = "README.md"
+categories = ["database-implementations", "filesystem"]
+
+[dependencies]
+argon2 = { version = "0.6", features = ["zeroize"] }
+chacha20poly1305 = { version = "0.11", features = ["zeroize"] }
+crc32c = "0.6.9"
+getrandom = "0.3"
+half = "2.7.1"
+hkdf = "0.13"
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+uuid = { version = "1.29.3", features = ["v7"] }
+zeroize = "1.9"
+zstd = "0.14.4"
+
+[features]
+# encrypts every store the tests create, with a fixed key: never for real use
+test-encrypt = []

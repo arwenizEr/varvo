@@ -1,0 +1,45 @@
+{
+  "benchmark": "rerank_answers",
+  "date": "2026-12-09",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "reranker": "BAAI/bge-reranker-v2-m3",
+    "depth": 50,
+    "k": 20,
+    "llm": "mlx:mlx-community/Qwen2.5-7B-Instruct-4bit",
+    "questions": 150,
+    "rerank_seconds_per_question": 14.72,
+    "better": 17,
+    "worse": 13,
+    "varvo": {
+      "accuracy": 0.62,
+      "by_type": {
+        "abstention": 0.8,
+        "knowledge-update": 0.7,
+        "multi-session": 0.35,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.25,
+        "single-session-user": 0.65,
+        "temporal-reasoning": 0.5
+      }
+    },
+    "rerank": {
+      "accuracy": 0.6467,
+      "by_type": {
+        "abstention": 0.8333,
+        "knowledge-update": 0.6,
+        "multi-session": 0.45,
+        "single-session-assistant": 1.0,
+        "single-session-preference": 0.4,
+        "single-session-user": 0.7,
+        "temporal-reasoning": 0.45
+      }
+    }
+  }
+}

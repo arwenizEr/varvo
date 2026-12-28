@@ -1,0 +1,55 @@
+{
+  "benchmark": "strength",
+  "date": "2026-11-26",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "questions": 1532,
+    "agent_minutes_per_session": 10,
+    "agent_seconds_per_question": 20,
+    "evidence_in_top10_by_strength_weight": {
+      "0.0": 0.6209,
+      "0.1": 0.6018,
+      "0.3": 0.5426,
+      "0.6": 0.3976
+    },
+    "by_category": {
+      "0.0": {
+        "1": 0.3796,
+        "2": 0.732,
+        "3": 0.3733,
+        "4": 0.6857
+      },
+      "0.1": {
+        "1": 0.3625,
+        "2": 0.7159,
+        "3": 0.3418,
+        "4": 0.6661
+      },
+      "0.3": {
+        "1": 0.3271,
+        "2": 0.6529,
+        "3": 0.323,
+        "4": 0.5961
+      },
+      "0.6": {
+        "1": 0.198,
+        "2": 0.5396,
+        "3": 0.2313,
+        "4": 0.4281
+      }
+    },
+    "category_names": {
+      "1": "multi-hop",
+      "2": "temporal",
+      "3": "open-domain",
+      "4": "single-hop"
+    }
+  }
+}

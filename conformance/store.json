@@ -1,0 +1,34 @@
+{
+  "inboxes_after_open": 0,
+  "journal_after_open": 0,
+  "memories": [
+    {
+      "id": "01a2285989807501884ddf2a2cbee0d0",
+      "level": 0,
+      "text": "The user lives in Berlin",
+      "trust": 3,
+      "versions_archived": 1
+    },
+    {
+      "id": "01a2285989f87302bcb7a24918059f54",
+      "level": 0,
+      "text": "The user drinks tea",
+      "trust": 3,
+      "versions_archived": 0
+    },
+    {
+      "id": "01a228598a6a77618066af8649280078",
+      "level": 0,
+      "text": "The office is on floor 3",
+      "trust": 3,
+      "versions_archived": 0
+    },
+    {
+      "id": "01a228598bae755f912d52ee0dd57d57",
+      "level": 0,
+      "text": "The guest noted the printer is broken",
+      "trust": 3,
+      "versions_archived": 0
+    }
+  ]
+}

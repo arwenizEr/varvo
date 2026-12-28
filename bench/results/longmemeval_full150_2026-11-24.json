@@ -1,0 +1,33 @@
+{
+  "benchmark": "longmemeval",
+  "date": "2026-11-24",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "model": "BAAI/bge-small-en-v1.5",
+    "llm": "claude-haiku-5-5",
+    "questions": 150,
+    "k": 20,
+    "systems": {
+      "full": {
+        "accuracy": 0.7533,
+        "by_type": {
+          "knowledge-update": 0.84,
+          "multi-session": 0.76,
+          "single-session-assistant": 0.84,
+          "single-session-preference": 0.4,
+          "single-session-user": 0.8,
+          "temporal-reasoning": 0.88
+        },
+        "answer_sessions_recalled": 1.0,
+        "context_chars_mean": 496482
+      }
+    },
+    "spent_total_usd": 8.1876
+  }
+}

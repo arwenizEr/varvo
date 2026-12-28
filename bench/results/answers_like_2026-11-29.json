@@ -1,0 +1,44 @@
+{
+  "benchmark": "answers_like",
+  "date": "2026-11-29",
+  "machine": {
+    "chip": "Apple M1",
+    "ram_gb": 16,
+    "disk": "APPLE SSD AP0256Q",
+    "filesystem": "APFS",
+    "os": "macOS 26.6.2"
+  },
+  "result": {
+    "questions": 300,
+    "k": 10,
+    "reworded_recall_same_sources": 0.0167,
+    "library_agrees_at_0.9": "300/300",
+    "by_threshold": {
+      "0.8": {
+        "reworded_served": 0.0167,
+        "wrong_answers_served": 0,
+        "other_questions_asked": 9234
+      },
+      "0.85": {
+        "reworded_served": 0.0167,
+        "wrong_answers_served": 0,
+        "other_questions_asked": 9234
+      },
+      "0.9": {
+        "reworded_served": 0.0167,
+        "wrong_answers_served": 0,
+        "other_questions_asked": 9234
+      },
+      "0.93": {
+        "reworded_served": 0.0167,
+        "wrong_answers_served": 0,
+        "other_questions_asked": 9234
+      },
+      "0.95": {
+        "reworded_served": 0.0133,
+        "wrong_answers_served": 0,
+        "other_questions_asked": 9234
+      }
+    }
+  }
+}
