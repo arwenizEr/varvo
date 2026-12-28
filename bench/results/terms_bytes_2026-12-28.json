@@ -251,6 +251,426 @@
    "recall_ms_p95": 3.171,
    "write_us_per_memory": 187.7,
    "ndcg@10": 0.7118
+  },
+  {
+   "label": "tried: 4-bit pointer copies, rescore parsing the home record whole",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1599,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.921,
+   "recall_ms_p95": 3.654,
+   "write_us_per_memory": 188.4,
+   "ndcg@10": 0.7102
+  },
+  {
+   "label": "tried: 4-bit pointer copies, rescore parsing the home record whole",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1599,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.93,
+   "recall_ms_p95": 3.626,
+   "write_us_per_memory": 187.2,
+   "ndcg@10": 0.7075
+  },
+  {
+   "label": "tried: 4-bit pointer copies, rescore parsing the home record whole",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1600,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.935,
+   "recall_ms_p95": 3.643,
+   "write_us_per_memory": 185.9,
+   "ndcg@10": 0.7083
+  },
+  {
+   "label": "tried: 4-bit pointer copies, home embedding read alone",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1600,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.659,
+   "recall_ms_p95": 3.388,
+   "write_us_per_memory": 187.6,
+   "ndcg@10": 0.7059
+  },
+  {
+   "label": "tried: 4-bit pointer copies, home embedding read alone",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1599,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.659,
+   "recall_ms_p95": 3.369,
+   "write_us_per_memory": 184.2,
+   "ndcg@10": 0.7095
+  },
+  {
+   "label": "tried: 4-bit pointer copies, home embedding read alone, pointers whose home was read skipped",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1600,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.507,
+   "recall_ms_p95": 3.269,
+   "write_us_per_memory": 184.8,
+   "ndcg@10": 0.7104
+  },
+  {
+   "label": "tried: 4-bit pointer copies, home embedding read alone, pointers whose home was read skipped",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1599,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.519,
+   "recall_ms_p95": 3.255,
+   "write_us_per_memory": 185.6,
+   "ndcg@10": 0.7097
+  },
+  {
+   "label": "tried: 4-bit pointer copies, home embedding read alone, pointers whose home was read skipped",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "cache.vv": 1743,
+    "sN.vv": 1600,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3755,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.515,
+   "recall_ms_p95": 3.234,
+   "write_us_per_memory": 186.4,
+   "ndcg@10": 0.7099
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.473,
+   "recall_ms_p95": 3.196,
+   "write_us_per_memory": 186.1,
+   "ndcg@10": 0.7106
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.465,
+   "recall_ms_p95": 3.229,
+   "write_us_per_memory": 185.7,
+   "ndcg@10": 0.708
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1804,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.469,
+   "recall_ms_p95": 3.201,
+   "write_us_per_memory": 186.9,
+   "ndcg@10": 0.7116
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.499,
+   "recall_ms_p95": 3.266,
+   "write_us_per_memory": 182.8,
+   "ndcg@10": 0.7082
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1804,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.403,
+   "recall_ms_p95": 3.125,
+   "write_us_per_memory": 191.6,
+   "ndcg@10": 0.7082
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.403,
+   "recall_ms_p95": 3.119,
+   "write_us_per_memory": 184.6,
+   "ndcg@10": 0.71
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.42,
+   "recall_ms_p95": 3.121,
+   "write_us_per_memory": 191.9,
+   "ndcg@10": 0.7063
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.423,
+   "recall_ms_p95": 3.098,
+   "write_us_per_memory": 200.2,
+   "ndcg@10": 0.7076
+  },
+  {
+   "label": "main again, side by side",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.388,
+   "recall_ms_p95": 3.117,
+   "write_us_per_memory": 190.0,
+   "ndcg@10": 0.7139
+  },
+  {
+   "label": "main + skip pointers whose home was read (int8 pointers)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.451,
+   "recall_ms_p95": 3.17,
+   "write_us_per_memory": 189.0,
+   "ndcg@10": 0.7104
+  },
+  {
+   "label": "main + skip pointers whose home was read (int8 pointers)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.47,
+   "recall_ms_p95": 3.153,
+   "write_us_per_memory": 190.9,
+   "ndcg@10": 0.7093
+  },
+  {
+   "label": "main + skip pointers whose home was read (int8 pointers)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3960,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.457,
+   "recall_ms_p95": 3.195,
+   "write_us_per_memory": 185.4,
+   "ndcg@10": 0.7109
   }
  ]
 }
