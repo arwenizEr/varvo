@@ -603,34 +603,49 @@ pub struct WordsFile {
     pub words: BTreeMap<String, Vec<u32>>,
 }
 
-/// The header's block and word counts, after its checks.
-pub fn decode_words_header(b: &[u8], store_id: Id) -> Result<(u32, u32)> {
+/// The header's block and word counts, and whether its lists are packed (file_type 18), after its checks.
+pub fn decode_words_header(b: &[u8], store_id: Id) -> Result<(u32, u32, bool)> {
     let b = b.get(..WORDS_HEADER_LEN).ok_or(FormatError::Truncated)?;
     let h = CommonHeader::decode(b)?;
-    if h.file_type != file_type::WORDS || h.store_id != store_id {
+    if !matches!(h.file_type, file_type::WORDS | file_type::WORDS_PACKED) || h.store_id != store_id {
         return invalid("not this store's words file");
     }
     if crc(&[&b[..48]]) != u32_at(b, 48) {
         return Err(FormatError::BadChecksum);
     }
-    let (blocks, count) = (u32_at(b, 40), u32_at(b, 44));
-    if blocks == 0 || count as u64 * 2 > blocks as u64 * TERMS_SLOTS as u64 || u32_at(b, 52) != 0 {
+    let (blocks, count, packed) = (u32_at(b, 40), u32_at(b, 44), h.file_type == file_type::WORDS_PACKED);
+    let (slots, count) = (blocks as u64 * TERMS_SLOTS as u64, count as u64);
+    if blocks == 0 || if packed { count * 4 > slots * 3 } else { count * 2 > slots } || u32_at(b, 52) != 0 {
         return invalid("words header");
     }
-    Ok((blocks, count))
+    Ok((blocks, count as u32, packed))
 }
 
-/// A word list: the word and its cluster numbers, after its checks.
-pub fn decode_words_list(b: &[u8]) -> Result<(&str, Vec<u32>)> {
+/// A word list: the word and its cluster numbers, after its checks. `packed`: file_type 18's
+/// varint gaps, else 12's u32s.
+pub fn decode_words_list(b: &[u8], packed: bool) -> Result<(&str, Vec<u32>)> {
     let b = checked(b)?;
     let mut o = 0;
     let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
     let word = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
     let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    if b.len() != o + 4 * count {
-        return invalid("words list length");
-    }
-    let cs: Vec<u32> = b[o..].as_chunks::<4>().0.iter().map(|x| u32_at(x, 0)).collect();
+    let cs: Vec<u32> = if packed {
+        let (mut cs, mut next) = (Vec::with_capacity(count.min(b.len())), 0u64);
+        for _ in 0..count {
+            let c = next + varint(b, &mut o)? as u64;
+            cs.push(u32::try_from(c).or_else(|_| invalid("words list clusters"))?);
+            next = c + 1;
+        }
+        if o != b.len() {
+            return invalid("words list length");
+        }
+        cs
+    } else {
+        if b.len() != o + 4 * count {
+            return invalid("words list length");
+        }
+        b[o..].as_chunks::<4>().0.iter().map(|x| u32_at(x, 0)).collect()
+    };
     if cs.windows(2).any(|w| w[0] >= w[1]) {
         return invalid("words list clusters");
     }
@@ -638,8 +653,15 @@ pub fn decode_words_list(b: &[u8]) -> Result<(&str, Vec<u32>)> {
 }
 
 impl WordsFile {
+    /// file_type 18, packed lists: what writers write.
     pub fn encode(&self, store_id: Id) -> Vec<u8> {
-        let blocks = (2 * self.words.len()).div_ceil(TERMS_SLOTS).max(1);
+        self.encode_as(store_id, true)
+    }
+
+    /// `packed` false: file_type 12, which readers still read (for tests and the conformance kit).
+    #[doc(hidden)]
+    pub fn encode_as(&self, store_id: Id, packed: bool) -> Vec<u8> {
+        let blocks = if packed { (4 * self.words.len()).div_ceil(3 * TERMS_SLOTS) } else { (2 * self.words.len()).div_ceil(TERMS_SLOTS) }.max(1);
         let lists_at = WORDS_HEADER_LEN + blocks * TERMS_BLOCK_LEN;
         let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
         for (w, cs) in &self.words {
@@ -647,7 +669,15 @@ impl WordsFile {
             lists.extend_from_slice(&(w.len() as u32).to_le_bytes());
             lists.extend_from_slice(w.as_bytes());
             lists.extend_from_slice(&(cs.len() as u32).to_le_bytes());
-            cs.iter().for_each(|c| lists.extend_from_slice(&c.to_le_bytes()));
+            let mut next = 0;
+            cs.iter().for_each(|&c| {
+                if packed {
+                    put_varint(&mut lists, c - next);
+                    next = c + 1;
+                } else {
+                    lists.extend_from_slice(&c.to_le_bytes());
+                }
+            });
             let c = crc(&[&lists[start..]]);
             lists.extend_from_slice(&c.to_le_bytes());
             let h = term_hash(w.as_bytes());
@@ -658,7 +688,7 @@ impl WordsFile {
             slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
         }
         let mut b = vec![0u8; WORDS_HEADER_LEN];
-        put(&mut b, 0, &CommonHeader::new(file_type::WORDS, store_id).encode());
+        put(&mut b, 0, &CommonHeader::new(if packed { file_type::WORDS_PACKED } else { file_type::WORDS }, store_id).encode());
         put(&mut b, 40, &(blocks as u32).to_le_bytes());
         put(&mut b, 44, &(self.words.len() as u32).to_le_bytes());
         let c = crc(&[&b[..48]]);
@@ -680,7 +710,7 @@ impl WordsFile {
 
     /// The whole file, every check included: each list must sit in the slot a reader finds it in.
     pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
-        let (blocks, count) = decode_words_header(b, store_id)?;
+        let (blocks, count, packed) = decode_words_header(b, store_id)?;
         let mut slots = Vec::new();
         for i in 0..blocks as usize {
             let o = WORDS_HEADER_LEN + i * TERMS_BLOCK_LEN;
@@ -689,20 +719,20 @@ impl WordsFile {
         let (mut f, mut o, mut used) = (WordsFile::default(), WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize);
         while o < b.len() {
             let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
-            let k = u32_at(b.get(o + 4 + n..o + 8 + n).ok_or(FormatError::Truncated)?, 0) as usize;
-            let len = 12 + n + 4 * k;
-            let (word, cs) = decode_words_list(b.get(o..o + len).ok_or(FormatError::Truncated)?)?;
-            if f.words.last_key_value().is_some_and(|(w, _)| w.as_str() >= word) {
-                return invalid("words not sorted");
-            }
-            let hash = term_hash(word.as_bytes());
+            // the slot a reader reaches first with this word's hash and this list's offset gives its length
+            let hash = term_hash(b.get(o + 4..o + 4 + n).ok_or(FormatError::Truncated)?);
             let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
-            while slots[i] != (hash, o as u32, len as u32) {
+            while (slots[i].0, slots[i].1) != (hash, o as u32) {
                 probed += 1;
                 if slots[i].1 == 0 || probed == slots.len() {
                     return invalid("word list not in its slot");
                 }
                 i = (i + 1) % slots.len();
+            }
+            let len = slots[i].2 as usize;
+            let (word, cs) = decode_words_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, packed)?;
+            if f.words.last_key_value().is_some_and(|(w, _)| w.as_str() >= word) {
+                return invalid("words not sorted");
             }
             used += 1;
             f.words.insert(word.to_owned(), cs);
@@ -1184,6 +1214,24 @@ mod tests {
             let mut d = new.clone();
             d[i] ^= 0x40;
             assert!(TermsFile::decode(&d, [7; 16]).is_err(), "byte {i}");
+        }
+    }
+
+    #[test]
+    fn packed_and_old_word_lists_read_the_same() {
+        let mut f = WordsFile::default();
+        f.words.insert("porto".into(), vec![1, 2, 300, 70_000]);
+        f.words.insert("tea".into(), vec![u32::MAX]);
+        f.words.insert("text:00ff".into(), vec![9]);
+        let (new, old) = (f.encode([7; 16]), f.encode_as([7; 16], false));
+        assert_eq!((new[12], old[12]), (file_type::WORDS_PACKED, file_type::WORDS));
+        assert!(new.len() < old.len());
+        assert_eq!(WordsFile::decode(&new, [7; 16]).unwrap(), f);
+        assert_eq!(WordsFile::decode(&old, [7; 16]).unwrap(), f);
+        for i in 0..new.len() {
+            let mut d = new.clone();
+            d[i] ^= 0x40;
+            assert!(WordsFile::decode(&d, [7; 16]).is_err(), "byte {i}");
         }
     }
 

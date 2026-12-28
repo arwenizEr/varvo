@@ -209,6 +209,48 @@
    "recall_ms_p95": 3.15,
    "write_us_per_memory": 188.8,
    "ndcg@10": 0.7102
+  },
+  {
+   "label": "and packed words (words.vv file_type 18)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.462,
+   "recall_ms_p95": 3.197,
+   "write_us_per_memory": 183.4,
+   "ndcg@10": 0.7118
+  },
+  {
+   "label": "and packed words (words.vv file_type 18)",
+   "docs": 5183,
+   "text_bytes_per_doc": 1501,
+   "bytes_per_doc": {
+    "sN.vv": 1805,
+    "cache.vv": 1743,
+    "words.vv": 375,
+    "places.vv": 36
+   },
+   "total_per_doc": 3961,
+   "cache_sections_per_doc": {
+    "index": 160,
+    "vectors": 464,
+    "terms": 1119
+   },
+   "recall_ms_median": 2.467,
+   "recall_ms_p95": 3.171,
+   "write_us_per_memory": 187.7,
+   "ndcg@10": 0.7118
   }
  ]
 }

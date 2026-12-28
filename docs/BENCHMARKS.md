@@ -1339,11 +1339,13 @@ The same store holds the agent's texts, so its text model's text recall counts t
 | Terms with fixed `u32` lists, half-empty slots (0.1.0) | 2,557 | 2,652 (160 / 464 / 2,028) | 518 | 5,765 | 2.40 / 3.10 ms (three runs: 2.40, 2.38, 2.39) | 0.7107, 0.7138, 0.7105 |
 | **Packed lists: varint gaps and counts, slots up to three quarters full** | 2,557 | **1,743** (160 / 464 / **1,119**) | 518 | **4,857** | 2.41 / 3.17 ms (two runs: 2.42, 2.41) | 0.7098, 0.7099 |
 | **And compressed text: zstd level 1 per text, when it saves an eighth** | **1,805** | 1,743 (160 / 464 / 1,119) | 518 | **4,104** | 2.43–2.47 / 3.15–3.19 ms (three runs) | 0.7080, 0.7085, 0.7102 |
+| **And packed word lists in `words.vv`** | 1,805 | 1,743 (160 / 464 / 1,119) | **375** | **3,961** | 2.46, 2.47 / 3.17–3.20 ms (two runs) | 0.7118, 0.7118 |
 
 - Before, the terms took more bytes than the text they index. 47% of them were the lists' fixed 8-byte entries, though most gaps between entry numbers are under 128 and most counts are 1, so one byte each. 31% were hash slots kept half empty, and 20% the terms themselves with their lengths and checksums.
 - Recall time is the same within noise: a list decodes in one pass, and a slot search at three quarters full stays inside one 4 KB block almost always. nDCG moves by up to 0.003 between runs of the same build, because the clusters differ slightly from run to run. The lists hold the same postings, which the format tests check exactly.
 - Writes take the same time with compressed text: 186–190 µs per memory in `write_many` over three runs, against 188 and 189 µs without (two runs; the time is mostly the binding and the embedding's conversion). Compressing one SciFact abstract takes about 7 µs and reading it back 3 µs; recall reads only its hits' texts.
-- Of a segment's 2,557 bytes per memory before, 1,507 were the text, 388 the int8 embedding, 160 the record header and 469 spill pointer records, each with its own copy of the embedding (5,891 of them for 5,183 memories). The text now takes about half. Next in size: those pointers' embedding copies (about 440 bytes per memory, but a cache rebuilt without them would read other clusters' records), and `words.vv`, the locator's word lists, still in the fixed layout.
+- Of a segment's 2,557 bytes per memory before, 1,507 were the text, 388 the int8 embedding, 160 the record header and 469 spill pointer records, each with its own copy of the embedding (5,891 of them for 5,183 memories). The text now takes about half. Next in size: those pointers' embedding copies (about 440 bytes per memory, but a cache rebuilt without them would read other clusters' records).
+- `words.vv` held 7.9 words per memory (SciFact's vocabulary is large), 5,183 of its 41,077 words the per-memory `text:` terms; half its bytes were slots kept half empty. With the slots up to three quarters full and cluster numbers as varint gaps, 375 bytes.
 
 ## Late-interaction models (2026-12-28)
 

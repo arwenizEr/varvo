@@ -241,7 +241,8 @@ def fnv1a64(data):
 def words(b):
     """The header, the terms file's slot blocks, then the lists back to back. Every
     list is checked, and found again from its word the way a reader does: hash, then probe."""
-    common(b, 12)
+    common(b, (12, 18))
+    packed = b[12] == 18  # cluster numbers as varint gaps, else u32s
     if crc32c(b[0:48]) != u32(b, 48) or u32(b, 52):
         raise Unreadable("words header")
     blocks, count = u32(b, 40), u32(b, 44)
@@ -258,11 +259,19 @@ def words(b):
         n = u32(b, o)
         word = b[o + 4:o + 4 + n].decode("utf-8")
         k = u32(b, o + 4 + n)
-        length = 12 + n + 4 * k
+        if packed:
+            clusters, p, nxt = [], o + 8 + n, 0
+            for _ in range(k):
+                gap, p = varint(b, p)
+                clusters.append(nxt + gap)
+                nxt += gap + 1
+            length = p + 4 - o
+        else:
+            length = 12 + n + 4 * k
+            clusters = [u32(b, o + 8 + n + 4 * i) for i in range(k)]
         lst = b[o:o + length]
         if len(lst) != length or crc32c(lst[:-4]) != u32(lst, length - 4):
             raise Unreadable("words list")
-        clusters = [u32(lst, 8 + n + 4 * i) for i in range(k)]
         if prev is not None and prev >= word.encode():
             raise Unreadable("words not sorted")
         out[word], prev, o = clusters, word.encode(), o + length
@@ -546,7 +555,7 @@ def journal(b):
     return {"entries": out, "read_through": o, "committed": done("COMMIT"), "applied": done("APPLIED")}
 
 
-FILES = {"clock.vv": clock, "cache.vv": cache, "cache-older.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words}
+FILES = {"clock.vv": clock, "cache.vv": cache, "cache-older.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words, "words-older.vv": words}
 
 
 def main():
