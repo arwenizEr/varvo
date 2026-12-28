@@ -603,11 +603,26 @@ def fastembed_image(name: str):
 
 
 def fastembed_reranker(name: str):
-    """rerank(query, texts) -> scores from a fastembed cross-encoder (ONNX on the CPU)."""
+    """rerank(query, texts) -> scores from a fastembed cross-encoder, or from a late-interaction
+    model (ColBERT and the like) by MaxSim over the texts' token vectors (ONNX on the CPU)."""
+    from fastembed import LateInteractionTextEmbedding
+
+    if name in {m["model"] for m in LateInteractionTextEmbedding.list_supported_models()}:
+        return late_interaction(LateInteractionTextEmbedding(model_name=name, cache_dir=model_cache()))
     from fastembed.rerank.cross_encoder import TextCrossEncoder
 
     enc = TextCrossEncoder(model_name=name, cache_dir=model_cache())
     return lambda q, texts: [float(s) for s in enc.rerank(q, texts)]
+
+
+def late_interaction(model):
+    """rerank(query, texts) -> MaxSim scores: for each query token, its best match among a text's
+    tokens, summed. `model` has fastembed's query_embed and embed."""
+    def rerank(q, texts):
+        qv = next(iter(model.query_embed([q])))
+        return [float((qv @ d.T).max(axis=1).sum()) for d in model.embed(texts)]
+
+    return rerank
 
 
 def with_token(app, token):

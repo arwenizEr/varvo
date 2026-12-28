@@ -1,0 +1,19 @@
+{
+ "machine": {
+  "chip": "arm",
+  "macos": "26.6.2"
+ },
+ "date": "2026-12-28",
+ "model": "answerdotai/answerai-colbert-small-v1",
+ "dataset": "scifact",
+ "docs": 5183,
+ "queries": 300,
+ "ndcg@10": {
+  "Varvo, bge-small (default)": 0.7095466075729665,
+  "Varvo, bge-small top 30, reranked by MaxSim": 0.7426123104338974,
+  "rerank of 30, seconds per query": 3.463,
+  "Varvo, bge-small top 100, reranked by MaxSim": 0.7518661237660471,
+  "rerank of 100, seconds per query": 12.095,
+  "exact MaxSim over every document": 0.7487961402749375
+ }
+}
