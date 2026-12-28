@@ -115,6 +115,44 @@ fn a_shrunken_cluster_merges_into_its_neighbour_and_its_number_is_never_reused()
     fs::remove_dir_all(&root).unwrap();
 }
 
+#[test]
+fn a_record_queued_for_a_cluster_sleep_retired_goes_to_its_memorys_home() {
+    // a write routed just before a sleep waits in its shard while the sleep merges the cluster away
+    let root = scratch("retired-queue");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 1000, 4);
+    let s = Store::create(&root, &m).unwrap();
+    s.write_many(&(0..200).map(|i| mem(&format!("m{i}"), dir(i))).collect::<Vec<_>>()).unwrap();
+    let top = s.clusters().iter().map(|c| c.no).max().unwrap();
+    let doomed: Vec<Id> = s.cluster(top).unwrap().index.entries.iter().filter(|(_, e)| !e.pointer).map(|(id, _)| *id).collect();
+    for id in &doomed[1..] {
+        s.append_unchecked(top, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: *id, time: 1, body: SmallBody::Tombstone { pointer_only: false } })).wait().unwrap();
+    }
+    s.sleep(&Truncate).unwrap();
+    assert!(s.cluster(top).is_none(), "cluster {top} retired");
+
+    // a use of the survivor, which moved
+    let survivor = doomed[0];
+    let uses = s.current(survivor).unwrap().unwrap().1.access_count;
+    s.append_unchecked(top, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: survivor, time: 2, body: SmallBody::Access })).wait().unwrap();
+    assert_eq!(s.current(survivor).unwrap().unwrap().1.access_count, uses + 1);
+
+    // a new memory: it goes to the nearest cluster
+    let (_, _, v) = s.current(survivor).unwrap().unwrap();
+    let id = new_id();
+    let body = Body { text: Some("queued before the sleep".into()), ..v.body.clone() };
+    s.append_unchecked(top, Record::Version(VersionRecord { memory_id: id, version_id: new_id(), cluster_no: top, body, ..v.clone() })).wait().unwrap();
+    let (home, _, nv) = s.current(id).unwrap().expect("written, not lost");
+    assert!(home != top && nv.cluster_no == home && s.cluster(home).is_some());
+    assert_eq!(nv.body.text.as_deref(), Some("queued before the sleep"));
+
+    // a stray pointer is dropped, as a missing pointer is harmless
+    let ptr = SmallBody::Pointer { home_cluster: home, embedding: v.embedding.clone() };
+    assert!(s.append_unchecked(top, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: id, time: 0, body: ptr })).wait().is_err());
+    s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}
+
 fn copy_dir(from: &Path, to: &Path) {
     fs::create_dir_all(to).unwrap();
     for e in fs::read_dir(from).unwrap() {
