@@ -142,7 +142,7 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
     let mut r = BufReader::with_capacity(1 << 20, crate::cachefile::Stream(&f, 0, len as u64));
     let mut h = [0u8; WORDS_HEADER_LEN];
     r.read_exact(&mut h)?;
-    let (blocks, count) = decode_words_header(&h, store_id)?;
+    let (blocks, count, packed) = decode_words_header(&h, store_id)?;
     if (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN) > len {
         return Err(FormatError::Truncated.into());
     }
@@ -170,13 +170,29 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
         list.resize(8 + n, 0);
         r.read_exact(&mut list[4..])?;
         let k = u32_at(&list, 4 + n) as usize;
-        let total = 12 + n + 4 * k;
-        if o + total > len {
-            return Err(FormatError::Truncated.into());
+        if packed {
+            // k varints, each ending at a byte without its high bit, then the CRC
+            let (mut ends, mut byte) = (0, [0u8; 1]);
+            while ends < k {
+                if o + list.len() + 4 >= len {
+                    return Err(FormatError::Truncated.into());
+                }
+                r.read_exact(&mut byte)?;
+                list.push(byte[0]);
+                ends += (byte[0] & 0x80 == 0) as usize;
+            }
+            let at = list.len();
+            list.resize(at + 4, 0);
+            r.read_exact(&mut list[at..])?;
+        } else {
+            if o + 12 + n + 4 * k > len {
+                return Err(FormatError::Truncated.into());
+            }
+            list.resize(12 + n + 4 * k, 0);
+            r.read_exact(&mut list[8 + n..])?;
         }
-        list.resize(total, 0);
-        r.read_exact(&mut list[8 + n..])?;
-        let (word, _) = decode_words_list(&list)?;
+        let total = list.len();
+        let (word, _) = decode_words_list(&list, packed)?;
         if prev.as_deref().is_some_and(|p| p >= word) {
             return Err(bad("words not sorted"));
         }
@@ -331,10 +347,10 @@ pub(crate) fn file_words(root: &Path, store_id: Id, keys: Option<&crate::crypto:
             f.read_exact_at(&mut b, at)?;
             Ok(b)
         };
-        let (blocks, _) = decode_words_header(&read(0, WORDS_HEADER_LEN)?, store_id)?;
+        let (blocks, _, packed) = decode_words_header(&read(0, WORDS_HEADER_LEN)?, store_id)?;
         let at = |i: u64| WORDS_HEADER_LEN as u64 + i * TERMS_BLOCK_LEN as u64;
         Ok(match crate::store::hashed_list(&read, &at, blocks as u64 * TERMS_SLOTS as u64, word)? {
-            Some(b) => decode_words_list(&b)?.1,
+            Some(b) => decode_words_list(&b, packed)?.1,
             None => Vec::new(),
         })
     };

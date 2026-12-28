@@ -111,7 +111,8 @@ fn decode_all(name: &str, b: &[u8], id: Id) {
             let _ = LocatorFile::decode(b, id);
             let _ = WordsFile::decode(b, id);
             let _ = decode_words_header(b, id);
-            let _ = decode_words_list(b);
+            let _ = decode_words_list(b, true);
+            let _ = decode_words_list(b, false);
             let _ = PlacesFile::decode(b, id);
             let _ = decode_places_header(b, id);
             let _ = decode_places_row(b);

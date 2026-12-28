@@ -184,6 +184,8 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
         words.words.insert(w.into(), cs);
     }
     out.push(("words.vv".into(), words.encode(STORE), json!({"words": words.words})));
+    // the same from an older store: file_type 12's u32 cluster numbers, half the slots empty
+    out.push(("words-older.vv".into(), words.encode_as(STORE, false), json!({"words": words.words})));
 
     // the locator as written now (memories, words and sessions empty: they live elsewhere), and one
     // from an older store that still holds them, which a reader must accept
@@ -334,7 +336,7 @@ fn the_small_files_match_their_bytes_and_decode() {
                 }
                 n == 2 && o == bytes.len()
             }
-            "words.vv" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
+            "words.vv" | "words-older.vv" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
             "cache.vv" | "cache-older.vv" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
                 let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
                 IndexFile::decode(part(h.index), STORE).is_ok() && VectorsFile::decode(part(h.vectors), STORE).is_ok() && TermsFile::decode(part(h.terms), STORE).is_ok_and(|t| t.terms.len() == 2)
