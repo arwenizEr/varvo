@@ -3,7 +3,10 @@
   "version": "0.1.0",
   "description": "Disk-native memory for AI agents",
   "license": "Apache-2.0",
-  "repository": "github:arwenizEr/varvo",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arwenizEr/varvo.git"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "files": [

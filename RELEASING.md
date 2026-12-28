@@ -32,7 +32,7 @@ Each registry needs an account and a token, kept on your machine and never in th
 
 10. Wheels: `crates/varvo-py/build-wheels.sh` (macOS universal2, Linux x86_64 and aarch64, abi3). Install one in a fresh virtual environment and run the quickstart's Python example before uploading with `twine upload target/wheels/*`.
 11. Rust: `cargo publish -p varvo-core` (the other crates have `publish = false`).
-12. Node: `crates/varvo-node/build-binaries.sh` builds the four native files (macOS arm64 and x64, Linux x64 and arm64 for glibc 2.17 and newer) next to `index.js`, which loads the one for its platform. Then `npm publish` from `crates/varvo-node`.
+12. Node: `crates/varvo-node/build-binaries.sh` builds the four native files (macOS arm64 and x64, Linux x64 and arm64 for glibc 2.17 and newer) next to `index.js`, which loads the one for its platform. Then `npm publish --access public --otp=<code>` from `crates/varvo-node`: npm asks for the two-factor code on every publish.
 13. Adapters: `python -m build` and `twine upload` in each `adapters/*` folder, after the wheel they depend on is live.
 14. Write the GitHub release from the version's changelog section.
 
@@ -40,3 +40,7 @@ Each registry needs an account and a token, kept on your machine and never in th
 
 15. Install each package from its registry on a clean machine (or container) and run the quickstart.
 16. Note anything that went wrong in this file.
+
+## Notes from past releases
+
+- **0.1.0.** Installing the wheel in a fresh virtual environment found that `varvo[mcp]` failed on Python 3.9: the `mcp` package needs 3.10. The extra now brings `mcp` only on 3.10 and later, and fastembed everywhere, since `varvo.Memory` needs it. Test step 10 on the oldest Python the package supports, and with each extra. The packages also had no README, so their registry pages would have been empty: each has its own now (`crates/varvo-core`, `crates/varvo-py`, `crates/varvo-node`). On macOS, Docker (colima) shares only the home folder with its containers: pass other files on stdin.
