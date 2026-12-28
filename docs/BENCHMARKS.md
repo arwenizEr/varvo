@@ -1342,8 +1342,20 @@ The same store holds the agent's texts, so its text model's text recall counts t
 | Varvo top 100, reranked by MaxSim | 0.752 | 12.1 s |
 
 - **Reranking Varvo's top 30 gets within 0.006 of scoring every document with the model,** and the top 100 slightly above it, with no extra bytes on disk.
-- **Its cost is embedding the candidates' texts at each query:** about 0.115 s per text here. Recall itself takes a few milliseconds.
+- **Its cost is embedding the candidates' texts at each query:** about 0.115 s per text here. Recall itself takes a few milliseconds. The token-vector cache below removes it.
 - **Packing each text's token vectors into one long vector (MUVERA's encodings) was tried and dropped.** Stored in Varvo as ordinary embeddings, they scored 0.28 alone and 0.41 fused with keywords, against 0.46 for the mean of the token vectors and 0.71 for bge-small; reranking their top 100 by MaxSim reached 0.736. Several encoding settings were tried; none came close.
+
+**The token-vector cache** (`bench/token_cache.py`, `bench/results/token_cache_2026-12-28.json`). The same 300 questions through `Store.search` with the reranker reading and filling the store's cache (`tokens/`, int8), top 30:
+
+| | nDCG@10 | Time per recall |
+| --- | --- | --- |
+| First pass: embeds the candidates not yet cached, keeps them | 0.746 | 1.51 s |
+| Second pass: every candidate from the cache | 0.747 | 0.016 s |
+| After closing and reopening the store (from disk) | | 0.016 s |
+
+- **A cached rerank takes 16 ms instead of 3.46 s,** with the same quality: int8 token vectors score as the model's own float32 did. The 16 ms include Varvo's recall and embedding the question with the late-interaction model.
+- The first pass is already faster than embedding every candidate, because questions share candidates. Part of it ran beside the crash test suite.
+- The cache took 111 MB for 5,183 SciFact abstracts (21 KB each, about 220 tokens of 96 int8 numbers and a scale). Written in 4 MB batches with no sleep between, it was 27 files at the end, and lookups across all of them still fit in those 16 ms.
 
 **Other real models on files** (`bench/media_real.py`, `bench/results/media_real_2026-12-28.json`), through `remember_file` on the M1's CPU:
 

@@ -235,6 +235,17 @@ let rerank = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> { my_cross_encode
 let best = store.recall_with(question, &emb, RecallOpts { k: 10, probe: None, meaning_weight: None }, &Filter::default(), Some((&rerank, 50)))?;
 ```
 
+### `store.token_vectors(model, dims, &[(memory_id, version_id)])` and `store.keep_token_vectors(model, dims, &[(memory_id, version_id, &rows)])`
+
+The token-vector cache, for a late-interaction reranker (ColBERT and the like) that scores hits by their texts' token vectors. `keep_token_vectors` keeps each hit's rows (row-major `f32`, `dims` numbers a token) under the model's name and the version whose text was embedded, and returns how many it took: 0 for a guest or with `tokens.cache_mb` 0. `token_vectors` gives them back as `Option<Vec<f32>>`, one per asked pair: `None` for a miss (never kept, another version, another model, or dropped). They are stored as int8, so a number comes back within half a step (its row's largest value / 127). The cache stays within its budget and never fills the disk ([Settings](settings.md#token-vector-cache)).
+
+```rust
+let asked: Vec<(Id, Id)> = hits.iter().map(|h| (h.memory_id, h.version_id)).collect();
+let cached = store.token_vectors("answerdotai/answerai-colbert-small-v1", 96, &asked)?;
+// embed the misses with your model, then keep them for the next recall
+store.keep_token_vectors("answerdotai/answerai-colbert-small-v1", 96, &[(hits[0].memory_id, hits[0].version_id, &rows[..])])?;
+```
+
 ### `store.related(id, depth, limit)` and `store.with_entity(name)`
 
 Memories connect through **entities** and **links**, set on write: `NewMemory { entities: vec!["Priya Raman".into(), "data team".into()], links: vec![other_id], .. }`. You extract the entities (with a model or a named-entity tagger); Varvo stores each as an exact-word term (`entity:priya raman`) beside the text's own words, so the memory is still found by its text.
@@ -774,6 +785,7 @@ memory.recall("when is the launch?", kinds=["audio"])       # each hit's media: 
 | `store.write_many(texts, embeddings, trust=3, source_kind=0, provenance=...)` | Writes many; returns their ids once durable |
 | `store.recall(text, embedding, k=10, probe=None, meaning_weight=None)` | Returns `(id, text, score, similarity, trust, level)` tuples, best first. A `level` above 0 is a shortened version |
 | `store.search(text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None)` | Recall with filters and an optional reranker, each hit a dict you can cite: `id`, `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`, `created_at`, `media` (the file it stands for, or `None`), `stale` (a file in its anchors changed since). `kinds`: `["image"]` for pictures, `["text"]` for texts (see "Memories that stand for a file"). `sources` are `"user"`, `"agent"`, `"tool"`, `"web"`, `"derived"`, `"system"`; `rerank(cue, texts) -> scores` reorders the top `rerank_depth`, and an error it raises is raised here |
+| `store.token_vectors(model, dims, [(id, version_id)])`, `store.keep_token_vectors(model, dims, [(id, version_id, rows)])` | The token-vector cache: rows as little-endian float32 bytes (`np.frombuffer(b, "<f4").reshape(-1, dims)`), `None` for a miss; keep returns how many it took. A reranker whose `with_ids` is true is called by `search` as `rerank(cue, texts, ids)`, each id a `(id, version_id)` pair. `varvo.mcp_server.late_interaction(model, name)` is such a reranker over a fastembed late-interaction model: once its `store` is set (`Memory(rerank=)` sets it), it reads and fills this cache |
 | `store.related(id, depth=2, limit=50)`, `store.with_entity(name)` | Connected memories: `(id, depth)` pairs through links and shared entities; every memory about an entity. Set `links=[ids]` and `entities=[names]` on `write` |
 | `store.answer_get_like(question, embedding, model, recalled)` | The answer cache for a question put another way: an answer made from exactly the memories `recalled`, unchanged, for a question close in meaning |
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |

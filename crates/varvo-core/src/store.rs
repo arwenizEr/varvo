@@ -1076,6 +1076,8 @@ pub(crate) struct Inner {
     /// Set when this program is a guest.
     pub(crate) guest: Option<crate::guest::Guest>,
     pub(crate) meter: crate::meter::Meter,
+    /// Token vectors waiting to be written to `tokens/`.
+    pub(crate) tokens: Mutex<crate::tokens::Unsaved>,
 }
 
 impl Inner {
@@ -2673,6 +2675,7 @@ impl Store {
                     focus_homes: Mutex::default(),
             last_fresh: Mutex::default(),
                     guest: Some(guest),
+                    tokens: Mutex::default(),
                     meter: crate::meter::Meter::start(root),
                 });
                 Ok(Store { inner, shards: Vec::new(), drain: None, _lock: None })
@@ -2741,6 +2744,7 @@ impl Store {
             focus_homes: Mutex::default(),
             last_fresh: Mutex::default(),
             guest: None,
+            tokens: Mutex::default(),
             meter: crate::meter::Meter::start(root),
         });
         if dirty {
@@ -3028,6 +3032,7 @@ impl Store {
         self.flush()?;
         self.stop();
         self.inner.write_caches(None)?;
+        self.inner.save_tokens()?;
         let c = *self.inner.clock.lock().unwrap();
         let file = ClockFile { agent_time: c.agent_time, last_wall_time: c.last_wall_time };
         self.inner.ctx.replace_cache(&self.inner.root.join("clock.vv"), file.encode(self.inner.ctx.store_id))?;

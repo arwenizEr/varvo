@@ -99,6 +99,24 @@ fn fadvise(f: &File, offset: u64, len: u64, advice: libc::c_int) -> io::Result<(
     }
 }
 
+/// The free bytes an unprivileged program may still write on `path`'s filesystem, and its size.
+pub fn space(path: &Path) -> io::Result<(u64, u64)> {
+    let c = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // macOS's statvfs counts blocks in 32 bits, too few for large disks: statfs there
+    #[cfg(target_os = "macos")]
+    unsafe {
+        let mut s: libc::statfs = std::mem::zeroed();
+        check(libc::statfs(c.as_ptr(), &mut s))?;
+        Ok((s.f_bavail * s.f_bsize as u64, s.f_blocks * s.f_bsize as u64))
+    }
+    #[cfg(not(target_os = "macos"))]
+    unsafe {
+        let mut s: libc::statvfs = std::mem::zeroed();
+        check(libc::statvfs(c.as_ptr(), &mut s))?;
+        Ok((s.f_bavail as u64 * s.f_frsize as u64, s.f_blocks as u64 * s.f_frsize as u64))
+    }
+}
+
 /// Exclusive advisory lock (`flock` on Unix). `Ok(false)` if someone else holds it.
 pub fn try_lock(f: &File) -> io::Result<bool> {
     match f.try_lock() {

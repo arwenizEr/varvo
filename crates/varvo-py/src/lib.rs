@@ -380,7 +380,8 @@ impl PyStore {
     /// Recall with filters and an optional reranker, each hit a dict that can be cited: `id`,
     /// `text`, `score`, `similarity`, `trust`, `level`, `version_id`, `source`, `provenance`,
     /// `created_at`. `rerank(cue, texts) -> scores` scores the top `rerank_depth`, and the `k` it
-    /// scores highest are returned. Sources are "user", "agent", "tool", "web", "derived", "system".
+    /// scores highest are returned; a reranker whose `with_ids` is true is called as
+    /// `rerank(cue, texts, ids)`, ids being each hit's (memory id, version id). Sources are "user", "agent", "tool", "web", "derived", "system".
     #[pyo3(signature = (text, embedding, k=10, probe=None, meaning_weight=None, min_trust=0, classes=None, sources=None, session=None, created_after=None, created_before=None, rerank=None, rerank_depth=50, agents=None, kinds=None))]
     #[allow(clippy::too_many_arguments)] // mirrors the filter's fields
     fn search<'py>(&self, py: Python<'py>, text: &str, embedding: Vec<f32>, k: usize, probe: Option<usize>, meaning_weight: Option<f64>, min_trust: u8, classes: Option<Vec<String>>, sources: Option<Vec<String>>, session: Option<u64>, created_after: Option<i64>, created_before: Option<i64>, rerank: Option<Py<PyAny>>, rerank_depth: usize, agents: Option<Vec<String>>, kinds: Option<Vec<String>>) -> PyResult<Vec<Bound<'py, pyo3::types::PyDict>>> {
@@ -398,7 +399,15 @@ impl PyStore {
         let call = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> {
             let f = rerank.as_ref().unwrap();
             let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
-            match f.call1(py, (cue, texts)).and_then(|r| r.extract::<Vec<f64>>(py)) {
+            // a reranker with `with_ids` also gets each hit's (memory id, version id), for its caches
+            let with_ids = f.getattr(py, "with_ids").and_then(|w| w.is_truthy(py)).unwrap_or(false);
+            let called = if with_ids {
+                let ids: Vec<(String, String)> = hits.iter().map(|h| (hex(&h.memory_id), hex(&h.version_id))).collect();
+                f.call1(py, (cue, texts, ids))
+            } else {
+                f.call1(py, (cue, texts))
+            };
+            match called.and_then(|r| r.extract::<Vec<f64>>(py)) {
                 Ok(s) => s,
                 Err(e) => {
                     *failed.borrow_mut() = Some(e);
@@ -496,6 +505,33 @@ impl PyStore {
             None => self.store()?.sleep(&varvo_core::Keep).map_err(err),
         })?;
         Ok([("faded", r.faded), ("merged", r.merged), ("expired", r.expired), ("compacted", r.compacted), ("pointers_added", r.pointers_added), ("pointers_retired", r.pointers_retired), ("purged", r.purged)].into())
+    }
+
+    /// Token vectors cached for each `(memory id, version id)` (hex) by `model`, `dims` numbers a
+    /// token: little-endian float32 bytes (token count × dims), or None for a miss. A
+    /// late-interaction reranker reads these instead of embedding the texts again.
+    fn token_vectors<'py>(&self, py: Python<'py>, model: &str, dims: u16, asked: Vec<(String, String)>) -> PyResult<Vec<Option<Bound<'py, pyo3::types::PyBytes>>>> {
+        let asked = asked.iter().map(|(m, v)| Ok((parse_hex(m).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?, parse_hex(v).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?))).collect::<PyResult<Vec<_>>>()?;
+        let got = py.detach(|| self.store()?.token_vectors(model, dims, &asked).map_err(err))?;
+        Ok(got.into_iter().map(|r| r.map(|r| pyo3::types::PyBytes::new(py, &r.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()))).collect())
+    }
+
+    /// Keeps token vectors for later recalls: each `(memory id, version id, rows)`, rows as
+    /// little-endian float32 bytes, `dims` numbers a token. Stored as int8 within
+    /// `tokens.cache_mb` and the free-space floor. Returns how many were taken (0 for a guest).
+    fn keep_token_vectors(&self, py: Python<'_>, model: &str, dims: u16, items: Vec<(String, String, Vec<u8>)>) -> PyResult<usize> {
+        let items = items
+            .into_iter()
+            .map(|(m, v, b)| {
+                let bad = || PyRuntimeError::new_err("not a 32-digit hex id");
+                if b.len() % 4 != 0 {
+                    return Err(PyRuntimeError::new_err("rows must be float32 bytes"));
+                }
+                Ok((parse_hex(&m).ok_or_else(bad)?, parse_hex(&v).ok_or_else(bad)?, b.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect::<Vec<f32>>()))
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let refs: Vec<(Id, Id, &[f32])> = items.iter().map(|(m, v, r)| (*m, *v, &r[..])).collect();
+        py.detach(|| self.store()?.keep_token_vectors(model, dims, &refs).map_err(err))
     }
 
     /// Deletes a memory by its hex id; the next `sleep` removes its content from every file.
