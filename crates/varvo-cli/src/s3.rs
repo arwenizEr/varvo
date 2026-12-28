@@ -206,6 +206,12 @@ fn object_for(name: &str, bytes: &[u8]) -> (String, String) {
     (format!("{name}.{}", &sha[..32]), sha)
 }
 
+/// A file's bytes as zstd compressed them, when that is smaller (an encrypted store's files are
+/// not): what a push uploads, so objects cost less to store and to move.
+fn packed(bytes: &[u8]) -> Option<Vec<u8>> {
+    zstd::bulk::compress(bytes, 3).ok().filter(|c| c.len() < bytes.len())
+}
+
 /// Pushes the staged snapshot in `dir` to `s3`: claims the WRITER object first (refused if another
 /// copy pushed since this one last did), uploads each file whose content no object holds yet,
 /// puts SNAPSHOT naming the objects, and only then removes the objects no snapshot needs any more.
@@ -247,14 +253,19 @@ pub fn push(s3: &S3, dir: &Path, store_id: &str) -> Res<(usize, usize, u64)> {
             return Err(format!("{name}: the staged copy is not the length its SNAPSHOT lists"));
         }
         let (key, sha) = object_for(&name, &b);
-        if have.get(&key) != Some(&len) {
-            let r = s3.put(&key, &b, &[])?;
+        let z = packed(&b);
+        let (key, body) = match &z {
+            Some(c) => (format!("{key}.zst"), c.as_slice()),
+            None => (key, b.as_slice()),
+        };
+        if have.get(&key) != Some(&(body.len() as u64)) {
+            let r = s3.put(&key, body, &[])?;
             if r.status != 200 {
                 return Err(format!("putting {name}: HTTP {}", r.status));
             }
-            (uploaded, bytes) = (uploaded + 1, bytes + len);
+            (uploaded, bytes) = (uploaded + 1, bytes + body.len() as u64);
         }
-        files.insert(name, serde_json::json!({"len": len, "sha256": sha, "object": key}));
+        files.insert(name, serde_json::json!({"len": len, "sha256": sha, "object": key, "zstd": z.is_some()}));
     }
     let wanted: std::collections::HashSet<String> = files.values().filter_map(|t| t["object"].as_str().map(str::to_owned)).collect();
     let snap = serde_json::json!({"store_id": store_id, "seq": seq, "files": files}).to_string();
@@ -297,8 +308,14 @@ pub fn restore(s3: &S3, to: &Path) -> Res<(usize, u64, String)> {
     for (name, t) in files {
         let object = t["object"].as_str().unwrap_or(name); // a snapshot pushed before objects were named by content
         let r = s3.get(object)?;
-        let sha: String = Sha256::digest(&r.body).iter().map(|b| format!("{b:02x}")).collect();
-        if r.status != 200 || r.body.len() as u64 != t["len"].as_u64().unwrap_or(0) || t["sha256"].as_str().is_some_and(|want| want != sha) {
+        let len = t["len"].as_u64().unwrap_or(0);
+        let body = match t["zstd"].as_bool() {
+            // decompressed into at most the listed length, so a bad object can't fill the disk
+            Some(true) if r.status == 200 => zstd::bulk::decompress(&r.body, len as usize).map_err(|e| format!("{name}: {e}"))?,
+            _ => r.body,
+        };
+        let sha: String = Sha256::digest(&body).iter().map(|b| format!("{b:02x}")).collect();
+        if r.status != 200 || body.len() as u64 != len || t["sha256"].as_str().is_some_and(|want| want != sha) {
             return Err(format!("{name}: HTTP {}, or not the length or content its SNAPSHOT lists", r.status));
         }
         let p = to.join(name);
@@ -307,9 +324,9 @@ pub fn restore(s3: &S3, to: &Path) -> Res<(usize, u64, String)> {
             dirs.insert(parent.to_path_buf());
         }
         let mut f = std::fs::File::create(&p).map_err(|e| e.to_string())?;
-        std::io::Write::write_all(&mut f, &r.body).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, &body).map_err(|e| e.to_string())?;
         varvo_core::os_io::durable_sync(&f).map_err(|e| e.to_string())?;
-        (n, bytes) = (n + 1, bytes + r.body.len() as u64);
+        (n, bytes) = (n + 1, bytes + body.len() as u64);
     }
     for d in &dirs {
         varvo_core::os_io::sync_dir(d).map_err(|e| e.to_string())?;
@@ -384,6 +401,17 @@ mod tests {
         for bad in ["", "../x", "clusters/../../x", "/etc/passwd", "./MANIFEST", "a//b/.."] {
             assert!(inside(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_file_is_packed_only_when_that_is_smaller() {
+        let text = b"the same words again and again ".repeat(100);
+        let c = packed(&text).unwrap();
+        assert!(c.len() < text.len() / 5);
+        assert_eq!(zstd::bulk::decompress(&c, text.len()).unwrap(), text);
+        assert!(zstd::bulk::decompress(&c, text.len() - 1).is_err(), "never past the listed length");
+        let noise: Vec<u8> = (0..128u32).flat_map(|i| Sha256::digest(i.to_le_bytes())).collect(); // like ciphertext
+        assert!(packed(&noise).is_none(), "encrypted bytes go up as they are");
     }
 
     #[test]

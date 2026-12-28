@@ -4,6 +4,9 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 
 ## Unreleased
 
+### Snapshots
+- **S3 snapshots are compressed.** `varvo snapshot <store> s3://...` sends each file compressed with zstd when that makes it smaller (about a quarter less for segments, half for caches), and `varvo restore` decompresses it and checks it against its SHA-256. Older snapshots restore as before.
+
 ### Format
 - **Snapshots notice a file replaced under its old inode**: each file in `SNAPSHOT` also records the CRC32C of its last bytes, since ext4 often gives a replaced file its old inode back, and a stale `MANIFEST`, clock or archive copy could be kept. Older `SNAPSHOT`s lack it, so their files are copied whole once.
 - **Deletes leave nothing behind**: a new `purge.vv` (file_type 15) lists the deletes whose purge has not finished, so a purge cut short after compaction, a delete landing mid-sleep, or a deleted cache result is still purged after a restart. Older versions made from a deleted memory (an earlier brief) now go too. Rewriting an archive file no longer drops the blocks after a damaged one, readers step over a damaged block that a whole one follows, and a stub a crash left behind loses its cold copy when the file is purged. A trust raise by `write_unique` drops the old version's sources and keeps the new terms.
