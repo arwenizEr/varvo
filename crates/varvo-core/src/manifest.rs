@@ -37,6 +37,30 @@ pub struct Manifest {
     /// Prices for the meter's estimates; none by default: Varvo never ships a price.
     #[serde(default, skip_serializing_if = "CostParams::is_empty")]
     pub cost: CostParams,
+    /// The token-vector cache of late-interaction rerankers.
+    #[serde(default)]
+    pub tokens: TokensParams,
+}
+
+/// The token-vector cache (`tokens/`): its budget, its batches, and the free space it never takes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TokensParams {
+    /// The most the cache may hold, in MB; 0 turns it off.
+    pub cache_mb: u64,
+    /// New vectors are written once this many MB wait in RAM.
+    pub batch_mb: u64,
+    /// The largest file sleep's merges write.
+    pub generation_mb: u64,
+    /// The cache never leaves less free space on its disk than the larger of these.
+    pub free_floor_percent: f64,
+    pub free_floor_mb: u64,
+}
+
+impl Default for TokensParams {
+    fn default() -> Self {
+        TokensParams { cache_mb: 1024, batch_mb: 4, generation_mb: 64, free_floor_percent: 5.0, free_floor_mb: 2048 }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -298,6 +322,7 @@ impl Manifest {
             helper_model: HelperModelParams { default: "local".into(), max_tokens_per_sleep: None, min_tokens: default_min_tokens() },
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
+            tokens: TokensParams::default(),
             encryption: None,
             brief: BriefParams::default(),
             cost: CostParams::default(),

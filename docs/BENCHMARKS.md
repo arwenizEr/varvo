@@ -1330,6 +1330,39 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 The same store holds the agent's texts, so its text model's text recall counts too. jina-clip-v1 against bge-small, the server's default, through Varvo (meaning and keywords), nDCG@10: SciFact 0.693 against 0.711, NFCorpus 0.351 against 0.354. So `varvo-mcp --model jinaai/jina-clip-v1` gets pictures for a little text recall; with the default, the server has no `remember_image`. Through `varvo.Memory` with jina-clip-v1, 20 pictures took 3.1 s to remember on the M1's CPU, and 18 of 20 came first for a caption asked with `kinds=["image"]`, none without.
 
+## Late-interaction models (2026-12-28)
+
+`bench/late_interaction.py` (`bench/results/late_interaction_2026-12-28.json`): SciFact (5,183 abstracts, 300 questions), `answerdotai/answerai-colbert-small-v1` (one 96-number vector per token) on the M1's CPU through fastembed. Varvo stores bge-small embeddings; the model rescores Varvo's top k by MaxSim, embedding their texts at query time, as `--rerank` and `Memory(rerank=)` do.
+
+| | nDCG@10 | Rerank time per question |
+| --- | --- | --- |
+| Exact MaxSim over every document (all token vectors in RAM) | 0.749 | |
+| Varvo, bge-small | 0.710 | |
+| Varvo top 30, reranked by MaxSim | 0.743 | 3.46 s |
+| Varvo top 100, reranked by MaxSim | 0.752 | 12.1 s |
+
+- **Reranking Varvo's top 30 gets within 0.006 of scoring every document with the model,** and the top 100 slightly above it, with no extra bytes on disk.
+- **Its cost is embedding the candidates' texts at each query:** about 0.115 s per text here. Recall itself takes a few milliseconds. The token-vector cache below removes it.
+- **Packing each text's token vectors into one long vector (MUVERA's encodings) was tried and dropped.** Stored in Varvo as ordinary embeddings, they scored 0.28 alone and 0.41 fused with keywords, against 0.46 for the mean of the token vectors and 0.71 for bge-small; reranking their top 100 by MaxSim reached 0.736. Several encoding settings were tried; none came close.
+
+**The token-vector cache** (`bench/token_cache.py`, `bench/results/token_cache_2026-12-28.json`). The same 300 questions through `Store.search` with the reranker reading and filling the store's cache (`tokens/`, int8), top 30:
+
+| | nDCG@10 | Time per recall |
+| --- | --- | --- |
+| First pass: embeds the candidates not yet cached, keeps them | 0.746 | 1.51 s |
+| Second pass: every candidate from the cache | 0.747 | 0.016 s |
+| After closing and reopening the store (from disk) | | 0.016 s |
+
+- **A cached rerank takes 16 ms instead of 3.46 s,** with the same quality: int8 token vectors score as the model's own float32 did. The 16 ms include Varvo's recall and embedding the question with the late-interaction model.
+- The first pass is already faster than embedding every candidate, because questions share candidates. Part of it ran beside the crash test suite.
+- The cache took 111 MB for 5,183 SciFact abstracts (21 KB each, about 220 tokens of 96 int8 numbers and a scale). Written in 4 MB batches with no sleep between, it was 27 files at the end, and lookups across all of them still fit in those 16 ms.
+
+**Other real models on files** (`bench/media_real.py`, `bench/results/media_real_2026-12-28.json`), through `remember_file` on the M1's CPU:
+
+- Whisper-small transcribed a spoken sentence word for word but one ("ninth" heard as "night"), in 6.9 s.
+- BLIP captioned 3 Flickr30k pictures: two right in outline ("man wearing a hat", "a dog running in a field"), one wrong ("a man in a white suit" for a karate kick).
+- A video made of 3 pictures as frames, embedded with jina-clip-v1 (the mean of its frames), was found for one picture's caption when recall asked for videos only (`kinds=["video"]`). Among 37 pictures it was not in the top 5: the mean of unlike frames is near none of them.
+
 ## Warm recall on a quiet machine (2026-11-27)
 
 `bench/.venv/bin/python bench/run.py recall` (`bench/results/recall_2026-11-27.json`): the 221k bge-small sentences, 440 clusters, 500 queries, meaning only, warm page cache. Nothing else was running but the desktop. The earlier warm numbers were taken while another benchmark held the machine; recall@10 is the same, the times are not.
@@ -1470,9 +1503,9 @@ Apple M1, 16 GB, macOS 26.6.2. `varvo-mcp --http` as its own process over a stor
 | --- | --- | --- |
 | recall@10 against the exact top 10 by cosine over every memory, meaning only, after loading | 0.990–0.992 | 0.97 |
 | the same after a sleep (clusters split, pointers repaired) | 0.987–0.988 | 0.97 |
-| a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440 | 0.40 |
+| a cue on the memory's topic holding its rare word returns that memory in the top 5 (default weights) | 0.430–0.440; 0.39–0.45 over 8 later runs | 0.35 |
 
-The third gate shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it was measured on real data before anything changed (`bench/results/fusion_2026-12-26.json`, bge-small through fastembed, `strength_weight` 0, after one sleep):
+The third gate varies more from run to run than the first two: one CI run measured 0.390, so its floor is 0.35, still far above what a broken keyword index would give. It shows a weakness, not a strength: among about 125 memories on the same topic, the one whose exact rare word (a name, a code, a number) is in the cue makes the top 5 less than half the time. Reciprocal rank fusion at `meaning_weight` 0.7 gives the BM25 first place only a fixed small boost, so the memory surfaces only when its meaning rank is already near the top. The rare-term clusters are read (Recall, step 2); the ranking is what loses it. Changing the fusion moves every benchmark, so it was measured on real data before anything changed (`bench/results/fusion_2026-12-26.json`, bge-small through fastembed, `strength_weight` 0, after one sleep):
 
 | Fusion | SciFact nDCG@10 | NFCorpus nDCG@10 | FiQA nDCG@10 | LoCoMo evidence in top 10 |
 | --- | --- | --- | --- | --- |
@@ -1521,7 +1554,19 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 
 **What remained of the 1.6 s** was many small cold reads per cluster (the cache file's header and index section, the segment's header and short tail), one cluster after another. Clusters now open in parallel threads, each from its own folder: typical **1.33 s**, slowest 1.5 s instead of 4.4 s (`recall_2026-12-27.json`, rerun; recall after it 36.7 and 43.2 ms at 12 and 24 clusters). Cold recall matches the `sudo purge` runs above (31–36 ms on 2026-11-27) within a few milliseconds plus the image's overhead.
 
-## Zep (Graphiti) baseline on a local model: pilot only (2026-12-27)
+## Zep (Graphiti) baseline on a local model (2026-12-28)
+
+**One whole conversation** (`graphiti_base_2026-12-28_c0_Qwen2.5-7B-Instruct-GGUF-Q4_K_M.json`): all 419 turns of LoCoMo conversation 0 stored, none failed, and its 150 questions (categories 1–4) scored, with the same model, server and settings as the pilot's best row below. Ingest took 52,924 s (14.7 h) over two sessions; Varvo stores the same turns in under a second plus their embeddings, with no language model.
+
+| System | Evidence in top 10 |
+| --- | --- |
+| Graphiti, facts (its default search) | 0.553 |
+| Graphiti, episodes | 0.304 |
+| **Varvo (bge-small, default)** | **0.612** |
+
+A local 7B model builds Graphiti's graph here, so this is a lower bound for Graphiti: a stronger model would likely extract better facts. It is one conversation of ten; the pilots below showed how much a small sample moves.
+
+### Pilots
 
 `bench/graphiti_base.py` runs Graphiti 1.0.1, Zep's open-source graph engine, on a free local model. Its graph is FalkorDB Lite (embedded), its embeddings bge-small-en-v1.5 (Varvo's default), and its telemetry is off. Each LoCoMo turn is one episode, named by its turn id and added in order. Each question's top 10 is mapped back to its turns and scored as Varvo's is: the share of evidence turns found. "Facts" is Graphiti's default search (facts, counted by the turns they came from, so it may count more than 10 turns); "episodes" is its top 10 turns themselves. Varvo runs on exactly the same turns and questions.
 
@@ -1537,10 +1582,11 @@ Pilot: the first 30 turns of conversation 0, whose 13 questions have their evide
 - With the schema only in the prompt, the local models often answer with the schema itself, and Graphiti drops that turn. A server that enforces the schema while decoding (llama.cpp) fixes that, and then Graphiti finds more of the evidence than Varvo on this pilot.
 - 13 questions over 30 turns is far too few to rank the two. With 30 turns, a top 10 is a third of all turns.
 - A second run on the whole conversation stopped itself after 37 turns (the script now stops storing below 4 GB free; macOS was also preparing an update): on the 16 questions whose evidence was stored, Graphiti facts 0.69, episodes 0.47, Varvo 0.66 (`graphiti_base_2026-12-27_c0_…GGUF-Q4_K_M.json`). The gap of the first pilot didn't hold; neither sample can rank them.
-- The full conversation (about 420 turns) would take about 11 hours at 100 s a turn. The first attempt was stopped after an hour: with the model loaded (5.3 GB) and the Mac's other apps, swap grew past 13 GB and was eating the disk at about 1.6 GB an hour, so the run would have filled the disk again. It needs a quieter machine, or a GPU.
+- **The swap was llama-server's, not the Mac's.** Its prompt cache in RAM grows to 8 GB by default (`--cache-ram`); Graphiti's long, similar prompts filled it, and the server grew to 9.2 GB, 8 GB of it compressed or swapped. With `--cache-ram 0` it stays near 1 GB and swap stays flat, and turns got faster (74 s against 100 s for the first ten).
+- **Turns get slower as the graph grows:** 74 s each for the first 20, then 140–290 s by turn 50, as each new turn is compared with more of what is already stored. A whole conversation (419 turns) takes a day or more here. The script can stop and resume: `touch bench/data/STOP` ends a session after the current turn and scores the turns stored so far; the same command later goes on from there.
 - Cost differs by orders of magnitude: Graphiti spends several model calls and about 100 s on each turn it stores on this machine. Varvo stores 30 turns in well under a second plus their embeddings, with no language model.
 
-Graphiti needs its own environment (`uv venv -p 3.12 bench/data/venvs/graphiti` and `uv pip install "graphiti-core[falkordblite,sentence-transformers]==1.0.1"`) and llama.cpp (`brew install llama.cpp`). Run it with `bench/data/venvs/graphiti/bin/python bench/graphiti_base.py [conversation] [turns]`.
+Graphiti needs its own environment (`uv venv -p 3.12 bench/data/venvs/graphiti` and `uv pip install "graphiti-core[falkordblite,sentence-transformers]==1.0.1"`) and llama.cpp (`brew install llama.cpp`). Run it with `bench/data/venvs/graphiti/bin/python bench/graphiti_base.py [conversation] [turns]`; its graph and the turns already stored are kept in `bench/data/graphiti/` (delete it to start again).
 
 ## Letta baseline: LoCoMo retrieval (2026-12-27)
 

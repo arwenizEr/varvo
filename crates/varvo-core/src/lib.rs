@@ -38,6 +38,8 @@ pub mod unique;
 pub mod strength;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod surprise;
+#[doc(hidden)] // its public items are re-exported at the crate root, the stable path
+pub mod tokens;
 
 pub use crypto::Key;
 pub use cold::{ColdArchive, ColdFolder, ColdReport};

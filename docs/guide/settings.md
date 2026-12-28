@@ -98,6 +98,21 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `sleep.max_per_pause` | 1000 *(provisional)* | The most fades or merges one transaction holds. The writers pause for one transaction at a time, so this bounds how long an agent's write can wait during a sleep. Lower waits less but syncs more often |
 | `sleep.fade_slack` | 0.35 *(provisional)* | ...but none waits once its strength is this far below the threshold it crossed (about until its age has doubled since it became due). Lower fades sooner; higher waits longer |
 
+## Token-vector cache
+
+A late-interaction reranker (ColBERT and the like, see [Concepts](concepts.md#one-vector-per-memory)) keeps the token vectors it computes in the store's `tokens/` folder, so the next recall reads them instead of embedding the texts again. It is a cache: deleting `tokens/` loses nothing. It never takes your disk: it stays within its budget, writes nothing once free space falls below the floor, and below the floor each sleep deletes its oldest files until there is room again.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `tokens.cache_mb` | 1024 | The most the cache holds, in MB. Past it, sleep drops the weakest memories' vectors (strength, as fading uses it) down to 80%. 0 turns the cache off |
+| `tokens.free_floor_percent`, `tokens.free_floor_mb` | 5, 2048 | The free space the cache always leaves on its disk: the larger of the two. Below it nothing is written, and sleep deletes the oldest cache files |
+| `tokens.batch_mb` | 4 *(provisional)* | New vectors wait in RAM until this many MB, then are written as one file (also at sleep and close) |
+| `tokens.generation_mb` | 64 *(provisional)* | The largest file sleep's merges write. Sleep reads one file at a time, so this bounds the RAM it takes |
+
+```bash
+varvo set my-store tokens.cache_mb 4096
+```
+
 ## Other
 
 | Setting | Default | Meaning |

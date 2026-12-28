@@ -37,7 +37,7 @@ def main():
     mcp = server(memory)
     # every tool runs off the event loop, so one client's call never holds up another's
     assert all(t.is_async for t in mcp._tool_manager.list_tools()), [t.name for t in mcp._tool_manager.list_tools() if not t.is_async]
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts", "remember_file"}
     assert "recalls" in memory.status()["meter"] or memory.status()["meter"]["tokenizers"] == ["chars/4"]
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
@@ -210,6 +210,45 @@ def pictures():
     print("ok: pictures")
 
 
+def files():
+    """remember_file: any file, its words from the describer for its kind, its vector from the
+    embedder for its kind or else from its words; recall by kind gives the path back."""
+    import os
+
+    from varvo.media import kind_of, text_of, video_embedder
+
+    folder = tempfile.mkdtemp()
+    for f in ("standup.m4a", "demo.mp4", "report.pdf"):
+        open(os.path.join(folder, f), "wb").close()
+    heard = {"standup.m4a": "we moved the launch to friday"}
+    shown = ["a whiteboard with the architecture", "the architecture diagram again"]
+    image = lambda pic: [0.3 * x for x in embed(pic)] + [1.0] * 8  # a stand-in frame is its caption
+    pad = lambda t: embed(t) + [0.0] * 8
+    memory = Memory(tempfile.mkdtemp() + "/s", pad, pad, model="stand-in",
+                    describe={"audio": lambda p: heard[os.path.basename(p)]},
+                    embed={"video": video_embedder(image, n=2, frames_of=lambda p, n: shown[:n])})
+    mcp = server(memory)
+    talk = call(mcp, "remember_file", {"path": os.path.join(folder, "standup.m4a"), "text": "Monday standup"})
+    demo = call(mcp, "remember_file", {"path": os.path.join(folder, "demo.mp4")})
+    report = call(mcp, "remember_file", {"path": os.path.join(folder, "report.pdf"), "text": "quarterly revenue report"})
+    got = call(mcp, "recall", {"query": "launch friday", "k": 1, "kinds": ["audio"]})
+    assert [h["id"] for h in got] == [talk] and got[0]["text"] == "Monday standup\n\nwe moved the launch to friday", got
+    assert got[0]["media"]["uri"] == os.path.join(folder, "standup.m4a")
+    assert [h["id"] for h in call(mcp, "recall", {"query": "architecture whiteboard", "k": 1, "kinds": ["video"]})] == [demo]
+    assert [h["id"] for h in call(mcp, "recall", {"query": "revenue report", "k": 1, "kinds": ["application"]})] == [report]
+    assert call(mcp, "recall", {"query": "launch friday", "k": 3, "kinds": ["video"]})[0]["id"] == demo, "only videos"
+    try:
+        asyncio.run(mcp.call_tool("remember_file", {"path": os.path.join(folder, "missing.wav")}))
+        raise AssertionError("a missing file accepted")
+    except Exception as e:
+        assert "no file" in str(e), e
+    assert "remember_file" not in {t.name for t in asyncio.run(server(memory, read_only=True).list_tools())}
+    assert kind_of("audio/mpeg") == "audio" and kind_of("") == "application"
+    assert text_of([{"generated_text": "a cat"}, {"generated_text": "on a mat"}]) == "a cat on a mat" and text_of({"text": " hi "}) == "hi"
+    memory.close()
+    print("ok: files")
+
+
 def secrets():
     """Credentials are masked before anything is written, unless the memory is made with mask=False."""
     from varvo.mcp_server import mask_secrets
@@ -275,5 +314,6 @@ def boundaries():
 if __name__ == "__main__":
     main()
     pictures()
+    files()
     secrets()
     boundaries()

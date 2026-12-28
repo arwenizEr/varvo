@@ -2,7 +2,7 @@
 
 # Varvo
 
-**Disk-native memory for AI agents**
+### Disk-native memory for AI agents
 
 One folder on an ordinary filesystem replaces the vector database, cache, summarizer and state store an agent usually needs.
 
@@ -10,53 +10,56 @@ One folder on an ordinary filesystem replaces the vector database, cache, summar
 ![Rust](https://img.shields.io/badge/core-Rust-orange.svg)
 ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)
 ![Node 18+](https://img.shields.io/badge/node-18%2B-green.svg)
+![MCP](https://img.shields.io/badge/MCP-server-8A2BE2.svg)
 ![Platforms](https://img.shields.io/badge/platforms-macOS%20%7C%20Linux-lightgrey.svg)
 
-[Quick start](#quick-start) · [Results](#results) · [Features](#features) · [User guide](docs/guide/README.md) · [Benchmarks](docs/BENCHMARKS.md)
+[Quickstart](#quickstart) · [Why Varvo](#why-varvo) · [Benchmarks](#benchmarks) · [Integrations](#integrations) · [Documentation](docs/guide/README.md)
 
 </div>
 
----
+> [!NOTE]
+> Varvo is in early development. The on-disk format is a draft (v0.1) and may change between versions.
 
-Varvo is a library that runs inside the agent's process: **no server, no daemon, and no RAM of its own for vectors.** Memories are placed on disk by meaning, recalled by meaning and exact words together, faded into shorter gists as they lose relevance, and never lost silently: every replaced version goes to a compressed archive.
+## Highlights
 
-> **Status: early development.** The on-disk format is a draft (v0.1) and may change between versions.
-> Varvo was called Silt until November 2026; `varvo migrate <old-store> <new-folder>` copies an old store into the new format and leaves the original untouched.
+- **+3.4 points answer accuracy** over plain vector search on LongMemEval-S (72.4% vs 69.0%, 500 questions)
+- **61.8% of LoCoMo evidence in the top 10**, ahead of Letta (58.1%) and A-MEM (45.5%)
+- **92% on facts that change**, against 79% for vector search, with no judge model
+- **4 ms recall** from a warm page cache; **0.9 MB of heap** at 100,000 memories
+- **No acknowledged write lost** in kill -9 tests on APFS, ext4, XFS and btrfs
 
-## At a glance
+## Why Varvo?
 
-| | |
-| --- | --- |
-| **Answer accuracy** | 72.4% on LongMemEval-S (500 questions), against 69.0% for plain vector search |
-| **Retrieval** | 61.8% of LoCoMo evidence in the top 10, against 58.1% for Letta and 45.5% for A-MEM |
-| **Facts that change** | 92% single-hop and 65% multi-hop at 6k facts, against 79% and 18% for vector search |
-| **Speed** | 4.1 ms recall on a warm cache; about 36 ms with the page cache emptied first |
-| **Footprint** | 0.9 MB of heap at 100,000 memories; about 2.4 KB of disk per memory |
-| **Durability** | No acknowledged write lost in kill -9 tests on APFS, ext4, XFS and btrfs |
+Most agent memory is a stack of services: a vector database for search, a cache for repeated work, a summarizer for old context, and a key-value store for state. Varvo is one library, inside the agent's process, writing to one folder.
 
-## How it works
+| | Typical memory stack | Varvo |
+| --- | --- | --- |
+| **Deployment** | Several services, each with its own server and RAM | A library and a folder; no server, no daemon |
+| **Vectors in RAM** | The whole index | None held; the OS page cache keeps what is hot |
+| **Old memories** | Kept verbatim, or deleted | Faded into shorter gists; every old version archived |
+| **Contradictions** | Usually the last write wins | Replaced only by a source at least as trusted (user > agent > tool > web) |
+| **Crashes** | Depends on each service | Checksummed, append-only files; a journal for every multi-file change |
+| **Search** | Meaning only, or a second keyword system | Meaning and exact words fused in one recall |
 
-| Idea | What it means |
-| --- | --- |
-| **Placement is the index** | Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads them, so no vector index is held in memory. |
-| **Memories fade into gists** | Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter (by a summarizer you plug in, or the built-in model-free `Dialogue` fade) and merged with similar ones. The old versions are archived. |
-| **Recall rewrites only on surprise** | New information that contradicts a memory replaces it only if its source is at least as trusted (user > agent > tool > web). Otherwise it is kept as a note. |
-| **The page cache is working memory** | Each cluster keeps its index, embeddings and keyword lists in one `cache.vv` file. The operating system decides what stays in RAM; maintenance reads bypass the cache so hot files stay hot. |
+### How it works
 
-## Quick start
+1. **Placement is the index.** Memories live in cluster folders chosen by meaning. Recall picks the nearest clusters and reads them in parallel.
+2. **Memories fade into gists.** Strength follows ACT-R activation on the agent's own clock. Weak memories are rewritten shorter, by a summarizer you plug in or the built-in model-free `Dialogue` fade, and merged with similar ones.
+3. **Recall rewrites only on surprise.** New information that contradicts a memory replaces it when trust allows; otherwise it is kept as a note.
+4. **The page cache is working memory.** Each cluster keeps its index, embeddings and keyword lists in one `cache.vv` file. The operating system decides what stays in RAM, and maintenance reads bypass the cache so hot files stay hot.
 
-### Any MCP agent (Claude Code, Claude Desktop, …)
+## Quickstart
 
-`varvo-mcp` gives any MCP client sixteen memory tools (`remember`, `recall`, `facts`, `context`, `related`, `forget`, `sleep` and more) and embeds text itself on the CPU. You need Rust and Python 3.9+:
+### As an MCP server (Claude Code, Claude Desktop, any MCP client)
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install "./crates/varvo-py[mcp]"
 claude mcp add varvo -- "$PWD/.venv/bin/varvo-mcp" --store ~/.varvo/memory
 ```
 
-Claude Desktop setup, options and every tool: [`docs/guide/mcp.md`](docs/guide/mcp.md).
+Your agent now has seventeen memory tools, including `remember`, `remember_file`, `recall`, `facts`, `context`, `related`, `forget` and `sleep`. Text is embedded locally on the CPU; nothing leaves the machine. Setup for other clients: [`docs/guide/mcp.md`](docs/guide/mcp.md).
 
-### Python
+### As a Python library
 
 The `varvo` module is built from `crates/varvo-py` (setup: [`bench/README.md`](bench/README.md)).
 
@@ -71,9 +74,10 @@ print(text, trust)                                  # The user prefers tea 3
 store.close()
 ```
 
-For text in and no vectors to bring, use `varvo.Memory.open(path)`: it embeds for you.
+Bring your own embeddings, as above, or use `varvo.Memory.open(path)` to pass text only and let Varvo embed it.
 
-### Rust
+<details>
+<summary><b>As a Rust library</b></summary>
 
 Add `varvo-core` as a dependency, then:
 
@@ -109,31 +113,33 @@ fn main() -> Result<(), varvo_core::Error> {
 }
 ```
 
-### Node.js, LangChain, LlamaIndex, C
+</details>
 
-- Node.js and TypeScript: [`docs/guide/node.md`](docs/guide/node.md)
-- LangChain and LlamaIndex vector stores (`adapters/`): [`docs/guide/frameworks.md`](docs/guide/frameworks.md)
-- Any language with a C FFI (`varvo.h`): [`docs/guide/c.md`](docs/guide/c.md)
+## Integrations
 
-Varvo doesn't make embeddings or summaries itself in the core library: they come from models you choose, and the store records which embedding model placed each memory.
+| | |
+| --- | --- |
+| **MCP** | `varvo-mcp` over stdio, or over HTTP behind a token so agents on several machines share one store · [guide](docs/guide/mcp.md) |
+| **Python** | `varvo.Store` and `varvo.Memory` · [API](docs/guide/api.md) |
+| **Node.js / TypeScript** | The `varvo` package · [guide](docs/guide/node.md) |
+| **LangChain, LlamaIndex** | Vector stores and chat history in `adapters/` · [guide](docs/guide/frameworks.md) |
+| **C and other languages** | A C ABI (`varvo.h`) · [guide](docs/guide/c.md) |
+| **Agent skills** | `skills/varvo/`: start a session from memory, keep each reply, offload long tool output |
+| **Command line** | `varvo info`, `search`, `verify`, `snapshot`, `repair` and more · [guide](docs/guide/cli.md) |
 
-## Results
+## Benchmarks
 
-All measured on an Apple M1 (macOS, APFS) unless marked. Methods and every other number: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+Measured on an Apple M1 unless marked. Methods, raw results and every other number: [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-### Answer accuracy
-
-Claude Haiku 5.5 answers from what was recalled and judges with LongMemEval's own prompts; embeddings are bge-small-en-v1.5. A small model answers, so compare the columns with each other, not with published scores.
+**Answer accuracy.** Claude Haiku 5.5 answers from what was recalled and judges with LongMemEval's own prompts; embeddings are bge-small-en-v1.5. A small model answers, so compare the columns, not the absolute scores.
 
 | Benchmark | Varvo | Plain vector search | Whole history in the prompt |
 | --- | --- | --- | --- |
 | LongMemEval-S, 500 questions | **72.4%** | 69.0% | — |
 | LongMemEval-S, 150 of them | 72.7% | 70.7% | 75.3%, reading 16× the tokens |
-| LoCoMo, 600 questions, 100 turns recalled | **60.7%** | 58.0% | 67.8% |
+| LoCoMo, 600 questions | **60.7%** | 58.0% | 67.8% |
 
-### Against other memory systems
-
-LoCoMo retrieval, 1,532 questions, no language model: the share of evidence turns in the top 10.
+**Against other memory systems.** LoCoMo retrieval, 1,532 questions: the share of evidence turns in the top 10.
 
 | System | Embedding model | Evidence in top 10 |
 | --- | --- | --- |
@@ -142,18 +148,17 @@ LoCoMo retrieval, 1,532 questions, no language model: the share of evidence turn
 | Varvo | all-MiniLM-L6-v2 | 53.1% |
 | A-MEM | all-MiniLM-L6-v2 | 45.5% |
 
-### Facts that change
+On one whole LoCoMo conversation (419 turns, 150 questions), Zep's Graphiti, with a free local 7B model building its graph, found 55.3% against Varvo's 61.2%, after 14.7 hours of ingest ([BENCHMARKS](docs/BENCHMARKS.md#zep-graphiti-baseline-on-a-local-model-2026-12-28)).
 
-MemoryAgentBench conflict resolution, on a free local 7B model. With keyed facts, a fact written with its subject and property replaces the old one.
+**Facts that change.** MemoryAgentBench conflict resolution at 6k facts, on a free local 7B model.
 
-| At 6k facts | Varvo | Plain vector search | Mem0 | Every fact in the prompt |
+| | Varvo | Plain vector search | Mem0 | Every fact in the prompt |
 | --- | --- | --- | --- | --- |
 | Single-hop | **92%** | 79% | 54% | 39% |
 | Multi-hop | **65%** | 18% | 8% | — |
 
-**Finding the answer sessions** (no LLM): on LongMemEval-M, all 500 questions over 1.23 million rounds, Varvo's top 10 holds **80.9%** of the answer sessions against 76.9% for exact vector search.
-
-### Speed and resources
+<details>
+<summary><b>Speed, scale and durability</b></summary>
 
 | Measure | Result |
 | --- | --- |
@@ -161,13 +166,17 @@ MemoryAgentBench conflict resolution, on a free local 7B model. With keyed facts
 | Recall, page cache emptied before each query (221k sentences) | 31 ms reading 12 clusters, 36 ms reading 24 |
 | Recall@10 against exact search, 221k sentences | 93.0% reading 16 clusters (default), 95.5% reading 24 |
 | Same at 1M memories, 1,753 clusters | 87.9% in 7.0 ms, 92.9% in 12.4 ms |
+| Finding the answer sessions, LongMemEval-M (1.23M rounds) | 80.9% in the top 10, against 76.9% for exact vector search |
 | Durable writes: waiting on each / grouped every 100 ms | 294 / 97,000 per second |
 | Disk per memory over a simulated year | 2.4 KB with fading on, 2.3 KB off |
 | Varvo's own RAM at 100,000 memories | 0.9 MB of heap |
 | kill -9 crash tests on APFS, ext4, XFS and btrfs | No acknowledged write lost, no change half applied |
 | 4,000+ corrupted, truncated or extended files | No crash; a damaged cache file changes no recall result |
 
-### See it working
+</details>
+
+<details>
+<summary><b>See it working: a side-by-side demo</b></summary>
 
 `bench/demo/dashboard.html` opens in any browser. One fictional user's eight sessions are answered four ways (no memory, the whole history, plain vector search, Varvo), with correctness, tokens, cost and time for each, and what Varvo did with the memories: fading, an update, an untrusted web claim kept as a note, a deleted phone number gone from every file.
 
@@ -176,41 +185,26 @@ bench/.venv/bin/python bench/run.py demo        # rebuilds the dashboard from th
 bench/.venv/bin/python bench/run.py demo live   # asks the model again (a paid model needs VARVO_PAID=yes)
 ```
 
+</details>
+
 ## Features
 
-**Storage**
-- Checksummed, append-only segments; crash recovery; a journal for every multi-file change
-- int8 embeddings (rotated first, so they lose less) or float16
-- Optional encryption at rest
-- Several programs on one store: one owner writes, guests queue their writes, and a guest takes over if the owner dies
+| Area | What you get |
+| --- | --- |
+| **Storage** | Checksummed append-only segments, crash recovery, int8 or float16 embeddings, optional encryption at rest |
+| **Recall** | Meaning and exact words (BM25) fused; parallel per-cluster reads |
+| **Any file** | Recordings, videos, pictures and documents as memories: any Hugging Face model can describe them (Whisper transcripts, captions) or embed them (CLIP), so they are found by what they say or show |
+| **Facts that change** | Keyed facts: a fact written with its subject and property replaces the old one, archived, with no judge call |
+| **Context assembly** | One call returns a turn's context within a token budget, with pinned memories first in stable bytes so prompt caches keep hitting |
+| **Caches** | A tool cache, and model answers reused only while every memory they came from is unchanged |
+| **Housekeeping** | Fading, merging, compaction, cluster splits and merges; deletes removed from every file at the next sleep |
+| **Operations** | Incremental snapshots to a folder or S3, archive offload, `verify` and `repair`, an audit log, Prometheus metrics |
+| **Multiple processes** | One owner writes, guests queue their writes, and a guest takes over if the owner dies |
+| **Model changes** | Switch embedding models: every memory is re-embedded beside the old clusters, then switched in one step |
 
-**Recall**
-- Placement by meaning; recall fuses meaning and exact words (BM25), reading clusters in parallel
-- Memories that stand for a file (an image, a video), recalled from text by kind
-- **Keyed facts:** a fact written with its subject and property replaces the old one, archived, with trust rules applied and no judge call
-- **Context assembly:** one call returns a turn's context within a budget, pinned memories first in stable bytes so a provider's prompt cache keeps hitting
+## Building from source
 
-**Lookups and caches**
-- By id, older versions from the archive, and a session replayed in order
-- A tool cache, and a model's answer reused only while every memory it came from is unchanged
-- A meter of what recall returned, what caches saved, and how long recalls and sleeps took (`varvo meter`, or Prometheus text)
-
-**Housekeeping (sleep)**
-- Fading, merging, cache expiry, compaction, cluster splits and merges, pointer repair
-- Delete hides a memory at once and removes its text from every file at the next sleep
-- An embedding-model change re-embeds every memory beside the old clusters, then switches in one step
-
-**Tools**
-- **MCP server** over stdio, or over HTTP behind a token so agents on several machines share one store; credentials masked before anything is written
-- **`varvo` CLI:** `info`, `ls`, `search`, `show`, `export` / `import`, `verify`, `forget`, `repair`, `log`, `meter`, `snapshot` / `restore` (incremental, to a folder or S3), `archive-offload` / `archive-fetch` and `set`
-- **Agent skill** in `skills/varvo/`: start a session from memory, keep each reply, offload long tool output, save a session before compaction
-- **Conformance kit** in `conformance/`: files with known bytes, plus a second, independent reader in plain Python that passes them
-
-**Not built yet:** prefetch hints, Windows support.
-
-## Build and test
-
-Recent stable Rust (developed on 1.100).
+Requires recent stable Rust (developed on 1.100).
 
 ```bash
 cargo build --release
@@ -227,24 +221,24 @@ docker run --rm -v "$PWD":/src:ro -v varvo-target:/target -v varvo-work:/work \
   sh -c 'cargo test --release && cargo test --release --test crash -- --ignored'
 ```
 
-**Filesystems.** Varvo needs only ordinary POSIX calls. The full suite and the crash tests pass on APFS, ext4, XFS and btrfs. ZFS is untested (it keeps its own cache, so Varvo's cache hints do nothing there). Network filesystems (NFS, SMB) and tmpfs are not supported.
+**Supported platforms.** macOS and Linux, on any local POSIX filesystem; tested on APFS, ext4, XFS and btrfs. Not supported: Windows, network filesystems (NFS, SMB) and tmpfs.
 
 ## Documentation
 
-| Where | What |
+| | |
 | --- | --- |
-| [`docs/guide/`](docs/guide/README.md) | User guide: quickstart, concepts, API, commands, settings, operations, troubleshooting |
-| [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | How the implementation is put together |
-| [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) | Every measurement, with its method |
-| [`docs/THEORY.md`](docs/THEORY.md) | Claims about Varvo's behaviour, proved, open or refuted, each with its experiment |
-| [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | What Varvo defends against, and what it doesn't |
-| [`conformance/`](conformance/README.md) | Files for checking other implementations of the format |
-| [`CHANGELOG.md`](CHANGELOG.md) | What changed, with format changes listed apart |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) · [`SECURITY.md`](SECURITY.md) | Taking part, and reporting a vulnerability |
-| [`RELEASING.md`](RELEASING.md) · [`PROVENANCE.md`](PROVENANCE.md) | The release checklist; where dependencies, data and models come from |
+| [User guide](docs/guide/README.md) | Quickstart, concepts, API, commands, settings, operations, troubleshooting |
+| [Architecture](docs/ARCHITECTURE.md) | Components, threads, data flow and design choices |
+| [Benchmarks](docs/BENCHMARKS.md) | Every measurement, with its method |
+| [Theory](docs/THEORY.md) | Claims about Varvo's behaviour, each with its experiment |
+| [Threat model](docs/THREAT_MODEL.md) | What Varvo defends against, and what it doesn't |
+| [Conformance kit](conformance/README.md) | Files for checking other implementations of the format |
+| [Changelog](CHANGELOG.md) | What changed, with format changes listed apart |
 
-**Code layout:** `crates/varvo-core` (format and store) · `crates/varvo-cli` (the `varvo` command) · `crates/varvo-py` (Python package and MCP server) · `crates/varvo-node` (Node.js and TypeScript) · `crates/varvo-ffi` (C ABI) · `adapters/` (framework adapters) · `bench/` (benchmarks and results)
+## Contributing
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md) first. To report a vulnerability, see [`SECURITY.md`](SECURITY.md). Releases follow [`RELEASING.md`](RELEASING.md); third-party code, data and models are listed in [`PROVENANCE.md`](PROVENANCE.md).
 
 ## License
 
-Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Contributions are accepted under the same licence, with a sign-off on each commit (see [`CONTRIBUTING.md`](CONTRIBUTING.md)). The name "Varvo" is not licensed under Apache-2.0.
+Apache-2.0. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Contributions are accepted under the same licence, with a sign-off on each commit. The name "Varvo" is not licensed under Apache-2.0.

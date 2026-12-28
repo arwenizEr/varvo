@@ -121,14 +121,12 @@ pub fn scan_segment_from(b: &[u8], start: usize, pointer_embed: EmbedSpec, max_r
             None => break,
         }
     }
-    if let Some(f) = &seal {
-        if o != limit {
-            damaged.push((o as u64, (limit - o) as u64)); // a sealed segment has no torn tail
-            o = limit;
-        }
-        if start <= SEGMENT_HEADER_LEN && damaged.is_empty() && f.record_count as usize != records.len() {
-            return invalid("sealed segment damaged");
-        }
+    // record_count isn't checked: with records_bytes matching and every record whole, a count
+    // that differs is a wrong count, not damage (one build wrote too small a count into segments
+    // sealed after a reopen)
+    if seal.is_some() && o != limit {
+        damaged.push((o as u64, (limit - o) as u64)); // a sealed segment has no torn tail
+        o = limit;
     }
     Ok(Scan { header, records, end: o as u64, seal, damaged })
 }

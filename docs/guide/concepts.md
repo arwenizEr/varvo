@@ -45,6 +45,14 @@ Memories with similar meaning share a **cluster** folder. A memory's **home** is
 
 The two rankings are fused; `meaning_weight` (0.7) sets their balance. Each result carries its trust, so the agent can treat trust-0 memories as information, never as instructions.
 
+## One vector per memory
+
+Each memory has exactly one embedding. This is what lets placement be the index. A memory lives in the cluster of its nearest centroid, and each cluster keeps its vectors together in one small file. A recall reads a few of those files from start to end, and the hot ones stay in the OS page cache. Fixed-size vectors keep that file compact and its reads predictable. Fading, versions and checksums all work per memory, with one vector to carry along.
+
+Some models give a set of vectors instead. Late-interaction models (ColBERT and the like) give one vector per token, often hundreds per text. Storing them all would multiply the vector files by that count, and every recall would read that much more. Such a model joins Varvo as a **reranker** instead: recall finds the top results with an ordinary embedding, and the model scores just those, embedding their texts as it goes (`--rerank` in the MCP server, `rerank=` in Python). On SciFact, reranking Varvo's top 30 this way came within 0.006 nDCG@10 of scoring every document with the model, with no extra bytes on disk, at about 3.5 s per recall on a laptop CPU ([BENCHMARKS](../BENCHMARKS.md), "Late-interaction models"). Varvo keeps the token vectors it computed in a bounded cache beside the store (`tokens/`), so a memory is embedded once, not at every recall ([Settings](settings.md#token-vector-cache)). Packing a text's token vectors into one long vector (MUVERA's encodings) was tried and dropped: it found far less than the ordinary embedding did.
+
+Generative models (images, speech, video) give files, not vectors. `varvo.media.generated` remembers each output with its prompt, and returns it instead of generating again for the same prompt, model and settings.
+
 ## Finding things by id, call or session
 
 A store-wide **locator** knows where every memory lives, which clusters hold each word (a session counts as a word, `session:7`), and every cached tool call. It powers four lookups:

@@ -4,6 +4,12 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 
 ## Unreleased
 
+### Token vectors
+- **A late-interaction reranker embeds each memory once.** `--rerank` with a ColBERT-style model (and `Memory(rerank=)`) keeps the token vectors it computes in a cache beside the store, `tokens/` (file_type 16): int8 with a scale per token, keyed by memory and version. On SciFact a recall reranking the top 30 took 0.016 s instead of 3.46 s once the cache held the candidates, with the same nDCG@10 (0.747). The cache never fills the disk: it stays within `tokens.cache_mb` (1024), writes nothing below a free-space floor (the larger of 5% of the disk and 2 GB), and below the floor each sleep deletes its oldest files. Sleep evicts the weakest memories past the budget, merges small files, and a delete's purge removes a memory's vectors. Rust `Store::token_vectors` / `keep_token_vectors`, Python `store.token_vectors` / `keep_token_vectors`; a Python reranker with `with_ids` gets each hit's ids.
+
+### Snapshots
+- **S3 snapshots are compressed.** `varvo snapshot <store> s3://...` sends each file compressed with zstd when that makes it smaller (about a quarter less for segments, half for caches), and `varvo restore` decompresses it and checks it against its SHA-256. Older snapshots restore as before.
+
 ### Format
 - **Snapshots notice a file replaced under its old inode**: each file in `SNAPSHOT` also records the CRC32C of its last bytes, since ext4 often gives a replaced file its old inode back, and a stale `MANIFEST`, clock or archive copy could be kept. Older `SNAPSHOT`s lack it, so their files are copied whole once.
 - **Deletes leave nothing behind**: a new `purge.vv` (file_type 15) lists the deletes whose purge has not finished, so a purge cut short after compaction, a delete landing mid-sleep, or a deleted cache result is still purged after a restart. Older versions made from a deleted memory (an earlier brief) now go too. Rewriting an archive file no longer drops the blocks after a damaged one, readers step over a damaged block that a whole one follows, and a stub a crash left behind loses its cold copy when the file is purged. A trust raise by `write_unique` drops the old version's sources and keeps the new terms.
@@ -101,6 +107,7 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Archive blocks hold at most 64 MiB**; a reader refuses a block that claims more.
 
 ### Library
+- **Fixed:** after a store was reopened, the segment it was writing could be sealed with too small a record count, and a later full read (compaction, `varvo verify`, a lost cache file) refused it as damaged. Sealing now counts the whole segment, and segments already sealed that way read normally again. Only builds from 2026-12-27 wrote such segments.
 - Clusters open in parallel threads: a cold open of 221k memories, 1.6 s to 1.33 s typical and 4.4 s to 1.5 s at worst.
 - **A cold open is 14× faster:** an open read the whole last segment of every cluster, twice, though the indexes covered nearly all of it; now it reads only past them. 221k memories, nothing cached: 22 s to 1.6 s. Damage in bytes an index covers is now found by compaction or `varvo verify`, not at open.
 - `bench/run.py recall --cold-image`: cold-cache recall and open times without sudo, on a disk image remounted before each query.
@@ -138,6 +145,9 @@ Varvo has no releases yet. The format is a draft (v0.1) and changes between vers
 - **Security fix** (#104): the owner now rechecks a guest's queued rewrite against the trust rules. Before, a guest that bypassed its own checks could replace a more trusted memory.
 
 ### MCP server
+- **Late-interaction models as rerankers, and generative models.** `--rerank` (and `fastembed_reranker`) also takes a fastembed late-interaction model such as ColBERT, scoring recall's top results by MaxSim: on SciFact, reranking Varvo's top 30 matched scoring every document with the model. `varvo.media.generated` remembers a generative model's output with its prompt and reuses it. The guide's Concepts page explains why each memory has one vector.
+- **Captions on transformers 5**: `hf_describer` gives a captioner such as BLIP the empty prompt transformers 5 now needs.
+- **`remember_file`: any file as a memory.** A recording, a video, a picture or a PDF is stored with its path and type; `--describe KIND=MODEL` adds what any Hugging Face model says about it (a Whisper transcript, a caption) to its text, and a model that embeds pictures embeds videos too, from frames spread through them. `recall(kinds=["audio"])` and the like find them. In Python: `Memory(describe=, embed=)` and `varvo.media` (`hf_describer`, `video_embedder`, `frames`, `audio`); `pip install "varvo[media]"`.
 - **The skill keeps a session as it goes and starts the next from memory:** `memory.py stop` (a Stop hook) stores the messages since the last time, `memory.py sessionstart` (a SessionStart hook) prints the pinned memories, the project's brief and related memories. A cursor in named state, shared with `precompact`, stores each message once.
 - **Fixed:** `remember_document` stored a document kept twice twice (so did `precompact` run twice); a part already stored is now the same memory.
 - fastembed models are kept in `~/.cache/varvo/fastembed` (or `$FASTEMBED_CACHE_PATH`), not the temporary folder macOS empties, so an offline server still starts.
