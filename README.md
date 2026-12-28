@@ -148,6 +148,8 @@ Measured on an Apple M1 unless marked. Methods, raw results and every other numb
 | Varvo | all-MiniLM-L6-v2 | 53.1% |
 | A-MEM | all-MiniLM-L6-v2 | 45.5% |
 
+On one whole LoCoMo conversation (419 turns, 150 questions), Zep's Graphiti, with a free local 7B model building its graph, found 55.3% against Varvo's 61.2%, after 14.7 hours of ingest ([BENCHMARKS](docs/BENCHMARKS.md#zep-graphiti-baseline-on-a-local-model-2026-12-28)).
+
 **Facts that change.** MemoryAgentBench conflict resolution at 6k facts, on a free local 7B model.
 
 | | Varvo | Plain vector search | Mem0 | Every fact in the prompt |
