@@ -908,7 +908,16 @@ impl Cluster {
     }
 
     pub(crate) fn read_record(&self, seg: u32, off: u64, ctx: &Ctx) -> Result<Record, Error> {
-        let b = self.read_raw(seg, off, ctx)?;
+        self.read_record_in(seg, off, ctx, &mut HashMap::new())
+    }
+
+    /// `read_record`, keeping the segments opened in `files` for the next call.
+    pub(crate) fn read_record_in(&self, seg: u32, off: u64, ctx: &Ctx, files: &mut HashMap<u32, File>) -> Result<Record, Error> {
+        let f = match files.entry(seg) {
+            std::collections::hash_map::Entry::Occupied(f) => f.into_mut(),
+            std::collections::hash_map::Entry::Vacant(v) => v.insert(File::open(self.seg_path(seg))?),
+        };
+        let b = read_raw_at(f, off, ctx)?;
         let n = ctx.frame(&b).ok_or(FormatError::BadChecksum)?;
         Ok(ctx.parse(&b[..n])?)
     }
@@ -1964,9 +1973,9 @@ impl Inner {
             let (no, pointers) = {
                 let g = c.read().unwrap();
                 seen.push((g.no, g.fresh_all, g.fresh.clone()));
-                let mut ps = Vec::new();
+                let (mut ps, mut files) = (Vec::new(), HashMap::new());
                 for (id, e) in g.entries.all()?.iter().filter(|(_, e)| !e.deleted && e.pointer) {
-                    if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record(e.segment_no, e.offset, &self.ctx)? {
+                    if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
                         ps.push((*id, home_cluster));
                     }
                 }
@@ -1984,9 +1993,9 @@ impl Inner {
             // its checked memories: a pointer added where one is wanted and missing
             let mine: Vec<(Id, u32, u64, Vec<f32>)> = {
                 let g = c.read().unwrap();
-                let mut out = Vec::new();
+                let (mut out, mut files) = (Vec::new(), HashMap::new());
                 for (id, e) in g.entries.all()?.iter().filter(|(id, e)| !e.deleted && !e.pointer && (g.fresh_all || g.fresh.contains(*id))) {
-                    if let Record::Version(v) = g.read_record(e.segment_no, e.offset, &self.ctx)? {
+                    if let Record::Version(v) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
                         if v.embedding.spec() == self.ctx.embed {
                             out.push((*id, e.segment_no, e.offset, v.embedding.to_f32()));
                         }
