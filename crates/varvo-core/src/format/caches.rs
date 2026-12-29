@@ -329,7 +329,7 @@ impl TermsFile {
                 if packed {
                     put_varint(&mut lists, n - next);
                     put_varint(&mut lists, k);
-                    next = n + 1;
+                    next = n.wrapping_add(1); // sorted and unique: u32::MAX comes last
                 } else {
                     lists.extend_from_slice(&n.to_le_bytes());
                     lists.extend_from_slice(&k.to_le_bytes());
@@ -673,7 +673,7 @@ impl WordsFile {
             cs.iter().for_each(|&c| {
                 if packed {
                     put_varint(&mut lists, c - next);
-                    next = c + 1;
+                    next = c.wrapping_add(1); // sorted and unique: u32::MAX comes last
                 } else {
                     lists.extend_from_slice(&c.to_le_bytes());
                 }
