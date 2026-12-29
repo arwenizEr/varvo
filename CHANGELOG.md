@@ -12,6 +12,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 ### Fixed
 - A write made while a sleep ran could fail with `NoSuchCluster` (and be dropped) when the sleep merged or split away the cluster it was routed to. It now goes to its memory's new home, or for a new memory to the nearest cluster.
 - A sleep that split many clusters held every write for all of them: on a 60k store a flushed write waited 5.3 s. Each split or merge now has its own pause, and the longest wait was 0.55 s.
+- On a full disk the store could not be opened, because the open first rewrote its caches; it now opens, and the caches wait for the next sleep or close. A failed file replace no longer leaves its half-written copy in `tmp/`.
 
 ### Performance
 - Sleep's pointer check opens each segment once instead of once per pointer: on an 80k store a sleep with nothing new went from 2.3 s to 1.4 s, and one after 20k new memories from 6.8 s to 5.6 s.
