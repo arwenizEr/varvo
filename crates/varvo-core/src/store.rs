@@ -2410,6 +2410,10 @@ impl Store {
 }
 
 pub(crate) fn owner_lock(root: &Path) -> Result<Option<File>, Error> {
+    // checked first, so opening some other folder leaves no OWNER file and keeps its modes
+    if !root.join("MANIFEST").exists() && !root.join("MANIFEST.bak").exists() {
+        return Err(Error::Manifest(format!("{} is not a Varvo store: it has no MANIFEST", root.display())));
+    }
     let f = OpenOptions::new().create(true).truncate(false).write(true).open(root.join("OWNER"))?;
     Ok(try_lock(&f)?.then_some(f))
 }

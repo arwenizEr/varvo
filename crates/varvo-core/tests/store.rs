@@ -378,6 +378,20 @@ fn an_encrypted_store_writes_only_sealed_records() {
 }
 
 #[test]
+fn opening_a_folder_that_is_not_a_store_changes_nothing_in_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("not-a-store");
+    fs::create_dir_all(&root).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(matches!(Store::open(&root), Err(Error::Manifest(m)) if m.contains("not a Varvo store")));
+    assert!(matches!(Store::join(&root), Err(Error::Manifest(_))));
+    assert!(matches!(Store::open(&root.join("missing")), Err(Error::Manifest(_))));
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 0);
+    assert_eq!(fs::metadata(&root).unwrap().permissions().mode() & 0o777, 0o755);
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn a_store_opens_when_its_caches_cannot_be_written() {
     // as on a full disk: the open reads the segments, and the caches wait for a later sleep or close
     use std::os::unix::fs::PermissionsExt;
