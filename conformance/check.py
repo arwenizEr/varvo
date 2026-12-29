@@ -239,77 +239,84 @@ def fnv1a64(data):
 
 
 def words(b):
-    """The header, the terms file's slot blocks, then the lists back to back. Every
-    list is checked, and found again from its word the way a reader does: hash, then probe."""
-    common(b, (12, 18))
-    packed = b[12] == 18  # cluster numbers as varint gaps, else u32s
+    """The header, slot blocks, then the lists back to back. Every list is checked, and
+    found again from its word the way a reader does: hash, then probe. File type 21 has
+    compact slots and lists led by their length, 18 varint gaps between cluster numbers,
+    12 u32s."""
+    common(b, (12, 18, 21))
+    kind = b[12]
     if crc32c(b[0:48]) != u32(b, 48) or u32(b, 52):
         raise Unreadable("words header")
     blocks, count = u32(b, 40), u32(b, 44)
     if blocks < 1 or 56 + 4096 * blocks > len(b):
         raise Unreadable("words blocks")
-    slots = []
-    for k in range(blocks):
-        blk = b[56 + 4096 * k:56 + 4096 * (k + 1)]
-        if crc32c(blk[:4080]) != u32(blk, 4080) or any(blk[4084:]):
-            raise Unreadable("words slot block")
-        slots += [(u64(blk, 16 * j), u32(blk, 16 * j + 8), u32(blk, 16 * j + 12)) for j in range(255)]
+    slots = slot_blocks(b, 56, blocks, kind == 21)
     out, o, prev = {}, 56 + 4096 * blocks, None
     while o < len(b):
-        n = u32(b, o)
-        word = b[o + 4:o + 4 + n].decode("utf-8")
-        k = u32(b, o + 4 + n)
-        if packed:
-            clusters, p, nxt = [], o + 8 + n, 0
+        word, k, p = list_head(b, o, kind == 21)
+        if kind == 12:
+            clusters = [u32(b, p + 4 * i) for i in range(k)]
+            p += 4 * k
+        else:
+            clusters, nxt = [], 0
             for _ in range(k):
                 gap, p = varint(b, p)
                 clusters.append(nxt + gap)
                 nxt += gap + 1
-            length = p + 4 - o
-        else:
-            length = 12 + n + 4 * k
-            clusters = [u32(b, o + 8 + n + 4 * i) for i in range(k)]
-        lst = b[o:o + length]
-        if len(lst) != length or crc32c(lst[:-4]) != u32(lst, length - 4):
+        lst = b[o:p + 4]
+        if len(lst) != p + 4 - o or crc32c(lst[:-4]) != u32(lst, len(lst) - 4):
             raise Unreadable("words list")
+        if kind == 21 and sum(varint(b, o)) != p + 4:
+            raise Unreadable("words list length")
         if prev is not None and prev >= word.encode():
             raise Unreadable("words not sorted")
-        out[word], prev, o = clusters, word.encode(), o + length
+        out[word], prev, o = clusters, word.encode(), p + 4
     if len(out) != count or sum(1 for s in slots if s[1]) != count:
         raise Unreadable("words count")
-    for word, clusters in out.items():
-        h, i = fnv1a64(word.encode()), fnv1a64(word.encode()) % len(slots)
-        while True:
-            sh, at, ln = slots[i]
-            if at == 0:
-                raise Unreadable(f"word {word!r} not found from its slot")
-            if sh == h and b[at + 4:at + 4 + u32(b, at)].decode() == word:
-                break
-            i = (i + 1) % len(slots)
+    for word in out:
+        probe(b, slots, word, compact=kind == 21)
     return {"words": out}
 
 
-def probe(b, slots, word, base=0):
+def list_head(b, o, compact):
+    """A list's word, item count and where its items start. A compact list (types 20, 21)
+    starts with the varint length of the rest, then a varint word length, the word and a
+    varint count; older lists have a u32 word length, the word and a u32 count."""
+    if compact:
+        _, p = varint(b, o)
+        n, p = varint(b, p)
+        word = b[p:p + n].decode("utf-8")
+        k, p = varint(b, p + n)
+        return word, k, p
+    n = u32(b, o)
+    return b[o + 4:o + 4 + n].decode("utf-8"), u32(b, o + 4 + n), o + 8 + n
+
+
+def probe(b, slots, word, base=0, compact=False):
     """Finds `word` from its slot as a reader does: FNV-1a hash, then the next slots until an
-    empty one. Offsets in the slots are from `base`, the start of the file or section."""
+    empty one; a compact slot holds the hash's low 32 bits. Offsets in the slots are from
+    `base`, the start of the file or section."""
     h = fnv1a64(word.encode())
-    i = h % len(slots)
+    i, want = h % len(slots), h & 0xFFFFFFFF if compact else h
     while True:
         sh, at, _ = slots[i]
         if at == 0:
             raise Unreadable(f"{word!r} not found from its slot")
-        if sh == h and b[base + at + 4:base + at + 4 + u32(b, base + at)].decode() == word:
+        if sh == want and list_head(b, base + at, compact)[0] == word:
             return
         i = (i + 1) % len(slots)
 
 
-def slot_blocks(b, at, n):
+def slot_blocks(b, at, n, compact=False):
+    """Slot blocks of 4096 bytes: 255 slots of (u64 hash, u32 offset, u32 length), or compact,
+    511 of (u32 hash, u32 offset); then a CRC32C and zeros."""
+    per, w = (511, 8) if compact else (255, 16)
     slots = []
     for k in range(n):
         blk = b[at + 4096 * k:at + 4096 * (k + 1)]
-        if len(blk) != 4096 or crc32c(blk[:4080]) != u32(blk, 4080) or any(blk[4084:]):
+        if len(blk) != 4096 or crc32c(blk[:per * w]) != u32(blk, per * w) or any(blk[per * w + 4:]):
             raise Unreadable("slot block")
-        slots += [(u64(blk, 16 * j), u32(blk, 16 * j + 8), u32(blk, 16 * j + 12)) for j in range(255)]
+        slots += [(u32(blk, w * j), u32(blk, w * j + 4), 0) if compact else (u64(blk, w * j), u32(blk, w * j + 8), u32(blk, w * j + 12)) for j in range(per)]
     return slots
 
 
@@ -365,10 +372,11 @@ def varint(b, o):
 
 def terms(b):
     """Entries, slot blocks, then each term's list of (entry, times); each term is
-    found again from its slot. File type 17 packs a list's entries as varints: the gap from
-    the previous entry number (minus one), then the times; 11 has u32 pairs."""
-    common(b, (11, 17))
-    packed = b[12] == 17
+    found again from its slot. File types 17 and 20 pack a list's entries as varints: the gap
+    from the previous entry number (minus one), then the times; 11 has u32 pairs. 20 has
+    compact slots and lists led by their length."""
+    common(b, (11, 17, 20))
+    kind = b[12]
     if crc32c(b[0:68]) != u32(b, 68):
         raise Unreadable("terms header")
     n, blocks, count = u32(b, 44), u32(b, 52), u32(b, 64)
@@ -377,31 +385,30 @@ def terms(b):
         raise Unreadable("terms entries")
     entries = [{"memory_id": hx(ents[32 * i:32 * i + 16]), "segment_no": u32(ents, 32 * i + 16), "tokens": u32(ents, 32 * i + 20), "offset": u64(ents, 32 * i + 24)} for i in range(n)]
     at = 80 + 32 * n
-    slots = slot_blocks(b, at, blocks)
+    slots = slot_blocks(b, at, blocks, kind == 20)
     out, o = {}, at + 4096 * blocks
     while o < len(b):
-        ln = u32(b, o)
-        term = b[o + 4:o + 4 + ln].decode()
-        k = u32(b, o + 4 + ln)
-        if packed:
-            lst, p, nxt = [], o + 8 + ln, 0
+        term, k, p = list_head(b, o, kind == 20)
+        if kind == 11:
+            lst = [[u32(b, p + 8 * j), u32(b, p + 4 + 8 * j)] for j in range(k)]
+            p += 8 * k
+        else:
+            lst, nxt = [], 0
             for _ in range(k):
                 gap, p = varint(b, p)
                 times, p = varint(b, p)
                 lst.append([nxt + gap, times])
                 nxt += gap + 1
-            size = p + 4 - o
-        else:
-            size = 12 + ln + 8 * k
-            lst = [[u32(b, o + 8 + ln + 8 * j), u32(b, o + 12 + ln + 8 * j)] for j in range(k)]
-        if crc32c(b[o:o + size - 4]) != u32(b, o + size - 4):
+        if crc32c(b[o:p]) != u32(b, p):
             raise Unreadable("terms list")
+        if kind == 20 and sum(varint(b, o)) != p + 4:
+            raise Unreadable("terms list length")
         out[term] = lst
-        o += size
+        o = p + 4
     if len(out) != count:
         raise Unreadable("terms count")
     for t in out:
-        probe(b, slots, t)
+        probe(b, slots, t, compact=kind == 20)
     return {"covered": [u32(b, 48), u64(b, 56)], "entries": entries, "terms": out}
 
 
@@ -555,7 +562,7 @@ def journal(b):
     return {"entries": out, "read_through": o, "committed": done("COMMIT"), "applied": done("APPLIED")}
 
 
-FILES = {"clock.vv": clock, "cache.vv": cache, "cache-older.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words, "words-older.vv": words}
+FILES = {"clock.vv": clock, "cache.vv": cache, "cache-packed.vv": cache, "cache-older.vv": cache, "archive.vv": archive, "journal.vv": journal, "locator.vv": locator, "locator-older.vv": locator, "focus.vv": focus, "centroids.vv": centroids, "places.vv": places, "words.vv": words, "words-packed.vv": words, "words-older.vv": words}
 
 
 def main():

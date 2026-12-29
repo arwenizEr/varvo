@@ -184,8 +184,9 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
         words.words.insert(w.into(), cs);
     }
     out.push(("words.vv".into(), words.encode(STORE), json!({"words": words.words})));
-    // the same from an older store: file_type 12's u32 cluster numbers, half the slots empty
-    out.push(("words-older.vv".into(), words.encode_as(STORE, false), json!({"words": words.words})));
+    // the same from older stores: file_type 18's 16-byte slots, and 12's u32 cluster numbers with half the slots empty
+    out.push(("words-packed.vv".into(), words.encode_as(STORE, Lists::Packed), json!({"words": words.words})));
+    out.push(("words-older.vv".into(), words.encode_as(STORE, Lists::Fixed), json!({"words": words.words})));
 
     // the locator as written now (memories, words and sessions empty: they live elsewhere), and one
     // from an older store that still holds them, which a reader must accept
@@ -291,7 +292,8 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
     terms.terms.insert("tea".into(), vec![(0, 2)]);
     terms.terms.insert("session:7".into(), vec![(0, 1)]);
     let bytes = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode(STORE), STORE);
-    let older = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode_as(STORE, false), STORE);
+    let packed = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode_as(STORE, Lists::Packed), STORE);
+    let older = CacheHeader::join(3, &index.encode(STORE), &vectors.encode(STORE), &terms.encode_as(STORE, Lists::Fixed), STORE);
     let e_json = |m: &Id, e: &IndexEntry| json!({"memory_id": hex(m), "segment_no": e.segment_no, "offset": e.offset, "first_seen": e.first_seen, "last_access": e.last_access,
         "access_count": e.access_count, "class": e.class, "level": e.level, "trust": e.trust, "deleted": e.deleted, "pointer": e.pointer, "importance": e.importance, "expires_at": e.expires_at});
     let cache_json = json!({
@@ -302,7 +304,8 @@ fn file_cases() -> Vec<(String, Vec<u8>, Value)> {
         "terms": {"covered": [2, 4096], "entries": [{"memory_id": hex(&id(1)), "segment_no": 1, "offset": 64, "tokens": 5}], "terms": {"session:7": [[0, 1]], "tea": [[0, 2]]}},
     });
     out.push(("cache.vv".into(), bytes, cache_json.clone()));
-    // the same cache from an older store: its terms section has file_type 11's fixed u32 lists
+    // the same cache from older stores: its terms section in file_type 17's 16-byte slots, and in 11's fixed u32 lists
+    out.push(("cache-packed.vv".into(), packed, cache_json.clone()));
     out.push(("cache-older.vv".into(), older, cache_json));
     out
 }
@@ -336,8 +339,8 @@ fn the_small_files_match_their_bytes_and_decode() {
                 }
                 n == 2 && o == bytes.len()
             }
-            "words.vv" | "words-older.vv" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
-            "cache.vv" | "cache-older.vv" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
+            "words.vv" | "words-packed.vv" | "words-older.vv" => WordsFile::decode(&bytes, STORE).is_ok_and(|w| serde_json::to_value(&w.words).unwrap() == want["words"]),
+            "cache.vv" | "cache-packed.vv" | "cache-older.vv" => CacheHeader::decode(&bytes, STORE).is_ok_and(|h| {
                 let part = |(at, len): (u64, u64)| &bytes[at as usize..(at + len) as usize];
                 IndexFile::decode(part(h.index), STORE).is_ok() && VectorsFile::decode(part(h.vectors), STORE).is_ok() && TermsFile::decode(part(h.terms), STORE).is_ok_and(|t| t.terms.len() == 2)
             }),

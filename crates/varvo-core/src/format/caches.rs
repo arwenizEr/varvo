@@ -147,6 +147,120 @@ pub const TERMS_HEADER_LEN: usize = 72;
 pub const TERMS_BLOCK_LEN: usize = 4096;
 pub const TERMS_SLOTS: usize = 255;
 
+/// How a terms or words file lays out its slots and lists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lists {
+    /// file_type 11 and 12: u32 items, 16-byte slots at most half full.
+    Fixed,
+    /// 17 and 18: varint items, 16-byte slots at most three quarters full.
+    Packed,
+    /// 20 and 21: as `Packed`, with 8-byte slots (a 32-bit hash and the list's offset) and each
+    /// list led by its varint length, which the slot no longer holds.
+    Compact,
+}
+
+impl Lists {
+    pub fn slots_per_block(self) -> usize {
+        if self == Lists::Compact { 511 } else { TERMS_SLOTS }
+    }
+
+    fn blocks(self, lists: usize) -> usize {
+        if self == Lists::Fixed { (2 * lists).div_ceil(TERMS_SLOTS) } else { (4 * lists).div_ceil(3 * self.slots_per_block()) }.max(1)
+    }
+
+    fn too_full(self, count: u64, slots: u64) -> bool {
+        if self == Lists::Fixed { count * 2 > slots } else { count * 4 > slots * 3 }
+    }
+
+    /// The part of a word's FNV-1a hash its slot holds; probing starts from the whole hash.
+    pub fn slot_hash(self, h: u64) -> u64 {
+        if self == Lists::Compact { h as u32 as u64 } else { h }
+    }
+}
+
+/// Appends a list: its word, item count and items, then a CRC32C of all of it; a compact list
+/// starts with the varint length of the rest.
+fn put_list(lists: &mut Vec<u8>, word: &str, count: usize, items: &[u8], l: Lists) -> (usize, usize) {
+    let start = lists.len();
+    if l == Lists::Compact {
+        let mut body = Vec::with_capacity(10 + word.len() + items.len());
+        put_varint(&mut body, word.len() as u32);
+        body.extend_from_slice(word.as_bytes());
+        put_varint(&mut body, count as u32);
+        body.extend_from_slice(items);
+        put_varint(lists, (body.len() + 4) as u32);
+        lists.extend_from_slice(&body);
+    } else {
+        lists.extend_from_slice(&(word.len() as u32).to_le_bytes());
+        lists.extend_from_slice(word.as_bytes());
+        lists.extend_from_slice(&(count as u32).to_le_bytes());
+        lists.extend_from_slice(items);
+    }
+    let c = crc(&[&lists[start..]]);
+    lists.extend_from_slice(&c.to_le_bytes());
+    (start, lists.len() - start)
+}
+
+/// Puts a list in the first free slot from its hash.
+fn put_slot(slots: &mut [(u64, u32, u32)], word: &str, at: usize, len: usize, l: Lists) {
+    let h = term_hash(word.as_bytes());
+    let mut i = (h % slots.len() as u64) as usize;
+    while slots[i].1 != 0 {
+        i = (i + 1) % slots.len();
+    }
+    slots[i] = (l.slot_hash(h), at as u32, if l == Lists::Compact { 0 } else { len as u32 });
+}
+
+/// The slot blocks, each with its CRC32C and zero padding to 4096 bytes.
+fn put_slot_blocks(b: &mut Vec<u8>, slots: &[(u64, u32, u32)], l: Lists) {
+    for block in slots.chunks(l.slots_per_block()) {
+        let at = b.len();
+        for (h, o, n) in block {
+            if l == Lists::Compact {
+                b.extend_from_slice(&(*h as u32).to_le_bytes());
+                b.extend_from_slice(&o.to_le_bytes());
+            } else {
+                b.extend_from_slice(&h.to_le_bytes());
+                b.extend_from_slice(&o.to_le_bytes());
+                b.extend_from_slice(&n.to_le_bytes());
+            }
+        }
+        let c = crc(&[&b[at..]]);
+        b.extend_from_slice(&c.to_le_bytes());
+        b.resize(at + TERMS_BLOCK_LEN, 0);
+    }
+}
+
+/// A list's whole length and word, from the bytes at its start (`b` may run past its end), for a
+/// compact list; a wide list's length is in its slot.
+pub fn list_start(b: &[u8], l: Lists) -> Result<(Option<usize>, &[u8])> {
+    let mut o = 0;
+    if l == Lists::Compact {
+        let rest = varint(b, &mut o)? as usize;
+        let total = o + rest;
+        let n = varint(b, &mut o)? as usize;
+        return Ok((Some(total), b.get(o..o + n).ok_or(FormatError::Truncated)?));
+    }
+    let n = u32_at(b.get(..4).ok_or(FormatError::Truncated)?, 0) as usize;
+    Ok((None, b.get(4..4 + n).ok_or(FormatError::Truncated)?))
+}
+
+/// A list's word and item count, after its length and CRC checks; `o` ends at its first item.
+fn list_head<'a>(b: &'a [u8], o: &mut usize, l: Lists) -> Result<(&'a str, usize)> {
+    if l == Lists::Compact {
+        let rest = varint(b, o)? as usize;
+        if *o + rest != b.len() + 4 {
+            return invalid("list length");
+        }
+        let n = varint(b, o)? as usize;
+        let word = std::str::from_utf8(take(b, o, n)?).or_else(|_| invalid("utf-8"))?;
+        return Ok((word, varint(b, o)? as usize));
+    }
+    let n = u32_at(take(b, o, 4)?, 0) as usize;
+    let word = std::str::from_utf8(take(b, o, n)?).or_else(|_| invalid("utf-8"))?;
+    Ok((word, u32_at(take(b, o, 4)?, 0) as usize))
+}
+
 /// A cluster's terms file, built to be read one term at a time.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct TermsFile {
@@ -179,23 +293,27 @@ pub struct TermsHeader {
     pub covered: (u32, u64),
     pub block_count: u32,
     pub term_count: u32,
-    /// file_type 17: varint lists, slots up to three quarters full.
-    pub packed: bool,
+    pub lists: Lists,
 }
 
 impl TermsHeader {
     pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
         let b = b.get(..TERMS_HEADER_LEN).ok_or(FormatError::Truncated)?;
         let h = CommonHeader::decode(b)?;
-        if !matches!(h.file_type, file_type::TERMS | file_type::TERMS_PACKED) || h.store_id != store_id {
+        let lists = match h.file_type {
+            file_type::TERMS => Lists::Fixed,
+            file_type::TERMS_PACKED => Lists::Packed,
+            file_type::TERMS_COMPACT => Lists::Compact,
+            _ => return invalid("not this store's terms file"),
+        };
+        if h.store_id != store_id {
             return invalid("not this store's terms file");
         }
         if crc(&[&b[..68]]) != u32_at(b, 68) {
             return Err(FormatError::BadChecksum);
         }
-        let t = TermsHeader { cluster_no: u32_at(b, 40), entry_count: u32_at(b, 44), covered: (u32_at(b, 48), u64_at(b, 56)), block_count: u32_at(b, 52), term_count: u32_at(b, 64), packed: h.file_type == file_type::TERMS_PACKED };
-        let full = if t.packed { t.term_count as u64 * 4 > t.slots() * 3 } else { t.term_count as u64 * 2 > t.slots() };
-        if t.block_count == 0 || full {
+        let t = TermsHeader { cluster_no: u32_at(b, 40), entry_count: u32_at(b, 44), covered: (u32_at(b, 48), u64_at(b, 56)), block_count: u32_at(b, 52), term_count: u32_at(b, 64), lists };
+        if t.block_count == 0 || lists.too_full(t.term_count as u64, t.slots()) {
             return invalid("terms block_count");
         }
         Ok(t)
@@ -212,7 +330,7 @@ impl TermsHeader {
     }
 
     pub fn slots(&self) -> u64 {
-        self.block_count as u64 * TERMS_SLOTS as u64
+        self.block_count as u64 * self.lists.slots_per_block() as u64
     }
 }
 
@@ -239,19 +357,36 @@ pub fn decode_terms_entries(b: &[u8], h: &TermsHeader) -> Result<Vec<TermsEntry>
     Ok(out)
 }
 
-/// A slot block's 255 slots: (hash, list offset, list length), all zero when empty.
-pub fn decode_terms_block(b: &[u8]) -> Result<Vec<(u64, u32, u32)>> {
+/// A slot block's slots: (hash, list offset, list length), all zero when empty; a compact slot
+/// has a 32-bit hash and no length (0).
+pub fn decode_terms_block(b: &[u8], l: Lists) -> Result<Vec<(u64, u32, u32)>> {
+    check_terms_block(b, l)?;
+    Ok((0..l.slots_per_block()).map(|j| block_slot(b, j, l)).collect())
+}
+
+/// A slot block's length, CRC and zero padding.
+pub fn check_terms_block(b: &[u8], l: Lists) -> Result<()> {
     if b.len() != TERMS_BLOCK_LEN {
         return Err(FormatError::Truncated);
     }
-    let n = TERMS_SLOTS * 16;
+    let n = l.slots_per_block() * if l == Lists::Compact { 8 } else { 16 };
     if crc(&[&b[..n]]) != u32_at(b, n) {
         return Err(FormatError::BadChecksum);
     }
     if b[n + 4..].iter().any(|x| *x != 0) {
         return invalid("terms block reserved");
     }
-    Ok(b[..n].as_chunks::<16>().0.iter().map(|x| (u64_at(x, 0), u32_at(x, 8), u32_at(x, 12))).collect())
+    Ok(())
+}
+
+/// Slot `j` of a checked block, as `decode_terms_block` gives it.
+pub fn block_slot(b: &[u8], j: usize, l: Lists) -> (u64, u32, u32) {
+    if l == Lists::Compact { (u32_at(b, 8 * j) as u64, u32_at(b, 8 * j + 4), 0) } else { (u64_at(b, 16 * j), u32_at(b, 16 * j + 8), u32_at(b, 16 * j + 12)) }
+}
+
+/// `varint`, for the locator's streaming check.
+pub(crate) fn varint_at(b: &[u8], o: &mut usize) -> Result<u32> {
+    varint(b, o)
 }
 
 /// A LEB128 varint of at most 5 bytes, below 2^32, with no needless zero byte at its end.
@@ -277,14 +412,12 @@ fn put_varint(v: &mut Vec<u8>, mut x: u32) {
 }
 
 /// A term list's term and (entry number, occurrences), after its checks; `entries` bounds the
-/// numbers. `packed`: file_type 17's varint gaps and occurrences, else 11's u32 pairs.
-pub fn decode_terms_list(b: &[u8], entries: u32, packed: bool) -> Result<(&str, Vec<(u32, u32)>)> {
+/// numbers. Packed and compact lists hold varint gaps and occurrences, fixed ones u32 pairs.
+pub fn decode_terms_list(b: &[u8], entries: u32, l: Lists) -> Result<(&str, Vec<(u32, u32)>)> {
     let b = checked(b)?;
     let mut o = 0;
-    let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    let term = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
-    let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    let nos: Vec<(u32, u32)> = if packed {
+    let (term, count) = list_head(b, &mut o, l)?;
+    let nos: Vec<(u32, u32)> = if l != Lists::Fixed {
         let (mut nos, mut next) = (Vec::with_capacity(count.min(b.len() / 2)), 0u64);
         for _ in 0..count {
             let at = next + varint(b, &mut o)? as u64;
@@ -308,44 +441,40 @@ pub fn decode_terms_list(b: &[u8], entries: u32, packed: bool) -> Result<(&str, 
 }
 
 impl TermsFile {
-    /// file_type 17, packed lists: what writers write.
+    /// file_type 20, compact slots: what writers write.
     pub fn encode(&self, store_id: Id) -> Vec<u8> {
-        self.encode_as(store_id, true)
+        self.encode_as(store_id, Lists::Compact)
     }
 
-    /// `packed` false: file_type 11, which readers still read (for tests and the conformance kit).
+    /// An older layout, which readers still read (for tests and the conformance kit).
     #[doc(hidden)]
-    pub fn encode_as(&self, store_id: Id, packed: bool) -> Vec<u8> {
-        let blocks = if packed { (4 * self.terms.len()).div_ceil(3 * TERMS_SLOTS) } else { (2 * self.terms.len()).div_ceil(TERMS_SLOTS) }.max(1);
+    pub fn encode_as(&self, store_id: Id, l: Lists) -> Vec<u8> {
+        let blocks = l.blocks(self.terms.len());
         let lists_at = TERMS_HEADER_LEN + 32 * self.entries.len() + 8 + blocks * TERMS_BLOCK_LEN;
-        let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
+        let (mut slots, mut lists, mut items) = (vec![(0u64, 0u32, 0u32); blocks * l.slots_per_block()], Vec::new(), Vec::new());
         for (t, nos) in &self.terms {
-            let start = lists.len();
-            lists.extend_from_slice(&(t.len() as u32).to_le_bytes());
-            lists.extend_from_slice(t.as_bytes());
-            lists.extend_from_slice(&(nos.len() as u32).to_le_bytes());
+            items.clear();
             let mut next = 0;
             nos.iter().for_each(|&(n, k)| {
-                if packed {
-                    put_varint(&mut lists, n - next);
-                    put_varint(&mut lists, k);
+                if l != Lists::Fixed {
+                    put_varint(&mut items, n - next);
+                    put_varint(&mut items, k);
                     next = n.wrapping_add(1); // sorted and unique: u32::MAX comes last
                 } else {
-                    lists.extend_from_slice(&n.to_le_bytes());
-                    lists.extend_from_slice(&k.to_le_bytes());
+                    items.extend_from_slice(&n.to_le_bytes());
+                    items.extend_from_slice(&k.to_le_bytes());
                 }
             });
-            let c = crc(&[&lists[start..]]);
-            lists.extend_from_slice(&c.to_le_bytes());
-            let h = term_hash(t.as_bytes());
-            let mut i = (h % slots.len() as u64) as usize;
-            while slots[i].1 != 0 {
-                i = (i + 1) % slots.len();
-            }
-            slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
+            let (start, len) = put_list(&mut lists, t, nos.len(), &items, l);
+            put_slot(&mut slots, t, lists_at + start, len, l);
         }
         let mut b = vec![0u8; TERMS_HEADER_LEN];
-        put(&mut b, 0, &CommonHeader::new(if packed { file_type::TERMS_PACKED } else { file_type::TERMS }, store_id).encode());
+        let ft = match l {
+            Lists::Fixed => file_type::TERMS,
+            Lists::Packed => file_type::TERMS_PACKED,
+            Lists::Compact => file_type::TERMS_COMPACT,
+        };
+        put(&mut b, 0, &CommonHeader::new(ft, store_id).encode());
         put(&mut b, 40, &self.cluster_no.to_le_bytes());
         put(&mut b, 44, &(self.entries.len() as u32).to_le_bytes());
         put(&mut b, 48, &self.covered.0.to_le_bytes());
@@ -366,17 +495,7 @@ impl TermsFile {
         let c = crc(&[&b[at..]]);
         b.extend_from_slice(&c.to_le_bytes());
         b.extend_from_slice(&[0; 4]);
-        for block in slots.chunks(TERMS_SLOTS) {
-            let at = b.len();
-            block.iter().for_each(|(h, o, l)| {
-                b.extend_from_slice(&h.to_le_bytes());
-                b.extend_from_slice(&o.to_le_bytes());
-                b.extend_from_slice(&l.to_le_bytes());
-            });
-            let c = crc(&[&b[at..]]);
-            b.extend_from_slice(&c.to_le_bytes());
-            b.extend_from_slice(&[0; 12]);
-        }
+        put_slot_blocks(&mut b, &slots, l);
         b.extend_from_slice(&lists);
         b
     }
@@ -389,26 +508,26 @@ impl TermsFile {
         let mut slots = Vec::new();
         for i in 0..h.block_count as u64 {
             let o = h.block_at(i) as usize;
-            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?)?);
+            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?, h.lists)?);
         }
         let mut f = TermsFile { cluster_no: h.cluster_no, covered: h.covered, entries, terms: BTreeMap::new() };
         let mut o = h.block_at(h.block_count as u64) as usize;
         let mut used = BTreeSet::new();
         while o < b.len() {
-            let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
-            let term = b.get(o + 4..o + 4 + n).ok_or(FormatError::Truncated)?;
-            // the slot a reader reaches first with this term's hash and this list's offset gives its length
+            let (total, term) = list_start(&b[o..], h.lists)?;
+            // the slot a reader reaches first with this term's hash and this list's offset (and, in
+            // a wide slot, its length)
             let hash = term_hash(term);
             let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
-            while (slots[i].0, slots[i].1) != (hash, o as u32) {
+            while (slots[i].0, slots[i].1) != (h.lists.slot_hash(hash), o as u32) {
                 probed += 1;
                 if slots[i].1 == 0 || probed == slots.len() {
                     return invalid("term list not in its slot");
                 }
                 i = (i + 1) % slots.len();
             }
-            let len = slots[i].2 as usize;
-            let (term, nos) = decode_terms_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, h.entry_count, h.packed)?;
+            let len = total.unwrap_or(slots[i].2 as usize);
+            let (term, nos) = decode_terms_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, h.entry_count, h.lists)?;
             if f.terms.last_key_value().is_some_and(|(k, _)| k.as_str() >= term) {
                 return invalid("terms not sorted");
             }
@@ -603,33 +722,36 @@ pub struct WordsFile {
     pub words: BTreeMap<String, Vec<u32>>,
 }
 
-/// The header's block and word counts, and whether its lists are packed (file_type 18), after its checks.
-pub fn decode_words_header(b: &[u8], store_id: Id) -> Result<(u32, u32, bool)> {
+/// The header's block and word counts, and its lists' layout, after its checks.
+pub fn decode_words_header(b: &[u8], store_id: Id) -> Result<(u32, u32, Lists)> {
     let b = b.get(..WORDS_HEADER_LEN).ok_or(FormatError::Truncated)?;
     let h = CommonHeader::decode(b)?;
-    if !matches!(h.file_type, file_type::WORDS | file_type::WORDS_PACKED) || h.store_id != store_id {
+    let lists = match h.file_type {
+        file_type::WORDS => Lists::Fixed,
+        file_type::WORDS_PACKED => Lists::Packed,
+        file_type::WORDS_COMPACT => Lists::Compact,
+        _ => return invalid("not this store's words file"),
+    };
+    if h.store_id != store_id {
         return invalid("not this store's words file");
     }
     if crc(&[&b[..48]]) != u32_at(b, 48) {
         return Err(FormatError::BadChecksum);
     }
-    let (blocks, count, packed) = (u32_at(b, 40), u32_at(b, 44), h.file_type == file_type::WORDS_PACKED);
-    let (slots, count) = (blocks as u64 * TERMS_SLOTS as u64, count as u64);
-    if blocks == 0 || if packed { count * 4 > slots * 3 } else { count * 2 > slots } || u32_at(b, 52) != 0 {
+    let (blocks, count) = (u32_at(b, 40), u32_at(b, 44));
+    if blocks == 0 || lists.too_full(count as u64, blocks as u64 * lists.slots_per_block() as u64) || u32_at(b, 52) != 0 {
         return invalid("words header");
     }
-    Ok((blocks, count as u32, packed))
+    Ok((blocks, count, lists))
 }
 
-/// A word list: the word and its cluster numbers, after its checks. `packed`: file_type 18's
-/// varint gaps, else 12's u32s.
-pub fn decode_words_list(b: &[u8], packed: bool) -> Result<(&str, Vec<u32>)> {
+/// A word list: the word and its cluster numbers, after its checks. Packed and compact lists hold
+/// varint gaps, fixed ones u32s.
+pub fn decode_words_list(b: &[u8], l: Lists) -> Result<(&str, Vec<u32>)> {
     let b = checked(b)?;
     let mut o = 0;
-    let n = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    let word = std::str::from_utf8(take(b, &mut o, n)?).or_else(|_| invalid("utf-8"))?;
-    let count = u32_at(take(b, &mut o, 4)?, 0) as usize;
-    let cs: Vec<u32> = if packed {
+    let (word, count) = list_head(b, &mut o, l)?;
+    let cs: Vec<u32> = if l != Lists::Fixed {
         let (mut cs, mut next) = (Vec::with_capacity(count.min(b.len())), 0u64);
         for _ in 0..count {
             let c = next + varint(b, &mut o)? as u64;
@@ -653,84 +775,70 @@ pub fn decode_words_list(b: &[u8], packed: bool) -> Result<(&str, Vec<u32>)> {
 }
 
 impl WordsFile {
-    /// file_type 18, packed lists: what writers write.
+    /// file_type 21, compact slots: what writers write.
     pub fn encode(&self, store_id: Id) -> Vec<u8> {
-        self.encode_as(store_id, true)
+        self.encode_as(store_id, Lists::Compact)
     }
 
-    /// `packed` false: file_type 12, which readers still read (for tests and the conformance kit).
+    /// An older layout, which readers still read (for tests and the conformance kit).
     #[doc(hidden)]
-    pub fn encode_as(&self, store_id: Id, packed: bool) -> Vec<u8> {
-        let blocks = if packed { (4 * self.words.len()).div_ceil(3 * TERMS_SLOTS) } else { (2 * self.words.len()).div_ceil(TERMS_SLOTS) }.max(1);
+    pub fn encode_as(&self, store_id: Id, l: Lists) -> Vec<u8> {
+        let blocks = l.blocks(self.words.len());
         let lists_at = WORDS_HEADER_LEN + blocks * TERMS_BLOCK_LEN;
-        let (mut slots, mut lists) = (vec![(0u64, 0u32, 0u32); blocks * TERMS_SLOTS], Vec::new());
+        let (mut slots, mut lists, mut items) = (vec![(0u64, 0u32, 0u32); blocks * l.slots_per_block()], Vec::new(), Vec::new());
         for (w, cs) in &self.words {
-            let start = lists.len();
-            lists.extend_from_slice(&(w.len() as u32).to_le_bytes());
-            lists.extend_from_slice(w.as_bytes());
-            lists.extend_from_slice(&(cs.len() as u32).to_le_bytes());
+            items.clear();
             let mut next = 0;
             cs.iter().for_each(|&c| {
-                if packed {
-                    put_varint(&mut lists, c - next);
+                if l != Lists::Fixed {
+                    put_varint(&mut items, c - next);
                     next = c.wrapping_add(1); // sorted and unique: u32::MAX comes last
                 } else {
-                    lists.extend_from_slice(&c.to_le_bytes());
+                    items.extend_from_slice(&c.to_le_bytes());
                 }
             });
-            let c = crc(&[&lists[start..]]);
-            lists.extend_from_slice(&c.to_le_bytes());
-            let h = term_hash(w.as_bytes());
-            let mut i = (h % slots.len() as u64) as usize;
-            while slots[i].1 != 0 {
-                i = (i + 1) % slots.len();
-            }
-            slots[i] = (h, (lists_at + start) as u32, (lists.len() - start) as u32);
+            let (start, len) = put_list(&mut lists, w, cs.len(), &items, l);
+            put_slot(&mut slots, w, lists_at + start, len, l);
         }
         let mut b = vec![0u8; WORDS_HEADER_LEN];
-        put(&mut b, 0, &CommonHeader::new(if packed { file_type::WORDS_PACKED } else { file_type::WORDS }, store_id).encode());
+        let ft = match l {
+            Lists::Fixed => file_type::WORDS,
+            Lists::Packed => file_type::WORDS_PACKED,
+            Lists::Compact => file_type::WORDS_COMPACT,
+        };
+        put(&mut b, 0, &CommonHeader::new(ft, store_id).encode());
         put(&mut b, 40, &(blocks as u32).to_le_bytes());
         put(&mut b, 44, &(self.words.len() as u32).to_le_bytes());
         let c = crc(&[&b[..48]]);
         put(&mut b, 48, &c.to_le_bytes());
-        for block in slots.chunks(TERMS_SLOTS) {
-            let at = b.len();
-            block.iter().for_each(|(h, o, l)| {
-                b.extend_from_slice(&h.to_le_bytes());
-                b.extend_from_slice(&o.to_le_bytes());
-                b.extend_from_slice(&l.to_le_bytes());
-            });
-            let c = crc(&[&b[at..]]);
-            b.extend_from_slice(&c.to_le_bytes());
-            b.extend_from_slice(&[0; 12]);
-        }
+        put_slot_blocks(&mut b, &slots, l);
         b.extend_from_slice(&lists);
         b
     }
 
     /// The whole file, every check included: each list must sit in the slot a reader finds it in.
     pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
-        let (blocks, count, packed) = decode_words_header(b, store_id)?;
+        let (blocks, count, lists) = decode_words_header(b, store_id)?;
         let mut slots = Vec::new();
         for i in 0..blocks as usize {
             let o = WORDS_HEADER_LEN + i * TERMS_BLOCK_LEN;
-            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?)?);
+            slots.extend(decode_terms_block(b.get(o..o + TERMS_BLOCK_LEN).ok_or(FormatError::Truncated)?, lists)?);
         }
         let (mut f, mut o, mut used) = (WordsFile::default(), WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize);
         while o < b.len() {
-            let n = u32_at(b.get(o..o + 4).ok_or(FormatError::Truncated)?, 0) as usize;
-            // the slot a reader reaches first with this word's hash and this list's offset gives its length
-            let hash = term_hash(b.get(o + 4..o + 4 + n).ok_or(FormatError::Truncated)?);
+            let (total, word) = list_start(&b[o..], lists)?;
+            // the slot a reader reaches first with this word's hash and this list's offset
+            let hash = term_hash(word);
             let (mut i, mut probed) = ((hash % slots.len() as u64) as usize, 0);
-            while (slots[i].0, slots[i].1) != (hash, o as u32) {
+            while (slots[i].0, slots[i].1) != (lists.slot_hash(hash), o as u32) {
                 probed += 1;
                 if slots[i].1 == 0 || probed == slots.len() {
                     return invalid("word list not in its slot");
                 }
                 i = (i + 1) % slots.len();
             }
-            let len = slots[i].2 as usize;
-            let (word, cs) = decode_words_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, packed)?;
+            let len = total.unwrap_or(slots[i].2 as usize);
+            let (word, cs) = decode_words_list(b.get(o..o + len).ok_or(FormatError::Truncated)?, lists)?;
             if f.words.last_key_value().is_some_and(|(w, _)| w.as_str() >= word) {
                 return invalid("words not sorted");
             }
@@ -1265,36 +1373,56 @@ mod tests {
     }
 
     #[test]
-    fn packed_and_old_lists_read_the_same() {
+    fn every_terms_layout_reads_the_same_and_catches_every_flip() {
         let f = file();
-        let (new, old) = (f.encode([7; 16]), f.encode_as([7; 16], false));
-        assert_eq!(new[12], file_type::TERMS_PACKED);
-        assert_eq!(old[12], file_type::TERMS);
-        assert!(new.len() < old.len());
-        assert_eq!(TermsFile::decode(&new, [7; 16]).unwrap(), f);
-        assert_eq!(TermsFile::decode(&old, [7; 16]).unwrap(), f);
-        for i in 0..new.len() {
-            let mut d = new.clone();
-            d[i] ^= 0x40;
-            assert!(TermsFile::decode(&d, [7; 16]).is_err(), "byte {i}");
+        let all = [(Lists::Compact, file_type::TERMS_COMPACT), (Lists::Packed, file_type::TERMS_PACKED), (Lists::Fixed, file_type::TERMS)];
+        assert_eq!(f.encode([7; 16]), f.encode_as([7; 16], Lists::Compact));
+        for (l, ft) in all {
+            let b = f.encode_as([7; 16], l);
+            assert_eq!(b[12], ft);
+            assert_eq!(TermsFile::decode(&b, [7; 16]).unwrap(), f);
+            for i in 0..b.len() {
+                let mut d = b.clone();
+                d[i] ^= 0x40;
+                assert!(TermsFile::decode(&d, [7; 16]).is_err(), "{l:?} byte {i}");
+            }
         }
     }
 
     #[test]
-    fn packed_and_old_word_lists_read_the_same() {
+    fn compact_slots_take_fewer_bytes_and_still_find_every_term() {
+        // many short terms, as a cluster of short memories has: the slots and list heads dominate
+        let mut f = TermsFile { cluster_no: 1, covered: (1, 64), entries: (0..200u8).map(|i| TermsEntry { memory_id: [i; 16], segment_no: 1, offset: 64, tokens: 3 }).collect(), ..Default::default() };
+        for i in 0..2000u32 {
+            f.terms.insert(format!("w{i}"), vec![(i % 200, 1)]);
+        }
+        let (compact, packed) = (f.encode_as([7; 16], Lists::Compact), f.encode_as([7; 16], Lists::Packed));
+        assert!(compact.len() * 10 < packed.len() * 7, "{} against {}", compact.len(), packed.len());
+        let h = TermsHeader::decode(&compact, [7; 16]).unwrap();
+        let read = |at: u64, len: usize| -> std::result::Result<Vec<u8>, crate::Error> { Ok(compact[at as usize..at as usize + len].to_vec()) };
+        for (t, nos) in &f.terms {
+            let b = crate::store::hashed_list(&read, &|i| h.block_at(i), h.slots(), compact.len() as u64, h.lists, t).unwrap().unwrap();
+            assert_eq!(&decode_terms_list(&b, h.entry_count, h.lists).unwrap().1, nos);
+        }
+        assert!(crate::store::hashed_list(&read, &|i| h.block_at(i), h.slots(), compact.len() as u64, h.lists, "absent").unwrap().is_none());
+    }
+
+    #[test]
+    fn every_words_layout_reads_the_same_and_catches_every_flip() {
         let mut f = WordsFile::default();
         f.words.insert("porto".into(), vec![1, 2, 300, 70_000]);
         f.words.insert("tea".into(), vec![u32::MAX]);
         f.words.insert("text:00ff".into(), vec![9]);
-        let (new, old) = (f.encode([7; 16]), f.encode_as([7; 16], false));
-        assert_eq!((new[12], old[12]), (file_type::WORDS_PACKED, file_type::WORDS));
-        assert!(new.len() < old.len());
-        assert_eq!(WordsFile::decode(&new, [7; 16]).unwrap(), f);
-        assert_eq!(WordsFile::decode(&old, [7; 16]).unwrap(), f);
-        for i in 0..new.len() {
-            let mut d = new.clone();
-            d[i] ^= 0x40;
-            assert!(WordsFile::decode(&d, [7; 16]).is_err(), "byte {i}");
+        assert_eq!(f.encode([7; 16]), f.encode_as([7; 16], Lists::Compact));
+        for (l, ft) in [(Lists::Compact, file_type::WORDS_COMPACT), (Lists::Packed, file_type::WORDS_PACKED), (Lists::Fixed, file_type::WORDS)] {
+            let b = f.encode_as([7; 16], l);
+            assert_eq!(b[12], ft);
+            assert_eq!(WordsFile::decode(&b, [7; 16]).unwrap(), f);
+            for i in 0..b.len() {
+                let mut d = b.clone();
+                d[i] ^= 0x40;
+                assert!(WordsFile::decode(&d, [7; 16]).is_err(), "{l:?} byte {i}");
+            }
         }
     }
 

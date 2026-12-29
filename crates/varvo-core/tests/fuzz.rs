@@ -111,16 +111,20 @@ fn decode_all(name: &str, b: &[u8], id: Id) {
             let _ = LocatorFile::decode(b, id);
             let _ = WordsFile::decode(b, id);
             let _ = decode_words_header(b, id);
-            let _ = decode_words_list(b, true);
-            let _ = decode_words_list(b, false);
+            for l in [Lists::Fixed, Lists::Packed, Lists::Compact] {
+                let _ = decode_words_list(b, l);
+                let _ = list_start(b, l);
+                let _ = decode_terms_block(b, l);
+            }
             let _ = PlacesFile::decode(b, id);
             let _ = decode_places_header(b, id);
             let _ = decode_places_row(b);
             let _ = decode_places_archived(b);
             let _ = decode_focus(b, id);
             let _ = ClockFile::decode(b, id);
-            let _ = decode_terms_list(b, 1 << 16, true);
-            let _ = decode_terms_list(b, 1 << 16, false);
+            for l in [Lists::Fixed, Lists::Packed, Lists::Compact] {
+                let _ = decode_terms_list(b, 1 << 16, l);
+            }
         }
     }
 }

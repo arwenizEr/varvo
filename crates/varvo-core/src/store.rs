@@ -26,24 +26,41 @@ fn current(entries: &IdTable<IndexEntry>, t: &TermsEntry) -> bool {
 
 /// Finds a word's list in a hashed file (`terms.vv`, `words.vv`):
 /// `read(at, len)` reads bytes, `block_at(i)` is where slot block i starts, and there are `slots`
-/// slots. Returns the list's raw bytes, whose word was checked here; its decoder checks the rest.
-pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, block_at: &dyn Fn(u64) -> u64, slots: u64, word: &str) -> Result<Option<Vec<u8>>, Error> {
+/// slots, and the data ends at `end`. Returns the list's raw bytes, whose word was checked here;
+/// its decoder checks the rest.
+pub(crate) fn hashed_list(read: &dyn Fn(u64, usize) -> Result<Vec<u8>, Error>, block_at: &dyn Fn(u64) -> u64, slots: u64, end: u64, l: Lists, word: &str) -> Result<Option<Vec<u8>>, Error> {
     let hash = term_hash(word.as_bytes());
-    type Block = Option<(u64, Vec<(u64, u32, u32)>)>; // the slot block last read
+    let (want, per) = (l.slot_hash(hash), l.slots_per_block() as u64);
+    type Block = Option<(u64, Vec<u8>)>; // the slot block last read, checked
     let (mut i, mut block): (u64, Block) = (hash % slots, None);
     for _ in 0..slots {
-        let no = i / TERMS_SLOTS as u64;
+        let no = i / per;
         if block.as_ref().is_none_or(|b| b.0 != no) {
-            block = Some((no, decode_terms_block(&read(block_at(no), TERMS_BLOCK_LEN)?)?));
+            let b = read(block_at(no), TERMS_BLOCK_LEN)?;
+            check_terms_block(&b, l)?;
+            block = Some((no, b));
         }
-        let (sh, off, len) = block.as_ref().unwrap().1[(i % TERMS_SLOTS as u64) as usize];
+        let (sh, off, len) = block_slot(&block.as_ref().unwrap().1, (i % per) as usize, l);
         if off == 0 {
             return Ok(None);
         }
-        if sh == hash {
-            let b = read(off as u64, len as usize)?;
-            // every list starts with its word: length, then bytes
-            if b.len() >= 4 + word.len() && u32_at(&b, 0) as usize == word.len() && &b[4..4 + word.len()] == word.as_bytes() {
+        if sh == want {
+            let b = match l {
+                // a compact list gives its length first: one read holds most lists whole
+                Lists::Compact => {
+                    let mut b = read(off as u64, end.saturating_sub(off as u64).min(128) as usize)?;
+                    let mut p = 0;
+                    let len = crate::format::varint_at(&b, &mut p)? as usize + p;
+                    if len > b.len() {
+                        b = read(off as u64, len)?;
+                    }
+                    b.truncate(len);
+                    b
+                }
+                _ => read(off as u64, len as usize)?,
+            };
+            // every list starts with its word
+            if list_start(&b, l).is_ok_and(|s| s.1 == word.as_bytes()) {
                 return Ok(Some(b));
             }
         }
@@ -591,8 +608,8 @@ impl Cluster {
         let entries = decode_terms_entries(&read(at, len)?, &h)?;
         let (mut out, mut counts) = (Vec::with_capacity(cue.len()), Counts::default());
         for (k, t) in cue.iter().enumerate() {
-            let nos = match hashed_list(&read, &|i| h.block_at(i), h.slots(), t)? {
-                Some(b) => decode_terms_list(&b, h.entry_count, h.packed)?.1,
+            let nos = match hashed_list(&read, &|i| h.block_at(i), h.slots(), cache.h.terms.1, h.lists, t)? {
+                Some(b) => decode_terms_list(&b, h.entry_count, h.lists)?.1,
                 None => Vec::new(),
             };
             let mut l = Vec::with_capacity(nos.len());
