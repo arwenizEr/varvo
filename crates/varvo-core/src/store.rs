@@ -2517,8 +2517,8 @@ fn load_manifest(root: &Path, have: Option<Arc<crate::crypto::Keys>>, key: Optio
 /// Records to append to one cluster, the raw versions they replace, and where those were.
 type Parts = (Vec<Record>, Vec<u8>, Vec<ArchivedVersion>);
 
-/// (clusters, locator, focus, clock, a cache needs writing, the locator had to catch up)
-type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool, bool);
+/// (clusters, locator, focus, clock, a cache needs writing, what `locator.vv` covers if it was read)
+type Loaded = (BTreeMap<u32, Cluster>, LocatorFile, Vec<FocusEntry>, Clock, bool, Option<BTreeMap<u32, (u32, u64)>>);
 
 /// Every cluster, the locator, focus and the clock, from the files; `writable` is false for a
 /// guest, which changes nothing on disk. The flag returned says whether a cache needs writing.
@@ -2570,7 +2570,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     }
     centroids_complete &= centroids.is_empty();
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
-    let (locator, located) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
+    let (locator, located, on_file) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
     // losing the focus file never loses pinned memories
     let mut focus = crate::cachefile::read(&root.join("focus.vv"), ctx.keys()).ok().and_then(|b| decode_focus(&b, ctx.store_id).ok()).unwrap_or_default();
     // one cluster's index at a time, so RAM never holds the whole store's
@@ -2593,7 +2593,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         idle_cap: manifest.strength.idle_cap_seconds as i64 * 1_000_000,
     };
     clock.tick(now);
-    Ok((clusters, locator, focus, clock, dirty || located, located))
+    Ok((clusters, locator, focus, clock, dirty || located, on_file))
 }
 
 impl Store {
@@ -2784,7 +2784,7 @@ impl Store {
         for e in fs::read_dir(&ctx.tmp)? {
             fs::remove_file(e?.path())?;
         }
-        let (clusters, locator, focus, clock, dirty, located) = load(root, &manifest, &ctx, true)?;
+        let (clusters, locator, focus, clock, dirty, on_file) = load(root, &manifest, &ctx, true)?;
         let (store_id, seal_bytes, archive_roll) = (ctx.store_id, ctx.seal_bytes, manifest.archive.file_mb << 20);
         let inner = Arc::new(Inner {
             root: root.to_owned(),
@@ -2798,8 +2798,9 @@ impl Store {
             maintaining: Mutex::new(()),
             shard_txs: Mutex::default(),
             pending: Mutex::new(()),
-            // a locator holding every word in RAM is written at the next chance, moving them to words.vv
-            locator_saved: Mutex::new((!located && !locator.words_all && locator.places.is_some()).then(|| locator.covered.clone())),
+            // a locator holding every word in RAM is written at the next chance, moving them to words.vv;
+            // a small tail caught up at open waits, as one noted while running does
+            locator_saved: Mutex::new(on_file.filter(|_| !locator.words_all && locator.places.is_some())),
             centroids_saved: Mutex::new(None),
             locator: RwLock::new(locator),
             focus: Mutex::new(focus),

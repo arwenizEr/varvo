@@ -99,10 +99,14 @@ fn every_lookup_works_and_survives_a_lost_or_stale_locator() {
     let late = write(&s, NewMemory { session_no: 7, ..mem("fourth", dir(3)) });
     write(&s, NewMemory { class: CLASS_CACHE, cache_key: Some(cache_key("weather", "{}")), ..mem("cloudy", [0.0, 1.0, 0.1, 0.0]) });
     drop(s); // no close: locator.vv is stale
-    let s = Store::open(&root).unwrap();
-    assert_eq!(s.replay(7).unwrap().last().unwrap().memory_id, late, "caught up from the segments");
-    assert!(s.cache_get("weather", "{}").unwrap().is_some());
-    drop(s);
+    let saved = fs::read(root.join("locator.vv")).unwrap();
+    for why in ["caught up from the segments", "and again: a small tail is not written at open"] {
+        let s = Store::open(&root).unwrap();
+        assert_eq!(s.replay(7).unwrap().last().unwrap().memory_id, late, "{why}");
+        assert!(s.cache_get("weather", "{}").unwrap().is_some());
+        assert_eq!(fs::read(root.join("locator.vv")).unwrap(), saved, "{why}: the locator file is left as it was");
+        drop(s);
+    }
     fs::remove_dir_all(&root).unwrap();
 }
 
