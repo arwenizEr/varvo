@@ -331,6 +331,23 @@ fn kill_9_during_sleep_with_4_bit_vectors_loses_nothing() {
     sleep_crash(4);
 }
 
+/// Every live pointer, by memory: (the cluster it is in, the home it names).
+fn pointers_of(s: &Store) -> std::collections::HashMap<Id, Vec<(u32, u32)>> {
+    let mut out: std::collections::HashMap<Id, Vec<(u32, u32)>> = std::collections::HashMap::new();
+    for c in s.clusters() {
+        for seg in &c.segments {
+            let b = std::fs::read(s.root().join(format!("clusters/c{:08x}/s{seg:08x}.vv", c.no))).unwrap();
+            for (off, r) in scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, varvo_core::store::test_keys(s.manifest()).as_deref()).unwrap().records {
+                let live = c.index.entries.get(&r.memory_id()).is_some_and(|e| e.pointer && !e.deleted && (e.segment_no, e.offset) == (*seg, off));
+                if let (true, Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { home_cluster, .. }, .. })) = (live, r) {
+                    out.entry(memory_id).or_default().push((c.no, home_cluster));
+                }
+            }
+        }
+    }
+    out
+}
+
 fn sleep_crash(bits: u8) {
     use std::collections::HashMap;
     let dir = std::env::temp_dir().join(format!("varvo-crash-sleep-{bits}-{}", std::process::id()));
@@ -401,6 +418,16 @@ fn sleep_crash(bits: u8) {
             }
             checks += 1;
         }
+        // pointers a kill lost are found again: after one sleep, each live memory has one, naming its home
+        s.sleep(&varvo_core::Truncate).unwrap();
+        let (ps, many) = (pointers_of(&s), s.clusters().len() > 1);
+        for h in &acked {
+            if let Some((home, ..)) = s.current(parse(h)).unwrap() {
+                let p = ps.get(&parse(h)).cloned().unwrap_or_default();
+                assert!(p.iter().all(|x| x.1 == home) && (p.len() == 1 || (!many && p.is_empty())), "run {run}: {h} at home {home} has pointers {p:?}");
+            }
+        }
+        s.close().unwrap();
     }
     assert!(in_sleep >= 5, "only {in_sleep} kills landed in a sleep");
     assert!(derived > 0, "nothing faded or merged; the test did not exercise sleep");

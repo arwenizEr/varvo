@@ -1714,6 +1714,7 @@ impl Inner {
         if groups.len() < 2 {
             return Ok(false); // k-means found no structure; moving it whole would repeat every sleep
         }
+        self.recheck_pointed(&c)?;
         let mut dests = Vec::new();
         for g in groups {
             let mut next = self.next_cluster_no.lock().unwrap();
@@ -1722,6 +1723,26 @@ impl Inner {
         }
         self.relocate(no, dests, replaced, archived)?;
         Ok(true)
+    }
+
+    /// Marks for pointer repair, in their homes, the memories whose pointers live in `c`: a split or
+    /// merge drops them with the cluster.
+    fn recheck_pointed(&self, c: &Shared) -> Result<()> {
+        let mut pointed = Vec::new();
+        {
+            let (g, mut files) = (c.read().unwrap(), HashMap::new());
+            for (id, e) in g.entries.all()?.iter().filter(|(_, e)| !e.deleted && e.pointer) {
+                if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
+                    pointed.push((home_cluster, *id));
+                }
+            }
+        }
+        for (home, id) in pointed {
+            if let Some(h) = self.cluster(home) {
+                h.write().unwrap().fresh.insert(id);
+            }
+        }
+        Ok(())
     }
 
     /// Moves a cluster below merge_below into its nearest other cluster (step 6).
@@ -1737,6 +1758,7 @@ impl Inner {
         let others: Vec<(u32, f32)> = self.clusters.read().unwrap().values().filter(|o| !Arc::ptr_eq(o, &c)).map(|o| { let g = o.read().unwrap(); (g.no, if g.live == 0 { f32::MIN } else { crate::memory::cosine(&centroid, &g.centroid) }) }).collect();
         let Some(&(into, _)) = others.iter().max_by(|a, b| a.1.total_cmp(&b.1)) else { return Ok(false) }; // the only cluster stays
         let (mems, replaced, archived) = self.gather(&c)?;
+        self.recheck_pointed(&c)?;
         self.relocate(no, vec![(into, false, mems)], replaced, archived)?;
         Ok(true)
     }
@@ -1990,7 +2012,8 @@ impl Inner {
         // would have made them.
         type Part = (Option<(u32, bool, BTreeSet<Id>, (u32, u64))>, Vec<(u32, Planned)>, Vec<(u32, Planned)>);
         let one = |c: &Shared| -> Result<Part> {
-            let (mut seen, mut retires, mut adds) = (None, Vec::new(), Vec::new());
+            let seen;
+            let (mut retires, mut adds) = (Vec::new(), Vec::new());
             let (no, pointers) = {
                 let g = c.read().unwrap();
                 seen = Some((g.no, g.fresh_all, g.fresh.clone(), g.index.covered_through));

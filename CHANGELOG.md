@@ -16,6 +16,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - Opening a folder that is not a store (a wrong path) left an `OWNER` file in it, and if it got the lock, set the folder's mode to 0700. It now fails first with `Manifest: <folder> is not a Varvo store` and changes nothing.
 - A store in a folder the program can't write (a read-only mount or backup) could not be opened at all, not even by `varvo info`. `join` (and every `varvo` read command) now opens it as a read-only guest: recall and lookups work, and writes fail with `Io: the store was opened read-only`.
 - Writing a keyword list that holds cluster or record number 4294967295 panicked in debug builds.
+- A split or merge drops the spill pointers stored in the cluster it removes. Their memories were checked again only if their home was near that cluster, and since `checked.vv`, not even after a reopen, so a memory could stay without a pointer. The memories are now marked for a check in their homes.
 
 ### Performance
 - Sleep's pointer plan runs its clusters on several threads, each reading only its own cluster, with the same result as one thread. On a 200k store, a sleep after 5k new memories (14 splits) went from 11.4 s to 7.8 s, and the next from 5.0 s to 3.3 s.
