@@ -1960,20 +1960,23 @@ impl Inner {
                 None => near.iter().find(|n| n.0 != home).filter(|n| n.1 >= best - margin).map(|n| n.0),
             }
         };
-        // whether a memory is live in its home, its version there (if its embedding is in the store's
-        // encoding), and whether it is checked
-        let home_version = |home: u32, id: &Id| -> Result<(bool, Option<VersionRecord>, bool)> {
-            let Some(h) = self.cluster(home) else { return Ok((false, None, false)) };
+        // for memories of one home: whether each is live there, its version (if its embedding is in
+        // the store's encoding), and whether it is checked; one open of the home's index for them all
+        let home_versions = |home: u32, ids: &[Id]| -> Result<Vec<(bool, Option<VersionRecord>, bool)>> {
+            let Some(h) = self.cluster(home) else { return Ok(vec![(false, None, false); ids.len()]) };
             let hg = h.read().unwrap();
-            let checked = hg.fresh_all || hg.fresh.contains(id);
-            let Some(e) = hg.entries.get(id)?.filter(|e| !e.deleted && !e.pointer) else { return Ok((false, None, checked)) };
-            if !checked {
-                return Ok((true, None, false)); // live is all that matters for an unchecked memory
-            }
-            Ok(match hg.read_record(e.segment_no, e.offset, &self.ctx)? {
-                Record::Version(v) if v.embedding.spec() == self.ctx.embed => (true, Some(v), checked),
-                _ => (true, None, checked),
-            })
+            let mut files = HashMap::new();
+            ids.iter().zip(hg.entries.get_many(ids)?).map(|(id, e)| {
+                let checked = hg.fresh_all || hg.fresh.contains(id);
+                let Some(e) = e.filter(|e| !e.deleted && !e.pointer) else { return Ok((false, None, checked)) };
+                if !checked {
+                    return Ok((true, None, false)); // live is all that matters for an unchecked memory
+                }
+                Ok(match hg.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
+                    Record::Version(v) if v.embedding.spec() == self.ctx.embed => (true, Some(v), checked),
+                    _ => (true, None, checked),
+                })
+            }).collect()
         };
         // One cluster at a time, holding only that cluster's work: what the plan holds no longer
         // grows with the store, though a checked memory's pointer is decided twice (once from its
@@ -1993,11 +1996,16 @@ impl Inner {
             };
             // its pointers: retired once their memory is gone from the home they name, or, if that
             // memory is checked, once it no longer wants a pointer here
+            let mut by_home: BTreeMap<u32, Vec<Id>> = BTreeMap::new();
             for (id, home) in pointers {
-                let (live, v, checked) = home_version(home, &id)?;
-                let unwanted = !live || (checked && v.is_none_or(|v| second_of(home, &v.embedding.to_f32()) != Some(no)));
-                if unwanted {
-                    retires.push((no, Planned::Retire { id }));
+                by_home.entry(home).or_default().push(id);
+            }
+            for (home, ids) in by_home {
+                for (id, (live, v, checked)) in ids.iter().copied().zip(home_versions(home, &ids)?) {
+                    let unwanted = !live || (checked && v.is_none_or(|v| second_of(home, &v.embedding.to_f32()) != Some(no)));
+                    if unwanted {
+                        retires.push((no, Planned::Retire { id }));
+                    }
                 }
             }
             // its checked memories: a pointer added where one is wanted and missing
