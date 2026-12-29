@@ -408,6 +408,9 @@ pub struct Cluster {
     /// Every memory counts as fresh (after an open, when what changed before is unknown), without
     /// listing them all in RAM.
     fresh_all: bool,
+    /// Where this cluster ended when its memories' pointers were last checked: while it still ends
+    /// there and has nothing fresh, no memory has left it, so pointers naming it need no lookup.
+    checked_upto: Option<(u32, u64)>,
     /// Memories deleted here since the last sleep: the ones delete's purge removes for real.
     pub(crate) doomed: BTreeSet<Id>,
     /// What the cluster's saved caches hold: covered point, live count and centroid. None until they are written for the first time.
@@ -476,6 +479,7 @@ impl Cluster {
             touched: true,
             fresh: BTreeSet::new(),
             fresh_all: false,
+            checked_upto: None,
             entries: Default::default(),
             doomed: BTreeSet::new(),
             saved: None,
@@ -2001,6 +2005,13 @@ impl Inner {
                 by_home.entry(home).or_default().push(id);
             }
             for (home, ids) in by_home {
+                let unchanged = self.cluster(home).is_some_and(|h| {
+                    let hg = h.read().unwrap();
+                    !hg.fresh_all && hg.fresh.is_empty() && hg.checked_upto == Some(hg.index.covered_through)
+                });
+                if unchanged {
+                    continue; // every memory these name was live there when last checked, and still is
+                }
                 for (id, (live, v, checked)) in ids.iter().copied().zip(home_versions(home, &ids)?) {
                     let unwanted = !live || (checked && v.is_none_or(|v| second_of(home, &v.embedding.to_f32()) != Some(no)));
                     if unwanted {
@@ -2082,6 +2093,7 @@ impl Inner {
                 let mut g = c.write().unwrap();
                 g.fresh_all &= !all;
                 g.fresh.retain(|id| !ids.contains(id));
+                g.checked_upto = Some(upto);
                 checked.clusters.insert(no, upto);
             }
         }
@@ -2600,7 +2612,7 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
     for (no, (seg, off)) in checked.map(|f| f.clusters).unwrap_or_default() {
         if let Some(c) = clusters.get_mut(&no).filter(|c| seg == 0 || c.segments.contains(&seg)) {
             c.fresh = c.entries.all()?.iter().filter(|(_, e)| !e.deleted && !e.pointer && (e.segment_no, e.offset) >= (seg, off)).map(|(id, _)| *id).collect();
-            c.fresh_all = false;
+            (c.fresh_all, c.checked_upto) = (false, Some((seg, off)));
         }
     }
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);

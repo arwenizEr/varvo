@@ -68,11 +68,22 @@ impl Entries {
             _ => None,
         };
         let count = f.as_ref().map(section_count).transpose()?.unwrap_or(0);
+        // when the searches would read more than the whole section, read it once instead
+        let misses = ids.iter().filter(|id| self.changed.get(id).is_none()).count() as u64;
+        let section = match &f {
+            Some(f) if misses * (64 - (count as u64).leading_zeros() as u64) > count as u64 => {
+                let mut b = vec![0u8; count as usize * INDEX_ENTRY_LEN];
+                f.read_exact_at(&mut b, AT + INDEX_HEADER_LEN as u64)?;
+                Some(b)
+            }
+            _ => None,
+        };
         ids.iter()
-            .map(|id| match (self.changed.get(id), &f) {
-                (Some(e), _) => Ok(*e),
-                (None, Some(f)) => search(f, count, id),
-                (None, None) => Ok(None),
+            .map(|id| match (self.changed.get(id), &f, &section) {
+                (Some(e), ..) => Ok(*e),
+                (None, _, Some(b)) => search_with(count, id, |i, x| Ok(x.copy_from_slice(&b[i as usize * INDEX_ENTRY_LEN..][..INDEX_ENTRY_LEN]))),
+                (None, Some(f), None) => search(f, count, id),
+                (None, None, _) => Ok(None),
             })
             .collect()
     }
@@ -117,10 +128,15 @@ impl Entries {
 
 /// A binary search over `count` sorted entries in the index section of `f`, one small read per step.
 fn search(f: &File, count: u32, id: &Id) -> Result<Option<IndexEntry>> {
+    search_with(count, id, |i, x| Ok(f.read_exact_at(x, AT + INDEX_HEADER_LEN as u64 + i * INDEX_ENTRY_LEN as u64)?))
+}
+
+/// The binary search, reading entry `i` through `at`: from the file, or from the section in RAM.
+fn search_with(count: u32, id: &Id, mut at: impl FnMut(u64, &mut [u8; INDEX_ENTRY_LEN]) -> Result<()>) -> Result<Option<IndexEntry>> {
     let (mut lo, mut hi, mut x) = (0u64, count as u64, [0u8; INDEX_ENTRY_LEN]);
     while lo < hi {
         let mid = (lo + hi) / 2;
-        f.read_exact_at(&mut x, AT + INDEX_HEADER_LEN as u64 + mid * INDEX_ENTRY_LEN as u64)?;
+        at(mid, &mut x)?;
         let (k, e) = decode_index_entry(&x)?;
         match k.cmp(id) {
             std::cmp::Ordering::Equal => return Ok(Some(e)),

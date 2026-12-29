@@ -273,3 +273,45 @@ fn the_first_sleep_after_an_open_checks_only_what_came_since() {
     s.close().unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
+
+/// Every live memory's pointers, by the home each names: (pointer cluster, named home).
+fn pointers_of(s: &Store) -> BTreeMap<Id, Vec<(u32, u32)>> {
+    let mut out: BTreeMap<Id, Vec<(u32, u32)>> = BTreeMap::new();
+    for c in s.clusters() {
+        for seg in &c.segments {
+            let b = fs::read(s.root().join(format!("clusters/c{:08x}/s{seg:08x}.vv", c.no))).unwrap();
+            for (off, r) in scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, varvo_core::store::test_keys(s.manifest()).as_deref()).unwrap().records {
+                let live = c.index.entries.get(&r.memory_id()).is_some_and(|e| e.pointer && !e.deleted && (e.segment_no, e.offset) == (*seg, off));
+                if let (true, Record::Small(SmallRecord { memory_id, body: SmallBody::Pointer { home_cluster, .. }, .. })) = (live, r) {
+                    out.entry(memory_id).or_default().push((c.no, home_cluster));
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn after_a_reopen_a_split_still_leaves_every_pointer_naming_its_memorys_home() {
+    let root = scratch("reopen-split");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 4);
+    let s = Store::create(&root, &m).unwrap();
+    let mut ids = s.write_many(&(0..60).map(|i| mem(&format!("memory {i}"), dir(i))).collect::<Vec<_>>()).unwrap();
+    s.sleep(&Truncate).unwrap();
+    s.close().unwrap();
+    for round in 0..3 {
+        // memories leave their homes as crowded clusters split, after an open that trusted checked.vv
+        let s = Store::open(&root).unwrap();
+        ids.extend(s.write_many(&(0..40).map(|i| mem(&format!("more {round} {i}"), dir(60 + 40 * round + i))).collect::<Vec<_>>()).unwrap());
+        s.sleep(&Truncate).unwrap();
+        s.sleep(&Truncate).unwrap();
+        let ps = pointers_of(&s);
+        for id in &ids {
+            let home = s.current(*id).unwrap().unwrap().0;
+            assert_eq!(ps.get(id).map(|p| p.iter().map(|x| x.1).collect::<Vec<_>>()), Some(vec![home]), "round {round}: one pointer, naming the home");
+        }
+        s.close().unwrap();
+    }
+    fs::remove_dir_all(&root).unwrap();
+}
