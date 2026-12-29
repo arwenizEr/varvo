@@ -18,6 +18,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - Writing a keyword list that holds cluster or record number 4294967295 panicked in debug builds.
 
 ### Performance
+- The first sleep after every open checked every memory's spill pointer again, since nothing recorded which were checked: on a 200k store it took 31.6 s against 3.2 s for the next. A new cache file, `checked.vv` (file type 19), keeps how far each cluster was checked, so that sleep now takes 3.2 s too. Stores without it are checked in full once.
 - Open and close no longer replace `centroids.vv` and `focus.vv` when their content is unchanged; each replace costs two fsyncs. On a 200k store, open went from 220 ms to 191 ms and close from 56 ms to 42 ms (medians).
 - Open rewrote the whole locator whenever it caught up on any record, even the few access records a recall leaves: on a 200k store, open after a recall took 420 ms instead of 160 ms. A small tail now waits for a later save, as it does while the store runs.
 - Sleep's pointer check opens each segment once instead of once per pointer: on an 80k store a sleep with nothing new went from 2.3 s to 1.4 s, and one after 20k new memories from 6.8 s to 5.6 s.

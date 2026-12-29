@@ -71,7 +71,8 @@ pub(crate) struct PointerPlan {
     /// Per pointer cluster, what to write there: small, so a plan covering the whole store after
     /// a reopen holds no records or vectors; each is built when its cluster's turn comes.
     changes: Vec<(u32, Planned)>,
-    seen: Vec<(u32, bool, BTreeSet<Id>)>,
+    /// Per cluster: all checked, the memories checked, and the point before which every one now is.
+    seen: Vec<(u32, bool, BTreeSet<Id>, (u32, u64))>,
 }
 
 enum Planned {
@@ -1981,7 +1982,7 @@ impl Inner {
         for c in &clusters {
             let (no, pointers) = {
                 let g = c.read().unwrap();
-                seen.push((g.no, g.fresh_all, g.fresh.clone()));
+                seen.push((g.no, g.fresh_all, g.fresh.clone(), g.index.covered_through));
                 let (mut ps, mut files) = (Vec::new(), HashMap::new());
                 for (id, e) in g.entries.all()?.iter().filter(|(_, e)| !e.deleted && e.pointer) {
                     if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
@@ -2066,13 +2067,18 @@ impl Inner {
             }
         }
         let _paused = pause_shards(self, txs);
-        for (no, all, ids) in plan.seen {
+        let cl = &self.manifest.clusters;
+        let mut checked = CheckedFile { boundary_margin: cl.boundary_margin, spill_weight: cl.spill_weight.unwrap_or(f64::NAN), ..Default::default() };
+        for (no, all, ids, upto) in plan.seen {
             if let Some(c) = self.cluster(no) {
                 let mut g = c.write().unwrap();
                 g.fresh_all &= !all;
                 g.fresh.retain(|id| !ids.contains(id));
+                checked.clusters.insert(no, upto);
             }
         }
+        // so the first sleep after an open checks only what came since, not every memory
+        self.ctx.replace_cache(&self.root.join("checked.vv"), checked.encode(self.ctx.store_id))?;
         Ok((added, retired))
     }
 
@@ -2578,6 +2584,17 @@ pub(crate) fn load(root: &Path, manifest: &Manifest, ctx: &Ctx, writable: bool) 
         clusters.extend(part?);
     }
     centroids_complete &= centroids.is_empty();
+    // a cluster checked up to a point it still has needs checking only from there
+    let cl = &manifest.clusters;
+    let checked = if writable { crate::cachefile::read(&root.join("checked.vv"), ctx.keys()).ok().and_then(|b| CheckedFile::decode(&b, ctx.store_id).ok()) } else { None };
+    // checked under other pointer settings: every memory is checked again
+    let checked = checked.filter(|f| f.boundary_margin.to_bits() == cl.boundary_margin.to_bits() && f.spill_weight.to_bits() == cl.spill_weight.unwrap_or(f64::NAN).to_bits());
+    for (no, (seg, off)) in checked.map(|f| f.clusters).unwrap_or_default() {
+        if let Some(c) = clusters.get_mut(&no).filter(|c| seg == 0 || c.segments.contains(&seg)) {
+            c.fresh = c.entries.all()?.iter().filter(|(_, e)| !e.deleted && !e.pointer && (e.segment_no, e.offset) >= (seg, off)).map(|(id, _)| *id).collect();
+            c.fresh_all = false;
+        }
+    }
     let dirty = !centroids_complete || clusters.values().any(|c| c.index_dirty);
     let (locator, located, on_file) = crate::locator::open(root, ctx.store_id, &clusters, ctx)?;
     // losing the focus file never loses pinned memories
@@ -2974,6 +2991,11 @@ impl Store {
     /// Steps 3 and 5–9, each under its own pause, so writes queued meanwhile are made durable
     /// between them: the writers wait for one step, never for the whole of sleep.
     pub(crate) fn maintain(&self, plans: &[crate::sleep::MergePlan]) -> Result<(usize, usize, usize, usize, usize), Error> {
+        // stale once a cluster changes below; written again once the pointers are checked
+        match fs::remove_file(self.inner.root.join("checked.vv")) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
         // first: a compaction that drops a deleted version would hide that it still needs purging
         let (purged, mut compacted) = {
             let _paused = self.pause();
