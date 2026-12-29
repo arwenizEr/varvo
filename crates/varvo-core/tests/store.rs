@@ -376,3 +376,21 @@ fn an_encrypted_store_writes_only_sealed_records() {
     assert!(s.current(id).unwrap().is_some(), "reopened from its sealed caches");
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_store_opens_when_its_caches_cannot_be_written() {
+    // as on a full disk: the open reads the segments, and the caches wait for a later sleep or close
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("caches-unwritable");
+    let s = Store::create(&root, &Manifest::new("test-embed", 8, new_id(), 0)).unwrap();
+    let ids: Vec<Id> = (0..20).map(|i| s.write(&varvo_core::NewMemory { text: format!("memory {i}"), embedding: (0..8).map(|j| ((i * 8 + j) as f32).sin()).collect(), trust: 3, provenance: r#"{"origin":"test"}"#.into(), ..Default::default() }).unwrap()).map(|(id, p)| { p.wait().unwrap(); id }).collect();
+    drop(s); // not closed: the next open must rebuild the caches
+    let tmp = root.join("tmp");
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o500)).unwrap();
+    let opened = Store::open(&root);
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o700)).unwrap();
+    let s = opened.unwrap();
+    assert!(ids.iter().all(|id| s.current(*id).unwrap().is_some()));
+    s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}

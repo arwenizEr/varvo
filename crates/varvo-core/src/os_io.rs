@@ -131,10 +131,27 @@ pub fn atomic_replace(tmp_dir: &Path, final_path: &Path, bytes: &[u8]) -> io::Re
     let name = final_path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let rand: String = crate::format::new_id()[8..].iter().map(|b| format!("{b:02x}")).collect();
     let tmp = tmp_dir.join(format!("{name}.{rand}"));
-    let mut f = File::create(&tmp)?;
-    f.write_all(bytes)?;
-    durable_sync(&f)?;
-    fs::rename(&tmp, final_path)?;
+    let written = File::create(&tmp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        durable_sync(&f)
+    });
+    if let Err(e) = written.and_then(|_| fs::rename(&tmp, final_path)) {
+        let _ = fs::remove_file(&tmp); // on a full disk a half-written copy would keep the space
+        return Err(e);
+    }
     sync_dir(tmp_dir)?;
     sync_dir(final_path.parent().unwrap_or(Path::new(".")))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_failed_replace_leaves_no_temporary_copy() {
+        let d = std::env::temp_dir().join(format!("varvo-replace-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        assert!(super::atomic_replace(&d, &d.join("missing-folder/file"), b"bytes").is_err());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 0, "the copy is removed");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 }

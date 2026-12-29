@@ -2798,7 +2798,8 @@ impl Store {
             meter: crate::meter::Meter::start(root),
         });
         if dirty {
-            inner.write_caches(None)?;
+            // caches only: on a full disk the store still opens, and the next sleep or close writes them
+            let _ = inner.write_caches(None);
         }
         let n = thread::available_parallelism().map_or(4, |n| n.get());
         let shards: Vec<(Sender<Job>, JoinHandle<()>)> = (0..n)
