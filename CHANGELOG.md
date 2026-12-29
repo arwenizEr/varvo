@@ -19,6 +19,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - A split or merge drops the spill pointers stored in the cluster it removes. Their memories were checked again only if their home was near that cluster, and since `checked.vv`, not even after a reopen, so a memory could stay without a pointer. The memories are now marked for a check in their homes.
 
 ### Performance
+- The cluster caches one save rewrites are flushed to the drive together instead of three flushes each. A power cut before the flush can leave one torn; its checksum fails and open reads that cluster's segments instead. On a 200k store, a sleep after 5k new memories (214 caches rewritten) went from 5.7 s to 3.0 s.
 - Sleep makes the pointers it appends durable together at the end, before it marks them checked: on macOS one drive flush instead of one per cluster. On a 200k store, a sleep after 5k new memories went from 7.8 s to 5.3 s, and the next from 3.3 s to 2.0 s.
 - Sleep's pointer plan runs its clusters on several threads, each reading only its own cluster, with the same result as one thread. On a 200k store, a sleep after 5k new memories (14 splits) went from 11.4 s to 7.8 s, and the next from 5.0 s to 3.3 s.
 - Sleep's pointer check no longer looks up the home of a pointer whose home cluster has had nothing appended since it was last checked: no memory can have left it. A large batch of lookups in one cluster's index reads the index once instead of searching the file per memory. On a 200k store an idle sleep went from 1.4 s to 0.4 s.
