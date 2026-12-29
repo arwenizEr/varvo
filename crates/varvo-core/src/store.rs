@@ -334,6 +334,11 @@ impl Ctx {
         atomic_replace(&self.tmp, path, &crate::cachefile::seal(path, plain, self.keys.as_deref()))
     }
 
+    /// `replace_cache` whose flush is left to a later `durable_sync_all` of the file and folders.
+    pub(crate) fn replace_cache_unflushed(&self, path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
+        crate::os_io::replace_unflushed(&self.tmp, path, &crate::cachefile::seal(path, plain, self.keys.as_deref()))
+    }
+
     /// `replace_cache` for a small file that is often written unchanged: reading it costs far
     /// less than a replace's fsyncs.
     pub(crate) fn replace_cache_if_changed(&self, path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
@@ -2204,7 +2209,7 @@ impl Inner {
             }
             out
         };
-        let (mut entries, mut any, mut loc_after, mut loc_total) = (Vec::new(), false, 0u64, 0u64);
+        let (mut entries, mut any, mut loc_after, mut loc_total, mut written) = (Vec::new(), false, 0u64, 0u64, Vec::new());
         for c in clusters.values() {
             let _paused = txs.map(|t| pause_shards(self, t));
             let mut c = c.write().unwrap();
@@ -2222,7 +2227,10 @@ impl Inner {
                 let id = self.ctx.store_id;
                 // the three sections in one atomic replace
                 let joined = CacheHeader::join(c.no, &index.encode(id), &vectors.encode(id), &terms.encode(id), id);
-                self.ctx.replace_cache(&c.cache_path(), joined)?;
+                // flushed together below: until then a power cut can leave one torn, its checksum
+                // fails, and open reads that cluster's segments instead
+                self.ctx.replace_cache_unflushed(&c.cache_path(), joined)?;
+                written.push(c.cache_path());
                 for old in ["index.vv", "vectors.vv", "terms.vv"] {
                     let _ = fs::remove_file(c.dir.join(old)); // a store from before cache.vv
                 }
@@ -2238,6 +2246,14 @@ impl Inner {
             entries.push(CentroidEntry { cluster_no: c.no, live_records: *live, centroid });
             let (after, total) = c.bytes_after(loc_saved.as_ref().and_then(|m| m.get(&c.no)).copied().unwrap_or((0, 0)));
             (loc_after, loc_total) = (loc_after + after, loc_total + total);
+        }
+        // durable before centroids.vv, which holds the centroids as saved with them
+        if !written.is_empty() {
+            let mut paths: Vec<&Path> = written.iter().map(|p| p.as_path()).collect();
+            paths.extend(written.iter().filter_map(|p| p.parent()));
+            paths.push(&self.ctx.tmp);
+            let files = paths.iter().map(File::open).collect::<std::io::Result<Vec<_>>>()?;
+            durable_sync_all(&files.iter().collect::<Vec<_>>())?;
         }
         let nos: BTreeSet<u32> = clusters.keys().copied().collect();
         // the store-wide files: a pause makes every append durable first, so none covers a record a crash could lose

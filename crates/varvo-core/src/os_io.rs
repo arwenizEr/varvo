@@ -41,7 +41,7 @@ pub fn durable_sync_all(files: &[&File]) -> io::Result<()> {
     files.iter().try_for_each(|f| durable_sync(f))
 }
 
-/// Plain fsync, for benchmarks only: on macOS it is not durable.
+/// Plain fsync: on macOS it is not durable alone (`durable_sync_all` ends with a drive flush).
 pub fn plain_fsync(f: &File) -> io::Result<()> {
     check(unsafe { libc::fsync(f.as_raw_fd()) })
 }
@@ -144,19 +144,34 @@ pub fn try_lock(f: &File) -> io::Result<bool> {
 
 /// Write to `tmp_dir`, sync, rename over `final_path`, sync both folders.
 pub fn atomic_replace(tmp_dir: &Path, final_path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_and_rename(tmp_dir, final_path, bytes, durable_sync)?;
+    sync_dir(tmp_dir)?;
+    sync_dir(final_path.parent().unwrap_or(Path::new(".")))
+}
+
+/// `atomic_replace` for a file a checksum guards, leaving the flush to the caller: the copy is
+/// pushed to the drive (on macOS not yet durable) and renamed, and the caller later makes the
+/// copies and both folders durable together with `durable_sync_all`.
+pub fn replace_unflushed(tmp_dir: &Path, final_path: &Path, bytes: &[u8]) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    return write_and_rename(tmp_dir, final_path, bytes, plain_fsync);
+    #[cfg(not(target_vendor = "apple"))]
+    return write_and_rename(tmp_dir, final_path, bytes, durable_sync);
+}
+
+fn write_and_rename(tmp_dir: &Path, final_path: &Path, bytes: &[u8], sync: fn(&File) -> io::Result<()>) -> io::Result<()> {
     let name = final_path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
     let rand: String = crate::format::new_id()[8..].iter().map(|b| format!("{b:02x}")).collect();
     let tmp = tmp_dir.join(format!("{name}.{rand}"));
     let written = File::create(&tmp).and_then(|mut f| {
         f.write_all(bytes)?;
-        durable_sync(&f)
+        sync(&f)
     });
     if let Err(e) = written.and_then(|_| fs::rename(&tmp, final_path)) {
         let _ = fs::remove_file(&tmp); // on a full disk a half-written copy would keep the space
         return Err(e);
     }
-    sync_dir(tmp_dir)?;
-    sync_dir(final_path.parent().unwrap_or(Path::new(".")))
+    Ok(())
 }
 
 #[cfg(test)]
