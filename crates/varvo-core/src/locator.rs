@@ -144,15 +144,15 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
     let mut r = BufReader::with_capacity(1 << 20, crate::cachefile::Stream(&f, 0, len as u64));
     let mut h = [0u8; WORDS_HEADER_LEN];
     r.read_exact(&mut h)?;
-    let (blocks, count, packed) = decode_words_header(&h, store_id)?;
+    let (blocks, count, lists) = decode_words_header(&h, store_id)?;
     if (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN) > len {
         return Err(FormatError::Truncated.into());
     }
-    let mut slots: Vec<u32> = Vec::with_capacity(blocks as usize * TERMS_SLOTS);
+    let mut slots: Vec<u32> = Vec::with_capacity(blocks as usize * lists.slots_per_block());
     let mut block = vec![0u8; TERMS_BLOCK_LEN];
     for _ in 0..blocks {
         r.read_exact(&mut block)?;
-        for s in decode_terms_block(&block)? {
+        for s in decode_terms_block(&block, lists)? {
             if s.1 == 0 && s != (0, 0, 0) {
                 return Err(bad("words slots"));
             }
@@ -161,45 +161,66 @@ fn words_check(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>) ->
     }
     let (mut o, mut used, mut prev, mut list) = (WORDS_HEADER_LEN + blocks as usize * TERMS_BLOCK_LEN, 0usize, None::<String>, Vec::new());
     while o < len {
-        let mut n4 = [0u8; 4];
-        r.read_exact(&mut n4)?;
-        let n = u32::from_le_bytes(n4) as usize;
-        if o + 8 + n > len {
-            return Err(FormatError::Truncated.into());
-        }
         list.clear();
-        list.extend_from_slice(&n4);
-        list.resize(8 + n, 0);
-        r.read_exact(&mut list[4..])?;
-        let k = u32_at(&list, 4 + n) as usize;
-        if packed {
-            // k varints, each ending at a byte without its high bit, then the CRC
-            let (mut ends, mut byte) = (0, [0u8; 1]);
-            while ends < k {
-                if o + list.len() + 4 >= len {
+        if lists == Lists::Compact {
+            // the length's varint, a byte at a time, then the rest
+            let mut byte = [0u8; 1];
+            while list.len() < 5 && list.last().is_none_or(|b| b & 0x80 != 0) {
+                if o + list.len() >= len {
                     return Err(FormatError::Truncated.into());
                 }
                 r.read_exact(&mut byte)?;
                 list.push(byte[0]);
-                ends += (byte[0] & 0x80 == 0) as usize;
             }
-            let at = list.len();
-            list.resize(at + 4, 0);
-            r.read_exact(&mut list[at..])?;
-        } else {
-            if o + 12 + n + 4 * k > len {
+            let mut p = 0;
+            let total = list.len() + crate::format::varint_at(&list, &mut p)? as usize;
+            if o + total > len {
                 return Err(FormatError::Truncated.into());
             }
-            list.resize(12 + n + 4 * k, 0);
-            r.read_exact(&mut list[8 + n..])?;
+            let at = list.len();
+            list.resize(total, 0);
+            r.read_exact(&mut list[at..])?;
+        } else {
+            let mut n4 = [0u8; 4];
+            r.read_exact(&mut n4)?;
+            let n = u32::from_le_bytes(n4) as usize;
+            if o + 8 + n > len {
+                return Err(FormatError::Truncated.into());
+            }
+            list.extend_from_slice(&n4);
+            list.resize(8 + n, 0);
+            r.read_exact(&mut list[4..])?;
+            let k = u32_at(&list, 4 + n) as usize;
+            if lists == Lists::Packed {
+                // k varints, each ending at a byte without its high bit, then the CRC
+                let (mut ends, mut byte) = (0, [0u8; 1]);
+                while ends < k {
+                    if o + list.len() + 4 >= len {
+                        return Err(FormatError::Truncated.into());
+                    }
+                    r.read_exact(&mut byte)?;
+                    list.push(byte[0]);
+                    ends += (byte[0] & 0x80 == 0) as usize;
+                }
+                let at = list.len();
+                list.resize(at + 4, 0);
+                r.read_exact(&mut list[at..])?;
+            } else {
+                if o + 12 + n + 4 * k > len {
+                    return Err(FormatError::Truncated.into());
+                }
+                list.resize(12 + n + 4 * k, 0);
+                r.read_exact(&mut list[8 + n..])?;
+            }
         }
         let total = list.len();
-        let (word, _) = decode_words_list(&list, packed)?;
+        let (word, _) = decode_words_list(&list, lists)?;
         if prev.as_deref().is_some_and(|p| p >= word) {
             return Err(bad("words not sorted"));
         }
         let hash = term_hash(word.as_bytes());
-        let (want, mut i, mut probed) = (slot_digest(&(hash, o as u32, total as u32)), (hash % slots.len().max(1) as u64) as usize, 0);
+        let slot_len = if lists == Lists::Compact { 0 } else { total as u32 };
+        let (want, mut i, mut probed) = (slot_digest(&(lists.slot_hash(hash), o as u32, slot_len)), (hash % slots.len().max(1) as u64) as usize, 0);
         while slots.get(i) != Some(&want) {
             probed += 1;
             if slots.get(i).is_none_or(|s| *s == 0) || probed >= slots.len() {
@@ -349,10 +370,10 @@ pub(crate) fn file_words(root: &Path, store_id: Id, keys: Option<&crate::crypto:
             f.read_exact_at(&mut b, at)?;
             Ok(b)
         };
-        let (blocks, _, packed) = decode_words_header(&read(0, WORDS_HEADER_LEN)?, store_id)?;
+        let (blocks, _, lists) = decode_words_header(&read(0, WORDS_HEADER_LEN)?, store_id)?;
         let at = |i: u64| WORDS_HEADER_LEN as u64 + i * TERMS_BLOCK_LEN as u64;
-        Ok(match crate::store::hashed_list(&read, &at, blocks as u64 * TERMS_SLOTS as u64, word)? {
-            Some(b) => decode_words_list(&b, packed)?.1,
+        Ok(match crate::store::hashed_list(&read, &at, blocks as u64 * lists.slots_per_block() as u64, f.len()?, lists, word)? {
+            Some(b) => decode_words_list(&b, lists)?.1,
             None => Vec::new(),
         })
     };
