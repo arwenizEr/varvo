@@ -46,7 +46,8 @@ fn read_mark(path: &Path) -> Result<u64> {
 // guests run for weeks.
 pub(crate) struct Guest {
     id: Id,
-    inbox: Mutex<(File, u64)>,
+    /// `None` for a read-only guest: a store in a folder this program can't write.
+    inbox: Mutex<Option<(File, u64)>>,
     /// Versions queued here, with where each ends in the inbox, until the owner's mark passes them.
     pub(crate) mine: Mutex<Vec<(u64, VersionRecord)>>,
     /// Memories deleted here, likewise, so this guest's lookups by id stop finding them at once.
@@ -70,7 +71,12 @@ impl Guest {
         durable_sync(&f)?;
         fs::rename(&new, dir.join(format!("{}.vv", hex16(&id))))?;
         sync_dir(&dir)?;
-        Ok(Guest { id, inbox: Mutex::new((f, 40)), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
+        Ok(Guest { id, inbox: Mutex::new(Some((f, 40))), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
+    }
+
+    /// A guest that only reads: every write fails.
+    pub(crate) fn read_only(keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Guest {
+        Guest { id: new_id(), inbox: Mutex::new(None), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys }
     }
 
     /// Removes the inbox of a guest that gave up before writing anything.
@@ -103,6 +109,7 @@ impl Guest {
         };
         let b = crate::format::seal_with(rec.encode(), self.keys.as_deref());
         let mut g = self.inbox.lock().unwrap();
+        let Some(g) = g.as_mut() else { return Err(read_only()) };
         let at = g.1;
         g.0.write_all_at(&b, at)?;
         g.1 += b.len() as u64;
@@ -118,8 +125,15 @@ impl Guest {
     }
 
     pub(crate) fn sync(&self) -> Result<()> {
-        Ok(durable_sync(&self.inbox.lock().unwrap().0)?)
+        match &*self.inbox.lock().unwrap() {
+            Some((f, _)) => Ok(durable_sync(f)?),
+            None => Ok(()),
+        }
     }
+}
+
+fn read_only() -> Error {
+    Error::Io(std::io::Error::new(std::io::ErrorKind::ReadOnlyFilesystem, "the store was opened read-only: this program can't write its folder"))
 }
 
 /// The owner's drain thread: every group commit, apply what is new in each inbox.

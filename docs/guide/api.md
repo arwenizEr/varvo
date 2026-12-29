@@ -40,6 +40,8 @@ Opens a store that other programs may have open too. The first program becomes t
 - the owner applies them within about one group commit (100 ms), and other programs see them after that;
 - it cannot `sleep` or `create_cluster` (`Error::Guest`).
 
+In a folder this program can't write (a read-only mount, a backup copy), `join` opens a read-only guest: recall and lookups work, and every write's `Pending` fails with `Io` ("opened read-only"). Nothing in the folder changes.
+
 ```rust
 let store = Store::join(Path::new("/tmp/my-store"))?;
 println!("owner: {}", store.is_owner());
