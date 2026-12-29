@@ -92,7 +92,8 @@ pub(crate) fn block_records(raw: &[u8], ctx: &crate::store::Ctx) -> Result<Vec<R
 
 /// Loads `locator.vv` and catches it up from every record and archive block after the points it
 /// had covered. A missing or damaged file covers nothing, so it is rebuilt from everything.
-pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, ctx: &crate::store::Ctx) -> Result<(LocatorFile, bool)> {
+/// Also returns whether catching up changed it, and what the file covers (`None` when rebuilt).
+pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>, ctx: &crate::store::Ctx) -> Result<(LocatorFile, bool, Option<BTreeMap<u32, (u32, u64)>>)> {
     let mut saved = crate::cachefile::read(&root.join("locator.vv"), ctx.keys()).ok().and_then(|b| LocatorFile::decode(&b, store_id).ok());
     // its words are in words.vv, written first; without that file they must come from the records,
     // unless the locator still holds them itself (a store from before words.vv). Both files are
@@ -114,12 +115,13 @@ pub(crate) fn open(root: &Path, store_id: Id, clusters: &BTreeMap<u32, Cluster>,
     let mut changed = saved.is_none();
     let mut l = saved.unwrap_or(LocatorFile { words_all: true, ..Default::default() });
     l.covered.retain(|no, _| clusters.contains_key(no));
+    let on_file = (!changed).then(|| l.covered.clone());
     for (no, c) in clusters {
         changed |= catch_up_cluster(&mut l, *no, c, ctx)?;
     }
     changed |= catch_up_archive(&mut l, root, ctx)?;
     settle(&mut l, clusters.iter().map(|(no, c)| Ok((*no, c.entries.all()?))))?;
-    Ok((l, changed))
+    Ok((l, changed, on_file))
 }
 
 /// One slot as `words_check` holds it: 0 when empty, else a 32-bit digest of its hash, offset and
