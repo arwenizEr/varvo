@@ -1985,11 +1985,15 @@ impl Inner {
         // One cluster at a time, holding only that cluster's work: what the plan holds no longer
         // grows with the store, though a checked memory's pointer is decided twice (once from its
         // pointer, once from its home), at the cost of a second centroid ranking for it.
-        let (mut seen, mut retires, mut adds) = (Vec::new(), Vec::new(), Vec::new());
-        for c in &clusters {
+        // One closure per cluster, run on several threads: each reads only its own cluster's files
+        // and ranks its own memories, and the results come back in cluster order, as one thread
+        // would have made them.
+        type Part = (Option<(u32, bool, BTreeSet<Id>, (u32, u64))>, Vec<(u32, Planned)>, Vec<(u32, Planned)>);
+        let one = |c: &Shared| -> Result<Part> {
+            let (mut seen, mut retires, mut adds) = (None, Vec::new(), Vec::new());
             let (no, pointers) = {
                 let g = c.read().unwrap();
-                seen.push((g.no, g.fresh_all, g.fresh.clone(), g.index.covered_through));
+                seen = Some((g.no, g.fresh_all, g.fresh.clone(), g.index.covered_through));
                 let (mut ps, mut files) = (Vec::new(), HashMap::new());
                 for (id, e) in g.entries.all()?.iter().filter(|(_, e)| !e.deleted && e.pointer) {
                     if let Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. }) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files)? {
@@ -2044,6 +2048,24 @@ impl Inner {
                     adds.push((pc, Planned::Add { id, home: no, seg, off }));
                 }
             }
+            Ok((seen, retires, adds))
+        };
+        let threads = thread::available_parallelism().map_or(4, |n| n.get()).min(clusters.len().max(1));
+        let mut parts: Vec<Option<Part>> = (0..clusters.len()).map(|_| None).collect();
+        let done: Vec<Result<Vec<(usize, Part)>>> = thread::scope(|sc| {
+            let hs: Vec<_> = (0..threads).map(|t| { let (one, clusters) = (&one, &clusters); sc.spawn(move || (t..clusters.len()).step_by(threads).map(|i| one(&clusters[i]).map(|p| (i, p))).collect()) }).collect();
+            hs.into_iter().map(|h| h.join().expect("a pointer plan thread panicked")).collect()
+        });
+        for d in done {
+            for (i, p) in d? {
+                parts[i] = Some(p);
+            }
+        }
+        let (mut seen, mut retires, mut adds) = (Vec::new(), Vec::new(), Vec::new());
+        for (s, r, a) in parts.into_iter().flatten() {
+            seen.extend(s);
+            retires.extend(r);
+            adds.extend(a);
         }
         // retires first: a pointer that changes home is retired, then added again
         let mut changes = retires;

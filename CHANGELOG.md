@@ -18,6 +18,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - Writing a keyword list that holds cluster or record number 4294967295 panicked in debug builds.
 
 ### Performance
+- Sleep's pointer plan runs its clusters on several threads, each reading only its own cluster, with the same result as one thread. On a 200k store, a sleep after 5k new memories (14 splits) went from 11.4 s to 7.8 s, and the next from 5.0 s to 3.3 s.
 - Sleep's pointer check no longer looks up the home of a pointer whose home cluster has had nothing appended since it was last checked: no memory can have left it. A large batch of lookups in one cluster's index reads the index once instead of searching the file per memory. On a 200k store an idle sleep went from 1.4 s to 0.4 s.
 - Sleep's pointer check looked up each pointer's memory in its home cluster with one open of that cluster's index per pointer; it now groups them by home, one open each. On a 200k store an idle sleep went from 3.2 s to 1.4 s.
 - The first sleep after every open checked every memory's spill pointer again, since nothing recorded which were checked: on a 200k store it took 31.6 s against 3.2 s for the next. A new cache file, `checked.vv` (file type 19), keeps how far each cluster was checked, so that sleep now takes 3.2 s too. Stores without it are checked in full once.
