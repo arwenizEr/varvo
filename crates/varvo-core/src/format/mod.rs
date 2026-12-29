@@ -52,6 +52,7 @@ pub mod file_type {
     pub const TERMS_PACKED: u8 = 17;
     /// Words with packed lists: varint gaps between cluster numbers (12 has u32s).
     pub const WORDS_PACKED: u8 = 18;
+    pub const CHECKED: u8 = 19;
 }
 
 /// A UUIDv7 in RFC 9562 byte order, so byte order is time order.
@@ -165,7 +166,7 @@ impl CommonHeader {
         if b[14..16] != [0; 2] || b[36..40] != [0; 4] {
             return invalid("reserved bytes not zero");
         }
-        if !(file_type::SEGMENT..=file_type::WORDS_PACKED).contains(&b[12]) {
+        if !(file_type::SEGMENT..=file_type::CHECKED).contains(&b[12]) {
             return invalid("file_type");
         }
         // Only the encrypted bit is defined; any other is unknown.

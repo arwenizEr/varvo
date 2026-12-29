@@ -236,3 +236,40 @@ fn a_cluster_without_structure_is_not_moved_again_and_again() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn the_first_sleep_after_an_open_checks_only_what_came_since() {
+    let root = scratch("checked");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    (m.clusters.target_records, m.clusters.split_at, m.clusters.merge_below) = (16, 32, 4);
+    let s = Store::create(&root, &m).unwrap();
+    s.write_many(&(0..120).map(|i| mem(&format!("memory {i}"), dir(i))).collect::<Vec<_>>()).unwrap();
+    s.sleep(&Truncate).unwrap();
+    // one old memory's pointer retired behind the sleep's back: only a full check would put it back
+    let (no, id) = s.clusters().iter().find_map(|c| c.index.entries.iter().find(|(_, e)| e.pointer && !e.deleted).map(|(id, _)| (c.no, *id))).unwrap();
+    s.append_unchecked(no, Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: 1, body: SmallBody::Tombstone { pointer_only: true } })).wait().unwrap();
+    s.close().unwrap();
+    assert!(root.join("checked.vv").exists());
+    // a memory written while the store wants no pointers, then the setting put back behind its back
+    let set = |w: Option<f64>| {
+        let mut m = Manifest::load(&root).unwrap();
+        m.clusters.spill_weight = w;
+        m.save(&root).unwrap();
+    };
+    set(None);
+    let s = Store::open(&root).unwrap();
+    let (_, p) = s.write(&mem("a new one", [0.0, 0.0, 0.0, 1.0])).unwrap();
+    p.wait().unwrap();
+    s.close().unwrap();
+    set(Some(1.0));
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.sleep(&Truncate).unwrap().pointers_added, 1, "the memory written since is checked, the old ones are not");
+    s.close().unwrap();
+    // a changed setting voids the checked points, so the next sleep acts on it everywhere
+    Store::set_setting(&root, "clusters.spill_weight", "40").unwrap();
+    let s = Store::open(&root).unwrap();
+    let r = s.sleep(&Truncate).unwrap();
+    assert!(r.pointers_added + r.pointers_retired > 2, "every memory checked again: {r:?}");
+    s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}

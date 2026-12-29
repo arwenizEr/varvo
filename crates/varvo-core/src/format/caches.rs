@@ -849,6 +849,54 @@ impl ClockFile {
     }
 }
 
+/// `checked.vv` (file_type 19): per cluster, the point (segment, offset) before which sleep last
+/// checked every memory's spill pointer. A cache.
+/// Valid only under the pointer settings it was checked with (`spill_weight` NaN for none).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CheckedFile {
+    pub boundary_margin: f64,
+    pub spill_weight: f64,
+    pub clusters: BTreeMap<u32, (u32, u64)>,
+}
+
+impl CheckedFile {
+    pub fn encode(&self, store_id: Id) -> Vec<u8> {
+        let mut b = CommonHeader::new(file_type::CHECKED, store_id).encode().to_vec();
+        b.extend_from_slice(&self.boundary_margin.to_le_bytes());
+        b.extend_from_slice(&self.spill_weight.to_le_bytes());
+        b.extend_from_slice(&(self.clusters.len() as u32).to_le_bytes());
+        for (no, (seg, off)) in &self.clusters {
+            b.extend_from_slice(&no.to_le_bytes());
+            b.extend_from_slice(&seg.to_le_bytes());
+            b.extend_from_slice(&off.to_le_bytes());
+        }
+        with_crc(b)
+    }
+
+    pub fn decode(b: &[u8], store_id: Id) -> Result<Self> {
+        let b = checked(b)?;
+        let h = CommonHeader::decode(b)?;
+        if h.file_type != file_type::CHECKED || h.store_id != store_id {
+            return invalid("not this store's checked points");
+        }
+        let n = u32_at(b, 56) as usize;
+        if b.len() != 60 + 16 * n {
+            return invalid("checked length");
+        }
+        let f = |at: usize| f64::from_le_bytes(b[at..at + 8].try_into().unwrap());
+        let mut clusters = BTreeMap::new();
+        for i in 0..n {
+            let at = 60 + 16 * i;
+            let no = u32_at(b, at);
+            if clusters.keys().next_back().is_some_and(|&last| last >= no) {
+                return invalid("checked clusters out of order");
+            }
+            clusters.insert(no, (u32_at(b, at + 4), u64_at(b, at + 8)));
+        }
+        Ok(CheckedFile { boundary_margin: f(40), spill_weight: f(48), clusters })
+    }
+}
+
 /// One archived version as the locator lists it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ArchivedAt {
@@ -1191,6 +1239,21 @@ impl<'a> VectorsView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn checked_points_round_trip_and_catch_every_flip() {
+        let f = CheckedFile { boundary_margin: 0.01, spill_weight: 1.0, clusters: [(1, (1, 40)), (7, (3, 1 << 33)), (u32::MAX, (0, 0))].into_iter().collect() };
+        let b = f.encode([5; 16]);
+        assert_eq!(b.len(), 60 + 3 * 16 + 4);
+        assert_eq!(CheckedFile::decode(&b, [5; 16]).unwrap(), f);
+        assert!(CheckedFile::decode(&b, [6; 16]).is_err(), "another store's");
+        for i in 0..b.len() {
+            let mut d = b.clone();
+            d[i] ^= 0x40;
+            assert!(CheckedFile::decode(&d, [5; 16]).is_err(), "byte {i}");
+        }
+        assert_eq!(CheckedFile::decode(&CheckedFile::default().encode([5; 16]), [5; 16]).unwrap(), CheckedFile::default());
+    }
 
     fn file() -> TermsFile {
         let e = |i: u8| TermsEntry { memory_id: [i; 16], segment_no: 1, offset: 64 * i as u64, tokens: 9 };
