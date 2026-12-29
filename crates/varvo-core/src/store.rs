@@ -333,6 +333,15 @@ impl Ctx {
         atomic_replace(&self.tmp, path, &crate::cachefile::seal(path, plain, self.keys.as_deref()))
     }
 
+    /// `replace_cache` for a small file that is often written unchanged: reading it costs far
+    /// less than a replace's fsyncs.
+    pub(crate) fn replace_cache_if_changed(&self, path: &Path, plain: Vec<u8>) -> std::io::Result<()> {
+        if crate::cachefile::read(path, self.keys()).is_ok_and(|b| b == plain) {
+            return Ok(());
+        }
+        self.replace_cache(path, plain)
+    }
+
     /// The store's keys, for reading cache files.
     pub(crate) fn keys(&self) -> Option<&crate::crypto::Keys> {
         self.keys.as_deref()
@@ -2164,7 +2173,7 @@ impl Inner {
         let mut saved_nos = self.centroids_saved.lock().unwrap();
         if any || saved_nos.as_ref() != Some(&nos) {
             let file = CentroidsFile { model_hash: self.manifest.model_hash(), spec: self.ctx.embed, clusters: entries };
-            self.ctx.replace_cache(&self.root.join("centroids.vv"), file.encode(self.ctx.store_id))?;
+            self.ctx.replace_cache_if_changed(&self.root.join("centroids.vv"), file.encode(self.ctx.store_id))?;
             *saved_nos = Some(nos);
         }
         if loc_saved.is_none() || loc_after as f64 >= share * loc_total as f64 {
@@ -2201,7 +2210,7 @@ impl Inner {
             *self.locator_saved.lock().unwrap() = Some(l.covered.clone());
         }
         let focus = encode_focus(&self.focus.lock().unwrap(), self.ctx.store_id);
-        self.ctx.replace_cache(&self.root.join("focus.vv"), focus)?;
+        self.ctx.replace_cache_if_changed(&self.root.join("focus.vv"), focus)?;
         Ok(())
     }
 }

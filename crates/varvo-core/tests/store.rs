@@ -128,6 +128,20 @@ fn rebuild_from_segments_gives_the_same_store() {
 }
 
 #[test]
+fn an_open_and_close_with_nothing_new_rewrites_no_unchanged_cache() {
+    use std::os::unix::fs::MetadataExt;
+    let root = scratch("unchanged");
+    let s = Store::create(&root, &manifest(4096)).unwrap();
+    fill(&s);
+    s.close().unwrap();
+    let inodes = || ["centroids.vv", "focus.vv"].map(|f| fs::metadata(root.join(f)).unwrap().ino());
+    let before = inodes();
+    Store::open(&root).unwrap().close().unwrap();
+    assert_eq!(inodes(), before, "a replace would give each a new inode");
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn crash_without_close_keeps_flushed_records_and_drops_torn_tail() {
     let root = scratch("crash");
     let s = Store::create(&root, &manifest(1 << 20)).unwrap();
