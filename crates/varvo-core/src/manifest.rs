@@ -394,13 +394,13 @@ impl Manifest {
             Ok(m) => {
                 let main = std::fs::read(root.join("MANIFEST")).map_err(|e| e.to_string())?;
                 if std::fs::read(root.join("MANIFEST.bak")).ok().as_ref() != Some(&main) {
-                    atomic_replace(&root.join("tmp"), &root.join("MANIFEST.bak"), &main).map_err(|e| e.to_string())?;
+                    let _ = atomic_replace(&root.join("tmp"), &root.join("MANIFEST.bak"), &main); // a repair: a read-only store still opens
                 }
                 Ok(m)
             }
             Err(main) => {
                 let m = read("MANIFEST.bak").map_err(|bak| format!("MANIFEST: {main}; MANIFEST.bak: {bak}"))?;
-                atomic_replace(&root.join("tmp"), &root.join("MANIFEST"), &m.to_bytes()).map_err(|e| e.to_string())?;
+                let _ = atomic_replace(&root.join("tmp"), &root.join("MANIFEST"), &m.to_bytes()); // likewise
                 Ok(m)
             }
         }

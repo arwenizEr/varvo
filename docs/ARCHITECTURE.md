@@ -198,6 +198,7 @@ Input: memory M and new information C.
   - Its writes go to `inbox/<guest id>.varvo`, which it holds locked; every acknowledged write is fsynced. It queues no pointers.
   - Its view catches up at most once per group commit, reading each cluster's records past `covered_through` and new archive blocks. When clusters or segments have come or gone it reloads everything.
   - Recall also scores its own versions that the owner has not applied yet, as one more cluster. They drop out once its `.mark` passes them.
+  - If the folder can't be written (creating `OWNER` fails with a permission or read-only error), the guest has no inbox: it reads, and every write fails. It changes no file, and a stale `MANIFEST.bak` is left unrepaired.
 - **Drain:** a thread in the owner, run every group commit.
   - It reads what is new in each inbox, from its `.mark` up to the first record that fails its checks.
   - A queued rewrite passes the same `may_replace` test as the owner's own (trust rules 1, 3 and 7, in `surprise.rs`), against the version current at drain time; one that fails becomes a conflict note.

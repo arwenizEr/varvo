@@ -14,6 +14,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - A sleep that split many clusters held every write for all of them: on a 60k store a flushed write waited 5.3 s. Each split or merge now has its own pause, and the longest wait was 0.55 s.
 - On a full disk the store could not be opened, because the open first rewrote its caches; it now opens, and the caches wait for the next sleep or close. A failed file replace no longer leaves its half-written copy in `tmp/`.
 - Opening a folder that is not a store (a wrong path) left an `OWNER` file in it, and if it got the lock, set the folder's mode to 0700. It now fails first with `Manifest: <folder> is not a Varvo store` and changes nothing.
+- A store in a folder the program can't write (a read-only mount or backup) could not be opened at all, not even by `varvo info`. `join` (and every `varvo` read command) now opens it as a read-only guest: recall and lookups work, and writes fail with `Io: the store was opened read-only`.
 - Writing a keyword list that holds cluster or record number 4294967295 panicked in debug builds.
 
 ### Performance

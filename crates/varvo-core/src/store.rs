@@ -2689,15 +2689,23 @@ impl Store {
     }
 
     fn join_as(root: &Path, key: Option<&crate::Key>) -> Result<Self, Error> {
-        match owner_lock(root)? {
-            Some(lock) => Store::open_owner(root, lock, None, key),
-            None => {
+        let lock = match owner_lock(root) {
+            // a folder this program can't write (a read-only mount, a backup): a guest that only reads
+            Err(Error::Io(e)) if matches!(e.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem) => Err(()),
+            r => Ok(r?),
+        };
+        match lock {
+            Ok(Some(lock)) => Store::open_owner(root, lock, None, key),
+            read_only => {
                 let (manifest, ctx) = load_manifest(root, None, key)?;
-                if manifest.format_minor < 3 {
+                if manifest.format_minor < 3 && read_only.is_ok() {
                     // an older owner, which could not read the compressed text this guest would queue
                     return Err(Error::Manifest("the program that owns this store runs an older Varvo; update it, or open the store when it is closed".into()));
                 }
-                let guest = crate::guest::Guest::create(root, ctx.store_id, ctx.keys.clone())?;
+                let guest = match read_only {
+                    Err(()) => crate::guest::Guest::read_only(ctx.keys.clone()),
+                    Ok(_) => crate::guest::Guest::create(root, ctx.store_id, ctx.keys.clone())?,
+                };
                 // the inbox exists before this check, so a model change either sees it or we see the change
                 if Manifest::load(root).map_err(Error::Manifest)?.embedding.next.is_some() {
                     guest.remove(root);

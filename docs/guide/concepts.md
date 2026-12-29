@@ -118,6 +118,7 @@ Open a store with `join` and any number of programs can use it at once. The firs
 
 - A guest's write is durable as soon as it is in its inbox. The guest sees it at once; everyone else sees it once the owner applies it, about 0.1 seconds later.
 - The owner checks a guest's writes against the same trust rules as its own, rewrites included: a guest that skips its own checks still can't replace a more trusted memory, or another agent's; its version is kept as a conflict note. If a guest rewrites a memory that someone else changed first, the guest's version is kept as a note.
+- A store in a folder the program can't write, such as a read-only mount, opens with `join` as a read-only guest: it recalls, and its writes fail.
 - If the owner exits or dies, a guest calls `take_over` and becomes the owner. Nothing is applied twice: each inbox records how far it was applied in the same journal transaction that applies it.
 
 ## Durability and crashes

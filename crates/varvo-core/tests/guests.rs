@@ -322,3 +322,41 @@ fn the_owner_drops_a_guest_rewrite_that_breaks_the_trust_rules() {
     drop((guest, owner));
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_store_in_a_folder_this_program_cannot_write_opens_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("read-only");
+    create(&root);
+    let s = Store::open(&root).unwrap();
+    let (id, p) = s.write(&mem("the heron nests by the lake", 2)).unwrap();
+    p.wait().unwrap();
+    s.close().unwrap();
+    fs::remove_file(root.join("OWNER")).unwrap();
+    let chmod = |mode| {
+        for e in fs::read_dir(&root).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                fs::set_permissions(&p, fs::Permissions::from_mode(mode)).unwrap();
+            }
+        }
+        fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    chmod(0o500);
+    if fs::File::create(root.join("probe")).is_ok() {
+        chmod(0o700); // root ignores modes: nothing to test
+        return fs::remove_dir_all(&root).unwrap();
+    }
+    let before: Vec<_> = fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect();
+    let r = Store::join(&root).unwrap();
+    assert!(!r.is_owner());
+    let opts = RecallOpts { k: 1, probe: None, meaning_weight: None };
+    assert_eq!(r.recall("heron", &emb(2), opts).unwrap()[0].memory_id, id);
+    assert!(matches!(r.write(&mem("a new note", 3)).unwrap().1.wait(), Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::ReadOnlyFilesystem));
+    assert!(matches!(r.delete(id), Err(Error::Io(_))));
+    assert!(matches!(Store::open(&root), Err(Error::Io(_))), "open is for an owner, which writes");
+    drop(r);
+    assert_eq!(fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>(), before);
+    chmod(0o700);
+    fs::remove_dir_all(&root).unwrap();
+}
