@@ -11,6 +11,9 @@ jobs:
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    # release speed, but an integer overflow fails the test instead of wrapping silently
+    env:
+      CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
