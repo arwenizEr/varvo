@@ -3,7 +3,7 @@
 use crate::format::*;
 use crate::journal::{self, Journal};
 use crate::manifest::Manifest;
-use crate::os_io::{atomic_replace, durable_sync, read_once, sync_dir, try_lock};
+use crate::os_io::{atomic_replace, durable_sync, durable_sync_all, read_once, sync_dir, try_lock};
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -2101,7 +2101,7 @@ impl Inner {
     /// Appends a pointer plan and syncs it, one cluster per pause of the writers, then clears the
     /// marks it checked; a memory written since keeps its mark for the next sleep.
     fn apply_pointers(&self, plan: PointerPlan, txs: &[Sender<Job>]) -> Result<(usize, usize)> {
-        let (mut added, mut retired) = (0, 0);
+        let (mut added, mut retired, mut files) = (0, 0, Vec::new());
         for group in plan.changes.chunk_by(|a, b| a.0 == b.0) {
             let pc = group[0].0;
             let _paused = pause_shards(self, txs);
@@ -2126,10 +2126,11 @@ impl Inner {
                 };
                 self.append(pc, &rec)?;
             }
-            if let Some(f) = self.cluster(pc).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone())) {
-                durable_sync(&f)?;
-            }
+            files.extend(self.cluster(pc).and_then(|c| c.read().unwrap().open.as_ref().map(|s| s.file.clone())));
         }
+        // durable together, before the marks clear: a crash before this leaves no checked.vv, so the
+        // next sleep checks every memory and adds back any pointer lost
+        durable_sync_all(&files.iter().map(|f| &**f).collect::<Vec<_>>())?;
         let _paused = pause_shards(self, txs);
         let cl = &self.manifest.clusters;
         let mut checked = CheckedFile { boundary_margin: cl.boundary_margin, spill_weight: cl.spill_weight.unwrap_or(f64::NAN), ..Default::default() };

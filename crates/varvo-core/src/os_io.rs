@@ -25,6 +25,22 @@ pub fn durable_sync(f: &File) -> io::Result<()> {
     return check(unsafe { libc::fdatasync(f.as_raw_fd()) });
 }
 
+/// `durable_sync` for several files at once. On macOS each is pushed to the drive (`fsync`), then
+/// one F_FULLFSYNC asks the drive to flush all buffered data (fcntl(2)), so the files are as
+/// durable as with one F_FULLFSYNC each, for one drive flush instead of one per file.
+pub fn durable_sync_all(files: &[&File]) -> io::Result<()> {
+    #[cfg(target_vendor = "apple")]
+    {
+        let Some((last, rest)) = files.split_last() else { return Ok(()) };
+        for f in rest {
+            check(unsafe { libc::fsync(f.as_raw_fd()) })?;
+        }
+        durable_sync(last)
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    files.iter().try_for_each(|f| durable_sync(f))
+}
+
 /// Plain fsync, for benchmarks only: on macOS it is not durable.
 pub fn plain_fsync(f: &File) -> io::Result<()> {
     check(unsafe { libc::fsync(f.as_raw_fd()) })
