@@ -26,6 +26,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 
 ### Added
 
+- **szp from PyPI.** `pip install "varvo[szp]"` brings szp 0.4, now on PyPI, for `Joiner(..., compress="szp")`; before, it had to be built from its source.
 - **Kept KV caches on Linux and any PyTorch device.** `varvo.kv_torch.Joiner` is `varvo.kv_mlx.Joiner` for a Hugging Face `transformers` model on CPU, CUDA or Apple's MPS (`pip install "varvo[torch]"`): the same calls, the same file layout, and `join` returns a `DynamicCache`. Before, joining kept KV needed MLX, so Apple Silicon only. Checked with Qwen2.5-0.5B-Instruct on CPU: re-rotated keys match the model's own at the new place within 2e-4, and a joined passage's keys match a plain run within float16 rounding.
 - **A store as a table.** `Store.columns()` in Python returns every live memory's current version as columns, with the embeddings in one buffer, and `varvo.to_arrow(store)` turns that into a pyarrow Table without copying the embeddings, for pyarrow, pandas, Polars or Parquet. In Rust, `store.current_all()` gives `current` for every memory, reading each segment through one open: 100,000 memories in 0.7 s as a table, against 4.6 s calling `current` for each.
 

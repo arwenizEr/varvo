@@ -24,6 +24,8 @@ media = ["av>=12", "transformers>=4.45", "torch", "pillow"]
 mlx = ["mlx-lm>=0.20; sys_platform == 'darwin'", "numpy"]
 # the same with a Hugging Face transformers model on any PyTorch device (varvo.kv_torch): CPU, CUDA, MPS
 torch = ["transformers>=4.45", "torch", "numpy"]
+# kept KV compressed losslessly (Joiner(..., compress="szp"))
+szp = ["szp>=0.4"]
 
 [project.scripts]
 varvo-mcp = "varvo.mcp_server:main"
