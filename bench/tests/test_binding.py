@@ -172,3 +172,25 @@ try:
 except RuntimeError as e:
     assert "closed" in str(e)
 print("ok: threads")
+
+
+def _arrays():
+    """write_many takes a 2-D array as well as lists: the same memories, any float dtype."""
+    import numpy as np
+    s = varvo.Store.create(tempfile.mkdtemp() + "/s", "m", 4)
+    E = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]], dtype=np.float64)
+    ids = s.write_many(["one", "two", "three"], E)
+    assert len(ids) == 3
+    h = s.search("two", [0, 1, 0, 0], 1)[0]
+    assert h["text"] == "two" and abs(h["similarity"] - 1) < 1e-3, h
+    assert s.write_many([], np.zeros((0, 4), np.float32)) == []
+    try:
+        s.write_many(["a", "b"], E)
+        raise AssertionError("a row count unlike the texts' must raise")
+    except RuntimeError:
+        pass
+    s.close()
+
+
+_arrays()
+print("ok: arrays")

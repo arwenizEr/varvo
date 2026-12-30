@@ -47,6 +47,23 @@ fn class_no(name: &str) -> PyResult<u8> {
 }
 
 /// (id, text, trust) of a version.
+/// Embeddings as a list of lists, or as one 2-D array (NumPy and anything with `astype` and
+/// `tobytes`), `n` rows: an array crosses as one block of float32 bytes, not a float at a time.
+fn rows(e: &Bound<'_, PyAny>, n: usize) -> PyResult<Vec<Vec<f32>>> {
+    if !(e.hasattr("astype")? && e.hasattr("tobytes")?) {
+        return e.extract();
+    }
+    let b = e.call_method1("astype", ("<f4",))?.call_method0("tobytes")?;
+    let b = b.cast::<pyo3::types::PyBytes>()?.as_bytes();
+    if n == 0 && b.is_empty() {
+        return Ok(Vec::new());
+    }
+    if n == 0 || b.len() % (4 * n) != 0 {
+        return Err(PyRuntimeError::new_err("embeddings: one row of float32 per text"));
+    }
+    Ok(b.chunks_exact(b.len() / n).map(|r| r.chunks_exact(4).map(|c| f32::from_le_bytes(c.try_into().unwrap())).collect()).collect())
+}
+
 fn brief(v: varvo_core::format::VersionRecord) -> (String, String, u8) {
     (hex(&v.memory_id), v.body.text.unwrap_or_default(), v.trust)
 }
@@ -361,7 +378,8 @@ impl PyStore {
     }
 
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
-    fn write_many(&self, py: Python<'_>, texts: Vec<String>, embeddings: Vec<Vec<f32>>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
+    fn write_many(&self, py: Python<'_>, texts: Vec<String>, embeddings: &Bound<'_, PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<Vec<String>> {
+        let embeddings = rows(embeddings, texts.len())?;
         if texts.len() != embeddings.len() {
             return Err(PyRuntimeError::new_err("texts and embeddings differ in length"));
         }
