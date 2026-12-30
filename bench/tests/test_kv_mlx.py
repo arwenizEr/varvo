@@ -42,8 +42,13 @@ va = store.search("first", [1, 0, 0, 0], 1)[0]["version_id"]
 vb = store.search("second", [0, 1, 0, 0], 1)[0]["version_id"]
 head, pa, pb, tail = "System: notes follow.\n", "first memory\n", "second memory\n", "Q?"
 
-for bits, tol in ((16, 1e-2), (8, 5e-2)):
-    j = Joiner(model, tok, store, "tiny", bits)
+try:
+    import szp  # noqa: F401
+    packings = ((16, 1e-2, None), (8, 5e-2, None), (8, 5e-2, "szp"))
+except ImportError:
+    packings = ((16, 1e-2, None), (8, 5e-2, None))
+for bits, tol, comp in packings:
+    j = Joiner(model, tok, store, "tiny" + (comp or ""), bits, compress=comp)
     # one memory after the start: loading it is reading it
     full = make_prompt_cache(model)
     want = logits(tok.encode(head + pa + tail), full)
@@ -55,9 +60,10 @@ for bits, tol in ((16, 1e-2), (8, 5e-2)):
     calls, orig = [], qwen2.Model.__call__
     real = model.__call__
     model.__class__.__call__ = lambda self, *x, **k: (calls.append(1), real(*x, **k))[1]
-    again = logits(tok.encode(tail), Joiner(model, tok, store, "tiny", bits).join(head, [(a, va, pa), (b, vb, pb)]))
+    again = logits(tok.encode(tail), Joiner(model, tok, store, "tiny" + (comp or ""), bits, compress=comp).join(head, [(a, va, pa), (b, vb, pb)]))
     qwen2.Model.__call__ = orig
     assert len(calls) == 1, f"only the tail is read, not the start or the memories: {len(calls)} calls"
     assert mx.array_equal(first, again).item(), (bits, mx.abs(first - again).max().item())
     assert store.kv_get(a, va, j.key("another start")) is None
+    assert (store.kv_get(a, va, j.key(head))[:3] in (b"SZC", b"SZP")) == (comp == "szp"), "kept compressed only when asked"
 print("ok")
