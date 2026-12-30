@@ -294,6 +294,7 @@ impl Store {
             (!e.deleted && !e.pointer).then(|| strength(agent, e.first_seen, e.last_access, e.access_count, s.decay) + s.importance_boost * e.importance as f64)
         };
         inner.sleep_tokens(&strength_of)?;
+        inner.sleep_kv(&strength_of)?;
         self.inner.meter.add("sleeps", 1);
         self.inner.meter.observe("sleep", started.elapsed().as_micros() as u64);
         crate::meter::fold(&self.inner.root, &self.inner.meter.id);

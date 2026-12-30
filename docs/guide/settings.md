@@ -113,6 +113,18 @@ A late-interaction reranker (ColBERT and the like, see [Concepts](concepts.md#on
 varvo set my-store tokens.cache_mb 4096
 ```
 
+## KV caches
+
+A reader can keep a model's KV cache for each memory in the store's `kv/` folder (`kv_put`, see the [API](api.md)), so the next turn that recalls the memory loads it instead of reading its text again. One file per memory. It is a cache: deleting `kv/` loses nothing. It keeps the token cache's free-space floor (`tokens.free_floor_percent`, `tokens.free_floor_mb`): nothing is written below it, and below it each sleep deletes the weakest memories' files until there is room.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `kv.cache_mb` | 4096 | The most the KV files hold, in MB. A put that would pass it is refused; past 80% of it, sleep drops the weakest memories' files down to 80%, which leaves room for new ones. 0 turns it off |
+
+```bash
+varvo set my-store kv.cache_mb 16384
+```
+
 ## Other
 
 | Setting | Default | Meaning |
