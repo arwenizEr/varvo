@@ -314,9 +314,9 @@ impl PyStore {
     /// trusted source: a conflict note, the memory unchanged).
     #[pyo3(signature = (key, text, embedding, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}", session_no=0, importance=0))]
     #[allow(clippy::too_many_arguments)]
-    fn write_keyed(&self, key: &str, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, session_no: u64, importance: u8) -> PyResult<(String, &'static str)> {
+    fn write_keyed(&self, py: Python<'_>, key: &str, text: String, embedding: Vec<f32>, trust: u8, source_kind: u8, provenance: &str, session_no: u64, importance: u8) -> PyResult<(String, &'static str)> {
         let m = NewMemory { session_no, importance, ..memory(text, embedding, trust, source_kind, provenance) };
-        let (id, what) = self.store()?.write_keyed(key, &m).map_err(err)?;
+        let (id, what) = py.detach(|| self.store()?.write_keyed(key, &m).map_err(err))?;
         Ok((hex(&id), match what {
             varvo_core::Keyed::Written => "written",
             varvo_core::Keyed::Seen => "seen",
@@ -355,9 +355,9 @@ impl PyStore {
     /// entity of a chain. `min_trust`, `sources` and `agents` keep only the facts that pass, as in
     /// `search`.
     #[pyo3(signature = (texts, hops=2, min_trust=0, sources=None, agents=None))]
-    fn facts_named_in(&self, texts: Vec<String>, hops: usize, min_trust: u8, sources: Option<Vec<String>>, agents: Option<Vec<String>>) -> PyResult<Vec<(String, String, String)>> {
+    fn facts_named_in(&self, py: Python<'_>, texts: Vec<String>, hops: usize, min_trust: u8, sources: Option<Vec<String>>, agents: Option<Vec<String>>) -> PyResult<Vec<(String, String, String)>> {
         let filter = varvo_core::Filter { min_trust, sources: sources.map(|v| v.iter().map(|n| source_no(n)).collect()).transpose()?, agents, ..Default::default() };
-        Ok(self.store()?.facts_named_in(&texts, hops).map_err(err)?.into_iter().filter(|(_, v)| filter.allows(v)).map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
+        Ok(py.detach(|| self.store()?.facts_named_in(&texts, hops).map_err(err))?.into_iter().filter(|(_, v)| filter.allows(v)).map(|(k, v)| (k, v.body.text.unwrap_or_default(), hex(&v.memory_id))).collect())
     }
 
     #[pyo3(signature = (texts, embeddings, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
@@ -395,8 +395,9 @@ impl PyStore {
             agents,
             kinds,
         };
-        let failed: std::cell::RefCell<Option<PyErr>> = Default::default();
-        let call = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> {
+        let failed: std::sync::Mutex<Option<PyErr>> = Default::default();
+        // recall runs without the GIL; only the reranker's call takes it back
+        let call = |cue: &str, hits: &[varvo_core::Hit]| -> Vec<f64> { Python::attach(|py| {
             let f = rerank.as_ref().unwrap();
             let texts: Vec<&str> = hits.iter().map(|h| h.text.as_str()).collect();
             // a reranker with `with_ids` also gets each hit's (memory id, version id), for its caches
@@ -410,15 +411,17 @@ impl PyStore {
             match called.and_then(|r| r.extract::<Vec<f64>>(py)) {
                 Ok(s) => s,
                 Err(e) => {
-                    *failed.borrow_mut() = Some(e);
+                    *failed.lock().unwrap() = Some(e);
                     vec![0.0; hits.len()] // keeps recall's order; the error is raised below
                 }
             }
-        };
+        }) };
         let opts = RecallOpts { k, probe, meaning_weight };
-        let r: Option<(varvo_core::Reranker, usize)> = rerank.is_some().then_some((&call as varvo_core::Reranker, rerank_depth));
-        let hits = self.store()?.recall_with(text, &embedding, opts, &filter, r).map_err(err)?;
-        if let Some(e) = failed.borrow_mut().take() {
+        let hits = py.detach(|| {
+            let r: Option<(varvo_core::Reranker, usize)> = rerank.is_some().then_some((&call as varvo_core::Reranker, rerank_depth));
+            self.store()?.recall_with(text, &embedding, opts, &filter, r).map_err(err)
+        })?;
+        if let Some(e) = failed.lock().unwrap().take() {
             return Err(e);
         }
         hits.into_iter()
@@ -443,9 +446,9 @@ impl PyStore {
 
     /// Keeps a model's answer to `question`, made from the memories `sources` (ids); returns its id
     ///.
-    fn answer_put(&self, question: &str, model: &str, answer: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+    fn answer_put(&self, py: Python<'_>, question: &str, model: &str, answer: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
         let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
-        Ok(hex(&self.store()?.answer_put(question, model, answer, &embedding, &ids).map_err(err)?))
+        Ok(hex(&py.detach(|| self.store()?.answer_put(question, model, answer, &embedding, &ids).map_err(err))?))
     }
 
     /// The kept answer, or `None` if any of its sources changed, or (given `recalled`, the ids
@@ -486,10 +489,10 @@ impl PyStore {
     /// returns the new version. Raises "Stale" if another write got there first: read and retry.
     #[pyo3(signature = (name, value, embedding, expected=None, trust=2, source_kind=1, provenance="{\"origin\":\"python\"}"))]
     #[allow(clippy::too_many_arguments)]
-    fn put_state(&self, name: &str, value: String, embedding: Vec<f32>, expected: Option<&str>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
+    fn put_state(&self, py: Python<'_>, name: &str, value: String, embedding: Vec<f32>, expected: Option<&str>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<String> {
         let expected = expected.map(|e| parse_hex(e).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex version"))).transpose()?;
         let m = memory(value, embedding, trust, source_kind, provenance);
-        Ok(hex(&self.store()?.put_state(name, &m, expected).map_err(err)?))
+        Ok(hex(&py.detach(|| self.store()?.put_state(name, &m, expected).map_err(err))?))
     }
 
     /// One sleep pass. `gist(text, level, keep)` writes the shorter versions; `gist="dialogue"` uses
@@ -561,10 +564,11 @@ impl PyStore {
 
     /// Checks new information about a memory and acts on the judge's verdict: "accessed", "noted", "rewritten" or "conflict_noted".
     #[pyo3(signature = (memory_id, text, embedding, judge, trust=3, source_kind=0, provenance="{\"origin\":\"python\"}"))]
-    fn rewrite_on_surprise(&self, memory_id: &str, text: String, embedding: Vec<f32>, judge: Py<PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<&'static str> {
+    fn rewrite_on_surprise(&self, py: Python<'_>, memory_id: &str, text: String, embedding: Vec<f32>, judge: Py<PyAny>, trust: u8, source_kind: u8, provenance: &str) -> PyResult<&'static str> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;
         let m = memory(text, embedding, trust, source_kind, provenance);
-        Ok(match self.store()?.rewrite_on_surprise(id, &m, &PyJudge(judge)).map_err(err)? {
+        let judge = PyJudge(judge); // takes the GIL back only to ask
+        Ok(match py.detach(|| self.store()?.rewrite_on_surprise(id, &m, &judge).map_err(err))? {
             varvo_core::Action::Accessed => "accessed",
             varvo_core::Action::Noted => "noted",
             varvo_core::Action::Rewritten { .. } => "rewritten",
@@ -589,10 +593,10 @@ impl PyStore {
     fn assemble_context(&self, py: Python<'_>, text: &str, embedding: Vec<f32>, budget: usize, count: Option<Py<PyAny>>, whole: bool) -> PyResult<(String, u32, Vec<HitRow>, Vec<&'static str>, Vec<bool>)> {
         // a count that fails is taken as the text's length in characters
         let size = |t: &str| match &count {
-            Some(f) => f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len()),
+            Some(f) => Python::attach(|py| f.call1(py, (t,)).and_then(|r| r.extract::<usize>(py)).unwrap_or(t.len())),
             None => t.len(),
         };
-        let c = self.store()?.assemble_context_full(text, &embedding, budget, &size, whole).map_err(err)?;
+        let c = py.detach(|| self.store()?.assemble_context_full(text, &embedding, budget, &size, whole).map_err(err))?;
         let forms = c.forms.iter().map(|f| match f {
             varvo_core::Form::Full => "full",
             varvo_core::Form::Short => "short",
@@ -718,10 +722,10 @@ impl PyStore {
     /// are unchanged and no tag in `tags` is invalidated. Returns its id.
     #[pyo3(signature = (tool, args, result, embedding, env="", depends_on=Vec::new(), tags=Vec::new()))]
     #[allow(clippy::too_many_arguments)]
-    fn tool_put(&self, tool: &str, args: &str, result: Option<&str>, embedding: Vec<f32>, env: &str, depends_on: Vec<PathBuf>, tags: Vec<String>) -> PyResult<String> {
+    fn tool_put(&self, py: Python<'_>, tool: &str, args: &str, result: Option<&str>, embedding: Vec<f32>, env: &str, depends_on: Vec<PathBuf>, tags: Vec<String>) -> PyResult<String> {
         let files: Vec<&std::path::Path> = depends_on.iter().map(|p| p.as_path()).collect();
         let tags: Vec<&str> = tags.iter().map(String::as_str).collect();
-        Ok(hex(&self.store()?.tool_put(&varvo_core::ToolCall { tool, args, env }, result, &embedding, &files, &tags).map_err(err)?))
+        Ok(hex(&py.detach(|| self.store()?.tool_put(&varvo_core::ToolCall { tool, args, env }, result, &embedding, &files, &tags).map_err(err))?))
     }
 
     /// What a brief of `scope` may be made from: `(id, text, trust)`, strongest first, trusted
@@ -731,9 +735,9 @@ impl PyStore {
     }
 
     /// Keeps the brief your model wrote from `sources` (ids from `brief_sources`); returns its id.
-    fn brief_put(&self, scope: &str, text: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
+    fn brief_put(&self, py: Python<'_>, scope: &str, text: &str, embedding: Vec<f32>, sources: Vec<String>) -> PyResult<String> {
         let ids = sources.iter().map(|l| parse_hex(l).ok_or_else(|| PyRuntimeError::new_err("a source is a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
-        Ok(hex(&self.store()?.brief_put(scope, text, &embedding, &ids).map_err(err)?))
+        Ok(hex(&py.detach(|| self.store()?.brief_put(scope, text, &embedding, &ids).map_err(err))?))
     }
 
     /// The scope's brief: a dict with `id`, `text`, `trust`, `created_at`, `sources`, `stale`; or None.
