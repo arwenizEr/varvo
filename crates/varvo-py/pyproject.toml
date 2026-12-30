@@ -22,6 +22,8 @@ mcp = ["mcp>=1.2,<2; python_version >= '3.10'", "fastembed>=0.5,<1"]
 media = ["av>=12", "transformers>=4.45", "torch", "pillow"]
 # recalled memories' KV caches loaded into an MLX model (varvo.kv_mlx), Apple Silicon only
 mlx = ["mlx-lm>=0.20; sys_platform == 'darwin'", "numpy"]
+# the same with a Hugging Face transformers model on any PyTorch device (varvo.kv_torch): CPU, CUDA, MPS
+torch = ["transformers>=4.45", "torch", "numpy"]
 
 [project.scripts]
 varvo-mcp = "varvo.mcp_server:main"
