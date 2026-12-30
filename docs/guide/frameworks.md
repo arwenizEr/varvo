@@ -99,7 +99,7 @@ memory = ChatMemoryBuffer.from_defaults(chat_store=chat_store, chat_store_key="a
 | Call | What it does |
 | --- | --- |
 | `VarvoChatStore.open(path, embed_model, *, model_id="llama-index", passphrase=None, key=None)` | Opens the store at `path` (made if missing); `embed_model` embeds each message, so recall finds it by meaning too |
-| `set_messages`, `get_messages`, `add_message`, `delete_messages`, `delete_message`, `delete_last_message`, `get_keys` | LlamaIndex's interface, by key |
+| `set_messages`, `get_messages`, `add_message`, `delete_messages`, `delete_message`, `delete_last_message`, `get_keys` | LlamaIndex's interface, by key. `set_messages` embeds the whole conversation in one batch and makes it durable with one flush (50 messages: 144 ms instead of 733 one by one) |
 | `client`, `close()` | The `varvo.Store`; closing it |
 
 ## Testing an adapter
