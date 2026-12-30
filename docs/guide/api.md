@@ -785,7 +785,7 @@ memory.remember_file("standup.m4a", "Monday standup")       # its text: "Monday 
 memory.recall("when is the launch?", kinds=["audio"])       # each hit's media: {"type": ..., "uri": the path}
 ```
 
-**Threads.** A `Store` may be used from several Python threads at once. Writes, `flush`, `recall`, `sleep`, `delete`, `snapshot` and `close` let go of the GIL while they wait on the disk, so other threads keep running. A callback you pass (`rerank`, a judge, a gist, `count`) may call the same store. Don't call `close` from inside one.
+**Threads.** A `Store` may be used from several Python threads at once. Writes (keyed facts, state, briefs, answers, tool results and rewrites included), `flush`, `recall`, `search`, `assemble_context`, `facts_named_in`, `sleep`, `delete`, `snapshot` and `close` let go of the GIL while they work, so other threads keep running; a callback you pass takes it back only while it runs. A callback you pass (`rerank`, a judge, a gist, `count`) may call the same store. Don't call `close` from inside one.
 
 | Method | What it does |
 | --- | --- |

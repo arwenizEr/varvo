@@ -326,9 +326,10 @@ class Memory:
 
     def state_put(self, name: str, value: str, expected_version: Optional[str] = None) -> dict:
         value = self.mask(value)
+        emb = self.doc(value)  # embed outside the lock, as update does
         with self.lock:
             try:
-                v = self.store.put_state(name, value, self.doc(value), expected=expected_version, trust=2, source_kind=1, provenance=self.prov({"origin": "mcp", "state": name}))
+                v = self.store.put_state(name, value, emb, expected=expected_version, trust=2, source_kind=1, provenance=self.prov({"origin": "mcp", "state": name}))
             except RuntimeError as e:
                 if "Stale" not in str(e):
                     raise
@@ -356,9 +357,10 @@ class Memory:
             return [{"id": i, "text": t, "trust": tr} for i, t, tr in self.store.brief_sources(scope)]
 
     def brief_put(self, scope: str, text: str, sources: List[str]) -> str:
+        text = self.mask(text)
+        emb = self.doc(text)
         with self.lock:
-            text = self.mask(text)
-            return self.store.brief_put(scope, text, self.doc(text), list(sources))
+            return self.store.brief_put(scope, text, emb, list(sources))
 
     def status(self) -> dict:
         with self.lock:
