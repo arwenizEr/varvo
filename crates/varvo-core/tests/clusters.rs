@@ -147,7 +147,7 @@ fn a_record_queued_for_a_cluster_sleep_retired_goes_to_its_memorys_home() {
     assert_eq!(nv.body.text.as_deref(), Some("queued before the sleep"));
 
     // a stray pointer is dropped, as a missing pointer is harmless
-    let ptr = SmallBody::Pointer { home_cluster: home, embedding: v.embedding.clone() };
+    let ptr = SmallBody::Pointer { home_cluster: home, embedding: Some(v.embedding.clone()) };
     assert!(s.append_unchecked(top, Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: id, time: 0, body: ptr })).wait().is_err());
     s.close().unwrap();
     fs::remove_dir_all(&root).unwrap();

@@ -69,7 +69,8 @@ fn records() -> Vec<Record> {
         small(SmallBody::Uses { earlier: 2 }),
         Record::Small(SmallRecord { source_kind: 3, trust: 0, memory_id: id(1), time: 9_100_000_000, body: SmallBody::Note { text: "a web page says building D".into(), conflict: true } }),
         small(SmallBody::Tombstone { pointer_only: true }),
-        Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: id(1), time: 0, body: SmallBody::Pointer { home_cluster: 7, embedding: emb() } }),
+        Record::Small(SmallRecord { source_kind: 0, trust: 3, memory_id: id(1), time: 0, body: SmallBody::Pointer { home_cluster: 7, embedding: Some(emb()) } }),
+        Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id(1), time: 0, body: SmallBody::Pointer { home_cluster: 7, embedding: None } }),
     ]
 }
 
@@ -92,7 +93,7 @@ fn rec_json(r: &Record) -> Value {
                 SmallBody::Uses { earlier } => json!({"kind": "access", "earlier": earlier}),
                 SmallBody::Note { text, conflict } => json!({"kind": "note", "text": text, "conflict": conflict}),
                 SmallBody::Tombstone { pointer_only } => json!({"kind": "tombstone", "pointer_only": pointer_only}),
-                SmallBody::Pointer { home_cluster, embedding } => json!({"kind": "pointer", "home_cluster": home_cluster, "embedding": emb_json(embedding)}),
+                SmallBody::Pointer { home_cluster, embedding } => json!({"kind": "pointer", "home_cluster": home_cluster, "embedding": embedding.as_ref().map(emb_json)}),
             };
             o.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
             o
@@ -126,17 +127,17 @@ fn cases() -> Vec<(String, Vec<u8>, Value)> {
     };
     let mut out = Vec::new();
     let (open, offs) = segment(&recs, false);
-    out.push(("segment-open.vv".into(), open.clone(), expect("read", &offs, &[0, 1, 2, 3, 4], open.len() as u64, false, json!([]))));
+    out.push(("segment-open.vv".into(), open.clone(), expect("read", &offs, &[0, 1, 2, 3, 4, 5], open.len() as u64, false, json!([]))));
     let (sealed, offs_s) = segment(&recs, true);
-    out.push(("segment-sealed.vv".into(), sealed.clone(), expect("read", &offs_s, &[0, 1, 2, 3, 4], (sealed.len() - SEAL_LEN) as u64, true, json!([]))));
+    out.push(("segment-sealed.vv".into(), sealed.clone(), expect("read", &offs_s, &[0, 1, 2, 3, 4, 5], (sealed.len() - SEAL_LEN) as u64, true, json!([]))));
     // a crash's unfinished write: the first 30 bytes of another record, nothing valid after
     let mut torn = open.clone();
     torn.extend(&recs[1].encode()[..30]);
-    out.push(("segment-torn-tail.vv".into(), torn, expect("torn_tail", &offs, &[0, 1, 2, 3, 4], open.len() as u64, false, json!([]))));
+    out.push(("segment-torn-tail.vv".into(), torn, expect("torn_tail", &offs, &[0, 1, 2, 3, 4, 5], open.len() as u64, false, json!([]))));
     // damage: one byte flipped inside the note; the records after it are still read
     let mut dam = open.clone();
     dam[offs[2] as usize + 20] ^= 0xff;
-    out.push(("segment-damaged-record.vv".into(), dam, expect("damaged", &offs, &[0, 1, 3, 4], open.len() as u64, false, json!([[offs[2], offs[3] - offs[2]]]))));
+    out.push(("segment-damaged-record.vv".into(), dam, expect("damaged", &offs, &[0, 1, 3, 4, 5], open.len() as u64, false, json!([[offs[2], offs[3] - offs[2]]]))));
     // a record whose checksums pass but whose content is invalid: the segment is refused
     let bad = Record::Version(VersionRecord { body: Body { unknown_optional: vec![(0x0100, vec![1])], ..Default::default() }, ..match &recs[0] { Record::Version(v) => v.clone(), _ => unreachable!() } });
     let (refused, _) = segment(&[bad], false);

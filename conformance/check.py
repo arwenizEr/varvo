@@ -125,7 +125,8 @@ def record(r):
         elif kind == 4:
             o.update(kind="tombstone", pointer_only=bool(r[11] & 1))
         else:
-            o.update(kind="pointer", home_cluster=u32(r, 44), embedding=embedding(r, 48, DIMS, ENC)[0])
+            # a bare pointer (no bytes after the header) reads the embedding from its home's record
+            o.update(kind="pointer", home_cluster=u32(r, 44), embedding=embedding(r, 48, DIMS, ENC)[0] if len(r) > 48 else None)
         return o
     hl, dims, enc, blen = u16(r, 8), u16(r, 132), r[134], u32(r, 136)
     e, elen = embedding(r, hl, dims, enc)

@@ -1,6 +1,6 @@
 {
   "damaged": [],
-  "end": 584,
+  "end": 632,
   "outcome": "read",
   "records": [
     {
@@ -94,6 +94,16 @@
       "memory_id": "01000000000000000000000000000001",
       "offset": 528,
       "source_kind": 0,
+      "time": 0,
+      "trust": 3
+    },
+    {
+      "embedding": null,
+      "home_cluster": 7,
+      "kind": "pointer",
+      "memory_id": "01000000000000000000000000000001",
+      "offset": 584,
+      "source_kind": 4,
       "time": 0,
       "trust": 3
     }

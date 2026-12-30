@@ -114,6 +114,28 @@ fn pointers_lead_home_and_each_memory_is_returned_once() {
 }
 
 #[test]
+fn a_bare_pointer_not_yet_in_a_vectors_file_is_scored_from_its_home() {
+    let (s, root) = store("bare", 32, 0.0); // no pointers but the one below
+    let ids: Vec<Id> = s.write_many(&(0..200).map(|i| mem(i, format!("m{i}"))).collect::<Vec<_>>()).unwrap();
+    s.close().unwrap(); // every cluster's vectors file saved
+    let s = Store::open(&root).unwrap();
+    let cs = s.clusters();
+    let home = |id: &Id| cs.iter().find(|c| c.index.entries.get(id).is_some_and(|e| !e.pointer)).unwrap().no;
+    // the cluster a probe of 1 reads for this cue, and a memory living elsewhere, pointed at from there
+    let q = vector(12);
+    let c = home(&s.recall("", &q, opts(1, 1, 1.0)).unwrap()[0].memory_id);
+    let i = (0..200).find(|&i| home(&ids[i]) != c).unwrap();
+    let (x, h) = (ids[i], home(&ids[i]));
+    s.append_unchecked(c, Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: x, time: 0, body: SmallBody::Pointer { home_cluster: h, embedding: None } })).wait().unwrap();
+    let hits = s.recall("", &q, opts(200, 1, 1.0)).unwrap();
+    let hit = hits.iter().find(|h| h.memory_id == x).expect("found through the pointer");
+    let exact: f32 = vector(i).iter().zip(&q).map(|(a, b)| a * b).sum();
+    assert!((hit.similarity - exact).abs() < 0.01, "{} against {exact}", hit.similarity);
+    assert_eq!(hit.text, format!("m{i}"));
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn deleted_memories_are_not_returned_and_recall_survives_reopen() {
     let (s, root) = store("delete", 512, 0.0);
     let ids: Vec<Id> = (0..50).map(|i| s.write(&mem(i, format!("fact {i}"))).unwrap().0).collect();

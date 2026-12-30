@@ -212,10 +212,42 @@ fn pointers_are_added_retired_and_added_back() {
     assert_eq!(s.sleep(&Truncate).unwrap().pointers_retired, n);
     assert_eq!(pointers(&s), 0);
     s.close().unwrap();
+    let mut m = Manifest::load(&root).unwrap();
+    m.segments.cache_rewrite_share = 0.0; // so this sleep's save rewrites every cluster's cache
+    m.save(&root).unwrap();
     let s = set_margin(2.0);
     assert_eq!(s.sleep(&Truncate).unwrap().pointers_added, n, "a retired pointer can be added again");
     let hits = s.recall("", &dir(3), RecallOpts { k: 10, probe: Some(1), meaning_weight: Some(1.0) }).unwrap();
     assert_eq!(hits.iter().map(|h| h.memory_id).collect::<BTreeSet<_>>().len(), 10, "no duplicates through pointers");
+    // a pointer sleep adds where its save rewrites the vectors file carries no embedding: the
+    // cache rebuilt from the segments reads it from the home
+    let (mut bare, mut full) = (0, 0);
+    for c in s.clusters() {
+        for seg in &c.segments {
+            let b = fs::read(root.join(format!("clusters/c{:08x}/s{seg:08x}.vv", c.no))).unwrap();
+            for (off, r) in scan_segment_with(&b, s.manifest().embed_spec(), 1 << 20, varvo_core::store::test_keys(s.manifest()).as_deref()).unwrap().records {
+                let live = c.index.entries.get(&r.memory_id()).is_some_and(|e| e.pointer && !e.deleted && (e.segment_no, e.offset) == (*seg, off));
+                if let (true, Record::Small(SmallRecord { body: SmallBody::Pointer { embedding, .. }, .. })) = (live, r) {
+                    *(if embedding.is_none() { &mut bare } else { &mut full }) += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((bare, full), (n, 0), "every cluster's cache is rewritten at this sleep's save");
+    let probes = |s: &Store| [1, 2, 4].map(|p| s.recall("", &dir(3), RecallOpts { k: 10, probe: Some(p), meaning_weight: Some(1.0) }).unwrap());
+    let nos: Vec<u32> = s.clusters().iter().map(|c| c.no).collect();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap(); // the same state both times: reopened, and no recall's accesses yet
+    let before = probes(&s);
+    drop(s);
+    let s = Store::open(&root).unwrap();
+    assert_eq!(probes(&s), before);
+    s.close().unwrap();
+    for no in nos {
+        fs::remove_file(root.join(format!("clusters/c{no:08x}/cache.vv"))).unwrap();
+    }
+    let s = Store::open(&root).unwrap();
+    assert_eq!(probes(&s), before);
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
