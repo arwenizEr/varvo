@@ -28,6 +28,11 @@ impl<V> IdTable<V> {
     }
 
     /// The rows, sorted by id: for walking alongside another sorted list.
+    /// Empty, with room for `n` rows.
+    pub fn with_capacity(n: usize) -> Self {
+        IdTable { rows: Vec::with_capacity(n) }
+    }
+
     pub fn rows(&self) -> &[(Id, V)] {
         &self.rows
     }

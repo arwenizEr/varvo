@@ -20,7 +20,6 @@ and itself: models whose every layer is full attention (Qwen2.5, Llama) join; mo
 attention layers keep a state that can't be joined.
 """
 import hashlib
-import io
 
 import numpy as np
 
@@ -35,14 +34,48 @@ def _rerotate(keys, delta, base, dims):
     return mx.fast.rope(keys.reshape(b, h, n, 1, d), dims, traditional=False, base=base, scale=1.0, offset=delta).reshape(b, h, n, d)
 
 
+_ST = {"uint32": "U32", "float16": "F16"}
+
+
+def _safetensors(arrays, meta):
+    """`arrays` (uint32 or float16) as safetensors bytes, with `meta` as its metadata."""
+    import json
+
+    head, off = {"__metadata__": meta}, 0
+    for k, a in arrays.items():
+        head[k] = {"dtype": _ST[a.dtype.name], "shape": list(a.shape), "data_offsets": [off, off + a.nbytes]}
+        off += a.nbytes
+    h = json.dumps(head, separators=(",", ":")).encode()
+    h += b" " * (-len(h) % 8)
+    return b"".join([len(h).to_bytes(8, "little"), h] + [np.ascontiguousarray(a).tobytes() for a in arrays.values()])
+
+
+def _read_safetensors(data):
+    """(name -> array, metadata) from safetensors bytes, without copying the arrays."""
+    import json
+
+    n = int.from_bytes(data[:8], "little")
+    head = json.loads(data[8 : 8 + n])
+    meta, base = head.pop("__metadata__", {}), 8 + n
+    types = {v: k for k, v in _ST.items()}
+    out = {k: np.frombuffer(data, types[v["dtype"]], (v["data_offsets"][1] - v["data_offsets"][0]) // np.dtype(types[v["dtype"]]).itemsize, base + v["data_offsets"][0]).reshape(v["shape"]) for k, v in head.items()}
+    return out, meta
+
+
 class Joiner:
     """Joins stored per-memory KV caches after a fixed prompt start, computing and storing misses.
-    `name` names the model in the store's key; `bits` is 8 or 16."""
+    `name` names the model in the store's key; `bits` is 8 or 16. `compress="szp"` keeps the KV
+    compressed by szp, losslessly (installed from its source; not on PyPI): 16% fewer bytes kept, the first
+    token about 0.1 s later for ten passages."""
 
-    def __init__(self, model, tokenizer, store, name: str, bits: int = 8):
+    def __init__(self, model, tokenizer, store, name: str, bits: int = 8, compress=None):
         if bits not in (16, 8):
             raise ValueError("bits must be 16 or 8")
-        self.model, self.tok, self.store, self.name, self.bits = model, tokenizer, store, name, bits
+        if compress not in (None, "szp"):
+            raise ValueError('compress must be None or "szp"')
+        if compress:
+            import szp  # noqa: F401  (fail here, not at the first put)
+        self.model, self.tok, self.store, self.name, self.bits, self.compress = model, tokenizer, store, name, bits, compress
         args = model.args
         self.base = getattr(args, "rope_theta", 10000.0)
         self.dims = getattr(args, "head_dim", None) or args.hidden_size // args.num_attention_heads
@@ -83,38 +116,46 @@ class Joiner:
         import mlx.core as mx
 
         bits = bits or self.bits
-        out = {"dtype": np.array(str(layers[0][0].dtype).rsplit(".", 1)[-1])}
+        out = {}
         for i, (k, v) in enumerate(layers):
             for nm, a in (("k", k), ("v", v)):
                 if bits == 16:
-                    out[f"{i}{nm}"] = np.array(a.astype(mx.float16))
+                    out[f"{i}.{nm}"] = np.array(a.astype(mx.float16))
                 else:
+                    # MLX's names for a quantized tensor, which szp's 8-bit codecs pair up
                     q, s, b = mx.quantize(a, group_size=64, bits=8)
-                    out[f"{i}{nm}q"], out[f"{i}{nm}s"], out[f"{i}{nm}b"] = np.array(q), np.array(s.astype(mx.float16)), np.array(b.astype(mx.float16))
-        buf = io.BytesIO()
-        np.savez(buf, **out)
-        return buf.getvalue()
+                    out[f"{i}.{nm}.weight"], out[f"{i}.{nm}.scales"], out[f"{i}.{nm}.biases"] = np.array(q), np.array(s.astype(mx.float16)), np.array(b.astype(mx.float16))
+        data = _safetensors(out, {"dtype": str(layers[0][0].dtype).rsplit(".", 1)[-1]})
+        if self.compress == "szp":
+            import szp
+
+            data = szp.compress(data, level=1)
+        return data
 
     def _unpack(self, data: bytes, dtype=None):
         import mlx.core as mx
 
-        z = np.load(io.BytesIO(data))
-        dtype = getattr(mx, str(z["dtype"])) if "dtype" in z else dtype
+        if data[:3] in (b"SZC", b"SZP"):
+            import szp
+
+            data = bytes(szp.decompress(data))
+        z, meta = _read_safetensors(data)
+        dtype = getattr(mx, meta["dtype"]) if "dtype" in meta else dtype
         layers = []
         for i in range(len(self.model.layers)):
-            if "0kq" not in z:
-                layers.append(tuple(mx.array(z[f"{i}{nm}"]).astype(dtype) for nm in "kv"))
+            if "0.k.weight" not in z:
+                layers.append(tuple(mx.array(z[f"{i}.{nm}"]).astype(dtype) for nm in "kv"))
             else:
-                layers.append(tuple(mx.dequantize(mx.array(z[f"{i}{nm}q"]), mx.array(z[f"{i}{nm}s"]), mx.array(z[f"{i}{nm}b"]), group_size=64, bits=8).astype(dtype) for nm in "kv"))
+                layers.append(tuple(mx.dequantize(*(mx.array(z[f"{i}.{nm}.{p}"]) for p in ("weight", "scales", "biases")), group_size=64, bits=8).astype(dtype) for nm in "kv"))
         return layers
 
     def key(self, head: str) -> str:
         """The store key: the model, the prompt start and the bits."""
-        return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|{self.bits}"
+        return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|{self.bits}|st"
 
     def _start_key(self, head: str) -> str:
         """The start's key: the model and the start; always 16 bits, so no bits in it."""
-        return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|start"
+        return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|start|st"
 
     def piece_kv(self, head: str, memory_id: str, version_id: str, piece: str):
         """One memory's per-layer (keys, values) at the positions right after `head`, from the store

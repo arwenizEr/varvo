@@ -127,6 +127,8 @@ impl IndexFile {
         let mut idx = IndexFile {
             cluster_no: u32_at(b, 40),
             covered_through: (u32_at(b, 48), u64_at(b, 56)),
+            // bounded by what the bytes can hold, so a forged count can't reserve more
+            entries: super::IdTable::with_capacity((u32_at(b, 44) as usize).min(b.len() / INDEX_ENTRY_LEN)),
             ..Default::default()
         };
         for _ in 0..u32_at(b, 44) {

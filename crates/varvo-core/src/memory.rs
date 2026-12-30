@@ -155,6 +155,24 @@ pub(crate) fn norm(v: &[f32]) -> f32 {
     dot(v, v).sqrt()
 }
 
+/// Recalls running now, in every store of the process: the cores are shared among them.
+static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// One recall counted in `RUNNING` while it lives; `.0` is how many run, itself included.
+struct Running(usize);
+
+impl Running {
+    fn start() -> Self {
+        Running(RUNNING.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        RUNNING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
 pub(crate) fn cosine(a: &[f32], b: &[f32]) -> f32 {
     let n = norm(a) * norm(b);
     if n == 0.0 {
@@ -841,15 +859,22 @@ impl Store {
             l.candidates(q, qn, ctx)?;
             Ok(scored(l))
         };
-        // one worker per core, each taking a run of clusters, so the order stays the same
-        let workers = thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, picked.len().max(1));
-        let loaded: Vec<Loaded> = thread::scope(|s| {
-            let jobs: Vec<_> = picked.chunks(picked.len().div_ceil(workers).max(1)).map(|cs| s.spawn(|| cs.iter().map(load).collect::<Result<Vec<_>>>())).collect();
-            jobs.into_iter().map(|j| j.join().unwrap()).collect::<Result<Vec<_>>>()
-        })?
-        .into_iter()
-        .flatten()
-        .collect();
+        // the cores, shared among the recalls running now (each taking a run of clusters, so the
+        // order stays the same); with one worker the caller's thread loads them, spawning nothing
+        let running = Running::start();
+        let workers = (thread::available_parallelism().map_or(4, |n| n.get()) / running.0).clamp(1, picked.len().max(1));
+        let loaded: Vec<Loaded> = if workers == 1 {
+            picked.iter().map(load).collect::<Result<_>>()?
+        } else {
+            thread::scope(|s| {
+                let jobs: Vec<_> = picked.chunks(picked.len().div_ceil(workers).max(1)).map(|cs| s.spawn(|| cs.iter().map(load).collect::<Result<Vec<_>>>())).collect();
+                jobs.into_iter().map(|j| j.join().unwrap()).collect::<Result<Vec<_>>>()
+            })?
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+        drop(running);
         // first, so a guest's own queued version wins over the older one the owner holds
         let mut loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
         // bare pointers not yet in a vectors file: scored from their homes, unless the home was read
@@ -865,7 +890,7 @@ impl Store {
         }
 
         // Meaning ranking; a memory read both at home and through a pointer counts once, from home.
-        let mut best: IdMap<(f32, usize, Option<u32>, usize)> = IdMap::default();
+        let mut best: IdMap<(f32, usize, Option<u32>, usize)> = IdMap::with_capacity_and_hasher(loaded.iter().map(|l| l.cands.len()).sum(), Default::default());
         for (li, l) in loaded.iter().enumerate() {
             for (ci, &(id, sim, home)) in l.cands.iter().enumerate() {
                 let e = best.entry(id).or_insert((sim, li, home, ci));
