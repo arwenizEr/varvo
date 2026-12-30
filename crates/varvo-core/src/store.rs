@@ -3294,6 +3294,36 @@ impl Store {
         })
     }
 
+    /// `current` for every live memory, sorted by id: for listing and export. Reads each cluster's
+    /// index once and its records in file order, through one open of each segment.
+    pub fn current_all(&self) -> Result<Vec<(Id, u32, IndexEntry, VersionRecord)>, Error> {
+        if self.queued()?.is_some() {
+            // a guest with writes of its own queued: each memory as `current` sees it
+            let mut out = Vec::new();
+            for (id, ..) in self.memories()? {
+                if let Some((no, e, v)) = self.current(id)? {
+                    out.push((id, no, e, v));
+                }
+            }
+            return Ok(out);
+        }
+        self.inner.refresh()?;
+        let mut out = Vec::new();
+        for c in self.inner.clusters.read().unwrap().values() {
+            let g = c.read().unwrap();
+            let mut live: Vec<(Id, IndexEntry)> = g.entries.all()?.iter().filter(|(_, e)| !e.deleted && !e.pointer).map(|(id, e)| (*id, *e)).collect();
+            live.sort_unstable_by_key(|(_, e)| (e.segment_no, e.offset));
+            let mut files = HashMap::new();
+            for (id, e) in live {
+                if let Record::Version(v) = g.read_record_in(e.segment_no, e.offset, &self.inner.ctx, &mut files)? {
+                    out.push((id, g.no, e, v));
+                }
+            }
+        }
+        out.sort_unstable_by_key(|m| m.0);
+        Ok(out)
+    }
+
     /// The records in the archive block at `offset` of archive file `archive_no`.
     #[doc(hidden)] // low level, for tests and tools: not part of the stable API
     pub fn read_archive(&self, archive_no: u32, offset: u64) -> Result<Vec<Record>, Error> {

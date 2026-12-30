@@ -233,3 +233,26 @@ fn an_open_moves_the_store_to_minor_3_and_a_guest_refuses_an_older_owner() {
     owner.close().unwrap();
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn current_all_matches_current_for_each_memory() {
+    let root = scratch("current-all");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let ids: Vec<Id> = (0..40).map(|i| s.write(&mem(&format!("memory {i}"), dir(i))).unwrap().0).collect();
+    s.flush().unwrap();
+    s.rewrite_on_surprise(ids[3], &mem("memory 3, corrected", dir(3)), &Says(Outcome::Contradicts)).unwrap(); // a second record for it
+    s.delete(ids[5]).unwrap();
+    s.sleep(&Truncate).unwrap(); // caches written, so entries come from the files
+    s.write(&mem("written after the sleep", dir(41))).unwrap().1.wait().unwrap();
+    s.delete(ids[7]).unwrap();
+    let mut one_by_one = Vec::new();
+    for (id, ..) in s.memories().unwrap() {
+        if let Some((no, e, v)) = s.current(id).unwrap() {
+            one_by_one.push((id, no, e, v));
+        }
+    }
+    let all = s.current_all().unwrap();
+    assert_eq!(all.len(), 39, "40 written, one more, two deleted");
+    assert_eq!(all, one_by_one);
+    fs::remove_dir_all(&root).unwrap();
+}

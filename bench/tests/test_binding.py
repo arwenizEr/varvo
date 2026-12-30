@@ -194,3 +194,25 @@ def _arrays():
 
 _arrays()
 print("ok: arrays")
+
+
+def _columns():
+    """columns() and to_arrow(): one row per live memory, embeddings as the caller gave them."""
+    s = varvo.Store.create(tempfile.mkdtemp() + "/s", "m", 4)
+    E = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]
+    ids = s.write_many(["one", "two", "three"], E)
+    s.delete(ids[1])
+    c = s.columns()
+    assert c["dims"] == 4 and sorted(c["text"]) == ["one", "three"], c["text"]
+    assert len(c["embedding"]) == 2 * 4 * 4 and len(c["id"]) == len(c["source"]) == 2
+    import pyarrow as pa
+    t = varvo.to_arrow(s)
+    assert t.num_rows == 2 and t.schema.field("embedding").type == pa.list_(pa.float32(), 4)
+    row = t.to_pylist()[[r["text"] for r in t.to_pylist()].index("three")]
+    assert max(abs(a - b) for a, b in zip(row["embedding"], E[2])) < 0.02, row["embedding"]
+    assert "embedding" not in varvo.to_arrow(s, embeddings=False).schema.names
+    s.close()
+
+
+_columns()
+print("ok: columns")
