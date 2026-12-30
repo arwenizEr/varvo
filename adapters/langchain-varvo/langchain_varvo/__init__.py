@@ -62,12 +62,14 @@ class VarvoVectorStore(VectorStore):
     def add_texts(self, texts: Iterable[str], metadatas: Optional[List[dict]] = None, *, ids: Optional[List[str]] = None, **kwargs: Any) -> List[str]:
         texts = list(texts)
         metadatas = metadatas or [{} for _ in texts]
-        ids = [i if i is not None else str(uuid.uuid4()) for i in (ids or [None] * len(texts))]
+        given = ids or [None] * len(texts)
+        ids = [i if i is not None else str(uuid.uuid4()) for i in given]
         if not (len(texts) == len(metadatas) == len(ids)):
             raise ValueError("texts, metadatas and ids differ in length")
         if len(set(ids)) < len(ids):
             raise ValueError("an id appears twice in one call")
-        old = {doc_id: self._varvo_ids(doc_id) for doc_id in ids}
+        # an id made here is new: only the caller's ids can replace kept documents
+        old = {doc_id: self._varvo_ids(doc_id) for doc_id, g in zip(ids, given) if g is not None}
         for doc_id, varvo_ids in old.items():  # checked before anything is written
             for v in varvo_ids:
                 m = self.store.get(v)
