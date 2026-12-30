@@ -34,7 +34,7 @@ impl LocatorFile {
                 }
             }
         }
-        self.memories.get_or_default(id)
+        self.memories.entry(id).or_default()
     }
 
     /// Applies one record that cluster `no` now holds; `covered` is where that cluster's records now end.
@@ -285,7 +285,7 @@ pub(crate) fn settle(l: &mut LocatorFile, indexes: impl Iterator<Item = Result<(
     let mut live: std::collections::HashMap<Id, (Option<u32>, u32)> = std::collections::HashMap::new();
     for x in indexes {
         let (no, t) = x?;
-        for (id, e) in t.iter().filter(|(id, e)| !e.deleted && l.memories.get(id).is_some()) {
+        for (id, e) in t.iter().filter(|(id, e)| !e.deleted && l.memories.contains_key(*id)) {
             let s = live.entry(*id).or_default();
             if e.pointer {
                 s.1 = no;
@@ -355,9 +355,8 @@ pub(crate) fn all_places(l: &LocatorFile) -> Result<PlacesFile> {
         Some((path, store_id, keys)) => PlacesFile::decode(&crate::cachefile::read_once(path, keys.as_deref())?, *store_id)?,
         None => PlacesFile::default(),
     };
-    for (id, m) in &l.memories {
-        p.memories.insert(*id, m.clone());
-    }
+    // one sorted merge, the noted ones winning, not an insert into the middle of the rows for each
+    p.memories = std::mem::take(&mut p.memories).into_iter().chain(l.memories.iter().map(|(id, m)| (*id, m.clone()))).collect();
     Ok(p)
 }
 

@@ -1033,8 +1033,9 @@ pub struct LocatorFile {
     /// How far the archive was read: (archive file number, offset).
     pub archive_covered: (u32, u64),
     /// In RAM, only the memories noted since `places.vv` was written, unless
-    /// `places` is `None`. Written to this file empty.
-    pub memories: super::IdTable<LocatorMemory>,
+    /// `places` is `None`. Written to this file empty. A tree, not a sorted table: a rebuild or a
+    /// compaction notes memories in no id order, and a table would shift its rows for each.
+    pub memories: BTreeMap<Id, LocatorMemory>,
     /// Not stored: `places.vv`, the store id and its keys, whose rows are the memories not in
     /// `memories`; `None` when `memories` holds them all (after a rebuild, or a store from before it).
     pub places: Option<(std::path::PathBuf, Id, Option<std::sync::Arc<crate::crypto::Keys>>)>,
