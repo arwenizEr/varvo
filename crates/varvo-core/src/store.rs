@@ -1040,6 +1040,29 @@ impl Cluster {
         self.touched = true;
         Ok((seg, off))
     }
+
+    /// `append_stored` for many records, their bytes in one write: a compaction's copies. A record
+    /// the index can't take is cut off with every one after it, so the segment never holds a
+    /// record the index skipped.
+    fn append_stored_many(&mut self, recs: &[Record], bytes: &[Vec<u8>], ctx: &Ctx) -> Result<()> {
+        let s = self.open.as_mut().expect("open segment");
+        let (seg, start) = (s.no, s.len);
+        s.file.write_all_at(&bytes.concat(), start)?;
+        let mut off = start;
+        for (r, b) in recs.iter().zip(bytes) {
+            if let Err(e) = self.apply(seg, off, r, ctx) {
+                let s = self.open.as_mut().expect("open segment");
+                s.file.set_len(off)?;
+                return Err(e);
+            }
+            off += b.len() as u64;
+            let s = self.open.as_mut().expect("open segment");
+            (s.len, s.records) = (off, s.records + 1);
+            self.index.covered_through = (seg, off);
+            (self.index_dirty, self.touched) = (true, true);
+        }
+        Ok(())
+    }
 }
 
 fn new_segment(dir: &Path, cluster_no: u32, no: u32, ctx: &Ctx) -> Result<OpenSegment> {
@@ -1950,8 +1973,8 @@ impl Inner {
         steps.push(Entry::Commit);
         j.log(tx, &steps)?;
         let applied = (|| -> Result<()> {
-            for (r, b) in keep.iter().zip(&encoded) {
-                c.write().unwrap().append_stored(r, b, &self.ctx)?;
+            c.write().unwrap().append_stored_many(&keep, &encoded, &self.ctx)?;
+            for r in &keep {
                 self.located(no, &c, r);
             }
             if let Some(block) = &block {
