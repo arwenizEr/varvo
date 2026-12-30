@@ -37,6 +37,31 @@ impl LocatorFile {
         self.memories.entry(id).or_default()
     }
 
+    /// `note` for many records, reading `places.vv` through one open: a compaction's copies.
+    pub(crate) fn note_many(&mut self, no: u32, covered: (u32, u64), recs: &[Record]) {
+        if let Some((path, store_id, keys)) = &self.places {
+            let want: Vec<Id> = recs.iter().map(Record::memory_id).filter(|id| *id <= self.places_last && !self.memories.contains_key(id)).collect();
+            if !want.is_empty() {
+                let (store_id, mut failed) = (*store_id, false);
+                match CacheFile::open(path, keys.as_deref()) {
+                    Ok(f) => {
+                        for id in want {
+                            match file_place_in(&f, store_id, &id) {
+                                Ok(m) => drop(self.memories.insert(id, m.unwrap_or_default())), // as memory_mut would
+                                Err(_) => failed = true,
+                            }
+                        }
+                    }
+                    Err(_) => failed = true,
+                }
+                self.places_failed |= failed; // the next save rebuilds, so nothing wrong is written
+            }
+        }
+        for r in recs {
+            self.note(no, covered, r);
+        }
+    }
+
     /// Applies one record that cluster `no` now holds; `covered` is where that cluster's records now end.
     pub(crate) fn note(&mut self, no: u32, covered: (u32, u64), rec: &Record) {
         self.covered.insert(no, covered);
@@ -318,7 +343,11 @@ pub(crate) fn rebuild(root: &Path, clusters: &BTreeMap<u32, crate::store::Shared
 /// later than every one written, then a binary search. The header is read each time: the
 /// owner may have replaced the file since.
 fn file_place(path: &Path, store_id: Id, keys: Option<&crate::crypto::Keys>, id: &Id) -> Result<Option<LocatorMemory>> {
-    let f = CacheFile::open(path, keys)?;
+    file_place_in(&CacheFile::open(path, keys)?, store_id, id)
+}
+
+/// `file_place` in a `places.vv` already open.
+fn file_place_in(f: &CacheFile, store_id: Id, id: &Id) -> Result<Option<LocatorMemory>> {
     let read = |i: u64, len: usize| -> Result<Vec<u8>> {
         let mut b = vec![0u8; len];
         f.read_exact_at(&mut b, PLACES_HEADER_LEN as u64 + i * PLACES_ROW_LEN as u64)?;

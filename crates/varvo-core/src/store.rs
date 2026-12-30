@@ -445,6 +445,8 @@ pub struct Cluster {
     /// Damaged stretches found in this cluster's segments, as (segment, offset, length): read
     /// past, copied to `damaged/`, reported by `Store::damaged`.
     pub(crate) damaged: Vec<(u32, u64, u64)>,
+    /// Segments opened by `unindex` during one `append_stored_many`, kept for its next record.
+    held: Option<HashMap<u32, File>>,
 }
 
 /// A map keyed by memory id with a cheap hash: ids are UUIDv7, so their last 8 bytes are random,
@@ -508,6 +510,7 @@ impl Cluster {
             caches_stale: false,
             terms_failed: AtomicBool::new(false),
             damaged: Vec::new(),
+            held: None,
         }
     }
 
@@ -660,12 +663,12 @@ impl Cluster {
     /// The vectors and terms files for the current index, from the records, each segment read
     /// once.
     /// `home_emb(home, id)`: a bare pointer's embedding, from its home cluster's record.
-    pub(crate) fn cache_files(&self, ctx: &Ctx, home_emb: &dyn Fn(u32, &Id) -> Option<Embedding>) -> Result<(VectorsFile, TermsFile), Error> {
+    pub(crate) fn cache_files(&self, ctx: &Ctx, home_embs: &dyn Fn(&[(u32, Id)]) -> Vec<Option<Embedding>>) -> Result<(VectorsFile, TermsFile), Error> {
         let mut by_seg: BTreeMap<u32, Vec<(Id, IndexEntry)>> = BTreeMap::new();
         for (id, e) in self.entries.all()?.iter().filter(|(_, e)| !e.deleted) {
             by_seg.entry(e.segment_no).or_default().push((*id, *e));
         }
-        let (mut rows, mut held) = (Vec::new(), Vec::new());
+        let (mut found, mut ask, mut held) = (Vec::new(), Vec::new(), Vec::new());
         for (seg, es) in by_seg {
             let b = read_once(&self.seg_path(seg))?;
             for (id, e) in es {
@@ -694,17 +697,27 @@ impl Cluster {
                     _ => 0,
                 };
                 let own = embedding_of(&ctx.plain(&r[..len])?, ctx.embed)?;
-                let emb = if own.is_none() && e.pointer && home != self.no { home_emb(home, &id) } else { own };
-                let Some(emb) = emb.filter(|x| x.spec() == ctx.embed) else { continue };
-                let Some((x, norm)) = vector(&emb, ctx) else { continue };
-                let mut embedding = Vec::new();
-                if ctx.vector_bits == 4 {
-                    embedding = crate::format::int4(&x);
-                } else {
-                    emb.encode(&mut embedding);
+                if own.is_none() && e.pointer && home != self.no {
+                    ask.push((found.len(), home, id)); // a bare pointer: its home's, all asked at once below
                 }
-                rows.push(VectorRow { memory_id: id, segment_no: seg, offset: e.offset, home, norm, embedding });
+                found.push((id, seg, e.offset, home, own));
             }
+        }
+        let got = home_embs(&ask.iter().map(|(_, h, id)| (*h, *id)).collect::<Vec<_>>());
+        for ((i, ..), emb) in ask.into_iter().zip(got) {
+            found[i].4 = emb;
+        }
+        let mut rows = Vec::new();
+        for (id, seg, offset, home, emb) in found {
+            let Some(emb) = emb.filter(|x| x.spec() == ctx.embed) else { continue };
+            let Some((x, norm)) = vector(&emb, ctx) else { continue };
+            let mut embedding = Vec::new();
+            if ctx.vector_bits == 4 {
+                embedding = crate::format::int4(&x);
+            } else {
+                emb.encode(&mut embedding);
+            }
+            rows.push(VectorRow { memory_id: id, segment_no: seg, offset, home, norm, embedding });
         }
         held.retain(|(_, ts)| !ts.is_empty());
         held.sort_unstable_by_key(|x| x.0.memory_id);
@@ -922,7 +935,13 @@ impl Cluster {
 
     /// Drops the terms and centroid weight of a memory's current version.
     fn unindex(&mut self, id: Id, e: IndexEntry, ctx: &Ctx) -> Result<(), Error> {
-        let Record::Version(v) = self.read_record(e.segment_no, e.offset, ctx)? else {
+        let mut held = self.held.take();
+        let read = match &mut held {
+            Some(files) => self.read_record_in(e.segment_no, e.offset, ctx, files),
+            None => self.read_record(e.segment_no, e.offset, ctx),
+        };
+        self.held = held;
+        let Record::Version(v) = read? else {
             return Err(FormatError::Invalid("index points at a non-version record").into());
         };
         for t in terms_of(&v) {
@@ -1048,9 +1067,13 @@ impl Cluster {
         let s = self.open.as_mut().expect("open segment");
         let (seg, start) = (s.no, s.len);
         s.file.write_all_at(&bytes.concat(), start)?;
+        // the index and the old versions are read once per call, not once per record
+        self.entries.hold()?;
+        self.held = Some(HashMap::new());
         let mut off = start;
         for (r, b) in recs.iter().zip(bytes) {
             if let Err(e) = self.apply(seg, off, r, ctx) {
+                (self.held, _) = (None, self.entries.release());
                 let s = self.open.as_mut().expect("open segment");
                 s.file.set_len(off)?;
                 return Err(e);
@@ -1061,6 +1084,7 @@ impl Cluster {
             self.index.covered_through = (seg, off);
             (self.index_dirty, self.touched) = (true, true);
         }
+        (self.held, _) = (None, self.entries.release());
         Ok(())
     }
 }
@@ -1974,9 +1998,8 @@ impl Inner {
         j.log(tx, &steps)?;
         let applied = (|| -> Result<()> {
             c.write().unwrap().append_stored_many(&keep, &encoded, &self.ctx)?;
-            for r in &keep {
-                self.located(no, &c, r);
-            }
+            let covered = c.read().unwrap().index.covered_through;
+            self.locator.write().unwrap().note_many(no, covered, &keep);
             if let Some(block) = &block {
                 let at = j.archive_write(block)?;
                 self.located_archive(at, block)?;
@@ -2273,16 +2296,29 @@ impl Inner {
             if rewrite {
                 let no = c.no;
                 // the home's lock while this one's is held: never the same cluster's
-                let home_emb = |home: u32, id: &Id| -> Option<Embedding> {
-                    let h = clusters.get(&home).filter(|_| home != no)?; // the map already locked above
-                    let g = h.read().unwrap();
-                    let e = g.entries.get(id).ok()?.filter(|e| !e.deleted && !e.pointer)?;
-                    match g.read_record(e.segment_no, e.offset, &self.ctx).ok()? {
-                        Record::Version(v) => Some(v.embedding),
-                        _ => None,
+                // each home's index and segments opened once for all its pointers here
+                let home_embs = |asked: &[(u32, Id)]| -> Vec<Option<Embedding>> {
+                    let mut out = vec![None; asked.len()];
+                    let mut by_home: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
+                    for (i, (h, _)) in asked.iter().enumerate() {
+                        by_home.entry(*h).or_default().push(i);
                     }
+                    for (home, is) in by_home {
+                        let Some(h) = clusters.get(&home).filter(|_| home != no) else { continue }; // the map already locked above
+                        let g = h.read().unwrap();
+                        let ids: Vec<Id> = is.iter().map(|i| asked[*i].1).collect();
+                        let Ok(es) = g.entries.get_many(&ids) else { continue };
+                        let mut files = HashMap::new();
+                        for (i, e) in is.into_iter().zip(es) {
+                            let Some(e) = e.filter(|e| !e.deleted && !e.pointer) else { continue };
+                            if let Ok(Record::Version(v)) = g.read_record_in(e.segment_no, e.offset, &self.ctx, &mut files) {
+                                out[i] = Some(v.embedding);
+                            }
+                        }
+                    }
+                    out
                 };
-                let (vectors, terms) = c.cache_files(&self.ctx, &home_emb)?;
+                let (vectors, terms) = c.cache_files(&self.ctx, &home_embs)?;
                 let all = c.entries.all()?;
                 let index = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
                 let id = self.ctx.store_id;
