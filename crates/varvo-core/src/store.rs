@@ -3161,8 +3161,19 @@ impl Store {
 
     /// Queues a journaled rewrite of the version at `old` in its home cluster.
     pub(crate) fn rewrite(&self, cluster_no: u32, rec: Record, old: (u32, u64)) -> Pending {
+        // a bare pointer's cached row holds the old version's embedding: a new pointer record
+        // leaves that row unmatched, so recall scores the memory from its home's new version
+        let pointer = match &rec {
+            Record::Version(v) if self.is_owner() => self.inner.locator.read().unwrap().memory(&v.memory_id).map(|m| m.pointer).filter(|p| *p != 0 && *p != cluster_no).map(|p| {
+                (p, SmallRecord { source_kind: v.source_kind, trust: v.trust, memory_id: v.memory_id, time: 0, body: SmallBody::Pointer { home_cluster: cluster_no, embedding: None } })
+            }),
+            _ => None,
+        };
         let (tx, rx) = channel();
         self.send(cluster_no, Job::Rewrite(cluster_no, rec, old, tx));
+        if let Some((p, ptr)) = pointer {
+            self.append_unacknowledged(p, Record::Small(ptr));
+        }
         Pending(rx)
     }
 
