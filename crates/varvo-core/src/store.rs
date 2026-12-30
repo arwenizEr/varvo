@@ -2379,10 +2379,17 @@ impl Pending {
 type Waiter = (Sender<Result<(u32, u64)>>, (u32, u64));
 
 fn commit(inner: &Inner, dirty: &mut BTreeSet<u32>, waiting: &mut Vec<Waiter>) -> Result<()> {
-    let mut res = Ok(());
-    for no in std::mem::take(dirty) {
-        if let Some(Err(e)) = inner.cluster(no).map(|c| sync_open(&c)) {
-            res = Err(e);
+    // every dirty open segment in one durable_sync_all: one drive flush on macOS, not one each
+    let open: Vec<_> = std::mem::take(dirty)
+        .into_iter()
+        .filter_map(|no| inner.cluster(no))
+        .filter_map(|c| c.read().unwrap().open.as_ref().map(|s| (s.file.clone(), s.synced.clone(), s.len)))
+        .filter(|(_, synced, len)| synced.load(Ordering::Acquire) < *len)
+        .collect();
+    let res = durable_sync_all(&open.iter().map(|(f, ..)| &**f).collect::<Vec<&File>>());
+    if res.is_ok() {
+        for (_, synced, len) in &open {
+            synced.fetch_max(*len, Ordering::AcqRel);
         }
     }
     for (done, pos) in waiting.drain(..) {
