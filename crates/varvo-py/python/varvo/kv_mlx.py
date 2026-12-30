@@ -59,9 +59,16 @@ class Joiner:
 
         if self._head is None or self._head[0] != head:
             ids = self.tok.encode(head, add_special_tokens=False)
-            c = make_prompt_cache(self.model)
-            self._run(ids, c)
-            self._head = (head, ids, [(x.keys[..., : len(ids), :], x.values[..., : len(ids), :]) for x in c])
+            # kept like a memory's KV, so a new process doesn't compute the start again either
+            packed = self.store.kv_get_start(self._start_key(head))
+            if packed is None:
+                c = make_prompt_cache(self.model)
+                self._run(ids, c)
+                # 16 bits whatever `bits` is: one file, which every memory's KV follows
+                packed = self._pack([(x.keys[..., : len(ids), :], x.values[..., : len(ids), :]) for x in c], 16)
+                self.store.kv_put_start(self._start_key(head), packed)
+            # the stored precision either way, so the first prompt answers as later ones do
+            self._head = (head, ids, self._unpack(packed))
         return self._head
 
     def _cache(self, kv):
@@ -72,13 +79,14 @@ class Joiner:
             x.state = (k, v, k.shape[2])
         return c
 
-    def _pack(self, layers) -> bytes:
+    def _pack(self, layers, bits=None) -> bytes:
         import mlx.core as mx
 
-        out = {}
+        bits = bits or self.bits
+        out = {"dtype": np.array(str(layers[0][0].dtype).rsplit(".", 1)[-1])}
         for i, (k, v) in enumerate(layers):
             for nm, a in (("k", k), ("v", v)):
-                if self.bits == 16:
+                if bits == 16:
                     out[f"{i}{nm}"] = np.array(a.astype(mx.float16))
                 else:
                     q, s, b = mx.quantize(a, group_size=64, bits=8)
@@ -87,13 +95,14 @@ class Joiner:
         np.savez(buf, **out)
         return buf.getvalue()
 
-    def _unpack(self, data: bytes, dtype):
+    def _unpack(self, data: bytes, dtype=None):
         import mlx.core as mx
 
         z = np.load(io.BytesIO(data))
+        dtype = getattr(mx, str(z["dtype"])) if "dtype" in z else dtype
         layers = []
         for i in range(len(self.model.layers)):
-            if self.bits == 16:
+            if "0kq" not in z:
                 layers.append(tuple(mx.array(z[f"{i}{nm}"]).astype(dtype) for nm in "kv"))
             else:
                 layers.append(tuple(mx.dequantize(mx.array(z[f"{i}{nm}q"]), mx.array(z[f"{i}{nm}s"]), mx.array(z[f"{i}{nm}b"]), group_size=64, bits=8).astype(dtype) for nm in "kv"))
@@ -102,6 +111,10 @@ class Joiner:
     def key(self, head: str) -> str:
         """The store key: the model, the prompt start and the bits."""
         return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|{self.bits}"
+
+    def _start_key(self, head: str) -> str:
+        """The start's key: the model and the start; always 16 bits, so no bits in it."""
+        return f"{self.name}|{hashlib.sha256(head.encode()).hexdigest()[:16]}|start"
 
     def piece_kv(self, head: str, memory_id: str, version_id: str, piece: str):
         """One memory's per-layer (keys, values) at the positions right after `head`, from the store

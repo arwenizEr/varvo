@@ -129,3 +129,41 @@ fn a_full_cache_takes_new_puts_again_after_a_sleep() {
     s.close().unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_prompt_start_s_kv_survives_reopens_and_deletes_and_goes_first_when_space_is_wanted() {
+    let root = scratch("start");
+    let s = Store::create(&root, &manifest(64)).unwrap();
+    let at = written(&s, 4, |_| 2);
+    let start: Vec<u8> = (0..50_000u32).map(|i| (i % 253) as u8).collect();
+    assert!(s.kv_put_start("model|system prompt", &start).unwrap());
+    assert!(s.kv_put_start("model|older prompt", &[5u8; 200 << 10]).unwrap());
+    for (id, v) in &at {
+        assert!(s.kv_put(*id, *v, "k", &vec![1u8; 200 << 10]).unwrap());
+    }
+    s.delete(at[0].0).unwrap();
+    s.flush().unwrap();
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(s.kv_get_start("model|system prompt").unwrap(), Some(start.clone()), "no memory's delete takes it");
+    assert_eq!(s.kv_get_start("model|another prompt").unwrap(), None);
+    s.close().unwrap();
+    // the older start was last used before the system prompt's read just now: it goes first
+    let older = fs::read_dir(root.join("kv")).unwrap().flatten().find(|e| e.metadata().unwrap().len() > 200 << 10 && e.file_name().to_string_lossy().starts_with('p')).unwrap().path();
+    fs::File::options().write(true).open(&older).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+    Store::set_setting(&root, "kv.cache_mb", "1").unwrap(); // 3 memories × 200 KB + 200 KB + 50 KB: over 80%
+    let s = Store::open(&root).unwrap();
+    s.sleep(&Truncate).unwrap();
+    assert_eq!(s.kv_get_start("model|older prompt").unwrap(), None, "the start unused longest went first");
+    assert_eq!(s.kv_get_start("model|system prompt").unwrap(), Some(start), "then the memories': it stays");
+    assert_eq!(at[1..].iter().filter(|(id, v)| s.kv_get(*id, *v, "k").unwrap().is_some()).count(), 3, "800 KB of 1 MB: enough gone");
+    s.close().unwrap();
+    // a damaged start is a miss
+    let f = fs::read_dir(root.join("kv")).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with('p')).unwrap().path();
+    let mut b = fs::read(&f).unwrap();
+    let mid = b.len() / 2;
+    b[mid] ^= 1;
+    fs::write(&f, b).unwrap();
+    assert_eq!(Store::open(&root).unwrap().kv_get_start("model|system prompt").unwrap(), None);
+    fs::remove_dir_all(&root).unwrap();
+}

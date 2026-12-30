@@ -832,8 +832,13 @@ fn kv_bytes(id: &Id) -> Vec<u8> {
     (0..64 << 10).map(|j: usize| id[j % 16] ^ (j / 16) as u8).collect()
 }
 
-/// Runs only as the child of `kill_9_during_kv_puts_and_evictions_never_serves_wrong_bytes`: put,
-/// delete one, sleep (purges, evicts past a 1 MB budget), again and again.
+/// A prompt start's KV bytes, made from its number: 32 KB.
+fn start_bytes(n: u64) -> Vec<u8> {
+    (0..32 << 10).map(|j: usize| (j as u64 * 31 + n * 7) as u8).collect()
+}
+
+/// Runs only as the child of `kill_9_during_kv_puts_and_evictions_never_serves_wrong_bytes`: put
+/// memories' KV and a prompt start's, delete one, sleep (purges, evicts past a 1 MB budget), again and again.
 #[test]
 #[ignore]
 fn child_kv_keeper() {
@@ -855,6 +860,7 @@ fn child_kv_keeper() {
                 writeln!(out, "kept {} {}", hex(id), hex(&v)).unwrap();
             }
         }
+        s.kv_put_start(&format!("model|start {}", round % 4), &start_bytes(round % 4)).unwrap();
         if round % 3 == 2 {
             s.delete(ids[0]).unwrap();
         }
@@ -900,7 +906,12 @@ fn kill_9_during_kv_puts_and_evictions_never_serves_wrong_bytes() {
                 None => misses += 1,
             }
         }
-        assert!(std::fs::read_dir(dir.join("kv")).map_or(0, |d| d.count()) <= 17, "run {run}: the budget (1 MB) held, with what one round adds before its sleep");
+        for n in 0..4 {
+            if let Some(b) = s.kv_get_start(&format!("model|start {n}")).unwrap() {
+                assert!(b == start_bytes(n), "run {run}: wrong start bytes served");
+            }
+        }
+        assert!(std::fs::read_dir(dir.join("kv")).map_or(0, |d| d.count()) <= 21, "run {run}: the budget (1 MB) held, with what one round adds before its sleep, and the 4 starts");
         s.close().unwrap();
     }
     assert!(hits > 0, "nothing was ever served: the test did not exercise the cache");

@@ -18,14 +18,23 @@ pub fn files_holding(root: &std::path::Path, needle: &[u8]) -> std::io::Result<V
     // a text is also looked for as this build stores it compressed
     // shortcut: text compressed by another zstd version may differ, so a check across versions can miss it
     let packed = std::str::from_utf8(needle).ok().and_then(crate::format::packed_text);
+    // a file or folder the store removes while this looks (a tmp file, a drained journal) holds nothing
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     while let Some(d) = stack.pop() {
-        for e in fs::read_dir(&d)? {
+        let entries = match fs::read_dir(&d) {
+            Err(e) if gone(&e) => continue,
+            r => r?,
+        };
+        for e in entries {
             let p = e?.path();
             if p.is_dir() {
                 stack.push(p);
                 continue;
             }
-            let b = fs::read(&p)?;
+            let b = match fs::read(&p) {
+                Err(e) if gone(&e) => continue,
+                r => r?,
+            };
             let holds = |raw: &[u8]| [Some(needle), packed.as_deref()].into_iter().flatten().any(|n| raw.windows(n.len()).any(|w| w == n));
             let found = holds(&b) || match CommonHeader::decode(&b).map(|h| h.file_type) {
                 // blocks back to back after the header

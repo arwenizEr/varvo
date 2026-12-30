@@ -559,10 +559,22 @@ impl PyStore {
     /// `version_id` of `memory_id` (hex), under `key` (name the model and what came before the
     /// memory in the prompt). Replaces what the memory had. False, writing nothing, for a guest,
     /// with `kv.cache_mb` 0, past the budget, or near a full disk.
-    fn kv_put(&self, py: Python<'_>, memory_id: &str, version_id: &str, key: &str, bytes: Vec<u8>) -> PyResult<bool> {
+    fn kv_put(&self, py: Python<'_>, memory_id: &str, version_id: &str, key: &str, bytes: &[u8]) -> PyResult<bool> {
         let bad = || PyRuntimeError::new_err("not a 32-digit hex id");
         let (m, v) = (parse_hex(memory_id).ok_or_else(bad)?, parse_hex(version_id).ok_or_else(bad)?);
-        py.detach(|| self.store()?.kv_put(m, v, key, &bytes).map_err(err))
+        py.detach(|| self.store()?.kv_put(m, v, key, bytes).map_err(err))
+    }
+
+    /// Keeps `bytes`, a model's KV for a prompt's fixed start, under `key` (name the model and the
+    /// start). The same refusals as `kv_put`; evicted before memories' KV, least recently used first.
+    fn kv_put_start(&self, py: Python<'_>, key: &str, bytes: &[u8]) -> PyResult<bool> {
+        py.detach(|| self.store()?.kv_put_start(key, bytes).map_err(err))
+    }
+
+    /// The bytes `kv_put_start` kept under `key`, or None: never kept, evicted or damaged.
+    fn kv_get_start<'py>(&self, py: Python<'py>, key: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyBytes>>> {
+        let got = py.detach(|| self.store()?.kv_get_start(key).map_err(err))?;
+        Ok(got.map(|b| pyo3::types::PyBytes::new(py, &b)))
     }
 
     /// The bytes `kv_put` kept for exactly (memory, version, key), or None: never kept, another
