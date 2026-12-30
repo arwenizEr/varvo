@@ -40,6 +40,23 @@ pub struct Manifest {
     /// The token-vector cache of late-interaction rerankers.
     #[serde(default)]
     pub tokens: TokensParams,
+    /// The per-memory KV caches a reader keeps.
+    #[serde(default)]
+    pub kv: KvParams,
+}
+
+/// The KV caches (`kv/`): their budget. They keep the token cache's free-space floor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct KvParams {
+    /// The most the KV files may hold, in MB; 0 turns them off.
+    pub cache_mb: u64,
+}
+
+impl Default for KvParams {
+    fn default() -> Self {
+        KvParams { cache_mb: 4096 }
+    }
 }
 
 /// The token-vector cache (`tokens/`): its budget, its batches, and the free space it never takes.
@@ -323,6 +340,7 @@ impl Manifest {
             focus: FocusParams { max_entries: 64 },
             sleep: SleepParams::default(),
             tokens: TokensParams::default(),
+            kv: KvParams::default(),
             encryption: None,
             brief: BriefParams::default(),
             cost: CostParams::default(),

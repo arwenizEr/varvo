@@ -824,3 +824,86 @@ fn kill_9_during_token_writes_and_merges_never_serves_wrong_vectors() {
     eprintln!("{} kept, {hits} served right after a kill, {misses} misses, nothing wrong", kept.len());
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+const KV_ENV: &str = "VARVO_CRASH_KV";
+
+/// A memory's KV bytes, made from its id: 64 KB.
+fn kv_bytes(id: &Id) -> Vec<u8> {
+    (0..64 << 10).map(|j: usize| id[j % 16] ^ (j / 16) as u8).collect()
+}
+
+/// Runs only as the child of `kill_9_during_kv_puts_and_evictions_never_serves_wrong_bytes`: put,
+/// delete one, sleep (purges, evicts past a 1 MB budget), again and again.
+#[test]
+#[ignore]
+fn child_kv_keeper() {
+    let Ok(dir) = std::env::var(KV_ENV) else { return };
+    let root = std::path::Path::new(&dir);
+    let s = if root.join("MANIFEST").exists() {
+        Store::open(root).unwrap()
+    } else {
+        let mut m = Manifest::new("crash-embed", DIMS, new_id(), 0);
+        (m.tokens.free_floor_percent, m.tokens.free_floor_mb, m.kv.cache_mb) = (0.0, 0, 1);
+        Store::create(root, &m).unwrap()
+    };
+    let mut out = std::io::stdout().lock();
+    for round in 0..u64::MAX {
+        let ids = s.write_many(&(0..10).map(|i| varvo_core::NewMemory { text: format!("note {round} {i}"), embedding: (0..DIMS).map(|d| ((d as u64 + round) % 3) as f32).collect(), trust: 3, provenance: r#"{"origin":"crash"}"#.into(), ..Default::default() }).collect::<Vec<_>>()).unwrap();
+        for id in &ids {
+            let v = s.current(*id).unwrap().unwrap().2.version_id;
+            if s.kv_put(*id, v, "model|head", &kv_bytes(id)).unwrap() {
+                writeln!(out, "kept {} {}", hex(id), hex(&v)).unwrap();
+            }
+        }
+        if round % 3 == 2 {
+            s.delete(ids[0]).unwrap();
+        }
+        out.flush().unwrap();
+        s.sleep(&varvo_core::Truncate).unwrap();
+    }
+}
+
+#[test]
+#[ignore]
+fn kill_9_during_kv_puts_and_evictions_never_serves_wrong_bytes() {
+    let dir = std::env::temp_dir().join(format!("varvo-crash-kv-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let parse = |h: &str| -> Id { (0..16).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect::<Vec<_>>().try_into().unwrap() };
+    let mut kept = Vec::new();
+    let (mut hits, mut misses) = (0, 0);
+    for run in 0..20 {
+        let mut child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_kv_keeper", "--ignored", "--nocapture"])
+            .env(KV_ENV, &dir)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || BufReader::new(stdout).lines().map_while(|l| l.ok()).collect::<Vec<_>>());
+        std::thread::sleep(Duration::from_millis(if run == 0 { 1500 } else { 150 + new_id()[15] as u64 * 2 }));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        for l in reader.join().unwrap() {
+            let w: Vec<&str> = l.split(' ').collect();
+            if let ["kept", id, v] = w[..] {
+                kept.push((parse(id), parse(v)));
+            }
+        }
+        let s = unlocked(|| Store::open(&dir));
+        for (id, v) in &kept {
+            match s.kv_get(*id, *v, "model|head").unwrap() {
+                Some(b) => {
+                    assert!(b == kv_bytes(id), "run {run}: wrong bytes served");
+                    hits += 1;
+                }
+                None => misses += 1,
+            }
+        }
+        assert!(std::fs::read_dir(dir.join("kv")).map_or(0, |d| d.count()) <= 17, "run {run}: the budget (1 MB) held, with what one round adds before its sleep");
+        s.close().unwrap();
+    }
+    assert!(hits > 0, "nothing was ever served: the test did not exercise the cache");
+    eprintln!("{} kept, {hits} served right after a kill, {misses} misses, nothing wrong", kept.len());
+    std::fs::remove_dir_all(&dir).unwrap();
+}

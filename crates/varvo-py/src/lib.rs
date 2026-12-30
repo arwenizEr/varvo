@@ -534,6 +534,25 @@ impl PyStore {
         py.detach(|| self.store()?.keep_token_vectors(model, dims, &refs).map_err(err))
     }
 
+    /// Keeps a model's KV cache for one memory: `bytes` (any serialization) for the version
+    /// `version_id` of `memory_id` (hex), under `key` (name the model and what came before the
+    /// memory in the prompt). Replaces what the memory had. False, writing nothing, for a guest,
+    /// with `kv.cache_mb` 0, past the budget, or near a full disk.
+    fn kv_put(&self, py: Python<'_>, memory_id: &str, version_id: &str, key: &str, bytes: Vec<u8>) -> PyResult<bool> {
+        let bad = || PyRuntimeError::new_err("not a 32-digit hex id");
+        let (m, v) = (parse_hex(memory_id).ok_or_else(bad)?, parse_hex(version_id).ok_or_else(bad)?);
+        py.detach(|| self.store()?.kv_put(m, v, key, &bytes).map_err(err))
+    }
+
+    /// The bytes `kv_put` kept for exactly (memory, version, key), or None: never kept, another
+    /// version or key, evicted, damaged, or the memory deleted or changed since.
+    fn kv_get<'py>(&self, py: Python<'py>, memory_id: &str, version_id: &str, key: &str) -> PyResult<Option<Bound<'py, pyo3::types::PyBytes>>> {
+        let bad = || PyRuntimeError::new_err("not a 32-digit hex id");
+        let (m, v) = (parse_hex(memory_id).ok_or_else(bad)?, parse_hex(version_id).ok_or_else(bad)?);
+        let got = py.detach(|| self.store()?.kv_get(m, v, key).map_err(err))?;
+        Ok(got.map(|b| pyo3::types::PyBytes::new(py, &b)))
+    }
+
     /// Deletes a memory by its hex id; the next `sleep` removes its content from every file.
     fn delete(&self, py: Python<'_>, memory_id: &str) -> PyResult<()> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;

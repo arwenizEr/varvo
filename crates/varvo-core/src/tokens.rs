@@ -170,7 +170,7 @@ impl Inner {
     }
 
     /// Whether `bytes` more fit the free-space floor.
-    fn room(&self, bytes: u64) -> bool {
+    pub(crate) fn room(&self, bytes: u64) -> bool {
         crate::os_io::space(&self.root).is_ok_and(|(free, _)| free.saturating_sub(bytes) >= self.floor())
     }
 

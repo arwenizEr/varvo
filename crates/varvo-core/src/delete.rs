@@ -196,6 +196,7 @@ impl Inner {
             c.write().unwrap().doomed.clear();
         }
         self.purge_tokens(&gone)?;
+        self.purge_kv(&gone)?;
         self.pending_update(|p| p.retain(|id| !gone.contains(id)))?;
         let _ = fs::remove_file(self.root.join("locator.vv"));
         *self.locator_saved.lock().unwrap() = None; // written again with the caches, whatever their age
