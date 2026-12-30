@@ -70,7 +70,7 @@ fn fill(s: &Store) -> Vec<u32> {
             1 => pend.push(s.append_unchecked(pc, version(pid, 1000 + i, &format!("rewritten {i} coffee")))),
             2 => pend.push(s.append_unchecked(pc, small(pid, 5, SmallBody::Note { text: "adds context".into(), conflict: false }))),
             3 if i % 4 == 3 => pend.push(s.append_unchecked(pc, small(pid, 9, SmallBody::Tombstone { pointer_only: false }))),
-            4 => pend.push(s.append_unchecked(cs[(i as usize / 2 + 1) % 3], small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: emb(i) }))),
+            4 => pend.push(s.append_unchecked(cs[(i as usize / 2 + 1) % 3], small(pid, 0, SmallBody::Pointer { home_cluster: pc, embedding: Some(emb(i)) }))),
             _ => {}
         }
     }

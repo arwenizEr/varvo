@@ -633,6 +633,18 @@ impl Cluster {
         &self.segments
     }
 
+    /// Whether the next save rewrites this cluster's cache file, before the store-wide cap: none
+    /// yet, stale, unreadable, gone, or the new data past `share` of the cluster.
+    pub(crate) fn cache_due(&self, share: f64) -> bool {
+        match self.saved {
+            None => true,
+            Some((cov, ..)) => self.caches_stale || self.terms_failed.load(Ordering::Relaxed) || !self.cache_path().exists() || {
+                let (after, total) = self.bytes_after(cov);
+                after as f64 >= share * total as f64
+            },
+        }
+    }
+
     /// Bytes in the cluster's segments after `from`, and in all of them.
     fn bytes_after(&self, from: (u32, u64)) -> (u64, u64) {
         let (mut after, mut total) = (0, 0);
@@ -647,7 +659,8 @@ impl Cluster {
 
     /// The vectors and terms files for the current index, from the records, each segment read
     /// once.
-    pub(crate) fn cache_files(&self, ctx: &Ctx) -> Result<(VectorsFile, TermsFile), Error> {
+    /// `home_emb(home, id)`: a bare pointer's embedding, from its home cluster's record.
+    pub(crate) fn cache_files(&self, ctx: &Ctx, home_emb: &dyn Fn(u32, &Id) -> Option<Embedding>) -> Result<(VectorsFile, TermsFile), Error> {
         let mut by_seg: BTreeMap<u32, Vec<(Id, IndexEntry)>> = BTreeMap::new();
         for (id, e) in self.entries.all()?.iter().filter(|(_, e)| !e.deleted) {
             by_seg.entry(e.segment_no).or_default().push((*id, *e));
@@ -676,11 +689,13 @@ impl Cluster {
                         held.push((TermsEntry { memory_id: id, segment_no: seg, offset: e.offset, tokens }, times));
                     }
                 }
-                let Some(emb) = embedding_of(&ctx.plain(&r[..len])?, ctx.embed)?.filter(|x| x.spec() == ctx.embed) else { continue };
                 let home = match e.pointer.then(|| ctx.parse(&r[..len])).transpose()? {
                     Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => home_cluster,
                     _ => 0,
                 };
+                let own = embedding_of(&ctx.plain(&r[..len])?, ctx.embed)?;
+                let emb = if own.is_none() && e.pointer && home != self.no { home_emb(home, &id) } else { own };
+                let Some(emb) = emb.filter(|x| x.spec() == ctx.embed) else { continue };
                 let Some((x, norm)) = vector(&emb, ctx) else { continue };
                 let mut embedding = Vec::new();
                 if ctx.vector_bits == 4 {
@@ -2127,9 +2142,10 @@ impl Inner {
         for group in plan.changes.chunk_by(|a, b| a.0 == b.0) {
             let pc = group[0].0;
             let _paused = pause_shards(self, txs);
-            if self.cluster(pc).is_none() {
-                continue;
-            }
+            let Some(c) = self.cluster(pc) else { continue };
+            // bare only where this sleep's save writes the vectors file: a bare pointer is too small
+            // to bring a rewrite on, and one left in a tail costs recall a read of its home
+            let bare = c.read().unwrap().cache_due(self.manifest.segments.cache_rewrite_share);
             for (_, change) in group {
                 let rec = match *change {
                     Planned::Retire { id } => {
@@ -2143,7 +2159,7 @@ impl Inner {
                             continue;
                         }
                         added += 1;
-                        Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding: v.embedding } })
+                        Record::Small(SmallRecord { source_kind: 4, trust: 3, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home, embedding: (!bare).then_some(v.embedding) } })
                     }
                 };
                 self.append(pc, &rec)?;
@@ -2230,15 +2246,20 @@ impl Inner {
         for c in clusters.values() {
             let _paused = txs.map(|t| pause_shards(self, t));
             let mut c = c.write().unwrap();
-            let rewrite = match c.saved {
-                None => true,
-                Some((cov, ..)) => c.caches_stale || forced.contains(&c.no) || c.terms_failed.swap(false, Ordering::Relaxed) || !c.cache_path().exists() || {
-                    let (after, total) = c.bytes_after(cov);
-                    after as f64 >= share * total as f64
-                },
-            };
+            let rewrite = c.terms_failed.swap(false, Ordering::Relaxed) || forced.contains(&c.no) || c.cache_due(share);
             if rewrite {
-                let (vectors, terms) = c.cache_files(&self.ctx)?;
+                let no = c.no;
+                // the home's lock while this one's is held: never the same cluster's
+                let home_emb = |home: u32, id: &Id| -> Option<Embedding> {
+                    let h = clusters.get(&home).filter(|_| home != no)?; // the map already locked above
+                    let g = h.read().unwrap();
+                    let e = g.entries.get(id).ok()?.filter(|e| !e.deleted && !e.pointer)?;
+                    match g.read_record(e.segment_no, e.offset, &self.ctx).ok()? {
+                        Record::Version(v) => Some(v.embedding),
+                        _ => None,
+                    }
+                };
+                let (vectors, terms) = c.cache_files(&self.ctx, &home_emb)?;
                 let all = c.entries.all()?;
                 let index = IndexFile { cluster_no: c.no, covered_through: c.index.covered_through, entries: all, terms: Default::default() };
                 let id = self.ctx.store_id;

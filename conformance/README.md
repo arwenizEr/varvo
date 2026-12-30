@@ -4,7 +4,7 @@ Files with known bytes and the values a reader must decode from them, so anyone 
 
 | File | What it checks | Required outcome |
 | --- | --- | --- |
-| `segments/segment-open.vv` | One record of each kind (a version and the four small records: access, note, tombstone, pointer) in an open segment | `read`: every record, with the values in its `.json` |
+| `segments/segment-open.vv` | One record of each kind (a version and the four small records: access, note, tombstone, pointer, the pointer both with its embedding and bare, as `"embedding": null`) in an open segment | `read`: every record, with the values in its `.json` |
 | `segments/segment-sealed.vv` | The same, sealed with a footer | `read`, `sealed: true` |
 | `segments/segment-torn-tail.vv` | A crash's unfinished write at the end | `torn_tail`: the records before it; the tail is cut |
 | `segments/segment-damaged-record.vv` | One byte flipped inside the note, with good records after it | `damaged`: every other record still read, the damaged stretch listed |

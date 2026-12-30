@@ -155,7 +155,8 @@ pub enum SmallBody {
     Note { text: String, conflict: bool },
     /// `pointer_only`: retires this cluster's pointer to the memory, not the memory itself.
     Tombstone { pointer_only: bool },
-    Pointer { home_cluster: u32, embedding: Embedding },
+    /// `embedding`: none in a bare pointer, which reads it from its home's record.
+    Pointer { home_cluster: u32, embedding: Option<Embedding> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -302,7 +303,9 @@ impl SmallRecord {
                 (KIND_TOMBSTONE, 0)
             }
             SmallBody::Pointer { home_cluster, embedding } => {
-                embedding.encode(&mut b);
+                if let Some(e) = embedding {
+                    e.encode(&mut b);
+                }
                 (KIND_POINTER, *home_cluster)
             }
         };
@@ -342,7 +345,7 @@ impl SmallRecord {
             KIND_NOTE => SmallBody::Note { text: std::str::from_utf8(&b[SMALL_LEN..]).or_else(|_| invalid("utf-8"))?.to_owned(), conflict: b[11] == 1 },
             KIND_POINTER => SmallBody::Pointer {
                 home_cluster: at44,
-                embedding: Embedding::decode(&b[SMALL_LEN..], pointer_embed)?,
+                embedding: if b.len() == SMALL_LEN { None } else { Some(Embedding::decode(&b[SMALL_LEN..], pointer_embed)?) },
             },
             _ => return invalid("kind"),
         };
@@ -388,6 +391,7 @@ pub fn embedding_of(b: &[u8], pointer_embed: EmbedSpec) -> Result<Option<Embeddi
         return Err(FormatError::Encrypted); // its fields are sealed: open it first
     }
     match b[8] {
+        KIND_POINTER if b.len() == SMALL_LEN => Ok(None), // a bare pointer: its home holds the embedding
         KIND_POINTER => Embedding::decode(&b[SMALL_LEN..], pointer_embed).map(Some),
         KIND_ACCESS..=KIND_TOMBSTONE => Ok(None),
         _ => {

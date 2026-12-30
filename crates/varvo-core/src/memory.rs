@@ -309,11 +309,13 @@ fn candidate(segs: &HashMap<u32, (u64, Vec<u8>)>, e: &IndexEntry, q: &[f32], qn:
     let (base, seg) = &segs[&e.segment_no];
     let b = &seg[(e.offset - base) as usize..];
     let len = ctx.frame(b).ok_or(FormatError::BadChecksum)?;
-    let Some((x, n)) = embedding_of(&ctx.plain(&b[..len])?, ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else { return Ok(None) };
     // only a pointer needs a full parse, for its home cluster
     let home = match e.pointer.then(|| ctx.parse(&b[..len])).transpose()? {
         Some(Record::Small(SmallRecord { body: SmallBody::Pointer { home_cluster, .. }, .. })) => Some(home_cluster),
         _ => None,
+    };
+    let Some((x, n)) = embedding_of(&ctx.plain(&b[..len])?, ctx.embed)?.and_then(|emb| crate::store::vector(&emb, ctx)) else {
+        return Ok(home.map(|h| (f32::NAN, Some(h)))); // a bare pointer: recall scores it from its home
     };
     Ok(Some((dot(q, &x) / (qn * n), home)))
 }
@@ -491,7 +493,7 @@ impl Loaded {
     fn embedding_parsed(&self, id: &Id, ctx: &crate::store::Ctx) -> Result<Option<Embedding>> {
         Ok(match self.record(id, ctx)? {
             Some(Record::Version(v)) => Some(v.embedding),
-            Some(Record::Small(SmallRecord { body: SmallBody::Pointer { embedding, .. }, .. })) => Some(embedding),
+            Some(Record::Small(SmallRecord { body: SmallBody::Pointer { embedding, .. }, .. })) => embedding,
             _ => None,
         })
     }
@@ -674,7 +676,7 @@ impl Store {
         let pending = self.append(home.0, rec);
         let margin = manifest.clusters.boundary_margin as f32;
         if let Some((c2, _)) = second.filter(|(c2, s2)| *c2 != home.0 && *s2 >= home.1 - margin) {
-            let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding } };
+            let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding: Some(embedding) } };
             self.append_unacknowledged(c2, Record::Small(ptr)); // a missing pointer is harmless
         }
         Ok((id, pending))
@@ -703,7 +705,11 @@ impl Store {
         }
         for &(_, li, ci) in &top[..n] {
             let (id, _, home) = loaded[li].cands[ci];
-            let Some((x, norm)) = loaded[li].embedding(&id, ctx)?.and_then(|e| crate::store::vector(&e, ctx)) else { continue };
+            let emb = match (loaded[li].embedding(&id, ctx)?, home) {
+                (None, Some(h)) => self.home_version(h, &id)?.map(|v| v.embedding), // a bare pointer
+                (e, _) => e,
+            };
+            let Some((x, norm)) = emb.and_then(|e| crate::store::vector(&e, ctx)) else { continue };
             let sim = dot(q, &x) / (qn * norm);
             loaded[li].cands[ci].1 = sim;
             if home.is_none() {
@@ -838,6 +844,13 @@ impl Store {
         .collect();
         // first, so a guest's own queued version wins over the older one the owner holds
         let mut loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
+        // bare pointers not yet in a vectors file (a crash before the save): scored from their homes
+        for l in &mut loaded {
+            for c in l.cands.iter_mut().filter(|c| c.1.is_nan()) {
+                let emb = c.2.map(|h| self.home_version(h, &c.0)).transpose()?.flatten().map(|v| v.embedding);
+                c.1 = emb.and_then(|e| crate::store::vector(&e, ctx)).map_or(f32::NEG_INFINITY, |(x, n)| dot(q, &x) / (qn * n));
+            }
+        }
         if loaded.iter().any(|l| l.approx) {
             self.rescore(&mut loaded, q, qn, rerank.map_or(o.k, |(_, n)| n.max(o.k)), &meaning_score)?;
         }
@@ -942,6 +955,7 @@ impl Store {
                 Some(h) => self.home_version(h, &id)?.map(|v| (v, h)),
             };
             let Some((mut v, mut home_no)) = found else { continue };
+            let home_emb = home.map(|_| v.embedding.clone()); // a pointer's memory, as its home holds it
             let mut id = id;
             // a merged-away memory stands in for the memory it was merged into
             let merged_into = v.body.links.as_ref().and_then(|l| l.first()).copied().filter(|_| v.level == 3 && v.body.text.as_deref() == Some(""));
@@ -957,7 +971,7 @@ impl Store {
             }
             homes.push(home_no);
             // from a 4-bit row the similarity is approximate: the record the row came from gives it exactly
-            let similarity = match loaded[li].approx.then(|| loaded[li].embedding(&best_id, ctx)).transpose()?.flatten().and_then(|e| crate::store::vector(&e, ctx)) {
+            let similarity = match loaded[li].approx.then(|| loaded[li].embedding(&best_id, ctx)).transpose()?.flatten().or(home_emb.filter(|_| loaded[li].approx)).and_then(|e| crate::store::vector(&e, ctx)) {
                 Some((x, n)) => dot(q, &x) / (qn * n),
                 None => similarity,
             };

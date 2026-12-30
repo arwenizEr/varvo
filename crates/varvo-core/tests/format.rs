@@ -66,7 +66,8 @@ fn samples() -> Vec<Record> {
         small(SmallBody::Note { text: String::new(), conflict: true }),
         small(SmallBody::Tombstone { pointer_only: false }),
         small(SmallBody::Tombstone { pointer_only: true }),
-        small(SmallBody::Pointer { home_cluster: 77, embedding: Embedding::from_f32_f16(&vec8(2.0)) }),
+        small(SmallBody::Pointer { home_cluster: 77, embedding: Some(Embedding::from_f32_f16(&vec8(2.0))) }),
+        small(SmallBody::Pointer { home_cluster: 77, embedding: None }),
     ]
 }
 
