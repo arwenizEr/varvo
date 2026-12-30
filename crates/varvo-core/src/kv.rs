@@ -23,6 +23,12 @@ fn path(root: &Path, id: &Id) -> PathBuf {
     dir(root).join(format!("k{}.vv", id.iter().map(|b| format!("{b:02x}")).collect::<String>()))
 }
 
+/// A prompt start's file: `p` + the first 16 bytes of the key's SHA-256.
+fn start_path(root: &Path, key: &str) -> PathBuf {
+    use sha2::Digest;
+    dir(root).join(format!("p{}.vv", sha2::Sha256::digest(key.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect::<String>()))
+}
+
 /// The first 8 bytes of the SHA-256 of the caller's key.
 fn key_hash(key: &str) -> [u8; 8] {
     use sha2::Digest;
@@ -71,6 +77,25 @@ fn files(root: &Path) -> Vec<(Id, PathBuf, u64)> {
         .collect()
 }
 
+/// Every prompt start's file: (path, size, last use).
+fn starts(root: &Path) -> Vec<(PathBuf, u64, std::time::SystemTime)> {
+    fs::read_dir(dir(root))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.len() == 36 && n.starts_with('p') && n.ends_with(".vv")))
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            Some((e.path(), m.len(), m.modified().ok()?))
+        })
+        .collect()
+}
+
+/// Bytes held by every KV file but `except`.
+fn held(root: &Path, except: &Path) -> u64 {
+    files(root).iter().map(|f| (&f.1, f.2)).chain(starts(root).iter().map(|f| (&f.0, f.1))).filter(|f| f.0 != except).map(|f| f.1).sum()
+}
+
 impl Inner {
     /// The purge's part: a deleted memory's KV goes before the delete is finished.
     pub(crate) fn purge_kv(&self, gone: &BTreeSet<Id>) -> Result<()> {
@@ -83,9 +108,9 @@ impl Inner {
         Ok(())
     }
 
-    /// Sleep's part, with the writers paused: files of memories no longer live go; below the
-    /// free-space floor the weakest go until there is room; past 80% of `kv.cache_mb`, the weakest
-    /// go until 80% of it.
+    /// Sleep's part, with the writers paused: files of memories no longer live go; when space is
+    /// wanted (below the free-space floor, or past 80% of `kv.cache_mb`, then down to 80%), prompt
+    /// starts go first, least recently used first, then the weakest memories'.
     pub(crate) fn sleep_kv(&self, strength_of: &dyn Fn(&Id) -> Option<f64>) -> Result<()> {
         let mut live = Vec::new();
         for (id, p, n) in files(&self.root) {
@@ -95,9 +120,12 @@ impl Inner {
             }
         }
         live.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let (budget, mut held) = (self.manifest.kv.cache_mb << 20, live.iter().map(|x| x.3).sum::<u64>());
+        let mut starts = starts(&self.root);
+        starts.sort_by_key(|s| s.2);
+        let victims: Vec<(PathBuf, u64)> = starts.into_iter().map(|(p, n, _)| (p, n)).chain(live.into_iter().map(|(_, _, p, n)| (p, n))).collect();
+        let (budget, mut held) = (self.manifest.kv.cache_mb << 20, victims.iter().map(|x| x.1).sum::<u64>());
         let over = held > budget / 5 * 4; // puts stop at the budget: trimming to 80% leaves room for new ones
-        for (_, _, p, n) in live {
+        for (p, n) in victims {
             if !(self.room(0) && (!over || held <= budget / 5 * 4)) {
                 fs::remove_file(p)?;
                 held -= n;
@@ -120,7 +148,7 @@ impl Store {
         let plain = encode(inner.ctx.store_id, &id, &version, key, bytes);
         let p = path(&inner.root, &id);
         // shortcut: lists the folder per put; keep a running total if puts ever come by the thousand a second
-        let held: u64 = files(&inner.root).iter().filter(|f| f.1 != p).map(|f| f.2).sum();
+        let held = held(&inner.root, &p);
         if held + plain.len() as u64 > inner.manifest.kv.cache_mb << 20 || !inner.room(plain.len() as u64 + 4096) {
             return Ok(false);
         }
@@ -143,6 +171,43 @@ impl Store {
             Ok(b) => decode(&b, inner.ctx.store_id, &id, &version, key),
             Err(_) => None,
         })
+    }
+}
+
+impl Store {
+    /// Keeps `bytes`, a model's KV for a prompt's fixed start (the system prompt, whatever comes
+    /// before the memories), under `key` (name the model and the start). Replaces what the key had.
+    /// The same refusals as `kv_put`. Evicted before any memory's KV, least recently used first.
+    pub fn kv_put_start(&self, key: &str, bytes: &[u8]) -> Result<bool> {
+        let inner = &self.inner;
+        if !self.is_owner() || inner.manifest.kv.cache_mb == 0 {
+            return Ok(false);
+        }
+        let plain = encode(inner.ctx.store_id, &[0; 16], &[0; 16], key, bytes);
+        let p = start_path(&inner.root, key);
+        if held(&inner.root, &p) + plain.len() as u64 > inner.manifest.kv.cache_mb << 20 || !inner.room(plain.len() as u64 + 4096) {
+            return Ok(false);
+        }
+        let d = dir(&inner.root);
+        if !d.is_dir() {
+            fs::create_dir(&d)?;
+        }
+        inner.ctx.replace_cache(&p, plain)?;
+        Ok(true)
+    }
+
+    /// The bytes `kv_put_start` kept under `key`, or `None`: never kept, evicted or damaged. A hit
+    /// marks the file used now, so eviction takes the starts unused longest.
+    pub fn kv_get_start(&self, key: &str) -> Result<Option<Vec<u8>>> {
+        let inner = &self.inner;
+        let p = start_path(&inner.root, key);
+        let Ok(b) = crate::cachefile::read(&p, inner.ctx.keys()) else { return Ok(None) };
+        let got = decode(&b, inner.ctx.store_id, &[0; 16], &[0; 16], key);
+        if got.is_some() {
+            // a guest may lack write access to the folder: the mark is a hint, never an error
+            let _ = fs::File::options().write(true).open(&p).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        }
+        Ok(got)
     }
 }
 

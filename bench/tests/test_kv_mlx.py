@@ -1,6 +1,6 @@
 """varvo.kv_mlx with a tiny random Qwen2 (no download): one memory's KV loaded from the store after
 the prompt's start gives the same logits as reading start and memory together; a second join reads
-the store instead of the model; another version is computed again. Skipped without MLX.
+the store instead of the model, the start included; another version is computed again. Skipped without MLX.
     bench/.venv/bin/python bench/tests/test_kv_mlx.py"""
 import os
 import tempfile
@@ -57,7 +57,7 @@ for bits, tol in ((16, 1e-2), (8, 5e-2)):
     model.__class__.__call__ = lambda self, *x, **k: (calls.append(1), real(*x, **k))[1]
     again = logits(tok.encode(tail), Joiner(model, tok, store, "tiny", bits).join(head, [(a, va, pa), (b, vb, pb)]))
     qwen2.Model.__call__ = orig
-    assert len(calls) == 2, f"only the start and the tail are read, not the memories: {len(calls)} calls"
+    assert len(calls) == 1, f"only the tail is read, not the start or the memories: {len(calls)} calls"
     assert mx.array_equal(first, again).item(), (bits, mx.abs(first - again).max().item())
     assert store.kv_get(a, va, j.key("another start")) is None
 print("ok")

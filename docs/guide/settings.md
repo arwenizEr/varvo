@@ -119,7 +119,7 @@ A reader can keep a model's KV cache for each memory in the store's `kv/` folder
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `kv.cache_mb` | 4096 | The most the KV files hold, in MB. A put that would pass it is refused; past 80% of it, sleep drops the weakest memories' files down to 80%, which leaves room for new ones. 0 turns it off |
+| `kv.cache_mb` | 4096 | The most the KV files hold, in MB. A put that would pass it is refused; past 80% of it, sleep drops files down to 80%, which leaves room for new ones: first the prompt starts (`kv_put_start`) unused longest, then the weakest memories'. 0 turns it off |
 
 ```bash
 varvo set my-store kv.cache_mb 16384
