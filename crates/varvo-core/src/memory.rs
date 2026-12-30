@@ -428,6 +428,13 @@ impl Loaded {
     /// Reads, in the worker, every text keyword search may need from this cluster: the memories
     /// holding a cue term that is not in over half of them. On a cold disk these reads then run
     /// in parallel across clusters, not one after another.
+    /// The texts `prefetch` would read from disk: neither counted by the terms file nor in a
+    /// segment tail already in memory.
+    fn uncovered_reads(&self) -> usize {
+        let ids: BTreeSet<&Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().filter(|id| !self.pre.contains_key(*id)).collect();
+        ids.into_iter().filter(|id| !self.entries.get(id).is_some_and(|e| self.segs.get(&e.segment_no).is_some_and(|(base, _)| e.offset >= *base))).count()
+    }
+
     fn prefetch(&mut self, cue: &[String], ctx: &crate::store::Ctx) -> Result<()> {
         let ids: BTreeSet<Id> = self.terms.values().filter(|ids| ids.len() * 2 <= self.live as usize).flatten().filter(|id| !self.pre.contains_key(*id)).copied().collect();
         for id in ids {
@@ -806,9 +813,10 @@ impl Store {
                     let reads = terms.values().filter(|l| l.len() * 2 <= g.live as usize).map(|l| l.iter().filter(|id| !pre.contains_key(*id)).count()).sum::<usize>();
                     (Loaded { no: g.no, live: g.live, entries, terms, segs: HashMap::new(), cands: Vec::new(), scores: Vec::new(), approx: false, cluster: None, files: Default::default(), pre }, paths, reads <= TEXT_READS, cache)
                 };
-                // the vectors file, read through the OS page cache
-                if few {
-                    if l.read_vectors(c, cache.as_ref(), q, qn, ctx)? {
+                // the vectors file, read through the OS page cache; its segment tails hold the texts
+                // the terms file has no counts for yet, so only the texts outside them count
+                if few || cache.is_some() {
+                    if l.read_vectors(c, cache.as_ref(), q, qn, ctx)? && (few || l.uncovered_reads() <= TEXT_READS) {
                         l.cluster = Some(c.clone());
                         l.prefetch(sorted, ctx)?;
                         return Ok(scored(l));
