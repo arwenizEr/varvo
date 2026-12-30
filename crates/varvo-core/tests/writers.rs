@@ -80,16 +80,7 @@ fn recall_queues_one_access_record_per_returned_memory() {
 }
 
 #[test]
-fn appends_are_acknowledged_after_the_group_commit_or_a_flush() {
-    let (s, root) = store("group", 300);
-    s.write(&mem(0)).unwrap().1.wait().unwrap(); // the first commit: nothing came before it
-    let t = Instant::now();
-    s.write(&mem(1)).unwrap().1.wait().unwrap();
-    assert!(t.elapsed() >= Duration::from_millis(250), "acknowledged before the group commit: {:?}", t.elapsed());
-
-    drop(s);
-    fs::remove_dir_all(&root).unwrap();
-
+fn a_flush_commits_at_once() {
     // a group commit far longer than any fsync: a flush that didn't wait for it ends long before it
     // (a 250 ms bound failed now and then on a busy machine, where the fsyncs alone took longer)
     let (s, root) = store("group-flush", 30_000);
@@ -146,18 +137,29 @@ fn a_failed_append_leaves_no_record_behind() {
     fs::remove_dir_all(&root).unwrap();
 }
 
+// A group commit far longer than any fsync, so a write that waited for it could never pass;
+// loose bounds, as a busy machine's fsyncs alone can take long.
 #[test]
-fn a_waited_write_after_a_quiet_spell_commits_at_once_and_commits_stay_spaced() {
-    let (s, root) = store("hurry", 2000);
-    std::thread::sleep(Duration::from_millis(2100)); // past the window since the store's start
-    let t = Instant::now();
-    let (_, p) = s.write(&mem(1)).unwrap();
-    p.wait().unwrap();
-    assert!(t.elapsed() < Duration::from_millis(1000), "waited {:?}: a lone write waits for no window", t.elapsed());
-    let t = Instant::now();
-    let (_, p) = s.write(&mem(2)).unwrap();
-    p.wait().unwrap();
-    assert!(t.elapsed() > Duration::from_millis(1500), "committed after {:?}: commits come at most every group_commit_ms", t.elapsed());
+fn a_waited_write_commits_at_once_even_right_after_another() {
+    let (s, root) = store("hurry", 30_000);
+    for i in 0..3 {
+        let t = Instant::now();
+        s.write(&mem(i)).unwrap().1.wait().unwrap();
+        assert!(t.elapsed() < Duration::from_secs(10), "write {i} waited {:?} for the window", t.elapsed());
+    }
     s.close().unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn writers_on_many_threads_each_waiting_wait_for_no_window() {
+    let (s, root) = store("hurry-many", 30_000);
+    let s = std::sync::Arc::new(s);
+    let t = Instant::now();
+    let hs: Vec<_> = (0..8).map(|k| { let s = s.clone(); std::thread::spawn(move || (0..25).for_each(|i| drop(s.write(&mem(100 * k + i)).unwrap().1.wait().unwrap()))) }).collect();
+    hs.into_iter().for_each(|h| h.join().unwrap());
+    assert!(t.elapsed() < Duration::from_secs(10), "200 waited writes took {:?}", t.elapsed());
+    assert_eq!(s.cluster(1).unwrap().index.entries.len(), 200);
+    std::sync::Arc::try_unwrap(s).ok().unwrap().close().unwrap();
     fs::remove_dir_all(&root).unwrap();
 }
