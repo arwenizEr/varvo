@@ -562,8 +562,7 @@ fn export_graph(root: &Path, cypher: bool) -> Res {
 fn export(root: &Path) -> Res {
     let s = open(root)?;
     let model = s.manifest().embedding.model_id.clone();
-    for (id, home, _) in s.memories().map_err(|e| e.to_string())? {
-        let Some((_, e, v)) = s.current(id).map_err(|e| e.to_string())? else { continue };
+    for (id, home, e, v) in s.current_all().map_err(|e| e.to_string())? {
         // the exact terms that carry connections (entity:, scope:, tag:, brief:), not the text's own words
         let terms: Vec<&String> = v.body.keywords.iter().flatten().filter(|k| k.contains(':')).collect();
         let line = json!({

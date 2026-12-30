@@ -3,7 +3,7 @@ from ._native import Store, file_anchors, files_holding, marked_strings, set_def
 from . import facts, importers, kv
 from .mcp_server import Memory  # text in, embeddings made here (fastembed is loaded on first use)
 
-__all__ = ["Memory", "Store", "files_holding", "set_default_cold_archive", "cached", "facts", "importers", "kv"]
+__all__ = ["Memory", "Store", "files_holding", "set_default_cold_archive", "cached", "to_arrow", "facts", "importers", "kv"]
 
 
 def cached(store, tool, args, run, embedding, env="", depends_on=(), tags=()):
@@ -15,3 +15,16 @@ def cached(store, tool, args, run, embedding, env="", depends_on=(), tags=()):
     result = run()
     store.tool_put(tool, args, result, embedding, env, list(depends_on), list(tags))
     return result
+
+
+def to_arrow(store, embeddings=True):
+    """Every live memory's current version as a pyarrow Table, one row per memory (the columns of
+    `Store.columns`), with `embedding` as a fixed-size list of float32 read from one buffer
+    without a copy. Needs pyarrow; write it with `pyarrow.parquet.write_table` for other engines."""
+    import pyarrow as pa
+    c = store.columns(embeddings)
+    dims, emb = c.pop("dims"), c.pop("embedding", None)
+    if emb is not None:
+        flat = pa.Array.from_buffers(pa.float32(), len(emb) // 4, [None, pa.py_buffer(emb)])
+        c["embedding"] = pa.FixedSizeListArray.from_arrays(flat, dims)
+    return pa.table(c)

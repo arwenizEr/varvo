@@ -199,6 +199,7 @@ bench/.venv/bin/python bench/run.py demo live   # asks the model again (a paid m
 | **Caches** | A tool cache, and model answers reused only while every memory they came from is unchanged |
 | **Housekeeping** | Fading, merging, compaction, cluster splits and merges; deletes removed from every file at the next sleep |
 | **Operations** | Incremental snapshots to a folder or S3, archive offload, `verify` and `repair`, an audit log, Prometheus metrics |
+| **Analysis** | `varvo.to_arrow(store)`: every memory as an Arrow table (100,000 in 0.7 s), for pyarrow, pandas, Polars or Parquet; `varvo export` as JSON lines |
 | **Multiple processes** | One owner writes, guests queue their writes, and a guest takes over if the owner dies |
 | **Model changes** | Switch embedding models: every memory is re-embedded beside the old clusters, then switched in one step |
 

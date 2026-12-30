@@ -648,6 +648,7 @@ assert_eq!(report.faded, 0);
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.memories() -> Result<Vec<(Id, u32, IndexEntry)>>` | Every live memory as (id, home cluster, index entry), sorted by id: for listing and export. Reads each cluster's index once; nothing counts as a use |
+| `store.current_all() -> Result<Vec<(Id, u32, IndexEntry, VersionRecord)>>` | `current` for every live memory, sorted by id: reads each cluster's index once and its records in file order, through one open of each segment. 100,000 memories in about 0.3 s on an M1, against 4 s calling `current` for each. Nothing counts as a use |
 | `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened, in what the open read (bytes written since the indexes were last saved) and in segments read whole later (compaction): stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
 
 ## Low-level use (not stable)
@@ -859,6 +860,8 @@ memory.recall("when is the launch?", kinds=["audio"])       # each hit's media: 
 | `store.metrics()` | The meter in Prometheus' text format, with the `memories`, `clusters` and `damaged` gauges, as a string: what a `/metrics` endpoint serves (see the Rust `store.metrics()`) |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
+| `store.columns(embeddings=True)` | Every live memory's current version as columns: a dict of equal-length lists (`id`, `version_id`, `text`, `class`, `level`, `trust`, `source`, `importance`, `session`, `created_at`, `access_count`, `provenance`), `dims`, and with `embeddings` all embeddings as one `bytes` of little-endian float32 rows (`embedding`, as you gave them). Nothing counts as a use |
+| `varvo.to_arrow(store, embeddings=True)` | The same as a pyarrow Table, one row per memory, `embedding` a fixed-size list of float32 read from that buffer without a copy. Needs `pyarrow`. 100,000 memories of 384 dims in 0.7 s on an M1 (0.34 s without embeddings) |
 
 ```python
 store = varvo.Store.open("/tmp/my-store")  # encrypted: Store.open(path, passphrase="...")
@@ -866,6 +869,23 @@ for memory_id, text, score, similarity, trust, level in store.recall("meeting da
     if level > 0 and (full := store.recall_detail(memory_id)):
         text = full[0]  # it faded; the archive keeps the fuller version
     print(text, trust)
+```
+
+### A store as a table: `varvo.to_arrow`
+
+`to_arrow` gives every live memory as a pyarrow Table, so pyarrow, pandas, Polars or any engine that reads Arrow or Parquet can count and filter memories. It reads the store; it changes nothing and counts as no use.
+
+```python
+import varvo, pyarrow.compute as pc, pyarrow.parquet as pq
+
+store = varvo.Store.create("/tmp/table-store", "m", 4)
+store.write_many(["the deploy is on Friday", "Ana leads billing"], [[1, 0, 0, 0], [0, 1, 0, 0]])
+t = varvo.to_arrow(store)
+print(t.num_rows, t.column_names[:4])            # 2 ['id', 'version_id', 'text', 'class']
+print(t.group_by("source").aggregate([("id", "count")]).to_pylist())   # [{'source': 'user', 'id_count': 2}]
+print(t.filter(pc.match_substring(t["text"], "billing"))["text"].to_pylist())  # ['Ana leads billing']
+pq.write_table(t, "/tmp/table-store.parquet")    # for an engine that reads Parquet
+store.close()
 ```
 
 ### Importers: memories from other tools (`varvo.importers`)

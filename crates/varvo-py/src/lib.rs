@@ -729,6 +729,39 @@ impl PyStore {
         Ok((e.model_id.clone(), e.dims))
     }
 
+    /// Every live memory's current version as columns, for Arrow, Parquet, DuckDB or Polars: a dict
+    /// of equal-length lists (`id`, `version_id`, `text`, `class`, `level`, `trust`, `source`,
+    /// `importance`, `session`, `created_at`, `access_count`, `provenance`), and with `embeddings`
+    /// all embeddings as one bytes object of little-endian float32 rows (`embedding`), `dims` wide.
+    #[pyo3(signature = (embeddings=true))]
+    fn columns<'py>(&self, py: Python<'py>, embeddings: bool) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
+        let s = self.store()?;
+        let rows: Vec<_> = py.detach(|| s.current_all().map_err(err))?.into_iter().map(|(id, _, e, v)| (id, e, v)).collect();
+        let d = pyo3::types::PyDict::new(py);
+        d.set_item("id", rows.iter().map(|r| hex(&r.0)).collect::<Vec<_>>())?;
+        d.set_item("version_id", rows.iter().map(|r| hex(&r.2.version_id)).collect::<Vec<_>>())?;
+        d.set_item("text", rows.iter().map(|r| r.2.body.text.as_deref().unwrap_or_default()).collect::<Vec<_>>())?;
+        d.set_item("class", rows.iter().map(|r| ["normal", "pinned", "cache", "episode"].get(r.2.class as usize).copied().unwrap_or("?")).collect::<Vec<_>>())?;
+        d.set_item("level", rows.iter().map(|r| r.2.level).collect::<Vec<_>>())?;
+        d.set_item("trust", rows.iter().map(|r| r.2.trust).collect::<Vec<_>>())?;
+        d.set_item("source", rows.iter().map(|r| SOURCE.get(r.2.source_kind as usize).copied().unwrap_or("?")).collect::<Vec<_>>())?;
+        d.set_item("importance", rows.iter().map(|r| r.2.importance).collect::<Vec<_>>())?;
+        d.set_item("session", rows.iter().map(|r| r.2.session_no).collect::<Vec<_>>())?;
+        d.set_item("created_at", rows.iter().map(|r| r.2.created_at).collect::<Vec<_>>())?;
+        d.set_item("access_count", rows.iter().map(|r| r.1.access_count).collect::<Vec<_>>())?;
+        d.set_item("provenance", rows.iter().map(|r| r.2.body.provenance.as_deref()).collect::<Vec<_>>())?;
+        let dims = s.manifest().embedding.dims as usize;
+        d.set_item("dims", dims)?;
+        if embeddings {
+            let mut b = Vec::with_capacity(rows.len() * dims * 4);
+            for r in &rows {
+                b.extend(s.caller_embedding(&r.2.embedding).iter().flat_map(|x| x.to_le_bytes()));
+            }
+            d.set_item("embedding", pyo3::types::PyBytes::new(py, &b))?;
+        }
+        Ok(d)
+    }
+
     /// The store at a glance: live memories, clusters, whether this program owns it, damaged
     /// stretches found in its segments since it opened, and the agent clock in hours.
     fn stats(&self) -> PyResult<std::collections::HashMap<&'static str, f64>> {
