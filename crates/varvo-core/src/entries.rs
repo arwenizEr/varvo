@@ -21,7 +21,7 @@ fn section_count(f: &File) -> Result<u32> {
     Ok(u32::from_le_bytes(h[44..48].try_into().unwrap()))
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Entries {
     /// Changed since the file was written: the entry now, or `None` for one removed.
     changed: IdTable<Option<IndexEntry>>,
@@ -34,18 +34,33 @@ pub(crate) struct Entries {
     /// The file's largest id (`None`: it has no entries), read at the first search. Ids are
     /// UUIDv7 and grow, so a new memory's id is above it: no open, no search.
     max: std::sync::OnceLock<Option<Id>>,
+    /// The file kept open between `hold` and `release`, for many lookups under one lock.
+    held: Option<std::sync::Arc<File>>,
 }
 
 impl Entries {
     /// The entries of `path`, checked whole by the caller when it was opened, with nothing
     /// changed since.
     pub(crate) fn on_file(path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Self {
-        Entries { changed: IdTable::new(), file: Some(path), store_id, keys, max: Default::default() }
+        Entries { changed: IdTable::new(), file: Some(path), store_id, keys, max: Default::default(), held: None }
     }
 
     /// After the caches were written: the file now holds everything.
     pub(crate) fn saved(&mut self, path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) {
-        (self.changed, self.file, self.store_id, self.keys, self.max) = (IdTable::new(), Some(path), store_id, keys, Default::default());
+        (self.changed, self.file, self.store_id, self.keys, self.max, self.held) = (IdTable::new(), Some(path), store_id, keys, Default::default(), None);
+    }
+
+    /// Keeps the file open for the lookups until `release`; the caller holds the cluster's
+    /// write lock, so the file is not replaced meanwhile.
+    pub(crate) fn hold(&mut self) -> Result<()> {
+        if let Some(path) = &self.file {
+            self.held = Some(std::sync::Arc::new(File::open(path, self.keys.as_deref())?));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn release(&mut self) {
+        self.held = None;
     }
 
     pub(crate) fn get(&self, id: &Id) -> Result<Option<IndexEntry>> {
@@ -62,7 +77,10 @@ impl Entries {
         if self.max.get().is_some_and(|m| m.is_none_or(|m| *id > m)) {
             return Ok(None);
         }
-        let f = File::open(path, self.keys.as_deref())?;
+        let f = match &self.held {
+            Some(f) => f.clone(),
+            None => std::sync::Arc::new(File::open(path, self.keys.as_deref())?),
+        };
         let count = section_count(&f)?;
         if self.max.get().is_none() {
             let mut x = [0u8; INDEX_ENTRY_LEN];
