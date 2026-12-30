@@ -65,7 +65,7 @@ def _read_safetensors(data):
 class Joiner:
     """Joins stored per-memory KV caches after a fixed prompt start, computing and storing misses.
     `name` names the model in the store's key; `bits` is 8 or 16. `compress="szp"` keeps the KV
-    compressed by szp, losslessly (installed from its source; not on PyPI): 16% fewer bytes kept, the first
+    compressed by szp, losslessly (`pip install "varvo[szp]"`): 16% fewer bytes kept, the first
     token about 0.1 s later for ten passages."""
 
     def __init__(self, model, tokenizer, store, name: str, bits: int = 8, compress=None):
