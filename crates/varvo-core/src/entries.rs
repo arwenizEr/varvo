@@ -31,18 +31,21 @@ pub(crate) struct Entries {
     store_id: Id,
     /// An encrypted store's keys, to read the file's pages.
     keys: Option<std::sync::Arc<crate::crypto::Keys>>,
+    /// The file's largest id (`None`: it has no entries), read at the first search. Ids are
+    /// UUIDv7 and grow, so a new memory's id is above it: no open, no search.
+    max: std::sync::OnceLock<Option<Id>>,
 }
 
 impl Entries {
     /// The entries of `path`, checked whole by the caller when it was opened, with nothing
     /// changed since.
     pub(crate) fn on_file(path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Self {
-        Entries { changed: IdTable::new(), file: Some(path), store_id, keys }
+        Entries { changed: IdTable::new(), file: Some(path), store_id, keys, max: Default::default() }
     }
 
     /// After the caches were written: the file now holds everything.
     pub(crate) fn saved(&mut self, path: PathBuf, store_id: Id, keys: Option<std::sync::Arc<crate::crypto::Keys>>) {
-        (self.changed, self.file, self.store_id, self.keys) = (IdTable::new(), Some(path), store_id, keys);
+        (self.changed, self.file, self.store_id, self.keys, self.max) = (IdTable::new(), Some(path), store_id, keys, Default::default());
     }
 
     pub(crate) fn get(&self, id: &Id) -> Result<Option<IndexEntry>> {
@@ -56,8 +59,22 @@ impl Entries {
     /// comes from the file's own header: a guest's file may have been rewritten by the owner.
     fn in_file(&self, id: &Id) -> Result<Option<IndexEntry>> {
         let Some(path) = &self.file else { return Ok(None) };
+        if self.max.get().is_some_and(|m| m.is_none_or(|m| *id > m)) {
+            return Ok(None);
+        }
         let f = File::open(path, self.keys.as_deref())?;
         let count = section_count(&f)?;
+        if self.max.get().is_none() {
+            let mut x = [0u8; INDEX_ENTRY_LEN];
+            let last = match count {
+                0 => None,
+                n => {
+                    f.read_exact_at(&mut x, AT + INDEX_HEADER_LEN as u64 + (n as u64 - 1) * INDEX_ENTRY_LEN as u64)?;
+                    Some(decode_index_entry(&x)?.0)
+                }
+            };
+            let _ = self.max.set(last);
+        }
         search(&f, count, id)
     }
 
