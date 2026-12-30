@@ -728,10 +728,15 @@ impl Store {
         for &(_, li, ci) in &top[..n] {
             loaded[li].will_read(&loaded[li].cands[ci].0);
         }
+        // a bare pointer's home, when this recall loaded it too: read through its open files and entries
+        let at: HashMap<u32, usize> = loaded.iter().enumerate().map(|(i, l)| (l.no, i)).collect();
         for &(_, li, ci) in &top[..n] {
             let (id, _, home) = loaded[li].cands[ci];
             let emb = match (loaded[li].embedding(&id, ctx)?, home) {
-                (None, Some(h)) => self.home_version(h, &id)?.map(|v| v.embedding), // a bare pointer
+                (None, Some(h)) => match at.get(&h).map(|&hl| loaded[hl].embedding(&id, ctx)).transpose()?.flatten() {
+                    Some(e) => Some(e),
+                    None => self.home_version(h, &id)?.map(|v| v.embedding), // a bare pointer
+                },
                 (e, _) => e,
             };
             let Some((x, norm)) = emb.and_then(|e| crate::store::vector(&e, ctx)) else { continue };
@@ -963,6 +968,7 @@ impl Store {
         let by = |a: &(Id, f64, f32), b: &(Id, f64, f32)| b.1.total_cmp(&a.1).then(b.2.total_cmp(&a.2)).then(a.0.cmp(&b.0));
 
         let want = rerank.map_or(o.k, |(_, n)| n.max(o.k));
+        let at: HashMap<u32, usize> = loaded.iter().enumerate().map(|(i, l)| (l.no, i)).collect();
         let (mut hits, mut seen, mut homes) = (Vec::new(), BTreeSet::new(), Vec::new());
         // only the front of the order is read: it is sorted a run at a time, as far as the hits
         // need, not whole (the same order, without sorting thousands of candidates for ten)
@@ -986,7 +992,10 @@ impl Store {
             let (_, li, home, _) = best[&id];
             let found = match home {
                 None => loaded[li].version(&id, ctx)?.map(|v| (v, loaded[li].no)),
-                Some(h) => self.home_version(h, &id)?.map(|v| (v, h)),
+                Some(h) => match at.get(&h).map(|&hl| loaded[hl].version(&id, ctx)).transpose()?.flatten() {
+                    Some(v) => Some((v, h)),
+                    None => self.home_version(h, &id)?.map(|v| (v, h)),
+                },
             };
             let Some((mut v, mut home_no)) = found else { continue };
             let home_emb = home.map(|_| v.embedding.clone()); // a pointer's memory, as its home holds it
