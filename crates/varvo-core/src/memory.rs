@@ -655,7 +655,7 @@ impl Store {
             cluster_no: home.0,
             importance: m.importance,
             session_no: m.session_no,
-            embedding: embedding.clone(),
+            embedding,
             body: Body {
                 text: Some(m.text.clone()),
                 provenance: Some(m.provenance.clone()),
@@ -676,7 +676,7 @@ impl Store {
         let pending = self.append(home.0, rec);
         let margin = manifest.clusters.boundary_margin as f32;
         if let Some((c2, _)) = second.filter(|(c2, s2)| *c2 != home.0 && *s2 >= home.1 - margin) {
-            let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding: Some(embedding) } };
+            let ptr = SmallRecord { source_kind: m.source_kind, trust: m.trust, memory_id: id, time: 0, body: SmallBody::Pointer { home_cluster: home.0, embedding: None } }; // recall scores it from its home until the cache holds its row
             self.append_unacknowledged(c2, Record::Small(ptr)); // a missing pointer is harmless
         }
         Ok((id, pending))
@@ -844,10 +844,11 @@ impl Store {
         .collect();
         // first, so a guest's own queued version wins over the older one the owner holds
         let mut loaded: Vec<Loaded> = self.mine(q, qn, cue)?.into_iter().chain(loaded).collect();
-        // bare pointers not yet in a vectors file (a crash before the save): scored from their homes
+        // bare pointers not yet in a vectors file: scored from their homes, unless the home was read
+        // here too, where the memory is scored anyway and counts once
         for l in &mut loaded {
             for c in l.cands.iter_mut().filter(|c| c.1.is_nan()) {
-                let emb = c.2.map(|h| self.home_version(h, &c.0)).transpose()?.flatten().map(|v| v.embedding);
+                let emb = c.2.filter(|h| !nos.contains(h)).map(|h| self.home_version(h, &c.0)).transpose()?.flatten().map(|v| v.embedding);
                 c.1 = emb.and_then(|e| crate::store::vector(&e, ctx)).map_or(f32::NEG_INFINITY, |(x, n)| dot(q, &x) / (qn * n));
             }
         }
