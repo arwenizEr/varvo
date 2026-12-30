@@ -821,11 +821,11 @@ memory.recall("when is the launch?", kinds=["audio"])       # each hit's media: 
 Found by how they sound, with CLAP (the store's embeddings are CLAP's, for the sounds and the queries alike):
 
 ```python
-import varvo
+from varvo import Store
 from varvo.media import clap
 
 text, sound = clap()
-store = varvo.Store.create("/tmp/sounds", "laion/clap-htsat-unfused", 512)
+store = Store.create("/tmp/sounds", "laion/clap-htsat-unfused", 512)
 store.write_many(["dog.wav", "rain.wav"], [sound("dog.wav"), sound("rain.wav")])
 store.search("", text("the sound of a dog"), k=1)[0]["text"]   # "dog.wav"
 ```
