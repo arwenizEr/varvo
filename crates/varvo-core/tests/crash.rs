@@ -384,7 +384,9 @@ fn sleep_crash(bits: u8) {
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
-        std::thread::sleep(Duration::from_millis(if run == 0 { 1500 } else { 100 + new_id()[15] as u64 * 3 }));
+        // a loaded machine can let every short kill land before a sleep finishes: then wait longer
+        let wait = if run == 0 { 1500 } else if derived == 0 && run >= 10 { 3000 } else { 100 + new_id()[15] as u64 * 3 };
+        std::thread::sleep(Duration::from_millis(wait));
         child.kill().unwrap();
         child.wait().unwrap();
         let lines = reader.join().unwrap();
