@@ -7,7 +7,7 @@ use crate::os_io::{atomic_replace, durable_sync, durable_sync_all, read_once, sy
 use crate::Error;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
@@ -2464,8 +2464,8 @@ fn commit(inner: &Inner, dirty: &mut BTreeSet<u32>, waiting: &mut Vec<Waiter>) -
 fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     let group = Duration::from_millis(inner.manifest.durability.group_commit_ms);
     let (mut dirty, mut waiting, mut deadline) = (BTreeSet::new(), Vec::new(), None::<Instant>);
-    // when the last commit ended: commits come at most every `group`
-    let mut last = Instant::now().checked_sub(group).unwrap_or_else(Instant::now);
+    // a waited-on write is queued: take what is already queued, then commit at once
+    let mut hurry = false;
     // Clusters with only unacknowledged appends (access records). They may be lost in a crash, so
     // they wait for the next commit of their cluster or a flush rather than costing an fsync each.
     let mut lazy = BTreeSet::new();
@@ -2473,9 +2473,13 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     let mut uses: BTreeMap<u32, IdMap<(u32, [i64; 3])>> = BTreeMap::new();
     let mut held = 0usize;
     loop {
-        let job = match deadline {
-            None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
-            Some(d) => rx.recv_timeout(d.saturating_duration_since(Instant::now())),
+        let job = match (hurry, deadline) {
+            (true, _) => rx.try_recv().map_err(|e| match e {
+                TryRecvError::Empty => RecvTimeoutError::Timeout,
+                TryRecvError::Disconnected => RecvTimeoutError::Disconnected,
+            }),
+            (false, None) => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            (false, Some(d)) => rx.recv_timeout(d.saturating_duration_since(Instant::now())),
         };
         match job {
             Ok(Job::Append(no, rec, done)) => {
@@ -2500,7 +2504,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 // a steady stream of appends must not postpone the commit
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     let _ = commit(&inner, &mut dirty, &mut waiting);
-                    (deadline, last) = (None, Instant::now());
+                    deadline = None;
                 }
             }
             Ok(Job::Use(no, id, time)) => {
@@ -2533,31 +2537,24 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 held = 0;
                 dirty.append(&mut lazy);
                 let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
-                (deadline, last) = (None, Instant::now());
+                deadline = None;
             }
             Ok(Job::Pause(parked, resume)) => {
                 inner.write_uses(&mut uses, &mut lazy);
                 held = 0;
                 dirty.append(&mut lazy);
                 let _ = commit(&inner, &mut dirty, &mut waiting);
-                (deadline, last) = (None, Instant::now());
+                deadline = None;
                 let _ = parked.send(());
                 let _ = resume.recv();
             }
-            // queued behind the appends it waits for, so a batch's are all in this commit
-            Ok(Job::Hurry) if !waiting.is_empty() => {
-                let soonest = last + group;
-                if Instant::now() >= soonest {
-                    let _ = commit(&inner, &mut dirty, &mut waiting);
-                    (deadline, last) = (None, Instant::now());
-                } else {
-                    deadline = deadline.map(|d| d.min(soonest));
-                }
-            }
+            // queued behind the appends it waits for, so a batch's are all in this commit, with
+            // every other writer's queued meanwhile: concurrent writers share one sync
+            Ok(Job::Hurry) if !waiting.is_empty() => hurry = true,
             Ok(Job::Hurry) => {}
             Err(RecvTimeoutError::Timeout) => {
                 let _ = commit(&inner, &mut dirty, &mut waiting);
-                (deadline, last) = (None, Instant::now());
+                (deadline, hurry) = (None, false);
             }
             Err(RecvTimeoutError::Disconnected) => {
                 inner.write_uses(&mut uses, &mut lazy);
