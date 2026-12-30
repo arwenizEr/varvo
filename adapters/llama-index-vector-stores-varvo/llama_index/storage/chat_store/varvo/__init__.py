@@ -81,18 +81,26 @@ class VarvoChatStore(BaseChatStore):
         m = self._store.get(memory_id)
         return ChatMessage.model_validate(json.loads(m["provenance"])["message"]) if m else None
 
-    def add_message(self, key: str, message: ChatMessage) -> None:
-        text = message.content or ""
+    def _write(self, key: str, message: ChatMessage, embedding: List[float]) -> None:
         source_kind, trust = ROLES.get(str(message.role.value), (1, 2))
         provenance = json.dumps({"origin": "llama-index", "chat": key, "message": message.model_dump(mode="json")})
-        self._store.write(text, self._embed.get_text_embedding(text or " "), trust=trust, source_kind=source_kind, provenance=provenance, session_no=session_number(key), memory_class="episode")
+        self._store.write(message.content or "", embedding, trust=trust, source_kind=source_kind, provenance=provenance, session_no=session_number(key), memory_class="episode")
+
+    def add_message(self, key: str, message: ChatMessage) -> None:
+        self._write(key, message, self._embed.get_text_embedding(message.content or " "))
         self._store.flush()
         self._note_key(key, True)
 
     def set_messages(self, key: str, messages: List[ChatMessage]) -> None:
         self.delete_messages(key)
-        for m in messages:
-            self.add_message(key, m)
+        if not messages:
+            return
+        # one embedding batch and one flush for the whole conversation, in order
+        vecs = self._embed.get_text_embedding_batch([m.content or " " for m in messages])
+        for m, v in zip(messages, vecs):
+            self._write(key, m, v)
+        self._store.flush()
+        self._note_key(key, True)
 
     def get_messages(self, key: str) -> List[ChatMessage]:
         return [m for m in (self._message(i) for i in self._ids(key)) if m is not None]
