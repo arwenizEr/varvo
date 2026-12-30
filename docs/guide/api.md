@@ -778,6 +778,25 @@ cache = kv.join(head, [(h["id"], h["version_id"], f"Passage:\n{h['text']}\n\n") 
 print(generate(model, tok, f"Question: {question}", prompt_cache=cache))
 ```
 
+**On Linux, Windows or any PyTorch device: `varvo.kv_torch`** (`pip install "varvo[torch]"`). The same `Joiner(model, tokenizer, store, name, bits=8, compress=None)`, `join`, `piece_kv` and `key`, for a Hugging Face `transformers` model on CPU, CUDA or Apple's MPS. `join` returns a `DynamicCache` to run the question on. The files have the same layout (8 bits in groups of 64 under MLX's names, so szp's 8-bit codec pairs them), but each joiner reads only what its own model wrote, since `name` is in the key. Checked with Qwen2.5-0.5B-Instruct on CPU: a joined passage's keys match a plain run of start and passage within float16 rounding, and keys re-rotated to a new place match the model's own at that place within 2e-4.
+
+```python
+import torch
+from transformers import AutoModelForCausalLM, AutoTokenizer
+from varvo.kv_torch import Joiner
+
+model = AutoModelForCausalLM.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct", dtype=torch.float32)
+tok = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-0.5B-Instruct")
+kv = Joiner(model, tok, store, "Qwen2.5-0.5B-Instruct")
+hits = store.search(question, embed(question), 10)
+head = "Answer from the passages below.\n\n"
+cache = kv.join(head, [(h["id"], h["version_id"], f"Passage:\n{h['text']}\n\n") for h in hits])
+q = tok.encode(f"Question: {question}\nAnswer:", add_special_tokens=False)
+n = cache.get_seq_length()  # generate reads only the ids past the cache, so the cached ones can be placeholders
+out = model.generate(torch.tensor([[0] * n + q]), past_key_values=cache, max_new_tokens=30, do_sample=False)
+print(tok.decode(out[0, n + len(q):], skip_special_tokens=True))
+```
+
 **Models for files: `varvo.media`.** Plug-ins for `describe` and `embed` (`pip install "varvo[media]"`):
 
 | Function | What it does |
