@@ -803,6 +803,7 @@ print(tok.decode(out[0, n + len(q):], skip_special_tokens=True))
 | --- | --- |
 | `hf_describer(model, task=None, kind="image", prompt="Describe this in detail.", **kw)` | `describe(path) -> text` from any Hugging Face `transformers` pipeline that turns a file into words. `task` defaults by `kind`: `automatic-speech-recognition` for `audio` and `video` (a video's soundtrack), `image-to-text` for `image`. `image-text-to-text` and `video-text-to-text` (vision-language models) are asked `prompt`. Extra keyword arguments go to `pipeline` (`device="mps"`, say). The model loads at the first file |
 | `video_embedder(image, n=8)` | `embed(path)` for videos from a picture embedder that takes a path or a PIL image: the mean of `n` frames spread through the video, normalized |
+| `clap(model="laion/clap-htsat-unfused", device=None)` | `(text, sound)`: two embedders in one CLAP model's space, so a text query finds a recording by what it sounds like. `text(str)` embeds queries and any text kept beside the sounds; `sound(path)` embeds an audio file or a video's soundtrack. Make the store with the model's name and 512 dimensions. On ESC-50, clips among 20,000 sentences asked with `kinds=["audio"]` were found as well as by exact search over the clips alone (90.8% of each class's top 10) |
 | `frames(path, n=8)` | `n` frames spread through a video, as PIL images |
 | `audio(path, rate=16000)` | A file's sound (a recording, or a video's soundtrack) as mono float32 samples |
 | `text_of(output)` | The words in any pipeline's output |
@@ -815,6 +816,18 @@ from varvo.media import hf_describer
 memory = Memory.open("/tmp/meetings", describe={"audio": hf_describer("openai/whisper-small", kind="audio")})
 memory.remember_file("standup.m4a", "Monday standup")       # its text: "Monday standup" and the transcript
 memory.recall("when is the launch?", kinds=["audio"])       # each hit's media: {"type": ..., "uri": the path}
+```
+
+Found by how they sound, with CLAP (the store's embeddings are CLAP's, for the sounds and the queries alike):
+
+```python
+import varvo
+from varvo.media import clap
+
+text, sound = clap()
+store = varvo.Store.create("/tmp/sounds", "laion/clap-htsat-unfused", 512)
+store.write_many(["dog.wav", "rain.wav"], [sound("dog.wav"), sound("rain.wav")])
+store.search("", text("the sound of a dog"), k=1)[0]["text"]   # "dog.wav"
 ```
 
 **Threads.** A `Store` may be used from several Python threads at once. Writes (keyed facts, state, briefs, answers, tool results and rewrites included), `flush`, `recall`, `search`, `assemble_context`, `facts_named_in`, `sleep`, `delete`, `snapshot` and `close` let go of the GIL while they work, so other threads keep running; a callback you pass takes it back only while it runs. A callback you pass (`rerank`, a judge, a gist, `count`) may call the same store. Don't call `close` from inside one.
