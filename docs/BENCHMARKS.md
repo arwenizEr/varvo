@@ -1621,3 +1621,21 @@ Graphiti needs its own environment (`uv venv -p 3.12 bench/data/venvs/graphiti` 
 Letta's archival search ranks by embedding similarity alone, so with the same model it lands near plain vector search. Varvo's lead (3.8 points) comes from fusing exact words with meaning. Inserting the 5,882 turns through Letta's API took 596 s.
 
 Not measured: Letta's agent loop, where a language model decides when and what to search. That needs a capable model (see the Graphiti pilot above for what a local 7B does to such systems).
+
+## Many readers at once (2026-12-30)
+
+Recall throughput against the number of readers. The store holds 100,000 memories (384 random dimensions, 12 keywords each) after one sleep. Each search is `search(text, vector, 10)` from Python, which lets go of the GIL. Every row runs for 4 s, all readers start together, and the page cache is warm. Threads share one store in one process. Guests are separate processes that each `join` the store, beside an owner that writes nothing.
+
+| readers | M1, threads | M1, guests | Linux, threads | Linux, guests |
+|---|---|---|---|---|
+| 1 | 292/s, p50 3.4, p99 4.0 ms | 228/s, 3.8, 16.6 ms | 319/s, 3.2, 4.0 ms | 269/s, 3.3, 7.2 ms |
+| 2 | 491/s, 4.0, 4.9 ms | 357/s, 4.9, 20.1 ms | 527/s, 3.7, 4.6 ms | 460/s, 4.2, 6.8 ms |
+| 4 | 740/s, 5.3, 7.6 ms | 455/s, 7.3, 28.4 ms | 784/s, 5.2, 7.4 ms | 692/s, 5.7, 10.0 ms |
+| 8 | 802/s, 9.2, 22.0 ms | 453/s, 13.9, 60.9 ms | 872/s, 8.2, 19.0 ms | 760/s, 10.4, 20.7 ms |
+| 16 | 823/s, 15.5, 61.3 ms | 357/s, 26.5, 162 ms | 926/s, 17.4, 36.0 ms | 734/s, 20.5, 50.5 ms |
+
+- **Machines:** an M1 (4 performance and 4 efficiency cores, macOS 26.6, APFS) and Linux in a Docker VM on the same Mac (8 vCPUs, ext4).
+- **Threads stop scaling at the core count.** Past that, each search waits for a core.
+- **Guests cost a refresh** at most once per group commit, to catch up with what the owner wrote. Each guest process also runs its own loader threads.
+- **Before guests batched their uses**, 16 guests on the M1 made 48 searches a second. Each hit wrote its own access record. The owner applied them, and every guest then re-read all the cluster indexes.
+- **Readers beside a writer:** with 4 reader threads and a writer adding about 87 memories a second, searches went from 708–751 to 537–656 a second, with p99 from 7.5–8.6 to 9.7–13.2 ms. No reader waited on a lock the writer held; the cost is the writer's CPU.

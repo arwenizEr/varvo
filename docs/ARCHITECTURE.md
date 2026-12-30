@@ -197,8 +197,9 @@ Input: memory M and new information C.
 - **Owner:** the program holding the `<store>/OWNER` lock. `open` insists on it; `join` takes it if free.
 - **Guest:** every other program that calls `join`.
   - It loads the clusters and the locator read-only: no torn tail cut, no segment opened for writing.
-  - Its writes go to `inbox/<guest id>.varvo`, which it holds locked; every acknowledged write is fsynced. It queues no pointers.
-  - Its view catches up at most once per group commit, reading each cluster's records past `covered_through` and new archive blocks. When clusters or segments have come or gone it reloads everything.
+  - Its writes go to `inbox/<guest id>.vv`, which it holds locked; every acknowledged write is fsynced. It queues no pointers.
+  - Its uses (recall hits, lookups) are counted in RAM and queued at its next refresh, flush or close, as the owner's writer does: per memory its three newest, the oldest carrying the rest as a count. Like the owner's, they may be lost in a crash.
+  - Its view catches up at most once per group commit, reading each cluster's records past `covered_through` and new archive blocks. When clusters or segments have come or gone it reloads everything. Only new versions, pointers and tombstones make it re-read the indexes to settle homes and pointers; uses alone don't.
   - Recall also scores its own versions that the owner has not applied yet, as one more cluster. They drop out once its `.mark` passes them.
   - If the folder can't be written (creating `OWNER` fails with a permission or read-only error), the guest has no inbox: it reads, and every write fails. It changes no file, and a stale `MANIFEST.bak` is left unrepaired.
 - **Drain:** a thread in the owner, run every group commit.

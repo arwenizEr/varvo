@@ -454,6 +454,27 @@ pub struct Cluster {
 /// was a fifth of recall's time.
 pub(crate) type IdMap<V> = HashMap<Id, V, IdHash>;
 
+/// Counts one more use of a memory, keeping its three newest times.
+pub(crate) fn note_use(u: &mut (u32, [i64; 3]), time: i64) {
+    u.0 += 1;
+    let mut t = [u.1[0], u.1[1], u.1[2], time];
+    t.sort_unstable_by(|a, b| b.cmp(a));
+    u.1 = [t[0], t[1], t[2]];
+}
+
+/// A memory's buffered uses as access records: its three newest, the oldest of them carrying the rest as a count.
+pub(crate) fn use_records(id: Id, n: u32, newest: [i64; 3]) -> Vec<Record> {
+    let k = newest.iter().filter(|t| **t != 0).count().max(1);
+    (0..k)
+        .rev()
+        .map(|i| {
+            let earlier = if i == k - 1 { n - k as u32 } else { 0 };
+            let body = if earlier == 0 { SmallBody::Access } else { SmallBody::Uses { earlier } };
+            Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: newest[i], body })
+        })
+        .collect()
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct IdHash(u64);
 
@@ -1248,11 +1269,7 @@ impl Inner {
             // shortcut: a cluster retired since (split, merge) loses these uses, which a crash may too
             let Ok(c) = self.open_cluster(no) else { continue };
             for (id, (n, newest)) in mems {
-                let k = newest.iter().filter(|t| **t != 0).count().max(1);
-                for i in (0..k).rev() {
-                    let earlier = if i == k - 1 { n - k as u32 } else { 0 };
-                    let body = if earlier == 0 { SmallBody::Access } else { SmallBody::Uses { earlier } };
-                    let rec = Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time: newest[i], body });
+                for rec in use_records(id, n, newest) {
                     if c.write().unwrap().append_counted(&rec, &self.ctx).is_ok() {
                         self.located(no, &c, &rec);
                     }
@@ -2516,10 +2533,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                     held += 1;
                     (0, [0; 3])
                 });
-                u.0 += 1;
-                let mut t = [u.1[0], u.1[1], u.1[2], time];
-                t.sort_unstable_by(|a, b| b.cmp(a));
-                u.1 = [t[0], t[1], t[2]];
+                note_use(u, time);
                 if held > 4096 {
                     inner.write_uses(&mut uses, &mut lazy);
                     held = 0;
