@@ -4,7 +4,7 @@
 use crate::format::*;
 use crate::memory::{NewMemory, TRUST_CAP};
 use crate::os_io::{durable_sync, sync_dir, try_lock};
-use crate::store::{hex16, load, now_micros, parse_name, pause_shards, Inner, Job};
+use crate::store::{hex16, load, note_use, now_micros, parse_name, pause_shards, use_records, IdMap, Inner, Job};
 use crate::Error;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -53,6 +53,8 @@ pub(crate) struct Guest {
     /// Memories deleted here, likewise, so this guest's lookups by id stop finding them at once.
     pub(crate) gone: Mutex<Vec<(u64, Id)>>,
     refreshed: Mutex<Instant>,
+    /// Uses counted since they were last queued, written in a batch as the owner's writer does.
+    uses: Mutex<IdMap<(u32, [i64; 3])>>,
     /// An encrypted store's keys: the guest seals what it queues.
     keys: Option<std::sync::Arc<crate::crypto::Keys>>,
 }
@@ -71,12 +73,12 @@ impl Guest {
         durable_sync(&f)?;
         fs::rename(&new, dir.join(format!("{}.vv", hex16(&id))))?;
         sync_dir(&dir)?;
-        Ok(Guest { id, inbox: Mutex::new(Some((f, 40))), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys })
+        Ok(Guest { id, inbox: Mutex::new(Some((f, 40))), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), uses: Mutex::default(), keys })
     }
 
     /// A guest that only reads: every write fails.
     pub(crate) fn read_only(keys: Option<std::sync::Arc<crate::crypto::Keys>>) -> Guest {
-        Guest { id: new_id(), inbox: Mutex::new(None), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), keys }
+        Guest { id: new_id(), inbox: Mutex::new(None), mine: Mutex::new(Vec::new()), gone: Mutex::new(Vec::new()), refreshed: Mutex::new(Instant::now()), uses: Mutex::default(), keys }
     }
 
     /// Removes the inbox of a guest that gave up before writing anything.
@@ -97,7 +99,23 @@ impl Guest {
             Job::Flush(done) => drop(done.send(self.sync())),
             Job::Pause(parked, _) => drop(parked.send(())),
             Job::Hurry => {} // a guest's writes are durable when put
-            Job::Use(_, id, time) => drop(self.put(Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time, body: SmallBody::Access }), false)),
+            Job::Use(_, id, time) => {
+                let mut u = self.uses.lock().unwrap();
+                note_use(u.entry(id).or_default(), time);
+                if u.len() > 4096 {
+                    drop(u);
+                    self.write_uses();
+                }
+            }
+        }
+    }
+
+    /// Queues the counted uses; they MAY be lost in a crash, as the owner's are.
+    pub(crate) fn write_uses(&self) {
+        for (id, (n, newest)) in std::mem::take(&mut *self.uses.lock().unwrap()) {
+            for rec in use_records(id, n, newest) {
+                let _ = self.put(rec, false);
+            }
         }
     }
 
@@ -126,6 +144,7 @@ impl Guest {
     }
 
     pub(crate) fn sync(&self) -> Result<()> {
+        self.write_uses();
         match &*self.inbox.lock().unwrap() {
             Some((f, _)) => Ok(durable_sync(f)?),
             None => Ok(()),
@@ -296,6 +315,7 @@ impl Inner {
             }
             *t = Instant::now();
         }
+        g.write_uses();
         // read before the segments: whatever the mark covers is already in them
         let mark = read_mark(&self.root.join(format!("inbox/{}.mark", hex16(&g.id))))?;
         let caught_up = self.on_disk().and_then(|d| match d {
@@ -339,7 +359,8 @@ impl Inner {
             let recs = c.write().unwrap().catch_up(&on_disk[no], &self.ctx)?;
             let mut loc = self.locator.write().unwrap();
             recs.iter().for_each(|(end, r)| loc.note(*no, *end, r));
-            noted |= !recs.is_empty();
+            // uses move nothing: only versions, pointers and tombstones change a memory's home or pointer
+            noted |= recs.iter().any(|(_, r)| !matches!(r, Record::Small(SmallRecord { body: SmallBody::Access | SmallBody::Uses { .. }, .. })));
         }
         if noted {
             // replayed cluster by cluster, so home and pointer come from the indexes

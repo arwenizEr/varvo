@@ -88,3 +88,30 @@ fn a_rewrite_between_uses_counts_nothing_twice() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn a_guests_ten_uses_reach_the_owner_as_three_records() {
+    let root = scratch("guest");
+    let s = Store::create(&root, &Manifest::new("test-embed", D, new_id(), 0)).unwrap();
+    let (id, p) = s.write(&mem("the user likes green tea")).unwrap();
+    p.wait().unwrap();
+    s.flush().unwrap();
+    let g = Store::join(&root).unwrap();
+    assert!(!g.is_owner());
+    for _ in 0..10 {
+        g.recall("", &[1.0, 0.1, 0.0, 0.0], RecallOpts { k: 1, probe: None, meaning_weight: Some(1.0) }).unwrap();
+    }
+    g.close().unwrap();
+    s.close().unwrap();
+
+    let s = Store::open(&root).unwrap();
+    let t = std::time::Instant::now(); // the owner drains inboxes on its own clock
+    while s.current(id).unwrap().unwrap().1.access_count < 10 && t.elapsed().as_secs() < 10 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(s.current(id).unwrap().unwrap().1.access_count, 10, "every use counted");
+    s.flush().unwrap();
+    assert!(access_records(&root, id) <= 3, "at most three records, not ten: {}", access_records(&root, id));
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}
