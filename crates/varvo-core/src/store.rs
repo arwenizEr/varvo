@@ -2351,14 +2351,25 @@ pub(crate) enum Job {
     Use(u32, Id, i64),
     /// Commit, report parked, then wait until the resume side is dropped.
     Pause(Sender<()>, Receiver<()>),
+    /// Someone blocks on a waiting append: commit as soon as the group-commit rate allows.
+    Hurry,
 }
 
 /// Resolves once an append is durable, after its group commit, to (segment_no, offset).
 #[must_use = "an append is only known to be durable once its Pending resolves"]
-pub struct Pending(Receiver<Result<(u32, u64)>>);
+pub struct Pending(Receiver<Result<(u32, u64)>>, std::sync::Weak<Sender<Job>>);
 
 impl Pending {
     pub fn wait(self) -> Result<(u32, u64)> {
+        match self.0.try_recv() {
+            Ok(r) => return r,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => return Err(Error::Closed),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+        }
+        // weak, so an unresolved Pending never keeps a closed store's shard alive
+        if let Some(tx) = self.1.upgrade() {
+            let _ = tx.send(Job::Hurry);
+        }
         self.0.recv().unwrap_or(Err(Error::Closed))
     }
 }
@@ -2387,6 +2398,8 @@ fn commit(inner: &Inner, dirty: &mut BTreeSet<u32>, waiting: &mut Vec<Waiter>) -
 fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
     let group = Duration::from_millis(inner.manifest.durability.group_commit_ms);
     let (mut dirty, mut waiting, mut deadline) = (BTreeSet::new(), Vec::new(), None::<Instant>);
+    // when the last commit ended: commits come at most every `group`
+    let mut last = Instant::now().checked_sub(group).unwrap_or_else(Instant::now);
     // Clusters with only unacknowledged appends (access records). They may be lost in a crash, so
     // they wait for the next commit of their cluster or a flush rather than costing an fsync each.
     let mut lazy = BTreeSet::new();
@@ -2421,7 +2434,7 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 // a steady stream of appends must not postpone the commit
                 if deadline.is_some_and(|d| Instant::now() >= d) {
                     let _ = commit(&inner, &mut dirty, &mut waiting);
-                    deadline = None;
+                    (deadline, last) = (None, Instant::now());
                 }
             }
             Ok(Job::Use(no, id, time)) => {
@@ -2454,20 +2467,31 @@ fn shard_loop(inner: Arc<Inner>, rx: Receiver<Job>) {
                 held = 0;
                 dirty.append(&mut lazy);
                 let _ = done.send(commit(&inner, &mut dirty, &mut waiting));
-                deadline = None;
+                (deadline, last) = (None, Instant::now());
             }
             Ok(Job::Pause(parked, resume)) => {
                 inner.write_uses(&mut uses, &mut lazy);
                 held = 0;
                 dirty.append(&mut lazy);
                 let _ = commit(&inner, &mut dirty, &mut waiting);
-                deadline = None;
+                (deadline, last) = (None, Instant::now());
                 let _ = parked.send(());
                 let _ = resume.recv();
             }
+            // queued behind the appends it waits for, so a batch's are all in this commit
+            Ok(Job::Hurry) if !waiting.is_empty() => {
+                let soonest = last + group;
+                if Instant::now() >= soonest {
+                    let _ = commit(&inner, &mut dirty, &mut waiting);
+                    (deadline, last) = (None, Instant::now());
+                } else {
+                    deadline = deadline.map(|d| d.min(soonest));
+                }
+            }
+            Ok(Job::Hurry) => {}
             Err(RecvTimeoutError::Timeout) => {
                 let _ = commit(&inner, &mut dirty, &mut waiting);
-                deadline = None;
+                (deadline, last) = (None, Instant::now());
             }
             Err(RecvTimeoutError::Disconnected) => {
                 inner.write_uses(&mut uses, &mut lazy);
@@ -2505,7 +2529,7 @@ pub(crate) struct Paused<'a>(pub(crate) Vec<Sender<()>>, pub(crate) std::sync::M
 
 pub struct Store {
     pub(crate) inner: Arc<Inner>,
-    shards: Vec<(Sender<Job>, JoinHandle<()>)>,
+    shards: Vec<(Arc<Sender<Job>>, JoinHandle<()>)>,
     /// The owner's inbox drain thread and the sender that stops it.
     drain: Option<(Sender<()>, JoinHandle<()>)>,
     /// The owner's lock on `OWNER`; a guest holds its inbox's lock instead.
@@ -2961,16 +2985,16 @@ impl Store {
             let _ = inner.write_caches(None);
         }
         let n = thread::available_parallelism().map_or(4, |n| n.get());
-        let shards: Vec<(Sender<Job>, JoinHandle<()>)> = (0..n)
+        let shards: Vec<(Arc<Sender<Job>>, JoinHandle<()>)> = (0..n)
             .map(|_| {
                 let (tx, rx) = channel();
                 let i = inner.clone();
-                (tx, thread::spawn(move || shard_loop(i, rx)))
+                (Arc::new(tx), thread::spawn(move || shard_loop(i, rx)))
             })
             .collect();
-        *inner.shard_txs.lock().unwrap() = shards.iter().map(|(t, _)| t.clone()).collect();
+        *inner.shard_txs.lock().unwrap() = shards.iter().map(|(t, _)| Sender::clone(t)).collect();
         let (stop, stopped) = channel::<()>();
-        let (i, txs) = (inner.clone(), shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>());
+        let (i, txs) = (inner.clone(), shards.iter().map(|(t, _)| Sender::clone(t)).collect::<Vec<_>>());
         let drain = thread::spawn(move || crate::guest::drain_loop(&i, &txs, stopped));
         Ok(Store { inner, shards, drain: Some((stop, drain)), _lock: Some(lock) })
     }
@@ -3045,7 +3069,15 @@ impl Store {
     pub(crate) fn append(&self, cluster_no: u32, rec: Record) -> Pending {
         let (tx, rx) = channel();
         self.send(cluster_no, Job::Append(cluster_no, rec, Some(tx)));
-        Pending(rx)
+        Pending(rx, self.shard_of(cluster_no))
+    }
+
+    /// The shard writing `cluster_no`, weakly: none for a guest, whose owner commits.
+    fn shard_of(&self, cluster_no: u32) -> std::sync::Weak<Sender<Job>> {
+        match self.inner.guest {
+            Some(_) => std::sync::Weak::new(),
+            None => self.shards.get(cluster_no as usize % self.shards.len().max(1)).map_or_else(std::sync::Weak::new, |(t, _)| Arc::downgrade(t)),
+        }
     }
 
     /// Queues a record nobody waits for (access records); it may be lost in a crash.
@@ -3068,11 +3100,11 @@ impl Store {
     /// Parks every shard writer, so the caller is the store's only writer until the guard drops.
     /// Appends queue meanwhile; recall keeps running.
     pub(crate) fn shard_txs(&self) -> Vec<Sender<Job>> {
-        self.shards.iter().map(|(t, _)| t.clone()).collect()
+        self.shards.iter().map(|(t, _)| Sender::clone(t)).collect()
     }
 
     pub(crate) fn pause(&self) -> Paused<'_> {
-        pause_shards(&self.inner, &self.shards.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>())
+        pause_shards(&self.inner, &self.shards.iter().map(|(t, _)| Sender::clone(t)).collect::<Vec<_>>())
     }
 
 
@@ -3148,13 +3180,13 @@ impl Store {
             self.inner.check_neighbours(&before);
         }
         let touched: BTreeSet<u32> = self.inner.clusters.read().unwrap().values().map(|c| c.read().unwrap()).filter(|g| g.touched).map(|g| g.no).collect();
-        let txs: Vec<Sender<Job>> = self.shards.iter().map(|(t, _)| t.clone()).collect();
+        let txs: Vec<Sender<Job>> = self.shards.iter().map(|(t, _)| Sender::clone(t)).collect();
         for &no in &touched {
             compacted += self.inner.compact(no, &txs)?;
         }
         let plan = self.inner.pointer_plan()?; // the long part, with the writers running
         let (added, retired) = self.inner.apply_pointers(plan, &txs)?;
-        let txs: Vec<Sender<Job>> = self.shards.iter().map(|(t, _)| t.clone()).collect();
+        let txs: Vec<Sender<Job>> = self.shards.iter().map(|(t, _)| Sender::clone(t)).collect();
         self.inner.write_caches(Some(&txs))?;
         Ok((merged, compacted, added, retired, purged))
     }
@@ -3174,7 +3206,7 @@ impl Store {
         if let Some((p, ptr)) = pointer {
             self.append_unacknowledged(p, Record::Small(ptr));
         }
-        Pending(rx)
+        Pending(rx, self.shard_of(cluster_no))
     }
 
     /// A memory's home cluster, merged index entry and current version, if it is live.

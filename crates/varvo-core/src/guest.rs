@@ -96,6 +96,7 @@ impl Guest {
             Job::Rewrite(_, rec, _, done) => drop(done.send(self.put(rec, true))),
             Job::Flush(done) => drop(done.send(self.sync())),
             Job::Pause(parked, _) => drop(parked.send(())),
+            Job::Hurry => {} // a guest's writes are durable when put
             Job::Use(_, id, time) => drop(self.put(Record::Small(SmallRecord { source_kind: 5, trust: 3, memory_id: id, time, body: SmallBody::Access }), false)),
         }
     }
