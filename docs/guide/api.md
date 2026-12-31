@@ -920,6 +920,27 @@ pq.write_table(t, "/tmp/table-store.parquet")    # for an engine that reads Parq
 store.close()
 ```
 
+**SQL with DuckDB.** DuckDB queries the Arrow table in place, by its Python variable's name, so a store answers SQL with no server and no copy on disk (`pip install duckdb`). Open the store with `Store.join` and the reader is a guest: it takes no lock and never waits on the program writing. A search's hits become a table too, so SQL can join what recall found with anything else. On 100,000 memories `to_arrow` took 0.6 s, and a group-by over the table 18 ms.
+
+```python
+import varvo, duckdb, pyarrow
+
+store = varvo.Store.create("/tmp/sql-store", "m", 4)
+store.write_many(["the deploy is on Friday", "Ana leads billing"], [[1, 0, 0, 0], [0, 1, 0, 0]])
+store.write_many(["billing moved to Stripe in March"], [[0, 1, 1, 0]], trust=0, source_kind=3)  # from the web
+store.flush()
+
+reader = varvo.Store.join("/tmp/sql-store")         # a guest: takes no lock, never waits on the writer
+memories = varvo.to_arrow(reader, embeddings=False)
+print(duckdb.sql("select source, count(*) as n from memories group by source order by n desc").fetchall())  # [('user', 2), ('web', 1)]
+print(duckdb.sql("select text from memories where text ilike '%billing%' and trust >= 2").fetchall())  # [('Ana leads billing',)]
+hits = pyarrow.Table.from_pylist(reader.search("billing", [0, 1, 0, 0], 2))
+print(duckdb.sql("select h.text, m.source from hits h join memories m using (id) order by h.score desc").fetchall())  # [('Ana leads billing', 'user'), ('billing moved to Stripe in March', 'web')]
+duckdb.sql("copy memories to '/tmp/sql-store.parquet' (format parquet)")  # for later, or another engine
+reader.close()
+store.close()
+```
+
 ### Importers: memories from other tools (`varvo.importers`)
 
 Other tools' exports rarely carry embeddings in your model's space, so each importer embeds with your `embed(texts) -> list of vectors`, the model the store was made with. Each memory's provenance says where it came from, with the original id and time (Varvo's own creation time is the import's). Each returns the new ids, durable.
