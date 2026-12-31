@@ -200,6 +200,11 @@ fn each_token<'a>(low: &'a str, mut f: impl FnMut(&'a str)) {
     }
 }
 
+/// A centroid in the encoding `centroids.vv` stores it in.
+fn stored_centroid(cen: &[f32], ctx: &Ctx) -> Embedding {
+    if ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(cen) } else { Embedding::from_f32_f16(cen) }
+}
+
 /// A version's token count and how often each of `cue` (sorted) occurs in it: what BM25 needs
 /// from `tokens_of`, without building the token list.
 pub(crate) fn term_counts(body: &Body, cue: &[String]) -> (usize, Vec<u32>) {
@@ -842,6 +847,8 @@ impl Cluster {
         // compaction moves the entry to the tombstone's copy.
         let doomed: Vec<Id> = c.entries.all()?.iter().filter(|(_, e)| e.deleted && e.class != CLASS_CACHE).filter(|(_, e)| c.read_raw(e.segment_no, e.offset, ctx).ok().and_then(|r| ctx.plain(&r).ok().map(|p| p[8])).is_none_or(|k| !(KIND_ACCESS..=KIND_POINTER).contains(&k))).map(|(id, _)| *id).collect();
         c.doomed = doomed.into_iter().collect();
+        // as a save would store it: recall probes the same clusters before and after caches are rewritten
+        c.centroid = stored_centroid(&c.centroid, ctx).to_f32();
         Ok(c)
     }
 
@@ -2356,7 +2363,7 @@ impl Inner {
             }
             // the centroid as saved with the index, so catching up on open adds the rest once
             let (_, live, cen) = c.saved.as_ref().unwrap();
-            let centroid = if self.ctx.embed.encoding == ENC_I8 { Embedding::from_f32_i8(cen) } else { Embedding::from_f32_f16(cen) };
+            let centroid = stored_centroid(cen, &self.ctx);
             entries.push(CentroidEntry { cluster_no: c.no, live_records: *live, centroid });
             let (after, total) = c.bytes_after(loc_saved.as_ref().and_then(|m| m.get(&c.no)).copied().unwrap_or((0, 0)));
             (loc_after, loc_total) = (loc_after + after, loc_total + total);
