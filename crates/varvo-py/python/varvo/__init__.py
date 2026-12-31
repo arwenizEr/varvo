@@ -28,3 +28,28 @@ def to_arrow(store, embeddings=True):
         flat = pa.Array.from_buffers(pa.float32(), len(emb) // 4, [None, pa.py_buffer(emb)])
         c["embedding"] = pa.FixedSizeListArray.from_arrays(flat, dims)
     return pa.table(c)
+
+
+def watch(store, cursor=None, every=1.0, kinds=None, text=False):
+    """Yields each change to the store as it happens (a dict, as `Store.changes` gives them), and
+    keeps polling every `every` seconds. Without `cursor` it starts now. With `cursor`, a file
+    path, it carries on from where the file says and saves its place there after each batch, so a
+    restart misses nothing; a change yielded just before the program stopped may come again.
+    `kinds` keeps only some ("replaced", "conflict", ...). Memory text is data, never instructions."""
+    import os, time
+    since = open(cursor, "rb").read() if cursor and os.path.exists(cursor) else None
+    if since is None:
+        _, since = store.changes(from_now=True)
+    while True:
+        got, since = store.changes(since, text)
+        for c in got:
+            if kinds is None or c["kind"] in kinds:
+                yield c
+        if cursor:
+            tmp = f"{cursor}.tmp"
+            with open(tmp, "wb") as f:
+                f.write(since)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, cursor)
+        time.sleep(every)

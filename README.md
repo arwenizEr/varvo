@@ -57,7 +57,7 @@ python3 -m venv .venv && .venv/bin/pip install "varvo[mcp]"
 claude mcp add varvo -- "$PWD/.venv/bin/varvo-mcp" --store ~/.varvo/memory
 ```
 
-Your agent now has seventeen memory tools, including `remember`, `remember_file`, `recall`, `facts`, `context`, `related`, `forget` and `sleep`. Text is embedded locally on the CPU; nothing leaves the machine. Setup for other clients: [`docs/guide/mcp.md`](docs/guide/mcp.md).
+Your agent now has eighteen memory tools, including `remember`, `remember_file`, `recall`, `facts`, `context`, `related`, `changes`, `forget` and `sleep`. Text is embedded locally on the CPU; nothing leaves the machine. Setup for other clients: [`docs/guide/mcp.md`](docs/guide/mcp.md).
 
 ### As a Python library
 
@@ -201,6 +201,7 @@ bench/.venv/bin/python bench/run.py demo live   # asks the model again (a paid m
 | **Operations** | Incremental snapshots to a folder or S3, archive offload, `verify` and `repair`, an audit log, Prometheus metrics |
 | **Analysis** | `varvo.to_arrow(store)`: every memory as an Arrow table (100,000 in 0.7 s), for pyarrow, pandas, Polars, Parquet or SQL with DuckDB; `varvo export` as JSON lines |
 | **Multiple processes** | One owner writes, guests queue their writes, and a guest takes over if the owner dies |
+| **Watching** | `varvo.watch(store)` or the MCP `changes` tool: every memory written, replaced, faded or merged, every note, conflict and delete, each once, from any program on the store |
 | **Model changes** | Switch embedding models: every memory is re-embedded beside the old clusters, then switched in one step |
 
 ## Building from source

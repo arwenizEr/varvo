@@ -210,6 +210,14 @@ Input: memory M and new information C.
   - Once an inbox is drained and its lock is free (its guest has gone), it is deleted, then its `.mark`.
 - **Takeover:** `take_over` takes the free `OWNER` lock and reopens as owner: recovery, then draining every inbox.
 
+### 12j. Watching for changes
+
+`watch.rs`. `Store::changes` reads the segments, which already hold every change, and writes nothing. A `Watch` keeps, per cluster, the segment and offset it read up to, plus what it reported: versions by id, notes and tombstones by (memory, time, CRC32C of the record).
+- **Kinds:** a version with sources is a merge; with no previous version, a new memory; at a level above 0, a fade; otherwise a replace. A note is a conflict or a note by its flag; a full tombstone is a delete. Uses and pointers are not changes.
+- **No repeats:** a compaction, split or merge copies records unchanged, so a copy is recognised by its identity and skipped. A cluster whose read segment was retired is read again from its start.
+- **No misses:** a guest's write drained late lands past the watcher's offset. A record still being written stops the read until the next call.
+- **Saved place:** `Watch::encode` writes `VVWATCH1`, the counts and entries little-endian, and a CRC32C; `decode` refuses anything else. The Python `varvo.watch` saves it atomically (temporary file, fsync, rename).
+
 ### 12e. Exact text
 
 `unique.rs`. `store::terms_of` and the terms section give every version with text the derived term `text:` + 16 bytes of SHA-256 of its normalized text, so `find_text` is an exact-term lookup through `with_term` that counts no use. `write_unique` applies the trust rules to what it finds; `embedding_for` returns the found embedding rotated back into the caller's space (`Rotation::invert`).

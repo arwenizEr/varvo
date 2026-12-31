@@ -733,6 +733,47 @@ impl PyStore {
     /// of equal-length lists (`id`, `version_id`, `text`, `class`, `level`, `trust`, `source`,
     /// `importance`, `session`, `created_at`, `access_count`, `provenance`), and with `embeddings`
     /// all embeddings as one bytes object of little-endian float32 rows (`embedding`), `dims` wide.
+    /// What changed since `since`, a cursor this returned before: new memories, new versions,
+    /// notes, conflicts and deletes, each once. Returns the changes (dicts) and the new cursor
+    /// (bytes). With no cursor it starts at the store's beginning, or with `from_now` at the present
+    /// (no changes returned). `text` adds each version's or note's text.
+    #[pyo3(signature = (since=None, text=false, from_now=false))]
+    fn changes<'py>(&self, py: Python<'py>, since: Option<Vec<u8>>, text: bool, from_now: bool) -> PyResult<(Vec<Bound<'py, pyo3::types::PyDict>>, Bound<'py, pyo3::types::PyBytes>)> {
+        use varvo_core::watch::{ChangeKind, Watch};
+        let s = self.store()?;
+        let fresh = since.is_none();
+        let mut w = match since {
+            Some(b) => Watch::decode(&b).map_err(err)?,
+            None => Watch::default(),
+        };
+        let got = py.detach(|| match from_now && fresh {
+            true => s.watch_from_now().map(|n| { w = n; Vec::new() }),
+            false => s.changes(&mut w, text),
+        }).map_err(err)?;
+        let rows = got.into_iter().map(|c| {
+            let d = pyo3::types::PyDict::new(py);
+            let kind = match c.kind {
+                ChangeKind::Written => "written",
+                ChangeKind::Replaced => "replaced",
+                ChangeKind::Faded => "faded",
+                ChangeKind::Merged => "merged",
+                ChangeKind::Noted => "noted",
+                ChangeKind::Conflict => "conflict",
+                ChangeKind::Deleted => "deleted",
+            };
+            d.set_item("kind", kind)?;
+            d.set_item("id", hex(&c.memory_id))?;
+            d.set_item("version_id", c.version_id.as_ref().map(hex))?;
+            d.set_item("prev_version_id", c.prev_version_id.as_ref().map(hex))?;
+            d.set_item("source", SOURCE.get(c.source_kind as usize).copied().unwrap_or("?"))?;
+            d.set_item("trust", c.trust)?;
+            d.set_item("time", c.time)?;
+            d.set_item("text", c.text)?;
+            Ok(d)
+        }).collect::<PyResult<Vec<_>>>()?;
+        Ok((rows, pyo3::types::PyBytes::new(py, &w.encode())))
+    }
+
     #[pyo3(signature = (embeddings=true))]
     fn columns<'py>(&self, py: Python<'py>, embeddings: bool) -> PyResult<Bound<'py, pyo3::types::PyDict>> {
         let s = self.store()?;

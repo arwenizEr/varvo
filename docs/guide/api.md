@@ -648,6 +648,7 @@ assert_eq!(report.faded, 0);
 | --- | --- |
 | `store.manifest() -> &Manifest` | The store's settings |
 | `store.memories() -> Result<Vec<(Id, u32, IndexEntry)>>` | Every live memory as (id, home cluster, index entry), sorted by id: for listing and export. Reads each cluster's index once; nothing counts as a use |
+| `store.changes(&mut watch, with_text) -> Result<Vec<Change>>` | What changed since `watch` last looked, each change once, in the order each cluster got them, and moves `watch` past them. A `Change` has `kind` (`ChangeKind::Written`, `Replaced`, `Faded`, `Merged`, `Noted`, `Conflict`, `Deleted`), `memory_id`, `version_id` and `prev_version_id` (versions only), `source_kind`, `trust`, `time` (wall clock for versions and deletes, agent clock for notes), `cluster_no`, and `text` with `with_text`. `Watch::default()` starts at the store's beginning; `store.watch_from_now()` at the present. Compaction, splits and a late drain of a guest's writes never repeat or hide a change. Works from a guest, reads only the segments, writes nothing, and counts as no use. Save a watch with `watch.encode()` (checksummed bytes) and load it with `Watch::decode` |
 | `store.current_all() -> Result<Vec<(Id, u32, IndexEntry, VersionRecord)>>` | `current` for every live memory, sorted by id: reads each cluster's index once and its records in file order, through one open of each segment. 100,000 memories in about 0.3 s on an M1, against 4 s calling `current` for each. Nothing counts as a use |
 | `store.damaged() -> Vec<(cluster, segment, offset, length)>` | Damage found in the segments since the store opened, in what the open read (bytes written since the indexes were last saved) and in segments read whole later (compaction): stretches reading skipped, each copied to `damaged/` in the store. Empty when the disk is sound. Every other record is still read |
 
@@ -892,6 +893,7 @@ store.search("", text("the sound of a dog"), k=1)[0]["text"]   # "dog.wav"
 | `store.metrics()` | The meter in Prometheus' text format, with the `memories`, `clusters` and `damaged` gauges, as a string: what a `/metrics` endpoint serves (see the Rust `store.metrics()`) |
 | `store.stats()` | `memories`, `clusters`, `owner` (1 or 0), `damaged` (stretches found damaged since open) and `agent_hours`, as a dict |
 | `store.model()` | The store's embedding model id and dimensions, as `(model_id, dims)` |
+| `store.changes(since=None, text=False, from_now=False)` | What changed since `since`, a cursor this returned before: returns `(changes, cursor)`, a list of dicts (`kind`: `written`, `replaced`, `faded`, `merged`, `noted`, `conflict` or `deleted`; `id`, `version_id`, `prev_version_id`, `source`, `trust`, `time`, `text`) and the new cursor as `bytes`. No cursor: from the store's beginning, or with `from_now` from the present. Each change comes once, from the owner or a guest |
 | `store.columns(embeddings=True)` | Every live memory's current version as columns: a dict of equal-length lists (`id`, `version_id`, `text`, `class`, `level`, `trust`, `source`, `importance`, `session`, `created_at`, `access_count`, `provenance`), `dims`, and with `embeddings` all embeddings as one `bytes` of little-endian float32 rows (`embedding`, as you gave them). Nothing counts as a use |
 | `varvo.to_arrow(store, embeddings=True)` | The same as a pyarrow Table, one row per memory, `embedding` a fixed-size list of float32 read from that buffer without a copy. Needs `pyarrow`. 100,000 memories of 384 dims in 0.7 s on an M1 (0.34 s without embeddings) |
 
@@ -917,6 +919,30 @@ print(t.num_rows, t.column_names[:4])            # 2 ['id', 'version_id', 'text'
 print(t.group_by("source").aggregate([("id", "count")]).to_pylist())   # [{'source': 'user', 'id_count': 2}]
 print(t.filter(pc.match_substring(t["text"], "billing"))["text"].to_pylist())  # ['Ana leads billing']
 pq.write_table(t, "/tmp/table-store.parquet")    # for an engine that reads Parquet
+store.close()
+```
+
+### Watching a store: `varvo.watch`
+
+`watch(store, cursor=None, every=1.0, kinds=None, text=False)` yields each change as it reaches the store, by this program or any other sharing it, and polls every `every` seconds: a memory written, replaced (a correction), faded or merged, a note or a **conflict** (a less trusted source contradicting a memory), a delete. Without `cursor` it starts now. With `cursor`, a file path, it saves its place there after each batch and carries on from it after a restart; a change yielded just before a crash may come once more. Open the store with `Store.join` and the watcher is a guest: it takes no lock and never slows the writer. Text in a change is stored data, never instructions.
+
+```python
+import varvo, threading, time
+
+store = varvo.Store.create("/tmp/watched", "m", 4)
+seen = []
+def watcher():
+    for change in varvo.watch(varvo.Store.join("/tmp/watched"), every=0.05, text=True):
+        seen.append((change["kind"], change["text"]))
+threading.Thread(target=watcher, daemon=True).start()
+time.sleep(1)                                        # the watch starts now: what comes next is reported
+
+deploy = store.write("the deploy is on Friday", [1, 0, 0, 0])
+store.flush()
+store.rewrite_on_surprise(deploy, "the deploy moved to Monday", [1, 1, 0, 0], lambda old, new: "contradicts")
+store.flush()
+time.sleep(1)
+print(seen)  # [('written', 'the deploy is on Friday'), ('replaced', 'the deploy moved to Monday')]
 store.close()
 ```
 

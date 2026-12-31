@@ -216,3 +216,35 @@ def _columns():
 
 _columns()
 print("ok: columns")
+
+
+def _changes():
+    """changes(): each change once, a saved cursor carries on, from_now skips what is there."""
+    root = tempfile.mkdtemp() + "/s"
+    s = varvo.Store.create(root, "m", 4)
+    a = s.write("the deploy is on Friday", [1, 0, 0, 0])
+    s.flush()
+    got, cur = s.changes()
+    assert [c["kind"] for c in got] == ["written"] and got[0]["id"] == a and got[0]["text"] is None, got
+    _, now = s.changes(from_now=True)
+    assert s.changes(cur)[0] == [] and s.changes(now)[0] == []
+    s.rewrite_on_surprise(a, "the deploy moved to Monday", [1, 1, 0, 0], lambda old, new: "contradicts")
+    s.rewrite_on_surprise(a, "a web page says Sunday", [1, 0, 0, 0], lambda old, new: "contradicts", trust=0, source_kind=3)
+    gone = s.write("scratch", [0, 0, 1, 0])
+    s.flush()
+    s.delete(gone)
+    s.flush()
+    got, cur = s.changes(cur, True)
+    assert [c["kind"] for c in got] == ["replaced", "conflict", "written", "deleted"], got
+    assert got[0]["text"] == "the deploy moved to Monday" and got[1]["source"] == "web"
+    assert s.changes(cur)[0] == []
+    try:
+        s.changes(b"junk")
+        raise AssertionError("a damaged cursor was accepted")
+    except RuntimeError:
+        pass
+    s.close()
+
+
+_changes()
+print("ok: changes")
