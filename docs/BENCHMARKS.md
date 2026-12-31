@@ -717,6 +717,22 @@ RULER-QA from MemoryAgentBench's Accurate Retrieval split: a pile of documents i
 
 - Level: on Recall@5 Varvo is better on 11 questions and worse on 13 (p = 0.84). The paper's systems, with GPT-4o-mini reading ten 4,096-token chunks, score 9.8% to 16.2% (GPT-4o reading everything: 12.3%), so a local 7B over ten recalled dialogues is in the same range. The answer depends on the reader's own taste in movies more than on what is recalled.
 
+## MemoryAgentBench: long-range understanding (2026-12-31)
+
+**DetectiveQA** (`bench/run.py mab_detective 10`, `bench/results/mab_detective_2026-12-31.json`): 10 detective novels of about 100K tokens and 71 multiple-choice questions on who did it and how. Each novel is cut into passages of about 2,000 characters, one memory each, as for EventQA. The 10 passages recalled for the question go to the local 7B (Qwen2.5-7B-Instruct, 4-bit) in the novel's order, with the benchmark's own prompt, and the answer is scored by its option letter. *No memory* shows the question alone: these are published novels, and the reader may know them.
+
+| Novel | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | All 71 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Questions | 6 | 6 | 8 | 6 | 8 | 10 | 6 | 6 | 9 | 6 | |
+| Varvo | 4 | 4 | 4 | 3 | 8 | 8 | 2 | 4 | 5 | 6 | **68%** |
+| Plain vector search | 4 | 3 | 3 | 2 | 8 | 7 | 3 | 4 | 4 | 6 | 62% |
+| No memory | 2 | 2 | 2 | 2 | 3 | 2 | 4 | 2 | 4 | 3 | 37% |
+
+- Varvo got 7 questions right that vector search missed, and missed 3 it got (p = 0.34 on 10 that differ). That is the same direction as EventQA, but not significant on its own.
+- Memory adds 31 points over the question alone, and guessing would give about 25%.
+
+**InfBench-Sum** (`bench/run.py mab_summary 10 20`, not adopted as a measure): summarize a whole novel (70K to 800K tokens) from 20 passages, either recalled for the task (Varvo, vector search) or spread evenly over the book. The same local 7B then judged each reference keypoint present or not. On the first five novels, all three found 0 to 1 of 25 to 37 keypoints. The summaries are fluent, but 20 passages are 3 to 7% of a novel, and the dataset renames people and places, so the reader can't fill the gaps from what it knows. The task needs the whole book read, so a summary built up as the book is written (a gist per part), or a long-context reader. A recall-based memory and a 7B reader can't measure it, and the run was stopped.
+
 ## MemoryAgentBench in other languages (2026-12-03)
 
 `bench/run.py mab_lang 6k en,tr,zh rag,varvo_key,varvo_key_qlib` (`bench/results/mab_lang_2026-12-03.json`): the 6k facts that change, with their 100 single-hop and 100 multi-hop questions and their answers, translated by a local model, then keyed and resolved by Qwen3.5-9B and answered by the 7B as in "Facts that change". Every language, English too, uses the multilingual `intfloat/multilingual-e5-small`, so the languages differ only in their text. An answer counts in English or as translated. Nothing was paid for.
