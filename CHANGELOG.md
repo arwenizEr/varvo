@@ -26,6 +26,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 
 ### Added
 
+- **SQL over a store with DuckDB.** The guide shows a store queried with SQL: DuckDB reads `varvo.to_arrow`'s table in place, a guest reads without locks, and search hits join with the rest. No new code: on 100,000 memories `to_arrow` takes 0.6 s and a group-by 18 ms, with the same count as `stats()`.
 - **Sounds found by how they sound.** `varvo.media.clap()` returns two embedders in one CLAP model's space: `text` for queries, `sound` for an audio file or a video's soundtrack. On 100 ESC-50 clips in five classes, every one of the top 5 hits for "the sound of a dog" (and the other four) was from the right class.
 - **szp from PyPI.** `pip install "varvo[szp]"` brings szp 0.4, now on PyPI, for `Joiner(..., compress="szp")`; before, it had to be built from its source.
 - **Kept KV caches on Linux and any PyTorch device.** `varvo.kv_torch.Joiner` is `varvo.kv_mlx.Joiner` for a Hugging Face `transformers` model on CPU, CUDA or Apple's MPS (`pip install "varvo[torch]"`): the same calls, the same file layout, and `join` returns a `DynamicCache`. Before, joining kept KV needed MLX, so Apple Silicon only. Checked with Qwen2.5-0.5B-Instruct on CPU: re-rotated keys match the model's own at the new place within 2e-4, and a joined passage's keys match a plain run within float16 rounding.
