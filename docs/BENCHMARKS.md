@@ -1330,6 +1330,33 @@ On FiQA, rerankers made results worse (above); on an agent's own conversations t
 
 The same store holds the agent's texts, so its text model's text recall counts too. jina-clip-v1 against bge-small, the server's default, through Varvo (meaning and keywords), nDCG@10: SciFact 0.693 against 0.711, NFCorpus 0.351 against 0.354. So `varvo-mcp --model jinaai/jina-clip-v1` gets pictures for a little text recall; with the default, the server has no `remember_image`. Through `varvo.Memory` with jina-clip-v1, 20 pictures took 3.1 s to remember on the M1's CPU, and 18 of 20 came first for a caption asked with `kinds=["image"]`, none without.
 
+## Sounds and videos as memories (2026-12-31)
+
+Text cues recalling sound clips and videos, each embedded in the same space as text by a free local model. The setup matches "Images as memories": exact search over the files' embeddings, then a Varvo store of the files alone, then the files beside 20,000 unrelated sentences after a sleep, with no filter and by kind. Apple M1, CPU.
+
+**Sound** (`bench/sound.py`, `bench/results/sound_2026-12-30.json`). Model: CLAP, `laion/clap-htsat-unfused`, 512 dimensions, through `varvo.media.clap()`. Data: ESC-50, 2,000 five-second clips in 50 classes. Each class name is a cue ("the sound of a dog"), and its 40 clips are the right answers.
+
+| | precision@10 | hit@1 |
+|---|---|---|
+| exact search over the clips | 0.908 | 0.92 |
+| Varvo store of the clips | 0.908 | 0.92 |
+| beside 20,000 sentences (43 clusters), no filter | 0.574 | 0.38 |
+| the same, `kinds=["audio"]` | 0.908 | 0.92 |
+
+**Video** (`bench/video.py`, `bench/results/video_2026-12-31.json`). Model: jina-clip-v1, 768 dimensions. Each video is the mean of 8 evenly spread frames (`varvo.media.video_embedder`). Data: MSR-VTT's 1k test split, 1,000 clips of 10–30 s. Each clip's caption is its query, and only that clip is right.
+
+| | recall@1 | recall@5 | recall@10 |
+|---|---|---|---|
+| exact search over the videos | 31.7% | 56.2% | 65.2% |
+| Varvo store of the videos | 31.7% | 56.4% | 65.1% |
+| beside 20,000 sentences (42 clusters), no filter | 0.2% | 2.1% | 4.3% |
+| the same, `kinds=["video"]` | 31.0% | 55.0% | 65.1% |
+
+- **A store finds what exact search finds**, for sounds and for videos.
+- **Unfiltered, files lose to text.** In these models a text query sits much closer to other texts than to any file. A caption's cosine to its own video is 0.18 on average, close to its cosine to unrelated sentences (-0.004). Asked by kind, recall is back within a point of exact search.
+- **The video numbers are a frame-mean baseline**, about where averaging CLIP frames is expected to land on MSR-VTT (CLIP4Clip's zero-shot mean-pooling baseline is near 31% recall@1). A video model would do better, and only the embedder would change.
+- **Embedding is the cost here, not Varvo:** the video run took 45 minutes on the CPU, almost all of it decoding frames and running jina-clip.
+
 ## Bytes per memory on disk (2026-12-28)
 
 `bench/.venv/bin/python bench/terms_bytes.py` (raw numbers in `bench/results/terms_bytes_2026-12-28.json`): SciFact's 5,183 abstracts (1,501 bytes of text each), bge-small embeddings, after one sleep. Apple M1, macOS 26.6.2. Recall is warm, 300 queries, k 10.
