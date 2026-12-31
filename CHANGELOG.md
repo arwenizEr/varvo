@@ -26,6 +26,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 
 ### Added
 
+- **Watch a store for changes.** `Store::changes` (Rust), `store.changes` and `varvo.watch` (Python), and the MCP `changes` tool report what changed since a watcher last looked: memories written, replaced, faded or merged, notes, conflicts and deletes, each once, from the owner or a guest. They read the segments, which already hold every change, and write nothing to the store. A watcher keeps its place per cluster and remembers what it reported, so compaction, splits and late guest drains never repeat or hide a change. Checked across 30 kill -9s of a writer rewriting memories: every acknowledged rewrite reported, none twice.
 - **SQL over a store with DuckDB.** The guide shows a store queried with SQL: DuckDB reads `varvo.to_arrow`'s table in place, a guest reads without locks, and search hits join with the rest. No new code: on 100,000 memories `to_arrow` takes 0.6 s and a group-by 18 ms, with the same count as `stats()`.
 - **Sounds found by how they sound.** `varvo.media.clap()` returns two embedders in one CLAP model's space: `text` for queries, `sound` for an audio file or a video's soundtrack. On 100 ESC-50 clips in five classes, every one of the top 5 hits for "the sound of a dog" (and the other four) was from the right class.
 - **szp from PyPI.** `pip install "varvo[szp]"` brings szp 0.4, now on PyPI, for `Joiner(..., compress="szp")`; before, it had to be built from its source.

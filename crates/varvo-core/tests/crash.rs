@@ -185,6 +185,8 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
     let mut given: HashMap<String, Vec<String>> = HashMap::new(); // every text a memory was given, in order
     let mut last_ok: HashMap<String, String> = HashMap::new();
     let (mut checked, mut oks, mut in_flight) = (0, 0, 0);
+    // a watcher across every kill: each version reported once, every acknowledged rewrite among them
+    let (mut watch, mut reported) = (varvo_core::watch::Watch::default(), HashMap::new());
     for run in 0..30 {
         let mut child = Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "child_rewriter", "--ignored", "--nocapture"])
@@ -238,6 +240,14 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
 
         let s = Store::open(&dir).unwrap();
         assert_eq!(std::fs::read_dir(dir.join("journal")).unwrap().count(), 0, "run {run}: journal not cleared");
+        for c in s.changes(&mut watch, true).unwrap() {
+            let (h, text) = (hex(&c.memory_id), c.text.unwrap_or_default());
+            assert!(given.get(&h).is_some_and(|t| t.contains(&text)), "run {run}: a change to {h} with text it was never given: {text}");
+            assert!(reported.insert(c.version_id.unwrap(), text).is_none(), "run {run}: a version of {h} reported twice");
+        }
+        for (h, ok) in &last_ok {
+            assert!(reported.values().any(|t| t == ok), "run {run}: acknowledged rewrite of {h} not reported");
+        }
         let mut archived = HashSet::new();
         if let Ok(b) = std::fs::read(dir.join("archive/a00000001.vv")) {
             let (mut o, keys) = (40, varvo_core::store::test_keys(s.manifest()));
@@ -256,6 +266,7 @@ fn kill_9_during_rewrites_applies_each_fully_or_not_at_all() {
                 assert!(at >= texts.iter().position(|t| t == ok).unwrap(), "run {run}: acknowledged rewrite of {h} lost");
             }
             assert!(!archived.contains(&v.version_id), "run {run}: {h}'s current version is archived: half applied");
+            assert!(reported.contains_key(&v.version_id), "run {run}: {h}'s current version never reported");
             if v.prev_version_id != [0; 16] {
                 assert!(archived.contains(&v.prev_version_id), "run {run}: {h} was rewritten but its old version is not archived");
             }

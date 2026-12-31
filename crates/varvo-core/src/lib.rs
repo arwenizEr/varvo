@@ -34,6 +34,7 @@ pub mod store;
 pub mod toolcache;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod unique;
+pub mod watch;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
 pub mod strength;
 #[doc(hidden)] // its public items are re-exported at the crate root, the stable path
