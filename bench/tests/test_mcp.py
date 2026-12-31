@@ -37,7 +37,7 @@ def main():
     mcp = server(memory)
     # every tool runs off the event loop, so one client's call never holds up another's
     assert all(t.is_async for t in mcp._tool_manager.list_tools()), [t.name for t in mcp._tool_manager.list_tools() if not t.is_async]
-    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts", "remember_file"}
+    assert {t.name for t in asyncio.run(mcp.list_tools())} == {"remember", "remember_document", "recall", "context", "detail", "update", "forget", "state_get", "state_put", "related", "brief", "brief_sources", "brief_put", "status", "sleep", "facts", "remember_file", "changes"}
     assert "recalls" in memory.status()["meter"] or memory.status()["meter"]["tokenizers"] == ["chars/4"]
 
     vault = call(mcp, "remember", {"text": "The vault code is zx4471", "importance": 2, "keep": ["zx4471"]})
@@ -159,7 +159,7 @@ def main():
     # read-only: only the reading tools exist
     ro = Memory(path, embed, embed, model="stand-in")
     names = {t.name for t in asyncio.run(server(ro, read_only=True).list_tools())}
-    assert names == {"recall", "facts", "context", "detail", "related", "state_get", "brief", "brief_sources", "status"}, names
+    assert names == {"recall", "facts", "context", "detail", "related", "state_get", "brief", "brief_sources", "status", "changes"}, names
     ro.close()
 
     # a store made with one model is refused under another
