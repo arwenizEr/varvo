@@ -802,10 +802,14 @@ Keyed facts need a model to write and resolve keys at write time; on MemoryAgent
 | Qwen3.5-9B | 92% | 90% | 31% | 65% | 155 | — |
 | Qwen2.5-1.5B, trained | 76% | 78% | 25% | 38% | 173 | 761 s |
 | Qwen2.5-1.5B, untrained | 67% | 65% | 18% | 26% | 207 | 570 s |
+| Qwen2.5-7B, trained (2026-12-31) | 85% | 85% | 28% | 45% | 113 | 1,862 s |
+| Qwen2.5-7B, untrained (2026-12-31) | 93% | 90% | 28% | 50% | 131 | — |
 
 - Training helped: 11 to 13 points on every column, and 34 fewer merges. With about 159 real conflicts, most of the untrained model's extra merges hide a true fact.
 - It is far from good enough: 27 points under the 9B on multi-hop with the walk. Not adopted. A larger base model or more data would be next; 653 facts is little.
 - The trained model keyed more slowly than the untrained one, so it saves no time either.
+- **A larger base model (2026-12-31):** the same recipe on Qwen2.5-7B-Instruct (4-bit, 11.5M LoRA parameters, 600 steps of 4, about 3.5 hours on an M1), the 7B also answering (`bench/results/mab_keyer7b_trained_2026-12-31.json`, `mab_keyer7b_base_2026-12-31.json`). Its loss on held-out examples fell from 8.74 to 0.142, lower than the 1.5B's, yet training made the 7B worse: 5 to 8 points lower on three columns, the same on plain multi-hop. It merged 113 facts against the untrained 7B's 131, and with about 159 real conflicts, the trained model misses more updates. The 9B's 653 facts teach a small model to key; they narrow a larger one, which already keys well (the untrained 7B is within 1 point of the 9B on single-hop, 15 under it on multi-hop with the walk). The untrained 7B's keying time is left out: some of its answers came from the cache of earlier runs.
+- So no trained keyer is adopted. Keys come from the strongest model available; the 7B untrained is the free choice below the 9B.
 
 ## What a fade keeps (2026-11-28)
 
