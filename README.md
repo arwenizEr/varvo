@@ -22,9 +22,8 @@ One folder on an ordinary filesystem replaces the vector database, cache, summar
 
 ## Highlights
 
-- **+3.4 points answer accuracy** over plain vector search on LongMemEval-S (72.4% vs 69.0%, 500 questions)
-- **61.8% of LoCoMo evidence in the top 10**, ahead of Letta (58.1%) and A-MEM (45.5%)
-- **92% on facts that change**, against 79% for vector search, with no judge model
+- **65% on multi-hop questions about facts that change**, against 18% for vector search and 8% for Mem0 (MemoryAgentBench; keys written by a local 9B, answers by a local 7B, no judge model)
+- **Retrieval on par with a good hybrid search:** 62.1% of LoCoMo evidence in the top 10, against 61.4% for a plain BM25 + vector fusion and 58.2% for vector search alone
 - **4 ms recall** from a warm page cache; **0.9 MB of heap** at 100,000 memories
 - **No acknowledged write lost** in kill -9 tests on APFS, ext4, XFS and btrfs
 
@@ -137,24 +136,28 @@ Measured on an Apple M1 unless marked. Methods, raw results and every other numb
 | --- | --- | --- | --- |
 | LongMemEval-S, 500 questions | **72.4%** | 69.0% | — |
 | LongMemEval-S, 150 of them | 72.7% | 70.7% | 75.3%, reading 16× the tokens |
-| LoCoMo, 600 questions | **60.7%** | 58.0% | 67.8% |
+| LoCoMo, 600 questions, 100 turns recalled | **60.7%** | 58.0% | 67.8% |
 
-**Against other memory systems.** LoCoMo retrieval, 1,532 questions: the share of evidence turns in the top 10.
+On LongMemEval-S, Varvo answered 44 questions vector search missed and missed 27 it answered (p = 0.06): ahead, but not significant on its own.
+
+**Against other memory systems.** LoCoMo retrieval, 1,532 questions: the share of evidence turns in the top 10. Most of Varvo's gain over vector search comes from combining keywords with meaning, which a plain hybrid search also does.
 
 | System | Embedding model | Evidence in top 10 |
 | --- | --- | --- |
 | **Varvo** | bge-small-en-v1.5 | **61.8%** |
 | Letta (archival search) | bge-small-en-v1.5 | 58.1% |
+| Plain BM25 + vector fusion (RRF, meaning weighted 0.7) | bge-small-en-v1.5 | 61.4% |
+| Plain vector search | bge-small-en-v1.5 | 58.2% |
 | Varvo | all-MiniLM-L6-v2 | 53.1% |
 | A-MEM | all-MiniLM-L6-v2 | 45.5% |
 
 On one whole LoCoMo conversation (419 turns, 150 questions), Zep's Graphiti, with a free local 7B model building its graph, found 55.3% against Varvo's 61.2%, after 14.7 hours of ingest ([BENCHMARKS](docs/BENCHMARKS.md#zep-graphiti-baseline-on-a-local-model-2026-12-28)).
 
-**Facts that change.** MemoryAgentBench conflict resolution at 6k facts, on a free local 7B model.
+**Facts that change.** MemoryAgentBench conflict resolution at 6k facts. Varvo's keys were written by a free local 9B (Qwen3.5-9B), Mem0's memories by the 7B, and every answer by the same local 7B.
 
 | | Varvo | Plain vector search | Mem0 | Every fact in the prompt |
 | --- | --- | --- | --- | --- |
-| Single-hop | **92%** | 79% | 54% | 39% |
+| Single-hop | **90%** | 79% | 54% | 39% |
 | Multi-hop | **65%** | 18% | 8% | — |
 
 <details>
