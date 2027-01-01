@@ -52,17 +52,29 @@ impl Rng {
 }
 
 /// A store with every kind of file: segments, caches, the locator files, an archive, a journal.
+const KV_KEY: &str = "fuzz-model|start";
+
 fn seeds() -> (Id, Vec<(String, Vec<u8>)>) {
     let root = std::env::temp_dir().join(format!("varvo-fuzz-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let mut m = Manifest::new("fuzz", D, new_id(), 0);
     (m.clusters.target_records, m.sleep.fade_batch) = (32, 1);
+    (m.tokens.free_floor_percent, m.tokens.free_floor_mb) = (0.0, 0); // KV and token files on any disk
     let s = Store::create(&root, &m).unwrap();
     let id = s.manifest().store_id();
     let v = |i: usize| (0..D as usize).map(|j| ((i * 7 + j * 3) as f32 * 0.37).sin()).collect::<Vec<f32>>();
     let mems: Vec<NewMemory> = (0..200).map(|i| NewMemory { text: format!("note {i} about topic{} and code{}", i % 11, i % 37), embedding: v(i), trust: 3, keep: vec![format!("code{}", i % 37)], provenance: r#"{"o":1}"#.into(), ..Default::default() }).collect();
     let ids = s.write_many(&mems).unwrap();
     s.delete(ids[3]).unwrap();
+    let version = |i: usize| s.current(ids[i]).unwrap().unwrap().2.version_id;
+    assert!(s.kv_put(ids[0], version(0), KV_KEY, &[7u8; 300]).unwrap());
+    assert!(s.kv_put_start(KV_KEY, &[9u8; 200]).unwrap());
+    let rows: Vec<Vec<f32>> = (0..4).map(|i| (0..3 * 8).map(|j| ((i * 5 + j) % 13) as f32 / 6.0 - 1.0).collect()).collect();
+    let items: Vec<(Id, Id, &[f32])> = (0..4).map(|i| (ids[i + 10], version(i + 10), &rows[i][..])).collect();
+    assert_eq!(s.keep_token_vectors("fuzz-tokens", 8, &items).unwrap(), 4);
+    let mut w = varvo_core::watch::Watch::default();
+    s.changes(&mut w, false).unwrap();
+    let watch = w.encode();
     s.advance_agent_clock(60 * 3_600_000_000);
     s.sleep(&Truncate).unwrap();
     s.close().unwrap();
@@ -79,6 +91,11 @@ fn seeds() -> (Id, Vec<(String, Vec<u8>)>) {
         }
     }
     fs::remove_dir_all(&root).unwrap();
+    out.push(("watch".into(), watch));
+    for kind in ["k", "p", "t"] {
+        assert!(out.iter().any(|(n, _)| n.starts_with(kind) && n.ends_with(".vv")), "no {kind} file to fuzz");
+    }
+    assert!(out.iter().any(|(n, _)| n.ends_with(".json")), "no meter file to fuzz");
     out.sort();
     (id, out)
 }
@@ -101,6 +118,19 @@ fn decode_all(name: &str, b: &[u8], id: Id) {
         let _ = VectorsFile::decode(part(h.vectors), id);
         let _ = VectorsView::new(part(h.vectors), id);
     }
+    // KV files: the ids and key hash are taken from the bytes, so the checks behind them are reached
+    let at = |r: std::ops::Range<usize>| -> Id { b.get(r).and_then(|x| x.try_into().ok()).unwrap_or([0; 16]) };
+    let _ = varvo_core::kv::decode(b, id, &at(40..56), &at(56..72), KV_KEY);
+    let _ = varvo_core::kv::decode(b, id, &[0; 16], &[0; 16], KV_KEY);
+    let _ = varvo_core::tokens::decode_header(b, id);
+    for e in b.get(64..).unwrap_or(&[]).chunks(48) {
+        let _ = varvo_core::tokens::decode_entry(e);
+    }
+    let _ = varvo_core::tokens::dequantize(b, 8);
+    let _ = varvo_core::MeterFile::decode(b);
+    let _ = varvo_core::watch::Watch::decode(b);
+    let _ = decode_purge(b, id);
+    let _ = CheckedFile::decode(b, id);
     match name {
         "MANIFEST" | "MANIFEST.bak" => drop(Manifest::from_bytes(b)),
         _ => {
@@ -212,6 +242,16 @@ fn fix_checksums(name: &str, d: &mut [u8]) {
                 put32(d, o + 152, kh);
             }
             o += len.div_ceil(8) * 8;
+        }
+    } else if name.starts_with('t') && name.len() == 12 && n >= 64 {
+        // token vectors: the header's CRC, then each 48-byte entry's
+        let k = crc(&[&d[..56]]);
+        put32(d, 56, k);
+        let mut o = 64;
+        while o + 48 <= n {
+            let k = crc(&[&d[o..o + 44]]);
+            put32(d, o + 44, k);
+            o += 48;
         }
     } else if n >= 44 {
         let k = crc(&[&d[..n - 4]]);
