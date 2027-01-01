@@ -51,6 +51,12 @@ def main():
     call(mcp, "remember", {"text": "Porto is in Portugal", "key": "Porto | country"})
     walked = [h["text"] for h in call(mcp, "recall", {"query": "Maya moved where", "k": 1, "walk": True}) if h.get("via") == "walk"]
     assert "Porto is in Portugal" in walked, walked
+    w = [h for h in call(mcp, "recall", {"query": "Maya moved where", "k": 1, "walk": True}) if h.get("via") == "walk"]
+    assert all({"trust", "source", "provenance", "created_at"} <= set(h) for h in w), "a walked fact is labelled like a hit"
+    assert call(mcp, "recall", {"query": "Maya moved where", "k": 3, "since": "2999-01-01"}) == [], "nothing was written in the future"
+    assert call(mcp, "recall", {"query": "Maya moved where", "k": 1, "until": "2000-01-01"}) == [], "nor before 2000"
+    assert len(call(mcp, "recall", {"query": "Maya moved where", "k": 1, "since": "2000-01-01T00:00Z"})) >= 1
+    assert all(isinstance(f["created_at"], int) for f in call(mcp, "context", {"query": "Maya"})["fresh"]), "context says when"
     call(mcp, "remember", {"text": "The deploy runs every Friday at noon"})
     hits = call(mcp, "recall", {"query": "what is the vault code?", "k": 2})
     assert hits[0]["id"] == vault and hits[0]["text"] == "The vault code is zx4471", hits
