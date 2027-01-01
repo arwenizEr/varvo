@@ -989,6 +989,9 @@ impl CheckedFile {
         if h.file_type != file_type::CHECKED || h.store_id != store_id {
             return invalid("not this store's checked points");
         }
+        if b.len() < 60 {
+            return invalid("checked length");
+        }
         let n = u32_at(b, 56) as usize;
         if b.len() != 60 + 16 * n {
             return invalid("checked length");

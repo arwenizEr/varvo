@@ -1607,6 +1607,23 @@ With the same embedding model, Varvo finds 7.5 points more of the evidence: its 
 
 This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoMo answer F1 from its own research code, which embeds the model's keywords and tags too. It is not this library, and isn't measured here.
 
+## A plain hybrid baseline: LoCoMo retrieval (2027-01-01)
+
+`bench/.venv/bin/python bench/hybrid_base.py`: is Varvo's gain over vector search more than any keyword + meaning fusion gives? On the same turns and bge-small embeddings, with flat exact search and no model call, this is the share of evidence turns in the top 10 over LoCoMo's 1,532 questions of categories 1-4:
+
+| System | Evidence in top 10 | Against Varvo, questions better / worse |
+| --- | --- | --- |
+| Vector search (cosine) | 58.2% | 97 / 168 |
+| BM25 (Okapi, over Varvo's tokenization) | 51.9% | 87 / 317 |
+| BM25 + cosine, reciprocal rank fusion (k = 60, equal weights) | 60.3% | 60 / 108 |
+| The same, meaning weighted 0.7 as Varvo's default | 61.4% | 26 / 44 (p = 0.04) |
+| **Varvo** | **62.1%** | |
+
+- **Most of Varvo's gain over vector search comes from fusing keywords with meaning.** That is what any hybrid search does, and a 30-line fusion gets within 0.7 points. Varvo is still slightly ahead of it (26 better, 44 worse).
+- The 0.7 weight was chosen on this same set, so the fusion row gets the benefit of that tuning too.
+- **The comparisons against Letta and A-MEM** are against meaning-only search, so they show hybrid against dense rather than something unique to Varvo.
+- Where Varvo differs from a hybrid search is elsewhere: keyed facts and the walk (MemoryAgentBench multi-hop 65% against 18%), trust, exact delete, durability, and working in-process from disk.
+
 ## Cold open and cold recall without sudo (2026-12-27)
 
 `bench/.venv/bin/python bench/run.py recall --cold-image`: the 221k bge-small sentences on a disk image (an APFS sparse image made with `hdiutil`, no sudo). Unmounting and mounting it again drops its files from the page cache, which `sudo purge` does for the whole machine. Before each of 30 queries the image is remounted, the store opened (timed apart) and one query timed. M1, 16 GB, macOS 26.6.2; 440 clusters.
