@@ -1033,8 +1033,10 @@ impl Store {
             homes = order.iter().map(|&i| n[i]).collect();
         }
         // only what is returned counts as used, not what a reranker looked at
-        for (h, home) in hits.iter().zip(&homes) {
-            self.record_use(*home, h.memory_id, agent);
+        if self.manifest().strength.recall_counts {
+            for (h, home) in hits.iter().zip(&homes) {
+                self.record_use(*home, h.memory_id, agent);
+            }
         }
         self.focus_add(&hits.iter().map(|h| h.memory_id).zip(homes).collect::<Vec<_>>(), agent);
         let m = &self.inner.meter;

@@ -93,6 +93,7 @@ Don't change `embedding` or `store_id` this way: memories were placed with that 
 | `strength.idle_cap_seconds` | 1800 *(provisional)* | The most one idle gap adds to the agent clock |
 | `strength.level_thresholds` | −5.1, −5.9, −6.6 *(provisional)* | Below these a memory fades to level 1 (trimmed) and 2 (gist), and becomes a merge candidate (3). Used once, a memory reaches them after about 8, 40 and 160 active hours |
 | `strength.importance_boost` | 0.5 *(provisional)* | Added to strength per importance level, so important memories stay detailed longer |
+| `strength.recall_counts` | true | Whether each hit recall returns counts as a use of it. `false`: only `used(ids)`, `recall_detail` and an update that confirms a memory count, so strength (and fading) follows what the agent actually used rather than everything it was shown |
 | `sleep.merge_similarity` | 0.85 *(provisional)* | Cosine above which two old gists of the same trust are merged |
 | `sleep.fade_batch` | 8 *(provisional)* | A cluster's memories that are due to fade wait until this many are due, so a sleep changes (and syncs) fewer cluster files. Set 1 to fade every memory at the first sleep after it is due |
 | `sleep.max_per_pause` | 1000 *(provisional)* | The most fades or merges one transaction holds. The writers pause for one transaction at a time, so this bounds how long an agent's write can wait during a sleep. Lower waits less but syncs more often |

@@ -30,6 +30,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - A split or merge drops the spill pointers stored in the cluster it removes. Their memories were checked again only if their home was near that cluster, and since `checked.vv`, not even after a reopen, so a memory could stay without a pointer. The memories are now marked for a check in their homes.
 
 ### Added
+- **`used(ids)` and `strength.recall_counts`.** `Store::used` (Python `Store.used`, `Memory.used`) counts one use of each memory the agent cited or acted on. With `strength.recall_counts` off, recall's hits no longer count as uses, so strength follows real use. On LoCoMo, counting only real uses cut the ranking loss from strength at weight 0.3 from 8.0 points to 2.2, though strength still doesn't help ranking (the weight stays 0). The setting is on by default.
 - **`Memory.observe(text, when)`** keeps a conversation whole and, with a keyer, the facts in it as their own keyed, dated memories, from one model call.
 - **Recall by date over MCP.** `recall` takes `since` and `until` (ISO dates), and `context`'s fresh memories say when they were written.
 

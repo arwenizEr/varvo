@@ -196,6 +196,10 @@ pub struct StrengthParams {
     pub level_thresholds: [f64; 3],
     #[serde(default = "default_importance_boost")]
     pub importance_boost: f64,
+    /// Whether each hit recall returns counts as a use. Off, only `used`, a detail read and a
+    /// confirming update count, so strength follows what the agent actually used.
+    #[serde(default = "default_recall_counts")]
+    pub recall_counts: bool,
 }
 
 // Defaults for fields added after the first stores were written.
@@ -235,6 +239,9 @@ fn default_compact_open_bytes() -> u64 {
 }
 fn default_importance_boost() -> f64 {
     0.5
+}
+fn default_recall_counts() -> bool {
+    true
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SurpriseParams {
@@ -332,7 +339,7 @@ impl Manifest {
             recall: RecallParams { meaning_weight: 0.7, strength_weight: default_strength_weight(), strength_offset: default_strength_offset(), exact_term_clusters: default_exact_term_clusters(), decrypted_pages_mb: default_decrypted_pages_mb(), vector_bits: 4, rescore: default_rescore(), context_keep_order: false },
             segments: SegmentParams { seal_bytes: 8 << 20, max_record_bytes: 1 << 20, compact_below: default_compact_below(), compact_open_bytes: default_compact_open_bytes(), cache_rewrite_share: default_cache_rewrite_share(), cache_unsaved_mb: default_cache_unsaved_mb() },
             archive: ArchiveParams::default(),
-            strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost() },
+            strength: StrengthParams { decay: 0.5, clock: "agent".into(), idle_cap_seconds: 1800, level_thresholds: [-5.1, -5.9, -6.6], importance_boost: default_importance_boost(), recall_counts: default_recall_counts() },
             surprise: SurpriseParams { fast_threshold: 0.02 },
             cache: CacheParams { default_ttl_seconds: 604_800, answer_similarity: default_answer_similarity(), tools: BTreeMap::new() },
             durability: DurabilityParams { group_commit_ms: 100 },
