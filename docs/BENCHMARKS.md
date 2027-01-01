@@ -1624,6 +1624,27 @@ This measures retrieval only, not A-MEM's answers. The A-MEM paper reports LoCoM
 - **The comparisons against Letta and A-MEM** are against meaning-only search, so they show hybrid against dense rather than something unique to Varvo.
 - Where Varvo differs from a hybrid search is elsewhere: keyed facts and the walk (MemoryAgentBench multi-hop 65% against 18%), trust, exact delete, durability, and working in-process from disk.
 
+## Observing conversations into keyed facts: LoCoMo answers (2027-01-01)
+
+`python3 bench/run.py observe_qa 200 12000`: 200 LoCoMo questions (the same sample as above), each conversation kept by a `Memory` in two ways.
+
+- **doc:** each session as parts, with `remember_document`.
+- **observe:** the same parts, plus the facts the 7B pulls from each session, keyed with `Memory.observe`.
+
+Both use the same recall (k = 100, best hits first up to 12,000 characters), the same Qwen2.5-7B reader and the same judge. M1, 16 GB.
+
+| Run | doc | observe | Facts | observe better / worse |
+| --- | --- | --- | --- | --- |
+| First prompt (broad keys, such as "John \| family activities") | 38.0% | 41.5% | 2,514 | 24 / 17 |
+| Keys only for properties with one value at a time (the shipped prompt) | 40.5% | 41.5% | 3,121 | 18 / 16 |
+
+By type, for the shipped prompt (doc, then observe): single-hop 78% / 82%, temporal 18% / 22%, open-domain 36% / 40%, multi-hop 30% / 22%.
+
+- **On LoCoMo, `observe` is about the same as keeping the sessions as documents:** +1 to +3.5 points, not significant in either run. LoCoMo asks about what was said, and the sessions already hold that.
+- **Where keyed facts pay off is updates:** MemoryAgentBench's conflict resolution, above. `observe` is the way to get such keys from a conversation without writing them by hand.
+- **The first prompt keyed too broadly.** A fact such as "John went hiking" replaced an earlier "John visited his parents" under the same key. The shipped prompt keys only properties that hold one value at a time, such as a home city, a job or a partner. Lists and one-time events are left unkeyed.
+- **The doc baseline moved 2.5 points between two runs with the same prompts.** Each new store gets a random rotation seed for its int8 vectors. Two builds of the same conversation therefore rank hits differently from about the 17th onward: 22 of 24 questions differed, and with a fixed seed none did. To compare two setups, give every store the same seed (`rotation_seed` at create). Then the gap between them is not this noise.
+
 ## Cold open and cold recall without sudo (2026-12-27)
 
 `bench/.venv/bin/python bench/run.py recall --cold-image`: the 221k bge-small sentences on a disk image (an APFS sparse image made with `hdiutil`, no sudo). Unmounting and mounting it again drops its files from the page cache, which `sudo purge` does for the whole machine. Before each of 30 queries the image is remounted, the store opened (timed apart) and one query timed. M1, 16 GB, macOS 26.6.2; 440 clusters.
