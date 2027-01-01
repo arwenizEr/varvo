@@ -133,7 +133,8 @@ fn expired_cache_results_are_not_returned() {
     let s = Store::create(&root, &m).unwrap();
     write(&s, NewMemory { class: CLASS_CACHE, cache_key: Some(cache_key("ls", "/")), ..mem("a b c", [1.0, 0.0, 0.0, 0.0]) });
     assert!(s.cache_get("ls", "/").unwrap().is_some());
-    std::thread::sleep(std::time::Duration::from_millis(1100));
+    // expiry is on the wall clock, which a VM may step by a few hundred ms: leave room
+    std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(s.cache_get("ls", "/").unwrap().is_none());
     assert!(matches!(s.write(&NewMemory { cache_key: Some([1; 32]), ..mem("not a cache", [1.0, 0.0, 0.0, 0.0]) }), Err(varvo_core::Error::BadInput(_))));
     drop(s);
