@@ -56,7 +56,7 @@ Four more commands serve an agent harness (the program that runs the model):
   cargo test 2>&1 | python3 ~/.claude/skills/varvo/scripts/memory.py offload --tail 40 --command "cargo test"
   ```
 
-- **`precompact`** keeps a session before the harness compacts it into a summary: it reads the hook's JSON on stdin and stores the text of every user and assistant message in the transcript (`transcript_path`, one JSON entry a line), each as a document of source `tool`, with origin `session:<session_id>`. Tool calls and their results are left out, and a message stored before is the same memory, so running it at every compaction stores each message once. For Claude Code, in `~/.claude/settings.json`:
+- **`precompact`** keeps a session before the harness compacts it into a summary: it reads the hook's JSON on stdin and stores the text of every user and assistant message in the transcript (`transcript_path`, one JSON entry a line), each as a document with origin `session:<session_id>`. What the user typed is stored as source `user` at trust 3, since the hook reads the harness's own transcript; the assistant's replies, and text the harness put in a user turn itself (entries marked `isMeta`, stored as `harness: ...`), as source `tool` at trust 1. So a user's own instruction outranks what an agent or a web page later says against it. Tool calls and their results are left out, and a message stored before is the same memory, so running it at every compaction stores each message once. For Claude Code, in `~/.claude/settings.json`:
 
   ```json
   {"hooks": {"PreCompact": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/skills/varvo/scripts/memory.py precompact"}]}]}}

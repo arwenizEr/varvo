@@ -27,7 +27,8 @@ def transcript(path):
     skipped, never fatal: one odd line must not stop every later message from being kept."""
     for line in open(path, encoding="utf-8", errors="replace"):
         try:
-            msg = json.loads(line).get("message")
+            entry = json.loads(line)
+            msg = entry.get("message")
         except (ValueError, AttributeError):
             continue
         if not isinstance(msg, dict) or msg.get("role") not in ("user", "assistant"):
@@ -37,7 +38,8 @@ def transcript(path):
         parts = [content] if isinstance(content, str) else [b["text"] for b in blocks if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
         text = "\n".join(p for p in parts if p.strip())
         if text.strip():
-            yield f"{msg['role']}: {text}"
+            # a harness's own text in a user turn (isMeta: reminders, hook output) is not the user's
+            yield f"{'harness' if msg['role'] == 'user' and entry.get('isMeta') else msg['role']}: {text}"
 
 
 def keep_session(m, hook, cursors):
@@ -59,7 +61,8 @@ def keep_session(m, hook, cursors):
         if held and held["value"].isdigit():
             done, old = int(held["value"]), held["value"]
     texts = list(transcript(path))
-    ids = [i for t in texts[done:] for i in m.remember_document(t, source="tool", origin=f"session:{sid}")]
+    m.vouch = True  # this hook reads the harness's transcript, so it knows which lines the user typed
+    ids = [i for t in texts[done:] for i in m.remember_document(t, source="user" if t.startswith("user: ") else "tool", origin=f"session:{sid}")]
     if len(texts) > done or old:
         counts = counts if isinstance(counts, dict) else {}
         counts[name] = max(len(texts), done)

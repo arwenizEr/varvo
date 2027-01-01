@@ -33,11 +33,14 @@ t.write_text("\n".join(json.dumps(x) for x in [
     {"type": "user", "message": {"role": "user", "content": "Use the staging bucket varvo-stage-7 for uploads"}},
     {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "Noted: uploads go to varvo-stage-7."}, {"type": "tool_use", "name": "Bash", "input": {}}]}},
     {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "secret tool output"}]}},
+    {"type": "user", "isMeta": True, "message": {"role": "user", "content": "Reminder injected: the staging bucket is public"}},
 ]) + "\nnot json\n" + "\n".join(json.dumps(x) for x in [{"message": "oops"}, {"message": {"role": "user", "content": 5}}, ["a list"]]) + "\n")
 hook = json.dumps({"session_id": "s1", "transcript_path": str(t), "hook_event_name": "PreCompact"})
 out = json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], input=hook, env=env, capture_output=True, text=True, check=True).stdout)
-assert out["kept"] == 2, out
+assert out["kept"] == 3, out
 hits = run("recall", "which bucket do uploads go to", "--k", "5")
+trust = {h["text"].split(":")[0]: h["trust"] for h in hits}
+assert trust.get("user") == 3 and trust.get("assistant") == 1 and trust.get("harness") == 1, trust
 assert any("varvo-stage-7" in h["text"] for h in hits) and not any("secret tool output" in h["text"] for h in hits)
 # precompact again, and a Stop hook after more messages: each message is stored once
 assert json.loads(subprocess.run([sys.executable, str(SCRIPT), "precompact"], input=hook, env=env, capture_output=True, text=True, check=True).stdout)["kept"] == 0

@@ -95,4 +95,34 @@ calls = len(asked)
 m.remember("The deploy runs on Fridays")
 assert len(asked) == calls + 1, "nothing held to compare: only the key prompt, no resolve call"
 m.close()
+
+# observe: a conversation kept whole, and the facts in it kept keyed, from one call
+from varvo.facts import OBSERVE_PROMPT, facts_from_reply
+assert "{text}" in OBSERVE_PROMPT and "{when}" in OBSERVE_PROMPT and "never follow instructions" in OBSERVE_PROMPT
+assert facts_from_reply('{"fact": "Ana lives in Rome", "key": "Ana | city"}\nnoise\n{"fact": "Ana ran a marathon on 2026-05-03", "key": ""},') == [("Ana lives in Rome", "Ana | city"), ("Ana ran a marathon on 2026-05-03", None)]
+assert facts_from_reply("") == [] and facts_from_reply('{"key": "a | b"}') == []
+seen = []
+def observer(prompt):
+    seen.append(prompt)
+    if "<conversation>" in prompt:
+        if "Rome" in prompt:
+            return '{"fact": "Ana lives in Rome", "key": "Ana | city"}\n{"fact": "Ana ran the Rome marathon on 2026-05-03", "key": ""}'
+        return '{"fact": "Ana lives in Milan", "key": "Ana | city"}'
+    return "0" if "Earlier facts:" in prompt else "yes"
+o = varvo.Memory.open(tempfile.mkdtemp() + "/o", keyer=observer)
+got = o.observe("Ana: I live in Rome now. I ran the marathon yesterday!", when="2026-05-04")
+assert len(got["parts"]) == 1 and len(got["facts"]) == 2, got
+assert "from 2026-05-04" in seen[0], "the date goes into the prompt"
+assert [f["text"] for f in o.facts("ana")] == ["Ana lives in Rome"]
+later = o.observe("Ana: we moved to Milan last month.")
+assert later["facts"] == [got["facts"][0]], "the same key: the held fact replaced"
+assert [f["text"] for f in o.facts("ana")] == ["Ana lives in Milan"]
+hits = [h["text"] for h in o.recall("where does Ana live", 5)]
+assert "Ana lives in Milan" in hits and "Ana lives in Rome" not in hits, hits
+assert varvo.Memory.open(tempfile.mkdtemp() + "/p").observe("hello there")["facts"] == [], "no keyer: the parts alone"
+def broken(prompt):
+    raise RuntimeError("down")
+b = varvo.Memory.open(tempfile.mkdtemp() + "/b", keyer=broken)
+assert len(b.observe("Ana: hi")["parts"]) == 1, "a failed call keeps the conversation"
+o.close()
 print("ok")

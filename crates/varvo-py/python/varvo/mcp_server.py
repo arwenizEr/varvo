@@ -9,6 +9,7 @@ import argparse
 import contextvars
 import json
 import os
+import re
 import threading
 from typing import Callable, List, Optional, Union
 
@@ -143,6 +144,7 @@ class Memory:
         if hasattr(rerank, "store"):
             rerank.store = self.store  # a late-interaction reranker keeps its token vectors here
         self.agent = agent  # this server's name in a shared store: other agents can't overwrite its memories
+        self.vouch = False  # host code that knows what the user typed sets it: then source="user" is allowed, at trust 3
         self.keyer = keyer  # keyer(prompt) -> your model's reply: then remember keys facts itself (varvo.facts)
         self.mask = mask_secrets if mask else (lambda t: t)  # credentials never reach the disk unless mask=False
         self.image = image  # image(path) -> the picture's embedding, in the same space as `query`; None: no pictures
@@ -245,9 +247,9 @@ class Memory:
         """A long document as parts of at most `size` characters, each its own memory; `title` (what
         the document is, e.g. the command that printed it) starts every part, so recall finds a part
         by it."""
-        if source not in SOURCES:
+        if source not in SOURCES and not (source == "user" and self.vouch):
             raise ValueError(f"source is one of {', '.join(SOURCES)}")
-        kind, trust = SOURCES[source]
+        kind, trust = (0, 3) if source == "user" else SOURCES[source]
         title = title and self.mask(title)  # masked whole, before splitting, so no secret is cut in two
         parts = [f"{title}\n{p}" if title else p for p in chunks(self.mask(text), max(200, size))]
         # the same part again is the same memory: a document kept twice is kept once
@@ -257,6 +259,28 @@ class Memory:
                for i, (p, e) in enumerate(zip(parts, embs))]
         self.store.flush()
         return ids
+
+    def observe(self, text: str, when: Optional[str] = None, source: str = "tool", origin: Optional[str] = None) -> dict:
+        """A conversation (a round, a session) kept whole as evidence, as `remember_document` keeps it,
+        and the facts in it kept as their own memories: one call to the keyer finds them, each a
+        sentence that makes sense alone, keyed when it can change. `when` is the conversation's date,
+        so "yesterday" becomes a date. Returns {"parts": ids, "facts": ids}. Without a keyer only the
+        parts are kept. A fact a more trusted memory contradicts is kept as a note on it."""
+        parts = self.remember_document(text, source, origin)
+        if not self.keyer or not text.strip():
+            return {"parts": parts, "facts": []}
+        from .facts import OBSERVE_PROMPT, facts_from_reply
+        try:
+            found = facts_from_reply(self.keyer(OBSERVE_PROMPT.format(when=f" from {self.mask(when)}" if when else "", text=self.mask(text))))
+        except Exception:  # a failed model call keeps the parts, never loses them
+            found = []
+        ids = []
+        for fact, key in found:
+            try:  # key "" for an event: an ordinary memory, not keyed again
+                ids.append(self.remember(fact, source=source, origin=f"observed from {parts[0]}" if parts else origin, key=key or ""))
+            except ValueError as e:  # a more trusted memory holds this key: the store kept the fact as a note on it
+                ids.extend(re.findall(r"memory ([0-9a-f]{32})", str(e))[:1])
+        return {"parts": parts, "facts": ids}
 
     def update(self, memory_id: str, text: str, kind: str = "correction", source: str = "agent", origin: Optional[str] = None) -> str:
         """New information about a memory, judged by the caller: "correction" contradicts it,

@@ -15,6 +15,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - **Smaller keyword lists.** The terms section of a cluster's `cache.vv` now has file type 17: each memory in a term's list is a varint gap and a varint count instead of two `u32`, and its hash slots may be three quarters full instead of half. On SciFact the terms take 1,119 bytes per memory instead of 2,028, and the whole store 4,857 instead of 5,765 (-16%), with the same recall time. Stores from 0.1.0 read as before; each cluster's terms are written in the new layout at its next cache rewrite. 0.1.0 refuses a new terms section as an unknown file type and reads that cluster's versions instead (slower, same answers) until it rewrites it.
 
 ### Fixed
+- **The session hooks keep what the user typed at trust 3.** It was stored at trust 1 with everything else in the transcript, so an agent's or a web page's later claim could replace a user's own instruction. Replies and harness-injected text stay at trust 1.
 - **Walked facts carry their labels.** MCP `recall`'s walked facts now have `trust`, `source`, `provenance` and `created_at`, like hits, so a fact that came from the web reads as one.
 - **A short `checked.vv` no longer stops a store from opening.** The fuzzer now also covers the KV, token-vector, meter, watch, purge and checked files; 34 million mutated inputs passed with no panic.
 - **README claims match the measurements.** Retrieval is on par with a plain keyword + vector fusion (62.1% against 61.4% on LoCoMo); the MemoryAgentBench row uses one configuration and says a 9B wrote the keys.
@@ -29,6 +30,7 @@ The format is a draft (v0.1) and changes between versions; changes to the bytes 
 - A split or merge drops the spill pointers stored in the cluster it removes. Their memories were checked again only if their home was near that cluster, and since `checked.vv`, not even after a reopen, so a memory could stay without a pointer. The memories are now marked for a check in their homes.
 
 ### Added
+- **`Memory.observe(text, when)`** keeps a conversation whole and, with a keyer, the facts in it as their own keyed, dated memories, from one model call.
 - **Recall by date over MCP.** `recall` takes `since` and `until` (ISO dates), and `context`'s fresh memories say when they were written.
 
 - **Watch a store for changes.** `Store::changes` (Rust), `store.changes` and `varvo.watch` (Python), and the MCP `changes` tool report what changed since a watcher last looked: memories written, replaced, faded or merged, notes, conflicts and deletes, each once, from the owner or a guest. They read the segments, which already hold every change, and write nothing to the store. A watcher keeps its place per cluster and remembers what it reported, so compaction, splits and late guest drains never repeat or hide a change. Checked across 30 kill -9s of a writer rewriting memories: every acknowledged rewrite reported, none twice.
