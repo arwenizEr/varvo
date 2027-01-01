@@ -586,6 +586,12 @@ impl PyStore {
         Ok(got.map(|b| pyo3::types::PyBytes::new(py, &b)))
     }
 
+    /// Counts one use of each memory the agent actually used (hex ids), for strength; unknown ids are skipped. Returns how many counted.
+    fn used(&self, py: Python<'_>, memory_ids: Vec<String>) -> PyResult<usize> {
+        let ids = memory_ids.iter().map(|i| parse_hex(i).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))).collect::<PyResult<Vec<_>>>()?;
+        py.detach(|| self.store()?.used(&ids).map_err(err))
+    }
+
     /// Deletes a memory by its hex id; the next `sleep` removes its content from every file.
     fn delete(&self, py: Python<'_>, memory_id: &str) -> PyResult<()> {
         let id = parse_hex(memory_id).ok_or_else(|| PyRuntimeError::new_err("not a 32-digit hex id"))?;

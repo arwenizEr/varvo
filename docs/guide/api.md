@@ -207,7 +207,7 @@ for h in &hits {
 }
 ```
 
-A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`, and `media`, the file it stands for, if any (see below), and `stale`: a file named in its provenance's anchors changed since (see "Memories about files"). Each returned memory is recorded as used. **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
+A `Hit` has `memory_id`, `text`, `trust`, `similarity` (cosine to the cue), `score` (the fused score it was ranked by), `level` (0 verbatim, 1 trimmed, 2 gist, 3 merged), and for citing it: `version_id`, `source_kind`, `provenance` and `created_at`, and `media`, the file it stands for, if any (see below), and `stale`: a file named in its provenance's anchors changed since (see "Memories about files"). Each returned memory is recorded as used, unless `strength.recall_counts` is off (then call `used`). **A level above 0 means the text was shortened as the memory faded:** before treating a detail as unknown, get the fuller version with `recall_detail`.
 
 **Choosing `k`: size it by your prompt, not by habit.** When an LLM answers from the hits, ask for more than you expect to need, then keep hits until your context budget is full. On LoCoMo, whose memories are short chat turns, 20 hits filled only about 3,500 characters and the model answered 50% correctly. 100 hits (about 17,000 characters) gave 61%, against 68% for the whole conversation. Hits come best first, so cutting at the budget keeps the best ones.
 
@@ -421,6 +421,18 @@ An older version of a memory from the archive: the newest one at `level` (`Some(
 if let Some(original) = store.recall_detail(id, None)? {
     println!("{}", original.body.text.unwrap_or_default());
 }
+```
+
+### `store.used(ids) -> Result<usize>`
+
+Counts one use of each memory the agent actually used: cited in an answer, or acted on. Strength, which decides what fades, then follows what was useful. Unknown and deleted ids are skipped. Returns how many were counted. Like every use, it is written in a batch and may be lost in a crash.
+
+By default, every hit recall returns also counts as a use. With `strength.recall_counts` off (see [Settings](settings.md)), only `used`, `recall_detail` and an update that confirms a memory count.
+
+```rust
+let hits = store.recall("where does Maya live", &cue, RecallOpts { k: 5, probe: None, meaning_weight: None })?;
+// the answer cited the first hit
+store.used(&[hits[0].memory_id])?;
 ```
 
 ### Memories about files: `varvo_core::file_anchors(paths)`
@@ -763,7 +775,7 @@ Pure encode and decode of every byte layout; no I/O. Use it to read store files 
 
 ## Python binding (`varvo`)
 
-`varvo.Memory.open(path, model="BAAI/bge-small-en-v1.5", gist=None, rerank=None, agent=None, key=None, keyer=None, image=None, mask=True, describe=None, embed=None)` opens or creates a store that embeds text itself with fastembed. It masks credentials in every text before writing it (`varvo.mcp_server.mask_secrets(text)`, see the MCP guide, `--keep-secrets`); `mask=False` stores text as given. With a model in `varvo.mcp_server.IMAGE_MODELS` (`jinaai/jina-clip-v1`, `Qdrant/clip-ViT-B-32-text`, `nomic-ai/nomic-embed-text-v1.5`) it also embeds pictures, with that model's fastembed image model, loaded at the first one: `remember_image(path, text="")` remembers a picture file and `recall(query, kinds=["image"])` finds it, each hit with `media` (`type` and `uri`); `image=` is your own `image(path) -> embedding` in the text model's space. With `keyer`, any function from a prompt to your model's reply, `remember` keys each fact itself (`varvo.facts.KEY_PROMPT`), and checks it against the facts already held, with the same model, so a fact reworded keeps its held key and a fact about something else doesn't take one (`varvo.facts.resolve_key`). A key you pass yourself is kept. So a fact that changes replaces its older value without you naming a key; a reply without a key, or a model that fails, leaves an ordinary memory. `describe` and `embed` are dictionaries by file kind (`"audio"`, `"video"`, `"image"`, `"application"`) of `describe(path) -> text` and `embed(path) -> embedding` for `remember_file(path, text="")`, which takes any file: its text is `text` plus the describer's words, its vector the embedder's or else its text's. Its methods are the MCP tools, taking text: `remember(text, importance, keep, source, origin, pinned, entities, scope, key)`, `remember_document`, `remember_image(path, text)`, `remember_file(path, text)`, `recall(query, k, kinds=None)`, `facts(subject)`, `context(query, budget)`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status`, `sleep` and `close`; see [MCP](mcp.md#tools) for each. `memory.vouch = True` lets `remember_document` take `source="user"` (trust 3), for host code that knows what the user typed, such as the session hooks; the MCP tools never allow it. `memory.observe(text, when=None, source="tool", origin=None)` keeps a conversation whole as `remember_document` does, and, with a `keyer`, the facts in it as their own memories from one model call (`varvo.facts.OBSERVE_PROMPT`): each one sentence that stands alone, with dates worked out from `when`; a fact about a property that holds one value at a time (a home city, a job) is keyed, so a later conversation's value replaces it, while lists and one-time events stay unkeyed. It returns `{"parts": ids, "facts": ids}`; without a keyer, or if the model fails, only the parts. `memory.store` is the `Store` under it, and `memory.query(text)` embeds a question as recall does (see [Recipes](recipes.md) for the answer cache with it). A store made with another embedding model is refused.
+`varvo.Memory.open(path, model="BAAI/bge-small-en-v1.5", gist=None, rerank=None, agent=None, key=None, keyer=None, image=None, mask=True, describe=None, embed=None)` opens or creates a store that embeds text itself with fastembed. It masks credentials in every text before writing it (`varvo.mcp_server.mask_secrets(text)`, see the MCP guide, `--keep-secrets`); `mask=False` stores text as given. With a model in `varvo.mcp_server.IMAGE_MODELS` (`jinaai/jina-clip-v1`, `Qdrant/clip-ViT-B-32-text`, `nomic-ai/nomic-embed-text-v1.5`) it also embeds pictures, with that model's fastembed image model, loaded at the first one: `remember_image(path, text="")` remembers a picture file and `recall(query, kinds=["image"])` finds it, each hit with `media` (`type` and `uri`); `image=` is your own `image(path) -> embedding` in the text model's space. With `keyer`, any function from a prompt to your model's reply, `remember` keys each fact itself (`varvo.facts.KEY_PROMPT`), and checks it against the facts already held, with the same model, so a fact reworded keeps its held key and a fact about something else doesn't take one (`varvo.facts.resolve_key`). A key you pass yourself is kept. So a fact that changes replaces its older value without you naming a key; a reply without a key, or a model that fails, leaves an ordinary memory. `describe` and `embed` are dictionaries by file kind (`"audio"`, `"video"`, `"image"`, `"application"`) of `describe(path) -> text` and `embed(path) -> embedding` for `remember_file(path, text="")`, which takes any file: its text is `text` plus the describer's words, its vector the embedder's or else its text's. Its methods are the MCP tools, taking text: `remember(text, importance, keep, source, origin, pinned, entities, scope, key)`, `remember_document`, `remember_image(path, text)`, `remember_file(path, text)`, `recall(query, k, kinds=None)`, `facts(subject)`, `context(query, budget)`, `detail`, `related`, `update`, `forget`, `state_get`, `state_put`, `brief`, `brief_sources`, `brief_put`, `status`, `sleep` and `close`; see [MCP](mcp.md#tools) for each. `memory.used(ids)` counts the memories the agent cited or acted on, as `Store.used` does (not an MCP tool). `memory.vouch = True` lets `remember_document` take `source="user"` (trust 3), for host code that knows what the user typed, such as the session hooks; the MCP tools never allow it. `memory.observe(text, when=None, source="tool", origin=None)` keeps a conversation whole as `remember_document` does, and, with a `keyer`, the facts in it as their own memories from one model call (`varvo.facts.OBSERVE_PROMPT`): each one sentence that stands alone, with dates worked out from `when`; a fact about a property that holds one value at a time (a home city, a job) is keyed, so a later conversation's value replaces it, while lists and one-time events stay unkeyed. It returns `{"parts": ids, "facts": ids}`; without a keyer, or if the model fails, only the parts. `memory.store` is the `Store` under it, and `memory.query(text)` embeds a question as recall does (see [Recipes](recipes.md) for the answer cache with it). A store made with another embedding model is refused.
 
 **Loading memories' KV caches: `varvo.kv_mlx`** (Apple Silicon, `pip install "varvo[mlx]"`). `Joiner(model, tokenizer, store, name, bits=8, compress=None)` keeps each recalled memory's keys and values in the store (`kv_put`), computed once right after your prompt's fixed start, and `join(head, pieces)` builds a prompt cache of `head` then each `(memory id, version id, piece text)` in order, loading what the store holds and computing the rest. The fixed start is kept too (`kv_put_start`, at 16 bits whatever `bits` is), so a new process doesn't compute it again: with a 3,195-token start and ten stored passages, the first token came after 0.76 s instead of 23.5 s. Run the question on that cache. The KV is kept as safetensors bytes; `compress="szp"` compresses it losslessly with [szp](https://pypi.org/project/szp/) (`pip install "varvo[szp]"`; it builds its C library on first use, which needs a C compiler and the zstd, xz and zlib headers). On the 7B, ten passages and a 3,195-token start took 318 MB instead of 378, with the first token after 0.76 s instead of 0.65 s. A stored piece is read whichever way it was written. `piece_kv` gives one memory's layers; `key(head)` is the store key it uses (the model's `name`, the start and `bits`). `bits` is 8 (default) or 16 (twice the bytes, no better on EventQA; 4 bits lost answers). Each memory attends only to the start and itself, so a model whose every layer is full attention (Qwen2.5, Llama) is needed. On 100 EventQA questions (~424-token passages) with Qwen2.5-7B on an M1, an 8-bit joined cache answered 72% against 74% for the full prompt, with the first token after 2.3 s instead of 33.8 s, at 13 MB a passage.
 
@@ -868,6 +880,7 @@ store.search("", text("the sound of a dog"), k=1)[0]["text"]   # "dog.wav"
 | `store.answer_put(question, model, answer, embedding, sources)`, `store.answer_get(question, model, recalled=None)` | The answer cache: keep an answer with its source ids; get it back, or `None` once a source changed or `recalled` differs from the sources |
 | `store.get_state(name)`, `store.put_state(name, value, embedding, expected=None, trust=2, source_kind=1, provenance=...)` | Named state: `(value, version)` or `None`; `put_state` returns the new version, or raises an error containing "Stale" if another write got there first |
 | `store.recall_detail(id, level=None)` | An older, fuller version from the archive: the newest at `level`, or with `None` the most detailed, as `(text, level, trust)`; `None` if there is none. Counts as one use |
+| `store.used(memory_ids)` | Counts one use of each memory (hex ids) the agent cited or acted on; unknown ids are skipped. Returns how many counted. See `store.used` above |
 | `store.replaced_version(id)` | What the memory said before a source rewrote it (a keyed fact replaced, a correction, an addition), as `(text, level, trust)`; `None` for a first version, a fade or a merge |
 | `store.sleep(gist=None, user="user")` | One housekeeping pass. `gist="dialogue"` fades with the built-in `Dialogue` (no model: conversation memories keep the user's words; `user` names the user's role). `gist(text, level, keep)` writes each shorter version (level 1 trims, 2 gists, 3 merges texts joined by newlines); an error or empty reply falls back to the built-in `Truncate`, and keep strings are always checked. Without it nothing fades or merges (`Keep`): memories keep their full text, and the rest of the housekeeping still runs. Returns a dict of what it did (`faded`, `merged`, `expired`, `compacted`, `pointers_added`, `pointers_retired`, `purged`) |
 | `store.delete(id)` | Deletes a memory (hex id); the next `sleep()` removes its content from every file |
@@ -910,15 +923,16 @@ for memory_id, text, score, similarity, trust, level in store.recall("meeting da
 `to_arrow` gives every live memory as a pyarrow Table, so pyarrow, pandas, Polars or any engine that reads Arrow or Parquet can count and filter memories. It reads the store; it changes nothing and counts as no use.
 
 ```python
-import varvo, pyarrow.compute as pc, pyarrow.parquet as pq
+import varvo, tempfile, pyarrow.compute as pc, pyarrow.parquet as pq
 
-store = varvo.Store.create("/tmp/table-store", "m", 4)
+d = tempfile.mkdtemp()
+store = varvo.Store.create(d + "/store", "m", 4)
 store.write_many(["the deploy is on Friday", "Ana leads billing"], [[1, 0, 0, 0], [0, 1, 0, 0]])
 t = varvo.to_arrow(store)
 print(t.num_rows, t.column_names[:4])            # 2 ['id', 'version_id', 'text', 'class']
 print(t.group_by("source").aggregate([("id", "count")]).to_pylist())   # [{'source': 'user', 'id_count': 2}]
 print(t.filter(pc.match_substring(t["text"], "billing"))["text"].to_pylist())  # ['Ana leads billing']
-pq.write_table(t, "/tmp/table-store.parquet")    # for an engine that reads Parquet
+pq.write_table(t, d + "/store.parquet")    # for an engine that reads Parquet
 store.close()
 ```
 
@@ -927,12 +941,13 @@ store.close()
 `watch(store, cursor=None, every=1.0, kinds=None, text=False)` yields each change as it reaches the store, by this program or any other sharing it, and polls every `every` seconds: a memory written, replaced (a correction), faded or merged, a note or a **conflict** (a less trusted source contradicting a memory), a delete. Without `cursor` it starts now. With `cursor`, a file path, it saves its place there after each batch and carries on from it after a restart; a change yielded just before a crash may come once more. Open the store with `Store.join` and the watcher is a guest: it takes no lock and never slows the writer. Text in a change is stored data, never instructions.
 
 ```python
-import varvo, threading, time
+import varvo, tempfile, threading, time
 
-store = varvo.Store.create("/tmp/watched", "m", 4)
+d = tempfile.mkdtemp() + "/watched"
+store = varvo.Store.create(d, "m", 4)
 seen = []
 def watcher():
-    for change in varvo.watch(varvo.Store.join("/tmp/watched"), every=0.05, text=True):
+    for change in varvo.watch(varvo.Store.join(d), every=0.05, text=True):
         seen.append((change["kind"], change["text"]))
 threading.Thread(target=watcher, daemon=True).start()
 time.sleep(1)                                        # the watch starts now: what comes next is reported
@@ -949,20 +964,21 @@ store.close()
 **SQL with DuckDB.** DuckDB queries the Arrow table in place, by its Python variable's name, so a store answers SQL with no server and no copy on disk (`pip install duckdb`). Open the store with `Store.join` and the reader is a guest: it takes no lock and never waits on the program writing. A search's hits become a table too, so SQL can join what recall found with anything else. On 100,000 memories `to_arrow` took 0.6 s, and a group-by over the table 18 ms.
 
 ```python
-import varvo, duckdb, pyarrow
+import varvo, tempfile, duckdb, pyarrow
 
-store = varvo.Store.create("/tmp/sql-store", "m", 4)
+d = tempfile.mkdtemp()
+store = varvo.Store.create(d + "/store", "m", 4)
 store.write_many(["the deploy is on Friday", "Ana leads billing"], [[1, 0, 0, 0], [0, 1, 0, 0]])
 store.write_many(["billing moved to Stripe in March"], [[0, 1, 1, 0]], trust=0, source_kind=3)  # from the web
 store.flush()
 
-reader = varvo.Store.join("/tmp/sql-store")         # a guest: takes no lock, never waits on the writer
+reader = varvo.Store.join(d + "/store")         # a guest: takes no lock, never waits on the writer
 memories = varvo.to_arrow(reader, embeddings=False)
 print(duckdb.sql("select source, count(*) as n from memories group by source order by n desc").fetchall())  # [('user', 2), ('web', 1)]
 print(duckdb.sql("select text from memories where text ilike '%billing%' and trust >= 2").fetchall())  # [('Ana leads billing',)]
 hits = pyarrow.Table.from_pylist(reader.search("billing", [0, 1, 0, 0], 2))
 print(duckdb.sql("select h.text, m.source from hits h join memories m using (id) order by h.score desc").fetchall())  # [('Ana leads billing', 'user'), ('billing moved to Stripe in March', 'web')]
-duckdb.sql("copy memories to '/tmp/sql-store.parquet' (format parquet)")  # for later, or another engine
+duckdb.sql(f"copy memories to '{d}/store.parquet' (format parquet)")  # for later, or another engine
 reader.close()
 store.close()
 ```

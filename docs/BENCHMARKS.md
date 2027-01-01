@@ -1034,6 +1034,19 @@ How recall quality and time change as a store grows (`bench/run.py scale`, `benc
 - So the default is now 0, and recall ranks by similarity and exact words alone. Strength still decides when a memory fades, which is its job. A store can still set a weight, and the trade-off may differ for an agent that asks the same thing many times; that is not measured here.
 - A first run of the same script gave 0.6207, 0.6023, 0.5435 and 0.3999: the run-to-run spread is about 0.001.
 
+**Counting only real uses (2027-01-02).** The same run, with `strength.recall_counts` off. After each question, the hits that held its evidence are marked with `used(ids)`, as an agent citing what it used would. That is an upper bound: a real agent cites less exactly.
+
+| `recall.strength_weight` | Every hit counts | Only real uses count | Multi-hop | Temporal | Open-domain | Single-hop |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0 | **0.621** | | | | | |
+| 0.1 | 0.604 | **0.622** | 0.371 | 0.729 | 0.399 | 0.689 |
+| 0.3 | 0.541 | 0.599 | 0.369 | 0.713 | 0.337 | 0.660 |
+| 0.6 | 0.399 | 0.526 | 0.302 | 0.638 | 0.283 | 0.584 |
+
+- **Counting every hit shown was most of the harm.** At 0.3, real uses lose 2.2 points against 8.0, and at 0.6, 9.5 against 22.2.
+- **Strength still doesn't help ranking.** At 0.1 it is level with no strength (0.622 against 0.621, within noise). LoCoMo's questions rarely come back to the same turns, so a memory used once is seldom what the next question needs. The weight stays 0.
+- **`recall_counts` stays on by default**, because it also decides what fades, and fading without recall's uses has not been measured. Turn it off, and call `used`, when strength should follow what the agent acted on.
+
 ## Four domains and four embedding models (2026-11-26)
 
 `bench/.venv/bin/python bench/run.py domains` (`bench/results/domains_2026-11-26.json`). Four BEIR test sets from different fields: FiQA (finance forum answers), NFCorpus (medical), SciFact (science claims), TREC-COVID (COVID-19 papers, 171k documents but only 50 queries). Four embedding models: bge-small-en-v1.5, bge-large-en-v1.5, e5-base-v2, all-mpnet-base-v2. Each pair is one store built from the whole corpus, slept once (so each cluster has its cache file), and searched with `strength_weight` 0. Apple M1, 16 GB, quiet machine; embeddings on its GPU, recall on its CPU. nDCG@10:

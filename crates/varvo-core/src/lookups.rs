@@ -90,6 +90,21 @@ impl Store {
         Ok(hit)
     }
 
+    /// Counts one use of each memory the agent actually used (cited, acted on), for strength.
+    /// Unknown or deleted ids are skipped; returns how many were counted. Like every use,
+    /// it may be lost in a crash.
+    pub fn used(&self, ids: &[Id]) -> Result<usize> {
+        let agent = self.agent_time();
+        let mut n = 0;
+        for &id in ids {
+            if let Some((home, _, _)) = self.current(id)? {
+                self.record_use(home, id, agent);
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+
     /// An older version of a memory from the archive: the newest at `level`, or with no level the
     /// most detailed one. The memory itself does not change; the lookup counts as one use.
     pub fn recall_detail(&self, id: Id, level: Option<u8>) -> Result<Option<VersionRecord>> {

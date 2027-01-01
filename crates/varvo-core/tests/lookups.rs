@@ -591,3 +591,23 @@ fn a_memory_that_does_not_fit_is_cut_and_each_says_its_form() {
     drop(s);
     fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn only_real_uses_count_when_recall_does_not() {
+    let root = scratch("used");
+    let mut m = Manifest::new("test-embed", D, new_id(), 0);
+    m.strength.recall_counts = false;
+    let s = Store::create(&root, &m).unwrap();
+    let id = write(&s, mem("the museum near the river", [1.0, 0.0, 0.0, 0.0]));
+    let uses = |s: &Store| s.current(id).unwrap().unwrap().1.access_count;
+    let before = uses(&s);
+    for _ in 0..3 {
+        assert_eq!(s.recall("museum", &[1.0, 0.0, 0.0, 0.0], RecallOpts { k: 1, probe: None, meaning_weight: None }).unwrap()[0].memory_id, id);
+    }
+    assert_eq!(s.used(&[id, new_id()]).unwrap(), 1, "an unknown id is skipped");
+    s.close().unwrap();
+    let s = Store::open(&root).unwrap();
+    assert_eq!(uses(&s), before + 1, "three recalls counted nothing, one use counted once");
+    drop(s);
+    fs::remove_dir_all(&root).unwrap();
+}

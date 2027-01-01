@@ -342,6 +342,10 @@ class Memory:
             got, self._since = self.store.changes(None if first else self._since, text, from_now=first)
         return got
 
+    def used(self, memory_ids: List[str]) -> int:
+        """Count one use of each memory the agent cited or acted on; returns how many counted."""
+        return self.store.used(list(memory_ids))
+
     def forget(self, memory_id: str) -> str:
         with self.lock:
             # as with a rewrite (rule 7): a named agent can't delete another named agent's memory
