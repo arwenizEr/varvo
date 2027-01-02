@@ -263,7 +263,7 @@ class Memory:
     def observe(self, text: str, when: Optional[str] = None, source: str = "tool", origin: Optional[str] = None) -> dict:
         """A conversation (a round, a session) kept whole as evidence, as `remember_document` keeps it,
         and the facts in it kept as their own memories: one call to the keyer finds them, each a
-        sentence that makes sense alone, keyed when it can change. `when` is the conversation's date,
+        sentence that makes sense alone, keyed when it is a property that holds one value at a time. `when` is the conversation's date,
         so "yesterday" becomes a date. Returns {"parts": ids, "facts": ids}. Without a keyer only the
         parts are kept. A fact a more trusted memory contradicts is kept as a note on it."""
         parts = self.remember_document(text, source, origin)
