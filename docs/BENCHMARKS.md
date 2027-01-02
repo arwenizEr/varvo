@@ -1649,12 +1649,13 @@ Both use the same recall (k = 100, best hits first up to 12,000 characters), the
 | Run | doc | observe | Facts | observe better / worse |
 | --- | --- | --- | --- | --- |
 | First prompt (broad keys, such as "John \| family activities") | 38.0% | 41.5% | 2,514 | 24 / 17 |
-| Keys only for properties with one value at a time (the shipped prompt) | 40.5% | 41.5% | 3,121 | 18 / 16 |
+| Keys only for properties with one value at a time | 40.5% | 41.5% | 3,121 | 18 / 16 |
+| Also: the subject is a person, place or thing, never a date (the shipped prompt), fixed seed | 40.5% | 48.0% | 3,011 | 33 / 18 (p = 0.05) |
+| The same, on 200 **other** questions (held out) | 39.5% | 40.0% | 3,011 | 23 / 22 |
 
-By type, for the shipped prompt (doc, then observe): single-hop 78% / 82%, temporal 18% / 22%, open-domain 36% / 40%, multi-hop 30% / 22%.
-
-- **On LoCoMo, `observe` is about the same as keeping the sessions as documents:** +1 to +3.5 points, not significant in either run. LoCoMo asks about what was said, and the sessions already hold that.
+- **On LoCoMo, `observe` is about the same as keeping the sessions as documents.** The prompt was changed three times while looking at the same 200 questions, and its best run there (+7.5 points) vanished on 200 questions it had not seen (+0.5). Treat the 48.0% as tuning to the sample, not a gain. LoCoMo asks about what was said, and the sessions already hold that.
 - **Where keyed facts pay off is updates:** MemoryAgentBench's conflict resolution, above. `observe` is the way to get such keys from a conversation without writing them by hand.
+- **Subjects must be entities.** Before the last change, the 7B sometimes used a date ("2023-08-09 | ...", 20 facts in one conversation) or a word like "project" as the subject, so unrelated facts could replace each other. Fragmentation of names ("Maya" against "Maya Chen") did not occur: each conversation's subjects were almost all its two speakers' first names.
 - **The first prompt keyed too broadly.** A fact such as "John went hiking" replaced an earlier "John visited his parents" under the same key. The shipped prompt keys only properties that hold one value at a time, such as a home city, a job or a partner. Lists and one-time events are left unkeyed.
 - **The doc baseline moved 2.5 points between two runs with the same prompts.** Each new store gets a random rotation seed for its int8 vectors. Two builds of the same conversation therefore rank hits differently from about the 17th onward: 22 of 24 questions differed, and with a fixed seed none did. To compare two setups, give every store the same seed (`rotation_seed` at create). Then the gap between them is not this noise.
 

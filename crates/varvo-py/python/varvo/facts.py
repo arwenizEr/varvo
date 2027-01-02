@@ -63,7 +63,8 @@ OBSERVE_PROMPT = (
     '{{"fact": "...", "key": "subject | property"}}. The key says what the fact is about, without its value, '
     "so that a later fact changing the value gets the same key ('Maya moved to Porto.' -> 'Maya | home city'). "
     "Give a key only when the property holds one value at a time (a home city, a job, a partner, a count), "
-    "so a new value means the old one no longer holds. One of many things (a hobby, a book read, a trip, a "
+    "so a new value means the old one no longer holds. The subject is who or what the fact is about: a "
+    "person, a place or a thing by its name, never a date or a word like 'project'. One of many things (a hobby, a book read, a trip, a "
     'family event) or something that happened once, which a later fact would not replace, gets "key": "". '
     "Write in the conversation's own language. Reply with the JSON lines only, or nothing if there is no fact."
 )
